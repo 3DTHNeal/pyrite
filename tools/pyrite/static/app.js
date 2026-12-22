@@ -3463,13 +3463,34 @@ function confirmAccept(job, note) {
   if (window.confirm(acceptQuestion(job))) moveWithUndo(job, { action: "accept", note });
 }
 
-// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
-function confirmApplied(job, note) {
+// What a draft's pass left for you to judge, for I applied's question: how many warnings, with the first, and the lines
+// you confirmed as honest past the title check. "" for a clean one (#596).
+function passNotes(job) {
+  const warnings = (job.check_result && job.check_result.warnings) || [];
+  const lines = job.confirmed_in_draft || [];
+  const first = warnings.length ? sentence(clip(warnings[0], 280)) : "";
+  const warned = !first ? "" : warnings.length === 1 ? `The assay passed this draft with 1 thing worth a look: ${first}\n\n`
+    : `The assay passed this draft with ${warnings.length} things worth a look. The first: ${first}\n\n`;
+  const quoted = lines.slice(0, 2).map((line) => `“${clip(line, 200)}”`);
+  if (lines.length > 2) quoted.push(`${lines.length - 2} more`);
+  const vouched = !lines.length ? ""
+    : `It passed with ${lines.length === 1 ? "a line" : `${lines.length} lines`} you confirmed as honest: ${quoted.length < 3 ? quoted.join(" and ") : `${quoted[0]}, ${quoted[1]} and ${quoted[2]}`}\n\n`;
+  return warned + vouched;
+}
+
+// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no
+// longer covers the files, or passed them with something to read. It's the last moment that can reach you, and never
+// more than a question: OK records it either way.
+function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
-  const question = changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  if (window.confirm(question)) moveWithUndo(job, { action: "status", status: "applied", note });
+  const notes = passNotes(job);
+  return changed.length
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company} anyway?`
+    : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+}
+
+function confirmApplied(job, note) {
+  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, { action: "status", status: "applied", note });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -3862,7 +3883,13 @@ function replyBlock(job) {
 // (#531). The lines are the ones the check flagged it on, held to the documents as they are now; a finding that quotes
 // its line has none, and one the server can't place for certain says so rather than guess.
 const FLAGGED_LINES_SHOWN = 3;
-function flaggedLines(at) {
+// The fact a blocked number most likely contradicts, under it (#584): as what your facts say when it's about the same
+// thing, and only as the nearest line when all the two share is what they count.
+const nearFact = (fact) => (fact ? h("div", { class: "near-fact" },
+  fact.close ? "Your facts say: " : "The nearest line in your fact bank: ", h("q", {}, fact.text)) : null);
+
+// `below` holds the lines quoted further down, to confirm, which are only named here (#564).
+function flaggedLines(at, below = new Set()) {
   if (!at || !((at.values || []).length || (at.unplaced || []).length)) return null;
   const unplaced = (at.unplaced || []).length
     ? h("li", { class: "flagged-unplaced" }, h("strong", {}, at.unplaced.join(", ")), `: ${at.why}.`) : null;
@@ -3870,55 +3897,71 @@ function flaggedLines(at) {
     const shown = value.lines.slice(0, FLAGGED_LINES_SHOWN);
     const more = value.lines.length - shown.length;
     return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
-      shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
-      more ? ` and ${plural(more, "more line")}` : "");
+      shown.map((line, i) => [i ? ", " : "", below.has(`${at.file}:${line.line}`) ? `${line.line}, quoted below` : [`${line.line}: `, h("q", {}, line.text)]]),
+      more ? ` and ${plural(more, "more line")}` : "", nearFact(value.fact));
   }), unplaced);
 }
 
 // The blocked verdict's findings. One a line offered to confirm would clear is said once, with that line under "Is this
-// line true as written?" below, so here it only points there, a line once however many of its findings there are (#532).
+// line true as written?" below, so here they're one count that points there, without quoting a line twice (#532, #564).
 function blockedList(job, list) {
   const covers = job.status === "needs_fix" ? job.confirm_covers || [] : [];
   const errors = job.check_result.errors;
   if (!covers.some(Boolean)) return list(errors, (job.check_where || {}).errors);
   const at = (job.check_where || {}).errors || [];
-  const pointed = new Set();
-  return h("ul", {}, errors.map((error, i) => {
-    const line = covers[i];
-    if (!line) return h("li", {}, error, flaggedLines(at[i]));
-    const key = `${line.kind}:${line.line}`;
-    if (pointed.has(key)) return null;
-    pointed.add(key);
-    return h("li", { class: "confirm-pointer" }, `${DRAFT_FILES[line.kind]}, line ${line.line}, is blocked for a title or a role: `,
-      h("q", {}, line.text), " If it's true as written, confirm it below.");
-  }));
+  const lines = blockedLines(job);
+  const pointer = `${plural(lines, "line")} to confirm, below. ${lines === 1 ? "It's" : "They're"} blocked for a title or a role.`;
+  if (covers.every(Boolean)) return h("p", { class: "confirm-pointer" }, pointer);
+  const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
+    .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
+  return h("ul", {}, h("li", { class: "confirm-pointer" }, pointer),
+    errors.map((error, i) => (covers[i] ? null : h("li", {}, error, flaggedLines(at[i], below)))));
 }
 
 // A finding that a number or a term isn't in your sources, which only a fact can clear: no line confirmed as honest does.
 const NOT_SOURCED = / (?:has numbers|has percentages|spells out numbers|claims a multiple) not in the fact bank| names terms not in your approved sources| repeats terms from the posting/;
 
-// The two honest ways past a number or term the sources don't have (#569): add it as a fact if it's true, or write the
-// line as the fact bank does. The button opens Profile › Achievements with the first such line written in as a fact,
-// for you to make true and save. A rewrite starts again from the fact bank, so it isn't offered as the way here.
+// Which of those are about a number, which a sum can cause, rather than a term.
+const NOT_SOURCED_NUMBER = / not in the fact bank/;
+
+// The honest ways past a number or term the sources don't have (#569). A line Claude wrote and you haven't edited is
+// most likely Claude's invention, so its rewrite comes first, and adding it as a fact second; one you wrote is yours to
+// change or to add (#584). The button opens Profile › Achievements with the blocked lines written in as facts, for you
+// to make true and save.
 function notSourcedBlock(job) {
-  const errors = (job.check_result && job.check_result.errors) || [];
-  const first = errors.findIndex((error) => NOT_SOURCED.test(error));
-  if (job.status !== "needs_fix" || first < 0) return null;
-  const at = ((job.check_where || {}).errors || [])[first];
-  const flagged = at && (at.values || [])[0] && at.values[0].lines[0];
-  const line = flagged ? flagged.text.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "") : "";
+  const errors = ((job.check_result && job.check_result.errors) || []).filter((error) => NOT_SOURCED.test(error));
+  if (job.status !== "needs_fix" || !errors.length) return null;
+  const numbers = errors.some((error) => NOT_SOURCED_NUMBER.test(error));
+  const terms = errors.some((error) => !NOT_SOURCED_NUMBER.test(error));
+  const lines = job.blocked_lines || [];
+  // A line your own record contradicts, such as a win it calls a finalist, is to change, never to add (#603).
+  const against = lines.filter((line) => line.against);
+  const offered = lines.filter((line) => !line.against);
+  const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const add = h("button", { class: "btn small", type: "button", onclick: () => {
-    profileFactToAdd = line;
+    profileFactsToAdd = lines;
     closeDrawer();
     showTab("profile/achievements", true);
-  } }, "Add it to your fact bank");
+  } }, offered.length > 1 ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank");
+  const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";
+  const several = offered.length > 1;
+  const contradicted = against.length > 0 && !offered.length;
+  const which = !against.length ? (several ? "them" : "it") : several ? `the other ${offered.length} lines` : offered.length ? `line ${offered[0].line} of ${offered[0].file}` : "";
+  const ways = contradicted ? [rewrite ? `${rewrite} rewrites ${against.length > 1 ? "them" : "it"} from your fact bank.` : "Change what the draft says to what your record says."] : [
+    rewrite ? `If ${several ? "they aren't" : "it isn't"} true, ${rewrite} rewrites ${several ? "them" : "it"} from your fact bank.`
+      : offered.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
+        : job.hand_edited ? null : `If ${several ? "they aren't" : "it isn't"} true, take ${several ? "them" : "it"} out of the draft.`,
+    [`If ${several ? "they're" : "it's"} true, add ${which} to your fact bank as ${several ? "fact lines" : "a fact line"}, then Check again. `, add],
+    !terms ? `Or write the line as your fact bank does, giving its parts as your facts give them, ${example}.`
+      : !numbers ? "Or say it in words your fact bank uses."
+        : `Or write the line as your fact bank does: a number by its parts, ${example}, and a term in words your fact bank uses.`,
+  ].filter(Boolean);
   return h("div", { class: "not-sourced" },
-    h("p", {}, "A number or term has to be in your fact bank as written, so a sum, a rounded figure or a new word blocks "
-      + "even when it's true. Two honest ways past it:"),
-    h("ul", {},
-      h("li", {}, "If it's true, add it to your fact bank as a fact line, then Check again. ", add),
-      h("li", {}, "Or write the line as your fact bank does, giving its parts as your facts give them, such as “3 PhD "
-        + "students and 2 MSc theses” rather than “5 researchers”.")),
+    against.map((line) => h("p", { class: "against" }, h("strong", {}, "Change this line rather than add it"),
+      `: ${line.file}, line ${line.line}. ${sentence(line.against)}`)),
+    contradicted ? null : h("p", {}, `${numbers && terms ? "A number or term" : numbers ? "A number" : "A term"} has to be in your fact bank as written, so ${
+      numbers && terms ? "a sum, a rounded figure or a new word" : numbers ? "a sum or a rounded figure" : "a new word"} blocks even when it's true. The honest ways past it:`),
+    h("ul", {}, ways.map((way) => h("li", {}, way))),
     h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."
       + (job.hand_edited ? " Refresh resume would rewrite the draft from the fact bank and throw away your edit." : "")));
 }
@@ -3932,7 +3975,7 @@ function checkBlock(job) {
   const verdict = passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null);
   const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
-    blocks.push(h("div", { class: "callout bad verdict", tabindex: "-1" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
+    blocks.push(verdictBox("bad verdict", "The assay blocked this draft", blockedList(job, list),
       notSourcedBlock(job), job.status === "needs_fix" ? recheckButton(job) : null));
   }
   const confirming = confirmLinesBlock(job);
@@ -3969,9 +4012,9 @@ function passedBlock(job) {
   const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
   const warned = (result.warnings || []).length;
   const lines = confirmedLines.get(job.id) || [];
-  return h("div", { class: "callout good passed verdict", tabindex: "-1" },
+  return verdictBox("good passed verdict",
     // A pass with warnings says so in its first words, as the lists of drafts to send mark it (#582).
-    h("strong", {}, warned ? `Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look` : "The assay passed this draft"),
+    warned ? `Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look` : "The assay passed this draft",
     h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
       + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
     lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
@@ -4011,6 +4054,14 @@ function othersChecked(rechecked) {
   const checked = rechecked.checked === 1 ? "Your other ready draft was checked again with it too" : `Your other ${rechecked.checked} ready drafts were checked again with it too`;
   if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.`;
   return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.`;
+}
+
+// A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result
+// itself is said in #said, never by a live region here (#597).
+let verdictIds = 0;
+function verdictBox(kind, heading, ...rest) {
+  const id = `verdict-${++verdictIds}`;
+  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" }, h("strong", { id }, heading), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
@@ -4074,8 +4125,7 @@ function confirmLinesBlock(job) {
   const done = confirmedLines.get(job.id) || [];
   // Confirming checks the draft again by itself (#525), so this says what that found and has no Check again of its
   // own: the blocked verdict above has the one button.
-  const doneBlock = done.length ? h("div", { class: "callout confirm-done", role: "status", tabindex: "-1" },
-    h("strong", {}, done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`),
+  const doneBlock = done.length ? verdictBox("confirm-done", done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`,
     h("ul", {}, done.map((line) => h("li", {}, `“${line}”`))),
     h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. "
       + (job.refresh && job.refresh.state === "running" ? "The resume being refreshed is checked with it when the refresh is done."
@@ -4142,6 +4192,10 @@ function confirmLinesBlock(job) {
         if ((await openJob(job.id)) === false) redraw((fresh) => fresh.querySelector(".confirm-done"));
         const note = document.querySelector("#drawer .confirm-done, #drawer .callout.passed");
         if (note) note.focus();
+        // Said as Save and check says its own: this is the click that can turn a block into a pass (#597).
+        const now = state.jobs.find((j) => j.id === job.id);
+        const found = data.check ? verdictSaid(now) : "The resume being refreshed is checked with it when the refresh is done.";
+        announce(["Confirmed.", found, othersChecked(data.rechecked)].filter(Boolean).join(" "));
       };
       const send = async (extra) => {
         button.textContent = "Confirming and checking again…";

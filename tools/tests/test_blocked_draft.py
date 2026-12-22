@@ -760,12 +760,15 @@ class InTheBrowser(Base):
         self.assertIn("Confirmed lines", seen["points"][2])
         self.assertLessEqual(len(" ".join([seen["lead"], *seen["points"]]).split()), 70)
         self.assertFalse(seen["more_open"])
-        # The finding it's blocked for is said once: the verdict points to the line instead of repeating it.
+        # The finding it's blocked for is said once: the verdict points to the line instead of repeating it, or the line
+        # itself, which is quoted right below (#564).
         title_findings = [error for error in report["errors"] if error in report.get("title_role", [])]
         self.assertTrue(title_findings, report)
         for finding in title_findings:
             self.assertNotIn(finding, seen["red"])
-        self.assertIn(f"is blocked for a title or a role: {HONEST[2:]} If it's true as written, confirm it below.", seen["red"])
+        self.assertIn("1 line to confirm, below. It's blocked for a title or a role.", seen["red"])
+        self.assertNotIn(HONEST[2:], seen["red"])
+        self.assertIn(HONEST[2:], seen["block"])
 
     def test_at_150_percent_the_line_and_its_button_are_in_view(self):
         self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])

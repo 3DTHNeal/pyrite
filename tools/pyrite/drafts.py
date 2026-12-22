@@ -5,10 +5,12 @@ the boxes, and points at the lines each finding quotes. Saving writes the files 
 only if what's on disk passes, as with every other way a draft changes. A sent job's documents are a record, so they
 can't be edited at all.
 """
+import ast
 import hashlib
+import re
 from typing import Any
 
-from . import checks, handedit, refresh, tasks
+from . import checks, confirmed, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -42,6 +44,66 @@ def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> 
     documents = {FILES[kind]: text for kind, text in found.items() if text is not None}
     result = result or {}
     return {key: checks.flagged_where(result.get(key) or [], documents, result.get("where")) for key in ("errors", "warnings")}
+
+
+# A warning that a line says more than your record does, with the line as it quotes it: a win where the sources say
+# finalist, or sole credit where they say it was shared (checks.award_warnings and count_warnings).
+_QUOTE = r"""(?P<quote>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+RECORD_SAYS = re.compile(rf" in {_QUOTE}(?: \([^)]*\))?, but your sources say ")
+# A block for what your fact bank says never to claim: a line under Unsupported, or a term under Do not use.
+NEVER_CLAIMED = re.compile(rf" (?:makes an unsupported claim|uses a confidential term): {_QUOTE}")
+
+
+def _contradicted(line: str, findings: list[str]) -> str:
+    """The finding that says your record goes against this line of a draft, so it's no fact to add, or ""."""
+    said = " ".join(nearfact.plain(line).split())
+    for finding in findings:
+        found = RECORD_SAYS.search(finding) or NEVER_CLAIMED.search(finding)
+        quoted = nearfact.plain(" ".join(str(ast.literal_eval(found["quote"])).split())) if found else ""
+        if quoted and quoted in said:
+            return finding
+    return ""
+
+
+def _claim(line: str, values: set[str]) -> str:
+    """What a blocked line says, as a fact line would: without its bullet, notes and markup, and of a paragraph only the
+    sentences that hold what it was blocked for."""
+    text = nearfact.plain(line)
+    sentences = checks._sentences(text)
+    held = [part.strip() for part in sentences if any(value in part or value in nearfact.values(part) for value in values)]
+    return " ".join(held) if 0 < len(held) < len(sentences) else text
+
+
+def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
+    """The lines of a blocked draft that hold a number or a term your sources don't, each once and in order, as {"file",
+    "line", "text", "section": the section of your fact bank it fits, "facts": the facts there about the same thing with
+    another number, "against": the finding that says your record goes against it, or ""}, for Add it to your fact bank
+    (#585, #603). Each number in job["check_where"] whose fact is found gains it, as "fact" (#584). It only points."""
+    if job["status"] != "needs_fix" or job["applied_at"]:
+        return []
+    bank = nearfact.facts(facts)
+    result = job["check_result"] or {}
+    findings = [finding.replace(checks.ELSEWHERE, "") for finding in [*(result.get("warnings") or []), *(result.get("errors") or [])]]
+    found: dict[tuple[str, int], dict[str, Any]] = {}
+    for at in job["check_where"]["errors"]:
+        for value in at["values"] if at else ():
+            for line in value["lines"]:
+                entry = found.setdefault((at["file"], line["line"]), {"text": line["text"], "values": set(), "facts": []})
+                entry["values"].add(value["value"])
+                fact = nearfact.nearest(line["text"], value["value"], bank)
+                if fact is None:
+                    continue
+                if fact["close"]:
+                    entry["facts"].append(fact)
+                if "fact" not in value or (fact["close"] and not value["fact"]["close"]):
+                    value["fact"] = {"text": fact["text"], "close": fact["close"]}
+    order = list(FILES.values())
+    return [{"file": file, "line": number, "text": _claim(entry["text"], entry["values"]),
+             # Beside the fact it disagrees with, or where its words are most at home.
+             "section": entry["facts"][0]["section"] if entry["facts"] else nearfact.section_for(entry["text"], bank),
+             "facts": list(dict.fromkeys(fact["text"] for fact in entry["facts"])),
+             "against": _contradicted(entry["text"], findings)}
+            for (file, number), entry in sorted(found.items(), key=lambda item: (order.index(item[0][0]), item[0][1]))]
 
 
 def blocked_fix(job) -> str:
@@ -251,15 +313,29 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     documents = {kind: text for kind, text in texts(job).items() if text is not None}
     if not documents:
         return {}
-    confirmed: set[str] = set()
+    held: set[str] = set()
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
-    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed, ai=checks.review_called_for(job["title"], posting))
+    sources, heading_source, _ = checks._sealed_sources(cfg, held, ai=checks.review_called_for(job["title"], posting))
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
-                               frozenset(confirmed))
+                               frozenset(held))
     # Each line with the titles it gives that the record doesn't hold, so confirming it names them (#580).
     return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"])} for entry in found[name]]
             for kind, name in FILES.items() if name in found}
+
+
+def confirmed_in(job, cfg: dict[str, Any]) -> list[str]:
+    """The lines you confirmed as honest that a draft ready to send holds, where each was confirmed, as the check reads
+    them, so I applied's question names them (#596). A line of facts.md's this draft doesn't have isn't one."""
+    if job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
+        return []
+    held = checks.confirmed_lines(cfg)
+    found: list[str] = []
+    for kind, text in texts(job).items() if held else ():
+        rows = checks.COMMENT.sub("", text or "").split("\n")
+        spots = confirmed.places("\n".join(rows), kind)
+        found += [confirmed.stored(row) for row, spot in zip(rows, spots, strict=True) if confirmed.covers(held, confirmed.key(row), spot)]
+    return list(dict.fromkeys(found))
 
 
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:

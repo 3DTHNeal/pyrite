@@ -1,0 +1,573 @@
+"""What the job panel says at the clicks that matter, from customer review rounds 3 to 5: I applied names the warnings
+and the lines you confirmed on the draft it's about to record as sent (#596), a blocked number quotes the fact it
+contradicts and says the way past it that fits whoever wrote the line (#584), Add it to your fact bank takes every
+blocked line to the section it fits (#585) and isn't offered where the record says otherwise (#603), and confirming a
+line says what the assay found (#597) without quoting the line twice (#564). Nothing here changes a verdict."""
+import json
+import shutil
+import subprocess
+import threading
+import time
+import unittest
+import unittest.mock as mock
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support
+from support import CFG, RESUME, WORKSPACE, Base
+
+from pyrite import confirmed, drafts, nearfact, pipeline, server, store
+
+assert support  # imported first, for the throwaway workspace
+
+APP = (Path(__file__).resolve().parents[2] / "tools" / "pyrite" / "static" / "app.js").read_text(encoding="utf-8")
+HONEST = "- Firmware lead on 3 robot launches."
+CONFIRMABLE_RESUME = RESUME.replace("- Software lead on 3 robot launches.", HONEST, 1)
+# A line that passes with one warning.
+WARNED = "- Cut motion-controller boot time from 42 s to 9 s \u2014 on every board.\n"
+
+
+def function(name: str) -> str:
+    """One top-level function or constant of app.js, as written."""
+    start = APP.index(f"function {name}(") if f"\nfunction {name}(" in APP else APP.index(f"const {name} =")
+    end = APP.index("\n}\n", start) + 3 if APP.startswith("function", start) else APP.index(";\n", start) + 2
+    return APP[start:end]
+
+
+def node(names: list[str], call: str) -> str:
+    """What `call` returns with those pieces of app.js loaded, run in node."""
+    found = shutil.which("node")
+    if not found:
+        raise unittest.SkipTest("node isn't installed")
+    code = "\n".join([*(function(name) for name in names), f"console.log(JSON.stringify({call}));"])
+    return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, check=True).stdout)
+
+
+class Panel(Base):
+    """A job with a draft in the suite's workspace, and its panel in Chromium. Browser tests skip without Playwright."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = WORKSPACE / "applications" / f"panel-{id(self)}"
+        self.folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        (self.folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        self.facts = WORKSPACE / "profile" / "facts.md"
+        self.addCleanup(self.facts.write_bytes, self.facts.read_bytes())
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        # A workspace still being set up asks for no code, so a confirmation is one click here.
+                        mock.patch("pyrite.workspace.setting_up", return_value=True),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.job = self.add(status="shortlisted", app_folder=self.folder.relative_to(WORKSPACE).as_posix(),
+                            company=support.LETTER_ROLE[0], title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+
+    def draft(self, resume: str) -> dict:
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.conn.commit()
+        return report
+
+    def confirm(self, line: str, where: str | None = None) -> None:
+        self.facts.write_text(confirmed.add(self.facts.read_text(encoding="utf-8"), line, where), encoding="utf-8")
+
+    def detail(self) -> dict:
+        return server.job_detail(self.conn, self.job, CFG)
+
+    def panel(self, look, tab: str = "Documents", accept: bool = True, width: int = 1400):
+        """Runs `look(page, dialogs)` on the job's panel, open at `tab`, and returns what it gives back. Every
+        confirm() is recorded in `dialogs`."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": 1000})
+                    dialogs: list[str] = []
+
+                    def answer(dialog):
+                        dialogs.append(dialog.message)
+                        if accept:
+                            dialog.accept()
+                        else:
+                            dialog.dismiss()
+                    page.on("dialog", answer)
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#job-{self.job}")
+                    page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                    page.click(f"#drawer [role=tab]:text-is('{tab}')")
+                    return look(page, dialogs)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+class AppliedQuestion(unittest.TestCase):
+    """I applied's question, word for word, on each kind of draft (#596)."""
+    CLEAN = ("Record that you applied to Acme today?\n\nThis keeps a read-only copy of the documents as what was sent, "
+             "freezes the folder and sets a follow-up reminder.")
+
+    def ask(self, **job) -> str:
+        return node(["clip", "sentence", "passNotes", "appliedQuestion"],
+                    f"appliedQuestion({json.dumps({'company': 'Acme', **job})})")
+
+    def test_a_clean_drafts_question_is_as_it_was(self):
+        for job in ({}, {"check_result": None}, {"check_result": {"warnings": []}, "confirmed_in_draft": []}):
+            with self.subTest(job=job):
+                self.assertEqual(self.ask(**job), self.CLEAN)
+
+    def test_warnings_are_counted_and_the_first_quoted(self):
+        said = self.ask(check_result={"warnings": ["Resume gives you the credit for 450", "Another one"]})
+        self.assertEqual(said, "The assay passed this draft with 2 things worth a look. The first: Resume gives you the "
+                               "credit for 450.\n\nRecord that you applied to Acme today anyway?\n\nThis keeps a read-only copy of "
+                               "the documents as what was sent, freezes the folder and sets a follow-up reminder.")
+        one = self.ask(check_result={"warnings": ["Uses an em dash. Use a comma."]})
+        self.assertTrue(one.startswith("The assay passed this draft with 1 thing worth a look: Uses an em dash. Use a comma.\n\n"), one)
+
+    def test_a_line_you_confirmed_is_named(self):
+        said = self.ask(confirmed_in_draft=["Firmware lead on 3 launches."])
+        self.assertTrue(said.startswith("It passed with a line you confirmed as honest: “Firmware lead on 3 launches.”\n\n"
+                                        "Record that you applied to Acme today anyway?"), said)
+        both = self.ask(confirmed_in_draft=["A lead.", "B lead.", "C lead."], check_result={"warnings": ["w"]})
+        self.assertIn("worth a look: w.\n\nIt passed with 3 lines you confirmed as honest: “A lead.”, “B lead.” and 1 more\n\nRecord", both)
+
+    def test_a_long_warning_is_cut_at_a_word(self):
+        said = self.ask(check_result={"warnings": ["Resume " + "word " * 200, "x"]})
+        first = said.split("\n\n")[0]
+        self.assertLess(len(first), 360)
+        self.assertTrue(first.endswith("word…"), first)
+
+    def test_a_draft_changed_since_its_check_says_that_first(self):
+        clean = self.ask(changed_since_check=["resume.md"])
+        self.assertEqual(clean, "The fact check doesn't cover what's in the folder now: resume.md changed after it passed.\n\n"
+                                "Use Check again first if you can. Record that you applied to Acme anyway?")
+        warned = self.ask(changed_since_check=["resume.md"], check_result={"warnings": ["w"]})
+        self.assertTrue(warned.startswith("The fact check doesn't cover what's in the folder now"), warned)
+        self.assertIn("The assay passed this draft with 1 thing worth a look: w.", warned)
+
+
+class ConfirmedInTheDraft(Panel):
+    """Which lines you confirmed the draft on disk holds, for I applied's question (#596)."""
+
+    def test_only_a_line_this_draft_holds_where_it_was_confirmed(self):
+        self.confirm(HONEST)
+        self.confirm("- Firmware lead for the bench rebuild.")
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["confirmed_in_draft"], [HONEST[2:]])
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertEqual(self.detail()["confirmed_in_draft"], [])
+
+    def test_a_line_confirmed_somewhere_else_isnt_this_one(self):
+        self.confirm(HONEST, "resume, Experience › Elsewhere")
+        self.draft(RESUME)
+        (self.folder / "resume.md").write_text(CONFIRMABLE_RESUME, encoding="utf-8")
+        self.assertEqual(self.detail()["confirmed_in_draft"], [])
+
+    def test_a_sent_or_blocked_job_reads_none(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["confirmed_in_draft"], [])
+
+
+class IApplied(Panel):
+    def test_the_question_names_what_it_records_and_ok_still_records_it(self):
+        self.confirm(HONEST)
+        report = self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "\n" + WARNED)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(len(report["warnings"]), 1, report["warnings"])
+
+        def look(page, dialogs):
+            page.click("#drawer .job-actions .btn.primary")
+            page.wait_for_selector("#toast:not([hidden])")
+            return dialogs
+        asked = self.panel(look, "Overview")
+        self.assertEqual(len(asked), 1, asked)
+        self.assertIn("with 1 thing worth a look: Resume uses an em dash", asked[0])
+        self.assertIn(f"a line you confirmed as honest: “{HONEST[2:]}”", asked[0])
+        self.assertIn("today anyway?", asked[0])
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
+
+    def test_the_ready_to_send_desks_button_asks_the_same(self):
+        self.confirm(HONEST)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "\n" + WARNED)["ok"])
+
+        def look(page, dialogs):
+            page.click("#drawer .job-actions .btn.primary")
+            page.click("#drawer button:text-is('Close')")
+            page.evaluate("() => { location.hash = '#pipeline/ready'; }")
+            page.locator("button:visible:text-is('I applied')").first.click()
+            page.wait_for_timeout(200)
+            return dialogs
+        asked = self.panel(look, "Overview", accept=False)
+        self.assertEqual(len(asked), 2, asked)
+        self.assertIn("a line you confirmed as honest", asked[1])
+        self.assertEqual(asked[0], asked[1])
+
+
+FACTS = """# Fact bank
+
+## Contact
+Madison, WI
+
+## Timeline
+- **Ridgeline, 2016 to 2026**
+  - Mentored 9 engineers
+
+## Motor control and firmware
+- Wrote firmware in C++ for 3 conveyor drive families
+- Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line
+- Built a hardware-in-the-loop rig with 140 automated tests, run nightly
+- Cut drive image size from 512 KB to 300 KB
+- Shipped 1,400 units, certified to IEC 61508 in 2019
+
+## Research and teaching
+- Mentored 3 junior firmware engineers {#mentored}
+- Taught embedded lab sections to 120 undergraduate students
+- Won a $450K grant for teaching labs
+
+## Do not use
+- Hired 30 contractors
+"""
+
+
+class NearestFact(unittest.TestCase):
+    """Phrase family: the fact a blocked number most likely contradicts is quoted as what your facts say, one that only
+    counts the same thing as the nearest line, and nothing at all where the two only share a number (#584)."""
+
+    def near(self, line: str, value: str) -> tuple[str, bool] | None:
+        found = nearfact.nearest(line, value, nearfact.facts(FACTS))
+        return (found["text"], found["close"]) if found else None
+
+    MENTORED = "Mentored 3 junior firmware engineers"
+
+    def test_a_line_about_the_same_thing_with_another_number_is_quoted(self):
+        overshoot = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
+        rig = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
+        students = "Taught embedded lab sections to 120 undergraduate students"
+        for line, value, fact in (
+                ("- Mentored 5 junior firmware engineers.", "5", self.MENTORED),
+                ("- Mentored 5 engineers", "5", self.MENTORED),
+                ("- Supervised **5 junior firmware** engineers across 2 sites", "5", self.MENTORED),
+                ("Mentored twelve firmware engineers", "twelve", self.MENTORED),
+                ("Mentored forty junior engineers", "forty", self.MENTORED),
+                ("- Mentored 5 junior firmware engineers [#mentored]", "5", self.MENTORED),
+                ("- Cut belt start-up overshoot 60% on the test line", "60%", overshoot),
+                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", rig),
+                ("- Taught 240 undergraduate students in embedded lab sections", "240", students),
+                ("- Cut drive image size from 512 KB to 200 KB", "200", "Cut drive image size from 512 KB to 300 KB"),
+                ("- Won a $900K grant for teaching labs", "900000", "Won a $450K grant for teaching labs")):
+            with self.subTest(line=line):
+                self.assertEqual(self.near(line, value), (fact, True))
+
+    def test_the_same_noun_alone_is_only_the_nearest_line(self):
+        self.assertEqual(self.near("- Interviewed 12 engineers", "12"), (self.MENTORED, False))
+
+    def test_nothing_is_quoted_where_nothing_in_the_bank_counts_that(self):
+        for line, value in (
+                ("- Led IEC 62304 compliance, cutting audit findings by 70%", "70%"),
+                ("- Led IEC 62304 compliance", "62304"),
+                ("- Ran 12 services", "12"),
+                ("- Hired 40 contractors", "40"),  # Do not use says 30, which is no fact to quote.
+                ("- Shipped firmware 3x faster", "3x"),
+                ("- Cut costs by $1.2 million", "1200000"),
+                ("- Joined the firmware team in 2015", "2015"),
+                ("- Certified to IEC 61511", "61511"),
+                # The fact's own number is on the line already, so it isn't what the other one contradicts.
+                ("- Mentored 3 junior firmware engineers and 5 senior engineers", "5"),
+                ("", "5"), ("- No number here", "5")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value))
+
+    def test_a_very_long_line_is_read_quickly(self):
+        started = time.monotonic()
+        self.near("- Mentored 5 junior firmware engineers " + "and reviewed designs " * 5000, "5")
+        self.assertLess(time.monotonic() - started, 2)
+
+
+class BlockedLines(Panel):
+    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
+    line once with the section it fits (#585) and what the record says against it (#603)."""
+
+    def setUp(self):
+        super().setUp()
+        facts = self.facts.read_text(encoding="utf-8")
+        self.facts.write_text(facts.replace("## Do not use", "## Research and teaching\n- Mentored 3 junior firmware engineers\n"
+                                            "- Taught embedded lab sections to 120 undergraduate students\n"
+                                            "- ICRA 2024, Best Paper finalist\n\n## Do not use", 1), encoding="utf-8")
+
+    def blocked(self, *lines: str) -> dict:
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n" + "\n".join(lines) + "\n")["ok"])
+        return self.detail()
+
+    def test_each_blocked_number_carries_the_fact_it_contradicts(self):
+        job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
+        values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "close": True})
+        self.assertNotIn("fact", values["12"])
+
+    def test_each_line_is_listed_once_with_the_section_it_fits(self):
+        job = self.blocked("- Taught 240 undergraduate students and ran 77 Kubernetes labs.", "- Mentored 5 junior firmware engineers.",
+                           "- Simulated wheel slip in Python against 999 logged runs.")
+        at = len(RESUME.rstrip("\n").split("\n")) + 1
+        self.assertEqual([(line["file"], line["line"], line["text"], line["section"], line["facts"], line["against"])
+                          for line in job["blocked_lines"]], [
+            ("resume.md", at, "Taught 240 undergraduate students and ran 77 Kubernetes labs.", "Research and teaching",
+             ["Taught embedded lab sections to 120 undergraduate students"], ""),
+            ("resume.md", at + 1, "Mentored 5 junior firmware engineers.", "Research and teaching",
+             ["Mentored 3 junior firmware engineers"], ""),
+            ("resume.md", at + 2, "Simulated wheel slip in Python against 999 logged runs.", "Robotics and firmware",
+             ["Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"], "")])
+
+    def test_a_line_the_record_contradicts_says_so(self):
+        job = self.blocked("- Won the ICRA 2024 Best Paper Prize for Kubernetes.", "- Ran 12 services.")
+        won, ran = job["blocked_lines"]
+        self.assertIn("but your sources say", won["against"])
+        self.assertIn("finalist", won["against"])
+        self.assertEqual(ran["against"], "")
+
+    def test_a_letters_paragraph_gives_only_the_sentence_that_was_blocked(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "I like robots. Last year I ran 77 launches. I would welcome a conversation")
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(self.draft(RESUME)["ok"])
+        self.assertEqual([(line["file"], line["text"]) for line in self.detail()["blocked_lines"]],
+                         [("cover-letter.md", "Last year I ran 77 launches.")])
+
+    def test_a_draft_not_blocked_for_one_has_none(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_lines"], [])
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_lines"], [])
+
+    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
+
+    def ways(self, page) -> list[str]:
+        return page.locator("#drawer .not-sourced li").all_inner_texts()
+
+    def test_on_a_draft_claude_wrote_the_rewrite_comes_first(self):
+        self.blocked(self.NUMBER)
+        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .callout.bad .flagged-lines").first.inner_text()))
+        self.assertEqual(ways[0], "If it isn't true, Refresh resume rewrites it from your fact bank.")
+        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertIn("rather than “5 researchers”", ways[2])
+        self.assertEqual(len(ways), 3)
+        self.assertIn("Your facts say: Mentored 3 junior firmware engineers", quoted)
+
+    def test_on_a_draft_you_edited_it_offers_the_line_not_a_rewrite(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{self.NUMBER}\n"})
+        ways = self.panel(lambda page, dialogs: self.ways(page))
+        self.assertEqual(ways[0], "If the fact quoted above is right, change the line to match it.")
+        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertFalse(any("rewrites it" in way for way in ways), ways)
+
+    def test_a_term_gets_no_sum_example(self):
+        self.blocked(self.TERM)
+        ways, said = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .not-sourced").inner_text()))
+        self.assertEqual(ways[-1], "Or say it in words your fact bank uses.")
+        self.assertNotIn("researchers", said)
+        self.assertNotIn("a sum", said)
+
+    def test_a_blocked_letter_names_its_own_rewrite(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "Last year I ran 77 launches. I would welcome a conversation")
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(self.draft(RESUME)["ok"])
+        self.assertEqual(self.panel(lambda page, dialogs: self.ways(page))[0],
+                         "If it isn't true, Refresh cover letter rewrites it from your fact bank.")
+
+    def add_facts(self, page) -> dict:
+        """Presses Add it to your fact bank and reads what Achievements then shows."""
+        page.click("#drawer .not-sourced button")
+        page.wait_for_selector("#profile-view .profile-fact input")
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
+        return page.evaluate("""() => ({
+          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
+            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
+          focus: document.activeElement.value,
+          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].map((n) => n.innerText),
+          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
+          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
+          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
+
+    def test_every_blocked_line_goes_to_the_section_it_fits(self):
+        simulated = "- Simulated 999 drive faults in Python on the bench."
+        self.blocked(self.NUMBER, simulated)
+        before = self.facts.read_bytes()
+
+        def look(page, dialogs):
+            button = page.locator("#drawer .not-sourced button").inner_text()
+            return button, self.add_facts(page)
+        button, seen = self.panel(look)
+        self.assertEqual(button, "Add 2 lines to your fact bank")
+        teaching = seen["sections"]["Research and teaching"]
+        # Beside the fact it disagrees with, and both marked.
+        self.assertEqual(teaching[:2], ["Mentored 3 junior firmware engineers", self.NUMBER[2:]])
+        self.assertEqual(seen["marked"], teaching[:2])
+        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. Keep only the one that's true."])
+        self.assertEqual(seen["sections"]["Robotics and firmware"][-1], simulated[2:])
+        self.assertIn("2 lines from the blocked draft are added, under Research and teaching and Robotics and firmware.", seen["note"])
+        self.assertIn("Nothing is saved until you press Save", seen["note"])
+        self.assertEqual(self.facts.read_bytes(), before)
+
+    def test_a_line_already_in_the_fact_bank_isnt_added_again(self):
+        self.blocked(self.NUMBER)
+        self.facts.write_text(self.facts.read_text(encoding="utf-8").replace("- Mentored 3 junior firmware engineers", self.NUMBER), encoding="utf-8")
+        seen = self.panel(lambda page, dialogs: self.add_facts(page))
+        self.assertEqual(seen["sections"]["Research and teaching"].count(self.NUMBER[2:]), 1)
+        self.assertEqual(seen["focus"], self.NUMBER[2:])
+        self.assertIn("in your fact bank already", seen["note"])
+
+    def test_past_ten_lines_the_rest_are_named_as_left(self):
+        self.blocked(*(f"- Ran {500 + n} bench tests." for n in range(12)))
+        at = len(RESUME.rstrip("\n").split("\n")) + 11
+        seen = self.panel(lambda page, dialogs: self.add_facts(page))
+        self.assertEqual(sum(value.endswith("bench tests.") for facts in seen["sections"].values() for value in facts), 10)
+        self.assertIn(f"Not added: resume.md, lines {at} and {at + 1}.", seen["note"])
+
+    WON = "- Won the ICRA 2024 Best Paper Prize for Kubernetes."
+
+    def test_a_line_the_record_contradicts_isnt_offered_to_the_fact_bank(self):
+        job = self.blocked(self.WON)
+        said, ways, buttons = self.panel(lambda page, dialogs: (
+            page.locator("#drawer .not-sourced .against").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").count()))
+        line = job["blocked_lines"][0]
+        self.assertEqual(said, [f"Change this line rather than add it: resume.md, line {line['line']}. {line['against']}"])
+        self.assertEqual(ways, ["Refresh resume rewrites it from your fact bank."])
+        self.assertEqual(buttons, 0)
+
+    def test_only_the_lines_the_record_doesnt_contradict_are_added(self):
+        job = self.blocked(self.WON, self.NUMBER)
+        at = job["blocked_lines"][0]["line"]
+
+        def look(page, dialogs):
+            return page.locator("#drawer .not-sourced li").all_inner_texts(), self.add_facts(page)
+        ways, seen = self.panel(look)
+        self.assertIn(f"add line {at + 1} of resume.md to your fact bank", " ".join(ways))
+        self.assertFalse(any("Best Paper Prize" in value for facts in seen["sections"].values() for value in facts), seen["sections"])
+        self.assertIn(self.NUMBER[2:], seen["sections"]["Research and teaching"])
+        self.assertEqual(seen["described"], seen["about"][0])
+        self.assertIn(f"Not added, since your fact bank says otherwise: resume.md, line {at}.", seen["note"])
+
+    def test_every_warning_that_says_what_the_sources_say_is_read_for_its_line(self):
+        # The two warnings that contradict a line, as checks.py words them, and those that only ask you to look.
+        for line, warning, against in (
+                ("- Won the 2024 \"Best\" Paper Prize, it's true", """Resume claims a win in 'Won the 2024 "Best" Paper Prize, it\\'s true', but your sources say finalist: 'x'. Say what the record says.""", True),
+                ("- Secured $450K for the lab", "Resume gives you the credit for $450K in 'Secured $450K for the lab' ('Secured'), but your sources say it was shared: 'x'. Say what your part was, as they do.", True),
+                ("- Secured $9K for the bench", "Resume gives you the credit for $450K in 'Secured $450K for the lab' ('Secured'), but your sources say it was shared: 'x'. Say what your part was, as they do.", False),
+                ("- Ran 12 services", "Resume counts '12 services' in 'Ran 12 services', but your sources give 12 only for something else: 'x'. If 12 services is true, add it to your fact bank; if not, change the line.", False),
+                ("- Ran 12 services", "Resume uses an em dash, which readers now take as a sign of unedited AI text.", False)):
+            with self.subTest(warning=warning):
+                self.assertEqual(drafts._contradicted(line, [warning]), warning if against else "")
+
+    def test_a_line_under_unsupported_or_do_not_use_is_never_offered_either(self):
+        job = self.blocked("- Led ISO 26262 certification with 77 audits.", f"- Ran {support.CONFIDENTIAL} on 78 rigs.", "- Ran 79 rigs.")
+        self.assertEqual([bool(line["against"]) for line in job["blocked_lines"]], [True, True, False], job["blocked_lines"])
+        self.assertIn("unsupported claim", job["blocked_lines"][0]["against"])
+        self.assertIn("confidential term", job["blocked_lines"][1]["against"])
+
+    def test_focus_is_on_the_first_added_line_with_the_note_beside_it(self):
+        self.blocked(self.NUMBER, "- Simulated 999 drive faults in Python on the bench.")
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            return page.evaluate("""() => { const note = document.querySelector("#profile-view .callout.info[role=status]").getBoundingClientRect();
+              return [document.activeElement.value, note.top >= 0 && note.bottom <= innerHeight,
+                      document.activeElement.closest("section").contains(document.querySelector("#profile-view .callout.info[role=status]"))]; }""")
+        focus, seen, beside = self.panel(look)
+        self.assertTrue(focus.startswith("Simulated 999"), focus)
+        self.assertTrue(beside)
+        self.assertTrue(seen)
+
+
+class ConfirmSaid(Panel):
+    """Confirming a line says what the assay then found, as Save and check does, and puts focus on a named box (#597)."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def confirmed(self, resume: str) -> dict:
+        self.assertFalse(self.draft(resume)["ok"])
+
+        def look(page, dialogs):
+            page.locator("#drawer .confirm-lines button[data-line]").first.click()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Confirmed.')")
+            return page.evaluate("""() => { const el = document.activeElement;
+              return { said: document.getElementById("said").textContent, role: el.getAttribute("role"), cls: el.className,
+                       name: (document.getElementById(el.getAttribute("aria-labelledby")) || {}).textContent || "",
+                       live: document.querySelectorAll("#job-panel-documents [role=status], #job-panel-documents [aria-live]").length }; }""")
+        return self.panel(look)
+
+    def test_a_pass_is_said_with_what_the_other_ready_drafts_did(self):
+        folder = WORKSPACE / "applications" / f"panel-other-{id(self)}"
+        shutil.copytree(self.folder, folder)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        other = self.add(status="shortlisted", source_id="2", app_folder=folder.relative_to(WORKSPACE).as_posix(),
+                         company=support.LETTER_ROLE[0], title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, other)["ok"])
+        self.conn.commit()
+        seen = self.confirmed(CONFIRMABLE_RESUME)
+        self.assertEqual(seen["said"], "Confirmed. The assay passed this draft. Your other ready draft was checked again with it "
+                                       "too, and it still passes.")
+        self.assertEqual((seen["role"], seen["name"]), ("group", "The assay passed this draft"))
+        self.assertIn("passed", seen["cls"])
+
+    def test_a_draft_still_blocked_says_for_what(self):
+        seen = self.confirmed(CONFIRMABLE_RESUME.rstrip("\n") + "\n- Ran 77 rigs.\n")
+        self.assertTrue(seen["said"].startswith("Confirmed. The assay blocked this draft: 1 problem in the resume. Resume has "
+                                                "numbers not in the fact bank: 77, on resume.md, line "), seen["said"])
+        self.assertEqual((seen["role"], seen["name"]), ("group", "Line confirmed"))
+        # One region says it, so the box focus lands on isn't a second one.
+        self.assertEqual(seen["live"], 0)
+
+    def test_the_verdict_boxes_are_named_groups(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        seen = self.panel(lambda page, dialogs: page.evaluate("""() => [...document.querySelectorAll("#drawer .verdict")].map((el) =>
+          [el.getAttribute("role"), document.getElementById(el.getAttribute("aria-labelledby")).textContent])"""))
+        self.assertEqual(seen, [["group", "The assay blocked this draft"]])
+
+
+class LineQuotedOnce(Panel):
+    """The line offered to confirm is quoted where it's confirmed, and the verdict above only points there (#564)."""
+
+    def red(self, *lines: str) -> tuple[str, str, int]:
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "".join(f"\n{line}" for line in lines) + "\n")["ok"])
+        return self.panel(lambda page, dialogs: (
+            page.locator("#drawer .callout.bad").inner_text(), page.locator("#drawer .confirm-lines").inner_text(),
+            page.locator("#drawer .callout.bad li").count()))
+
+    def test_the_only_finding_is_said_as_one_line_to_confirm(self):
+        red, below, items = self.red()
+        self.assertIn("1 line to confirm, below. It's blocked for a title or a role.", red)
+        self.assertEqual(items, 0)
+        self.assertNotIn(HONEST[2:], red)
+        self.assertEqual(below.count(HONEST[2:]), 1)
+
+    def test_two_lines_are_counted(self):
+        red, _below, _items = self.red("- Firmware lead for the bench rebuild.")
+        self.assertIn("2 lines to confirm, below. They're blocked for a title or a role.", red)
+        self.assertNotIn("bench rebuild", red)
+
+    def test_with_another_finding_each_line_is_still_quoted_once(self):
+        titled = "- Firmware lead for 77 bench rebuilds."
+        red, below, _items = self.red("- Ran 78 rigs.", titled)
+        self.assertIn("2 lines to confirm, below.", red)
+        self.assertIn("78 is on resume.md, line", red)
+        self.assertEqual(red.count("Ran 78 rigs."), 1)
+        # Blocked for its number too, the line to confirm is named above and quoted below.
+        self.assertRegex(red, r"77 is on resume\.md, line \d+, quoted below")
+        self.assertNotIn(titled[2:], red)
+        self.assertEqual(below.count(titled[2:]), 1)
+        self.assertNotIn(HONEST[2:], red)
+
+
+if __name__ == "__main__":
+    unittest.main()
