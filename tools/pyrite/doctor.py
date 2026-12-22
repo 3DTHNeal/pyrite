@@ -167,6 +167,10 @@ def still_blank(root: Path) -> list[str]:
     return blank
 
 
+# The finding that there are no achievements yet, for what stands in for it: an imported resume's own next step.
+NO_FACTS = "no-facts"
+
+
 def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """What a fact bank that's been started still lacks before a draft can be written from it, as a to-do, or None.
     A contact line or one employer makes facts.md no longer blank, but with no achievements Claude has nothing to
@@ -180,7 +184,7 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if not any(item.level == 0 for section in doc.sections() if section.kind == "facts" for item in doc.items(section)):
         return {"what": "profile/facts.md has no achievements yet, so Claude has nothing to write a resume from.",
                 "fix": "Add what you did and what came of it, one fact to a line, under Achievements on the Profile tab or "
-                       "in the file. Drafts may only claim what's there.", "step": "achievements",
+                       "in the file. Drafts may only claim what's there.", "step": "achievements", "id": NO_FACTS,
                 "title": "You have no achievements yet, so Claude has nothing to write a resume from.",
                 "detail": "Add what you did and what came of it in Achievements, one to a line. Drafts may only claim what's there."}
     heading = str(cfg.get("guard", {}).get("heading_source", "") or "")

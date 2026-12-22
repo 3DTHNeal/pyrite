@@ -12,9 +12,9 @@ On Windows, with Python 3.11 or newer installed, double-click `Pyrite.cmd`. Noth
 
 1. The first time, it makes the venv in this folder and installs what Pyrite needs, which takes a minute or two and needs the internet once. Without a new enough Python, it says where to get one and changes nothing.
 2. The dashboard opens on **Make your workspace**, over the demo. Give your name as it goes on your resume and the folder to make, and choose blank files or a copy of the example. [From the dashboard](#from-the-dashboard) has the details.
-3. Pyrite restarts on your new workspace at the Profile tab, which opens on **Setting up**: how many of the required sections are set, and a button to the next one. The rail's **Profile** shows the same count, such as 2/7.
-4. Setup goes through the Profile tab's own sections in order, in four groups: About you, Your search, Automation and Workspace. Each says why it matters, and **Where this goes** names the files it writes and how to make the same change by hand. The rail beside the section marks the optional ones and shows how far you've got.
-5. At the bottom, **Save and continue** saves the section and opens the next, and **Continue** moves on when there's nothing to save. An optional section that isn't set yet offers **Skip for now**. A required one can be left too, and setup comes back to it. **←** goes back a section.
+3. Pyrite restarts on your new workspace at the Profile tab, which opens on **Start with your resume**, the quickest way in, then **Setting up**: how many of the required sections are set, and a button to the next one. The rail's **Profile** shows the same count, such as 2/7.
+4. Setup goes through the Profile tab's own required sections in order. The rest wait under **Optional, any time**. Each says why it matters, and **Where this goes** names the files it writes and how to make the same change by hand. The rail beside the section marks the optional ones and shows how far you've got.
+5. At the bottom, **Save and continue** saves the section and opens the next required one that isn't set, and **Continue** moves on when there's nothing to save. An optional section that isn't set yet offers **Skip for now**. A required one can be left too, and setup comes back to it. **←** goes back to the required section before.
 
 You can stop at any point and come back. What's done is read from your files each time, not kept as a record of its own, so a change made in a text editor counts too. A section showing **needs you** isn't done yet, and **Needs you** on the Profile tab says why.
 

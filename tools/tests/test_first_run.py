@@ -1,5 +1,6 @@
 """The first run in a new workspace, in the browser: To do says what happens next, Where you'll work offers your town,
 Roles you want takes skills in plain words, and Setup done names what makes Pyrite run by itself."""
+import base64
 import itertools
 import tempfile
 import threading
@@ -7,9 +8,9 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, server, store, update, workspace
+from pyrite import doctor, profile, server, store, tomledit, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -169,6 +170,104 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Nothing here yet.", shown["pipeline"])
         self.assertIn("No postings left to look at.", none_left)
         self.assertIn("No prospects match.", filtered)
+
+    UNTOUCHED = {"import_facts", "interview", "offlimits", "skills", "blocked", "gaps", "coverage", "generic", "ai_usage"}
+
+    def test_nothing_optional_is_set_until_its_been_used(self):
+        # #537: green means done, so an untouched section that says "set" is one people skip.
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
+        self.facts("## Achievements\n", "## Achievements\n- Cut nightly batch time from 6 hours to 2 hours.\n")
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, {"import_facts", "interview"})
+
+    def test_a_board_checked_by_hand_is_named_not_counted(self):
+        def said(boards, watch=None):
+            cfg = {"manual_check": [{"name": name, "url": "https://example.com"} for name in boards], "watch": watch or {}}
+            return profile._companies_said(cfg)
+        self.assertEqual(said(["LinkedIn"]), "None watched yet, LinkedIn (check by hand)")
+        self.assertEqual(said([]), "None watched yet")
+        self.assertEqual(said(["LinkedIn", "Indeed", "Acme"], {"greenhouse": {"a": "A", "b": "B"}}), "2 watched, 3 to check by hand")
+
+    def test_to_do_and_profile_count_the_same(self):
+        # #537: To do said 3 and Profile 4, and with an imported resume's offer standing To do had one of its own.
+        self.health_check()
+
+        def both():
+            needs = [n for n in profile.view()["needs"] if n["severity"] != "info"]
+            orders = server._setup_orders(store.load_config())
+            self.assertEqual([o["text"] for o in orders], [n["title"] for n in needs])
+            return [o["text"] for o in orders]
+
+        self.assertEqual(both()[0], "Start with your resume")
+        missing = [{"severity": "bad", "what": "Nothing here builds documents.", "fix": "Install one.", "step": "tools"}]
+        with mock.patch.object(doctor, "program_todos", return_value=missing):
+            self.assertEqual(both()[0], "Nothing here builds documents.")
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x",
+                              "imported": {"file": "cv.txt", "text": "x"}})
+        texts = both()
+        self.assertEqual(texts[0], "cv.txt is saved. Next, draft fact lines from it")
+        self.assertFalse([text for text in texts if "no achievements yet" in text], texts)  # The same step, said once.
+        server._resume_offer({"answer": "not_now"})
+        self.assertTrue([text for text in both() if "no achievements yet" in text])
+
+    def test_until_setup_is_done_the_required_sections_come_first_and_the_rest_fold(self):
+        self.health_check()
+        config = tomledit.set_value(profile.read("config"), "work_search", "claiming", False)  # As `pyrite init` leaves it.
+        profile.write({"config": config}, profile.versions(), "test")
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-optional")
+            shown = page.locator(".profile-card:visible b").all_inner_texts()
+            needs = page.inner_text(".profile-needs h2")
+            badge = page.inner_text("#count-todo")
+            page.click(".profile-optional > summary")
+            folded = page.locator(".profile-optional .profile-card").all_inner_texts()
+            page.click(".profile-optional button:has-text('Turn on Work search')")
+            page.wait_for_function("() => location.hash === '#settings/work_search'")
+            page.evaluate("() => { profileData.guide.active = false; showTab('profile'); }")
+            workspace.finish_setup()
+            page.reload()
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-card")
+            return shown, needs, badge, folded, page.locator(".profile-optional").count(), page.locator(".profile-card:visible").count()
+
+        shown, needs, badge, folded, later, cards = self.browse(look)
+        required = [step["label"] for step in profile.STEPS if step["required"]]
+        self.assertEqual(shown, required)
+        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "3"))
+        self.assertEqual(len(folded), len(profile.STEPS) - len(required))
+        self.assertFalse([card for card in folded if "\nset" in card and not card.startswith(("Tools check", "Schedule"))], folded)
+        self.assertTrue([card for card in folded if card.startswith("Import facts") and "optional" in card.lower()])
+        self.assertEqual((later, cards), (0, len(profile.STEPS)))
+
+    def test_setup_moves_on_to_the_next_section_a_draft_needs(self):
+        self.health_check()
+
+        def look(page, base):
+            seen = []
+            page.goto(f"{base}/#profile/basics")
+            for _ in range(8):
+                page.wait_for_selector(".profile-foot .btn.primary")
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(300)
+                at = page.evaluate("location.hash.split('/')[1] || ''")
+                if not at or at in seen:
+                    break
+                seen.append(at)
+                page.click(".profile-foot button:has-text('Continue')")
+                page.wait_for_function("(was) => !location.hash.endsWith(was)", arg=at)
+            page.goto(f"{base}/#profile/skills")
+            page.click(".profile-foot button:has-text('Skip for now')")
+            page.wait_for_function("() => !location.hash.endsWith('skills')")
+            return seen, page.evaluate("location.hash")
+
+        seen, after_optional = self.browse(look)
+        # Where you'll work is set from the start, so it isn't on the way.
+        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "companies"])
+        self.assertEqual(after_optional, "#profile/masters")
 
     def test_with_no_workspace_yet_nothing_asks_github(self):
         # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace

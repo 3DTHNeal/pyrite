@@ -456,9 +456,13 @@ function profileRailCount(guide) {
 }
 
 const profileSection = (id) => (profileData ? profileData.steps.find((s) => s.id === id) : null);
-const profileBeside = (step, by) => {
+// Setup's way through: the required section before this one, and the next one not set yet, going round to any left
+// behind. The optional ones are open to you any time, and none is on the way to a first draft (#537).
+const profileBefore = (step) => profileData.steps.slice(0, profileData.steps.findIndex((s) => s.id === step.id))
+  .filter((s) => s.required).pop() || null;
+const profileNext = (step) => {
   const at = profileData.steps.findIndex((s) => s.id === step.id);
-  return at < 0 ? null : profileData.steps[at + by] || null;
+  return [...profileData.steps.slice(at + 1), ...profileData.steps.slice(0, at)].find((s) => s.required && s.status !== "set") || null;
 };
 const profileCount = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const profileWhen = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -530,8 +534,12 @@ function renderProfile() {
 
 // ---- The hub ----
 
+// An optional section you haven't used is "optional", not "not set", which reads as something left undone (#537).
+const profileStatus = (step) => (step.status === "not_set" && !step.required ? ["", "optional"]
+  : PROFILE_STATUS[step.status] || ["", step.status]);
+
 function profileStatusPill(step) {
-  const [tone, label] = PROFILE_STATUS[step.status] || ["", step.status];
+  const [tone, label] = profileStatus(step);
   return pill(step.status === "not_set" && step.required ? "warn" : tone, label);
 }
 
@@ -550,7 +558,8 @@ function profileNeeds() {
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
   return h("section", { class: "panel profile-needs", "aria-label": "Needs you" },
-    h("h2", {}, `Needs you · ${items.length}`), h("ul", {}, list),
+    // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537).
+    h("h2", {}, `Needs you · ${items.filter((item) => item.severity !== "info").length}`), h("ul", {}, list),
     h("p", { class: "muted profile-needs-note" }, "The same health check as ", h("code", {}, "pyrite doctor"),
       ", made again each time this tab opens."));
 }
@@ -566,13 +575,28 @@ function profileOpen(step) {
   else profileGo(step.id);
 }
 
+// Until the required sections are set, they come first, and the rest fold away until you want them (#537).
+let profileOptionalOpen = false;
 function profileCards() {
+  if (!profileGuiding()) return profileGroups(profileData.steps);
+  const more = h("details", { class: "profile-optional", open: profileOptionalOpen }, h("summary", {}, "Optional, any time"),
+    h("div", { class: "profile-groups" }, profileGroups(profileData.steps.filter((step) => !step.required)),
+      profileData.work_search_on === false ? h("p", {}, "Claiming unemployment? ",
+        inWords("Turn on Work search", () => showTab("settings/work_search"))) : null));
+  more.addEventListener("toggle", () => { profileOptionalOpen = more.open; });
+  return [...profileGroups(profileData.steps.filter((step) => step.required)), more];
+}
+
+function profileGroups(steps) {
   const groups = [];
-  for (const step of profileData.steps) {
+  for (const step of steps) {
     let group = groups.find((g) => g.name === step.group);
     if (!group) groups.push(group = { name: step.group, steps: [] });
     group.steps.push(step);
   }
+  const foot = (step) => (step.settings ? `On the Settings tab, under ${step.settings} →`
+    : step.changed ? `Changed ${profileWhen(step.changed)}`
+      : step.required && !profileGuiding() ? "Required" : "");
   return groups.map((group) => h("section", { class: "profile-group", "aria-label": group.name },
     h("h3", {}, group.name),
     h("div", { class: "profile-cards" }, group.steps.map((step) => h("button", {
@@ -580,8 +604,7 @@ function profileCards() {
     },
     h("span", { class: "top" }, h("b", {}, step.label), profileStatusPill(step)),
     h("span", { class: "sum" }, step.summary),
-    h("small", {}, step.settings ? `On the Settings tab, under ${step.settings} →`
-      : step.changed ? `Changed ${profileWhen(step.changed)}` : step.required ? "Required" : "Optional"))))));
+    foot(step) ? h("small", {}, foot(step)) : null)))));
 }
 
 // Several files saved together share a stamp, so they show as one save.
@@ -795,7 +818,8 @@ function profileRail(current) {
         "aria-current": step.id === current.id ? "step" : null, onclick: () => profileGo(step.id),
       }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, step.label),
       guiding && !step.required ? h("span", { class: "opt" }, "optional") : null,
-      h("span", { class: "visually-hidden" }, `, ${PROFILE_STATUS[step.status] ? PROFILE_STATUS[step.status][1] : step.status}`))))))));
+      guiding && profileStatus(step)[1] === "optional" ? null
+        : h("span", { class: "visually-hidden" }, `, ${profileStatus(step)[1]}`))))))));
 }
 
 // A section whose editor isn't built yet: what it holds now, and where to change it until then.
@@ -855,16 +879,17 @@ function profileFoot(step, built) {
   return foot;
 }
 
-// The footer while setting up: back to the section before, and one button on to the next that saves first when
-// there's something to save. An optional section not set yet can be skipped. A required one can be left too, since
+// The footer while setting up: back to the required section before, and one button on to the next one that saves first
+// when there's something to save. An optional section not set yet can be skipped. A required one can be left too, since
 // setup comes back to it, but it can't be finished without it.
 function profileSetupFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
-  const before = profileBeside(step, -1);
-  const after = profileBeside(step, 1);
-  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !after ? "" : after.id));
+  const before = profileBefore(step);
+  const after = profileNext(step);
+  // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
+  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo(before ? before.id : "") },
     before ? `← ${before.label}` : "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
@@ -879,7 +904,7 @@ function profileSetupFoot(step, built) {
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
       : count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
-      : skip ? "Skip for now" : after ? "Continue" : "Finish";
+      : skip ? "Skip for now" : after || step.status !== "set" ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
     go.disabled = Boolean(count || typing) && !profileData.editable;
   };
