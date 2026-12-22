@@ -162,6 +162,9 @@ const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
 // notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+// A resume's heading as it reads: a field with nothing in it, as a role with no place has, goes with its separator.
+const plainHeading = (text) => text.replace(/\|\s+(?=\|)/g, "").replace(/\s*\|\s*$/, "");
+
 function markdown(text, opts = {}) {
   const below = opts.below ?? 3;
   const inline = (part) => mdInline(part, opts);
@@ -175,7 +178,7 @@ function markdown(text, opts = {}) {
     if (!line.trim()) { i += 1; continue; }
     const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (heading) {
-      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(heading[2])));
+      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(plainHeading(heading[2]))));
       i += 1;
     } else if (/^```/.test(line)) {
       const code = [];

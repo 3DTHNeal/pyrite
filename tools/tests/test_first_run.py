@@ -11,6 +11,24 @@ import support  # noqa: F401  Points Pyrite at a throwaway workspace before it l
 
 from pyrite import doctor, profile, server, store, workspace
 
+# A resume headed with another form of the workspace's name, and a role with no place.
+CV = """Jordan A. Lee
+Springfield, IL | jordan.lee@example.com
+
+EXPERIENCE
+Northfield University
+Postdoctoral Researcher, Robot Perception Lab    2023 - Present
+- Built a state estimator for field robots.
+- Wrote the lab's calibration tool.
+
+Westbrook Labs | Westbrook, IL
+Research Engineer    2018 - 2023
+- Ran the motion capture room.
+
+EDUCATION
+PhD, Electrical Engineering, Westbrook University, 2023
+"""
+
 
 class FirstRun(unittest.TestCase):
     def setUp(self):
@@ -60,6 +78,66 @@ class FirstRun(unittest.TestCase):
                 browser.close()
         self.assertEqual(errors, [])
         return found
+
+    def import_resume(self, page, base, text, name="cv.txt"):
+        """Pick a resume on Profile, as with Pick a resume…, and wait for what it read."""
+        page.goto(f"{base}/#profile")
+        page.wait_for_selector(".profile-import button")
+        page.evaluate("() => { window.saidAll = []; new MutationObserver(() => { const t = $('said').textContent; "
+                      "if (t) saidAll.push(t); }).observe($('said'), { childList: true, characterData: true, subtree: true }); }")
+        page.set_input_files(".profile-import input[type=file]", files=[{"name": name, "mimeType": "text/plain", "buffer": text.encode()}])
+        page.wait_for_selector(".profile-import-read")
+
+    def test_an_import_asks_which_name_and_the_pick_is_what_is_saved(self):
+        # #610: a resume headed with a middle initial was saved without a word, and then no draft could pass.
+        def look(page, base):
+            self.import_resume(page, base, CV)
+            asked = page.inner_text(".profile-import fieldset")
+            picked = page.locator(".profile-import fieldset input:checked").evaluate("(el) => el.parentElement.textContent")
+            before = page.inner_text(".profile-import")
+            page.get_by_role("radio", name="Jordan Lee").check()
+            files = page.inner_text(".profile-import .profile-changes summary")
+            heading = page.inner_text(".profile-import-read h3")
+            focused = page.evaluate("() => document.activeElement.type")
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            return asked, picked, before, files, heading, focused
+
+        asked, picked, before, files, heading, focused = self.browse(look)
+        self.assertIn("Which name goes on your documents?", asked)
+        self.assertIn("Jordan A. Lee", picked)
+        self.assertIn("search.toml", before)
+        self.assertNotIn("search.toml", files)  # Keeping yours changes only the resume's line.
+        self.assertEqual((heading, focused), ("Jordan Lee", "radio"))
+        self.assertEqual(profile.read("resume").splitlines()[0], "# Jordan Lee")
+        self.assertFalse([t for t in support.WORKSPACE_TODOS(self.root, store.load_config()) if t.get("severity") == "bad"])
+
+    def test_an_import_says_one_line_puts_you_on_the_preview_and_leaves_no_stray_separator(self):
+        # #590, #594.
+        def look(page, base):
+            self.import_resume(page, base, CV)
+            page.wait_for_timeout(400)
+            said = page.evaluate("() => saidAll")
+            live = page.evaluate("() => Boolean(document.querySelector('.profile-import-read').closest('[aria-live], [role=status], [role=alert]'))")
+            focused = page.evaluate("() => [document.activeElement.tagName, document.activeElement.textContent]")
+            read = page.inner_text(".profile-import-read")
+            page.click(".profile-import button:has-text('Not now')")
+            back = page.evaluate("() => document.activeElement.textContent")
+            self.import_resume(page, base, CV)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            page.goto(f"{base}/#profile/masters")
+            page.wait_for_selector(".profile-block")
+            return said, live, focused, read, back, page.inner_text(".profile-form")
+
+        said, live, focused, read, back, form = self.browse(look)
+        self.assertEqual(said, ["Read cv.txt: 2 jobs, 3 bullets. Review it below."])
+        self.assertFalse(live)
+        self.assertEqual(focused, ["H3", "What Pyrite read from cv.txt"])
+        self.assertEqual(back, "Pick a resume…")
+        for shown in (read, form):
+            self.assertIn("Postdoctoral Researcher, Robot Perception Lab | 2023 – Present", shown)
+            self.assertNotRegex(shown, r"\|\s*\|")
 
     def test_an_empty_to_do_says_what_happens_next(self):
         def look(page, base):

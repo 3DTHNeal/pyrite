@@ -906,6 +906,9 @@ textarea { width: 100%; resize: vertical; }
 /* Brought into view under the top bar, which stays over the page. */
 .profile-imported { scroll-margin-top: 72px; }
 .profile-import h3, .profile-imported h3 { margin: 0; font-size: 15px; }
+.profile-import-name { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 6px 12px 10px; display: grid; gap: 4px; min-width: 0; }
+.profile-import-name legend { font-weight: 600; padding: 0 4px; }
+.profile-import-name span { overflow-wrap: anywhere; }
 .profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }
 
 /* Setup done's list of what makes Pyrite run by itself, and To do's first steps while nothing has a draft yet. */

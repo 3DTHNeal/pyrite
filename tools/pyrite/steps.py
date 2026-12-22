@@ -337,12 +337,14 @@ def fill_from_resume(reason: str) -> list[str]:
     return [f"Filled in {what} of {path} from it. Check it on the Profile tab." for what in filled] + failed
 
 
-def import_review(resume: str, based_on) -> dict[str, Any]:
+def import_review(resume: str, based_on, name: str = "") -> dict[str, Any]:
     """What importing a resume would write, in the shape draft() returns: the master resume as read, and facts.md's
     Contact line and Timeline filled in from it where it has neither, as `import-resume --save` does. Nothing is
-    written. It writes no achievements into facts.md: each claim still goes in by hand."""
+    written. It writes no achievements into facts.md: each claim still goes in by hand. With `name`, that becomes
+    your name everywhere, as Name and contact would change it (#610)."""
     texts = {key: profile.read(key) for key in profile.FILES}
-    profile.refuse_stale({key: texts[key] for key in ("resume", "facts", "letter")}, based_on if isinstance(based_on, dict) else {})
+    keys = ("resume", "facts", "letter", *(["config"] if name else []))
+    profile.refuse_stale({key: texts[key] for key in keys}, based_on if isinstance(based_on, dict) else {})
     after = {**texts, "resume": profile._clean("resume", resume)}
     after["facts"], filled, failed = facts_from_resume(after)
     path = profile.FILES["facts"]
@@ -354,8 +356,12 @@ def import_review(resume: str, based_on) -> dict[str, Any]:
             after["letter"] = profile._clean("letter", letter)
     except (ValueError, factsdoc.FactsError, tomledit.EditError):
         pass
-    changes = {key: after[key] for key in ("resume", "facts", "letter") if after[key] != texts[key]}
     notes = [f"Fills in {what} of {path} from it, since it has none yet." for what in filled] + failed
+    if name:
+        renamed = DRAFTERS["basics"](after, _config(after["config"]), {"name": name})
+        after = {key: profile._clean(key, text) if text != after[key] else text for key, text in renamed.texts.items()}
+        notes += renamed.notes
+    changes = {key: after[key] for key in keys if after[key] != texts[key]}
     return {
         "changes": changes,
         "count": len(changes),

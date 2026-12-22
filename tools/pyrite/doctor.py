@@ -525,6 +525,13 @@ def master_problems(text: str, kind: str, name: str = "", contact: str | None = 
     return problems
 
 
+def other_name(text: str, name: str) -> str:
+    """The name a resume or letter opens with, when it isn't `name`, letter for letter, or "". Every draft must open
+    with [candidate] name, so one of the two has to change before a draft can pass (#610)."""
+    first = next((row[2:].strip() for row in text.splitlines() if row.startswith("# ")), "")
+    return first if name and first != name else ""
+
+
 def unwritten(text: str) -> bool:
     """Whether a master resume or letter holds only its form so far: the name, the contact line, a headline and
     headings, with nothing written under them. It reads as a master and passes the fact check, since an empty document
@@ -554,10 +561,24 @@ def _master_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         if text is None or text == _text(EXAMPLE_ROOT / rel) or rel in same:
             continue  # Missing, still the example's or still blank, and each is named already.
         problems = master_problems(text, kind, name, contact)
+        called = "resume" if kind == "resume" else "cover letter"
+        other = other_name(text, name) if f"no '# {name}' line" in problems else ""
+        if other:
+            # Named apart from the rest, since Name and contact mends it whichever of the two names is right (#610).
+            problems.remove(f"no '# {name}' line")
+            todos.append({"what": f"{rel} opens with \"{other}\", and [candidate] name in profile/search.toml is \"{name}\", "
+                                  f"so no {kind} drafted from it can pass the assay.",
+                          "fix": "Make the two the same, letter for letter: the one you want at the top of your documents.",
+                          "step": "basics", "severity": "bad",
+                          "title": f"Your master {called} opens with “{other}”, but your name here is “{name}”, so no {kind} "
+                                   "drafted from it can pass the assay.",
+                          "detail": "Put the one you want in Name and contact. Saving it writes it in both."})
         if problems:
             todos.append({"what": f"{rel} has {_and(problems)}, so no {kind} drafted from it can pass the assay.",
-                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "step": "masters", "severity": "bad",
-                          "title": f"Your master {'resume' if kind == 'resume' else 'cover letter'} has {_and(problems)}, so "
+                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "severity": "bad",
+                          # The section that writes what's missing, where one section does.
+                          "step": "basics" if all("'# " in p or "'@ '" in p for p in problems) else "masters",
+                          "title": f"Your master {called} has {_and(problems)}, so "
                                    f"no {kind} drafted from it can pass the assay.",
                           "detail": "Name and contact writes the name and contact line, and Work history the employer "
                                     f"headings. {FORMAT_DOCS}"})

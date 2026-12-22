@@ -2446,19 +2446,36 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
     file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "resume"
     suffix = Path(file).suffix.lower()
     stored = f"resume{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "resume"
-    cfg = load_config()
+    ours = str(load_config().get("candidate", {}).get("name", "")).strip()
     with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
         path = Path(folder) / stored
         path.write_bytes(raw)
         try:
-            found = resumeimport.draft(path, str(cfg.get("candidate", {}).get("name", "")).strip())
+            found = resumeimport.draft(path, ours)
         except resumeimport.Refused as err:
             raise ValueError(str(err).replace(str(path), file).replace(stored, file)) from None
-    review = steps.import_review(found.text, body.get("based_on"))
-    if found.problems:
-        review["notes"].append(f"It still has {doctor._and(found.problems)}, which the assay needs. Add "
-                               f"{'them' if len(found.problems) > 1 else 'it'} in Master resume after saving.")
-    return {"read": {"file": file, "text": found.text, "notes": found.notes, "problems": found.problems}, **review}
+    # A resume headed with another form of your name could be saved, and then no draft from it could pass, so the page
+    # asks which name goes on your documents, with what a save would change for each (#610).
+    theirs = doctor.other_name(found.text, ours)
+    text = resumeimport.with_name(found.text, ours) if theirs else found.text
+    problems = doctor.master_problems(text, "resume", ours)
+
+    def review(name: str = "") -> dict[str, Any]:
+        made = steps.import_review(text, body.get("based_on"), name)
+        if problems:
+            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. Add "
+                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume after saving.")
+        return made
+
+    names = []
+    if theirs:
+        names = [{"name": theirs, "whose": "resume", "text": resumeimport.with_name(text, theirs), **review(theirs)},
+                 {"name": ours, "whose": "workspace", "text": text, **review()}]
+        if not resumeimport.likely_same(theirs, ours):
+            names.reverse()
+        text = names[0]["text"]
+    first = {key: value for key, value in names[0].items() if key not in ("name", "whose", "text")} if names else review()
+    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems}, "names": names, **first}
 
 
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:

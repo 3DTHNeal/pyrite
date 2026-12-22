@@ -956,7 +956,7 @@ const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.i
   && (step.id === "history" ? !profileData.timeline.employers.length : Boolean(profileData.resume_unwritten));
 
 function profileImporter() {
-  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have", "aria-live": "polite" });
+  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have" });
   const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt", hidden: true });
   const start = () => fill(box,
     h("h3", {}, "Start from the resume you have"),
@@ -964,8 +964,13 @@ function profileImporter() {
       + "and shows what it found before anything is saved. The file itself isn't kept."),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => picker.click() }, "Pick a resume…")),
     picker);
-  const failed = (message) => {
+  // Drawn again over what had the focus, so the focus goes to its button rather than the top of the page.
+  const again = () => {
     start();
+    box.querySelector("button").focus();
+  };
+  const failed = (message) => {
+    again();
     box.append(h("p", { class: "error", role: "alert" }, message));
   };
   picker.addEventListener("change", () => {
@@ -990,14 +995,36 @@ function profileImporter() {
     };
     reader.readAsDataURL(file);
   });
-  const show = (found) => {
+  // The preview is a page of its own, so it isn't read out: one line says what was read, and the focus goes to its heading.
+  const show = (read) => {
+    draw(read, read.names.length ? read.names[0] : { ...read, text: read.read.text });
+    const rows = (read.read.text.split(/^## /m).find((part) => part.startsWith("Experience")) || "").split("\n");
+    const many = (mark, what) => profileCount(rows.filter((row) => row.startsWith(mark)).length, what);
+    announce(`Read ${read.read.file}: ${many("#### ", "job")}, ${many("- ", "bullet")}. Review it below.`);
+    box.querySelector("h3").focus();
+  };
+  // Which name goes on your documents, when the resume's isn't the one Pyrite has: every draft must open with it, so
+  // saving writes the one picked everywhere (#610).
+  const askName = (read, found) => (!read.names.length ? null : h("fieldset", { class: "profile-import-name" },
+    h("legend", {}, "Which name goes on your documents?"),
+    read.names.map((choice) => {
+      const radio = h("input", { type: "radio", name: "import-name", checked: choice === found });
+      radio.addEventListener("change", () => {
+        draw(read, choice);
+        box.querySelector("fieldset input:checked").focus();
+      });
+      return h("label", { class: "profile-choice" }, radio, h("span", {}, choice.name, " ",
+        h("small", { class: "muted" }, choice.whose === "resume" ? "as on the resume" : "as Pyrite has it")));
+    })));
+  // `read` is the server's answer, and `found` what a save would write: with the name picked, where there's a choice.
+  const draw = ({ read, names }, found) => {
     const error = h("p", { class: "error", role: "alert" });
     const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
-    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: start }, "Not now"));
+    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: again }, "Not now"));
     // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529). The server keeps
     // the offer, with the text read, once the save goes through, so it lasts until you answer it (#550).
-    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}`,
-      imported: { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") } };
+    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
+      imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
     const saved = (data) => {
       profileTake(data);
       profilePending = null;
@@ -1024,15 +1051,14 @@ function profileImporter() {
         }
       }
     });
-    const read = found.read;
     fill(box,
-      h("h3", {}, `What Pyrite read from ${read.file}`),
-      h("div", { class: "prose markdown profile-import-read" }, markdown(read.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
+      h("h3", { tabindex: "-1" }, `What Pyrite read from ${read.file}`),
+      askName({ read, names }, found),
+      h("div", { class: "prose markdown profile-import-read" }, markdown(found.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
-      found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
-        + "they're empty. Its achievements don't go into your facts from here: once it's saved, Import facts can draft "
-        + "fact lines from it for you to keep, edit or drop.")
+      found.count ? h("p", {}, "Saving makes it your master resume, and fills in Name and contact and Work history where "
+        + "they're empty. Turning its achievements into facts comes next.")
         : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
       profileReview(found, null),
       actions, error);

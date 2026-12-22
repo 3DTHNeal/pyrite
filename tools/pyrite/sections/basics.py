@@ -77,11 +77,20 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
             continue
         lines = texts[key].splitlines(keepends=True)
         path = profile.FILES[key]
+        at = next((i for i, row in enumerate(lines) if row.strip() == f"# {old_name}"), None)
+        # One headed with another name, as a resume with your middle initial is, can't pass a draft until the two
+        # agree, so its first heading takes yours (#610).
+        other = next((i for i, row in enumerate(lines[:6]) if row.startswith("# ") and row[2:].strip()), None) if at is None else None
+        if other is not None:
+            headed = lines[other][2:].strip()
+            if headed != name:
+                lines[other] = _keep_end(lines[other], f"# {name}")
+                notes.append(f"{path} opens with “{headed}”, so saving changes that to “{name}”.")
+                added += name == old_name
         if name != old_name:
-            at = next((i for i, row in enumerate(lines) if row.strip() == f"# {old_name}"), None)
-            if at is None:
+            if at is None and other is None:
                 notes.append(f"{path} has no “# {old_name}” line, so its name wasn't changed. Its first line should be “# {name}”.")
-            else:
+            elif at is not None:
                 lines[at] = _keep_end(lines[at], f"# {name}")
             # A letter signs with the name too, on a line of its own after its sign-off, whatever that is (#387, #409).
             if key == "letter" and old_name:
