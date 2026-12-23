@@ -301,6 +301,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["acknowledged_changes"] = changed if acknowledged else []
     # A copy already in sent/ that nothing recorded: you may have applied before an older database was put back (#694).
     job["kept_copy"] = store.kept_copy(row)
+    job["kept_on"] = store.kept_on(row) if job["kept_copy"] else ""  # The day I applied will record, when it isn't today.
     job["sent_files"] = [p.relative_to(ROOT).as_posix() for p in store.sent_on_record(row)] if job["frozen"] else []
     # The whole row, because priority reads the description even when the page isn't sent it.
     job.update(scoring.freshness(dict(row), cfg, date.fromisoformat(today), swept_at))
@@ -2157,7 +2158,7 @@ class Handler(BaseHTTPRequestHandler):
         except store.WhichSent as err:
             # The page asks which was sent, then sends I applied again with `keep`.
             conn.rollback()
-            return self._json({"error": str(err), "which_sent": err.files}, 409)
+            return self._json({"error": str(err), "which_sent": err.files, "kept_on": err.day}, 409)
         except settings.Conflict as err:
             # A save from a page whose copy is older than what's saved now, such as notes saved in another tab.
             conn.rollback()

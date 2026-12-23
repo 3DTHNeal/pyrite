@@ -969,7 +969,9 @@ KEEP_DRAFT, KEEP_SENT = "draft", "sent"
 
 class WhichSent(ValueError):
     """A copy in sent/ that nothing recorded isn't the draft's, so only the person knows which was sent. `files` are
-    those there, and `str()` says which differ."""
+    those there, `day` the one it's recorded as sent on if it's what you sent, where that isn't today, and `str()` says
+    which differ."""
+    day = ""
 
     def __init__(self, files: list[str], differs: list[str]):
         super().__init__(f"{SENT_FOLDER}/ in this job's folder already holds a copy that isn't this draft, in "
@@ -1047,15 +1049,41 @@ def kept_copy(job) -> str:
     held = _held(folder)
     if not held:
         return ""
-    # The day a copy was made is its files' own: copying a document stamps it anew.
-    try:
-        on = datetime.fromtimestamp(max((folder / SENT_FOLDER / name).stat().st_mtime for name in held)).astimezone().date()
-        day = f"{on:%B} {on.day}" + (f", {on.year}" if on.year != datetime.now().astimezone().year else "")
-    except (OSError, OverflowError, ValueError):
-        day = ""
+    at = _dated(folder, held)
+    day = "" if at is None else f"{at:%B} {at.day}" + (f", {at.year}" if at.year != datetime.now().astimezone().year else "")
     said = (f"There's a copy in {SENT_FOLDER}/ in this job's folder" + (f" from {day}" if day else "") if _yours(folder, held)
             else "Pyrite kept a copy to send" + (f" on {day}" if day else ""))
     return f"{said}. If you sent it, press I applied."
+
+
+def _dated(folder: Path, held: dict[str, str]) -> datetime | None:
+    """When a copy in sent/ was made, which is its files' own date: copying a document stamps it anew."""
+    try:
+        return datetime.fromtimestamp(max((folder / SENT_FOLDER / name).stat().st_mtime for name in held)).astimezone()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _kept_at(job) -> datetime | None:
+    """When Pyrite kept the copy in sent/ that nothing recorded, so the day I applied puts on record is that one (#721).
+    None for one of today, one with a date that can't be right, and one Pyrite didn't make, since a file copied by hand can
+    keep the day it was written."""
+    if IS_EXAMPLE or job["applied_at"] or not job["app_folder"] or _recorded(job, "sent_files"):
+        return None
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    at = _dated(folder, held) if held and not _yours(folder, held) else None
+    return at if at and local_day(job["first_seen"]) <= at.date() < local_day(now()) else None
+
+
+def kept_on(job) -> str:
+    """The day I applied will record in place of today, as YYYY-MM-DD, or "": the copy's own, when it's this draft."""
+    at = _kept_at(job)
+    folder = ROOT / (job["app_folder"] or "")
+    try:
+        return at.date().isoformat() if at and not _differing(_documents(folder), _held(folder)) else ""
+    except OSError:  # A draft another program has open. I applied says so when it's pressed.
+        return ""
 
 
 def sent_folders() -> dict[str, bool]:
@@ -1120,6 +1148,16 @@ def sent_drift(job) -> dict[str, Any] | None:
     return {"missing": missing, "differs": differs, "found": _on_file(folder, recorded) is not None, "held": sorted(held)}
 
 
+def _documents(source: Path) -> dict[str, Path]:
+    """A draft's documents, by name."""
+    return {path.name: path for path in sorted(source.iterdir()) if path.is_file() and is_sent_document(path)} if source.is_dir() else {}
+
+
+def _differing(here: dict[str, Path], held: dict[str, str]) -> list[str]:
+    """The files in sent/ that aren't the same in the draft."""
+    return [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
+
+
 def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None = None) -> dict[str, str]:
     """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show, by the rule above.
 
@@ -1150,9 +1188,8 @@ def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None 
             raise ValueError(f"{SENT_FOLDER}/ isn't what was recorded when you applied: {_and(drift['missing'] + drift['differs'])}. "
                              "No file that matches the record is in the job's folder, so nothing was changed.")
         return _copy_in(conn, job_id, folder, files, held, "Put back the")
-    source = source or folder
-    here = {path.name: path for path in sorted(source.iterdir()) if path.is_file() and is_sent_document(path)} if source.is_dir() else {}
-    differs = [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
+    here = _documents(source or folder)
+    differs = _differing(here, held)
     if keep == KEEP_SENT and not held:
         raise ValueError(f"There's no copy in {SENT_FOLDER}/ to keep.")
     if keep == KEEP_SENT or (held and not here):
@@ -1202,6 +1239,10 @@ def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict
         for name, path in files.items():
             shutil.copyfile(path, staging / name)
         prints = {name: _fingerprint(staging / name) for name in files}
+        for name, print_ in prints.items():
+            if held.get(name) == print_:  # The same file keeps the day it was first kept, for after an Undo (#721).
+                was_at = (sent / name).stat()
+                os.utime(staging / name, ns=(was_at.st_atime_ns, was_at.st_mtime_ns))
         other = any(prints.get(name) != print_ for name, print_ in held.items())
         if not other:
             for path in sent_copies(folder):
@@ -1390,11 +1431,14 @@ def undone_milestones(was: str, status: str) -> list[str]:
 
 
 def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None) -> None:
-    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied."""
+    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. Applied
+    is dated today, or the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
-    ts = now()
+    # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
+    kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
+    ts = kept.astimezone(UTC).isoformat(timespec="seconds") if kept else now()
     fields: dict[str, Any] = {"status": status, "status_changed_at": ts}
 
     if status == "ready" and not job["ready_at"]:
@@ -1402,7 +1446,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "applied":
         fields["applied_at"] = job["applied_at"] or ts
         fields["next_action"] = "Follow up"
-        fields["next_action_date"] = today_plus(follow_up_days)
+        fields["next_action_date"] = (kept.date() + timedelta(days=follow_up_days)).isoformat() if kept else today_plus(follow_up_days)
     if status in ("responded", "interviewing", "offer", "accepted"):
         fields["response_at"] = job["response_at"] or ts
         if job["next_action"] == "Follow up":
@@ -1427,10 +1471,15 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
+    if kept:
+        conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
             freeze_sent(conn, job_id, keep=keep)
+        except WhichSent as err:
+            err.day = kept.date().isoformat() if kept else ""
+            raise
         except OSError as err:
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
             raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "

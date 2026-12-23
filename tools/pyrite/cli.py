@@ -1111,6 +1111,9 @@ def _status_said(conn, status: str, job, uncovered: str = "") -> str:
         said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
+        day = _local_day(after["applied_at"])
+        if day != _local_day(store.now()):
+            said += f" Recorded as sent on {day}, the day that copy was made."
         if kept and uncovered:
             said += f" {uncovered}"
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:

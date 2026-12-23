@@ -13,7 +13,7 @@ import sys
 import unittest
 import unittest.mock as mock
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import support
 from support import CFG, OnThePage
@@ -277,6 +277,88 @@ class ACopyNothingRecorded(Copies):
         self.sent.mkdir()
         (self.sent / "Thumbs.db").write_bytes(b"x")
         self.assertEqual(self.said(), "")
+
+    # ---- The day it's recorded as sent on (#721) ----
+
+    def left(self, day=None):
+        self.day = (datetime.now().astimezone() - timedelta(days=9)).replace(hour=15, minute=30, second=0, microsecond=0)
+        self.left_by_put_back()
+        self.dated(day(self.day) if day else self.day)
+        self.conn.execute("UPDATE jobs SET first_seen = ? WHERE id = ?", ((self.day - timedelta(days=3)).isoformat(), self.job))
+        self.conn.commit()
+
+    def applied_on(self):
+        return store.local_day(self.row()["applied_at"])
+
+    def test_pressed_a_week_later_its_that_day_that_goes_on_record(self):
+        self.left()
+        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["kept_on"], self.day.date().isoformat())
+        self.assertIsNone(self.press())
+        row = self.row()
+        self.assertEqual(self.applied_on(), self.day.date())
+        self.assertEqual(store.local_day(row["status_changed_at"]), self.day.date())
+        self.assertEqual(row["next_action_date"], (self.day.date() + timedelta(days=CFG["run"]["follow_up_days"])).isoformat())
+        when = self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = 'applied'", (self.job,)).fetchone()[0]
+        self.assertEqual(store.local_day(when), self.day.date())
+        self.assertRecordIs("v1")
+
+    def test_a_draft_that_cant_be_read_now_stops_no_page(self):
+        self.left()
+        real = store._fingerprint
+        with mock.patch.object(store, "_fingerprint", side_effect=lambda path: real(path) if path.parent == self.sent else self.fail_to_read()):
+            self.assertEqual(store.kept_on(self.row()), "")
+
+    def fail_to_read(self):
+        raise PermissionError(13, "in use")
+
+    def test_undone_and_pressed_again_its_still_that_day(self):
+        self.left()
+        self.assertIsNone(self.press())
+        self.undo()
+        self.assertIn(f"{self.day:%B} {self.day.day}", self.said())
+        self.assertIsNone(self.press())
+        self.assertEqual(self.applied_on(), self.day.date())
+
+    def test_the_copy_you_pick_has_its_day_and_the_draft_has_today(self):
+        for keep in ("sent", "draft"):
+            with self.subTest(keep):
+                self.left()
+                self.mark("v2")
+                self.assertEqual(server.job_detail(self.conn, self.job, CFG)["kept_on"], "", "it isn't this draft's day")
+                with closing(store.connect(self.db)) as page, self.assertRaises(store.WhichSent) as asked:
+                    server.apply_action(page, self.job, APPLIED, CFG)
+                self.assertEqual(asked.exception.day, self.day.date().isoformat())
+                self.conn.rollback()
+                self.assertIsNone(self.press(keep=keep))
+                self.assertEqual(self.applied_on(), self.day.date() if keep == "sent" else date.today())
+                self.start_again()
+
+    def test_where_the_day_isnt_known_its_today(self):
+        def by_hand():  # Copied by hand, a file's own date may be the day it was written.
+            self.left()
+            store._remove_folder(self.sent)
+            self.by_hand()
+            self.dated(self.day)
+
+        def ahead():
+            self.left(lambda day: day + timedelta(days=30))
+
+        def before_the_job():  # As a folder unzipped by a tool that dates every file 1980.
+            self.left(lambda day: day - timedelta(days=9))
+
+        for how, keep in ((by_hand, "sent"), (ahead, None), (before_the_job, None), (lambda: None, None)):
+            with self.subTest(how.__name__):
+                how()
+                self.assertEqual(server.job_detail(self.conn, self.job, CFG)["kept_on"], "")
+                self.assertIsNone(self.press(**({"keep": keep} if keep else {})))
+                self.assertEqual(self.applied_on(), date.today())
+                self.start_again()
+
+    def test_the_command_says_which_day(self):
+        self.left()
+        said = self.command("status", self.job, "applied")
+        self.assertIn(f"Recorded as sent on {self.day.date().isoformat()}, the day that copy was made.", said)
+        self.assertEqual(self.applied_on(), self.day.date())
 
 
 class WhichWasSent(Copies):
@@ -713,6 +795,36 @@ class OnThePageWhichWasSent(OnThePage, Copies):
             return overview, documents, orders, page.inner_text(".ready-holds")
         for said in self.on_page(look, f"#job-{self.job}"):
             self.assertIn(kept, said)
+
+    def test_the_question_names_the_day_that_will_be_recorded(self):
+        day = datetime.now().astimezone().replace(hour=12) - timedelta(days=9)
+        for name, asks in (("v1", "confirm"), ("v2", "dialog")):
+            with self.subTest(asks):
+                put_back = self.backup()
+                self.assertIsNone(self.press())
+                put_back()
+                for path in store.sent_copies(self.folder):
+                    os.chmod(path, 0o600)
+                    os.utime(path, (day.timestamp(),) * 2)
+                self.conn.execute("UPDATE jobs SET first_seen = ? WHERE id = ?", ((day - timedelta(days=3)).isoformat(), self.job))
+                self.mark(name)
+                self.conn.commit()
+
+                def look(page, dialogs, asks=asks):
+                    page.wait_for_selector("#drawer .job-number")
+                    shown = page.evaluate("(iso) => shortDate(iso)", day.date().isoformat())
+                    page.click("#drawer button.primary:text-is('I applied')")
+                    if asks == "dialog":
+                        page.wait_for_selector("dialog.which-sent[open]")
+                        asked = page.inner_text("dialog.which-sent")
+                        page.click("dialog.which-sent button:text-is('The copy in sent/')")
+                    page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
+                    return shown, asked if asks == "dialog" else " ".join(map(str, dialogs))
+                shown, asked = self.on_page(look, f"#job-{self.job}")
+                self.assertIn(f"on {shown}", asked)
+                self.assertEqual(store.local_day(self.row()["applied_at"]), day.date())
+                self.undo()
+                store._remove_folder(self.sent)
 
     def test_long_names_stay_in_the_question_on_a_phone_and_many_are_counted(self):
         names = [f"Alex_Rivera_{kind}_Lakeshore_Instruments_and_Controls.docx" for kind in ("Resume", "Cover_Letter")]

@@ -409,14 +409,14 @@ async function sendAction(id, body) {
     return await api(path, body);
   } catch (err) {
     if (!err.data || !err.data.which_sent) throw err;
-    const keep = await askWhichSent(id, err.data.which_sent);
+    const keep = await askWhichSent(id, err.data.which_sent, err.data.kept_on);
     if (!keep) throw new Error("Nothing was recorded.");
     return api(path, { ...body, keep });
   }
 }
 
 // "draft", "sent" or "" for neither.
-function askWhichSent(id, files) {
+function askWhichSent(id, files, keptOn) {
   const { app_folder: folder } = (state && state.jobs.find((j) => j.id === id)) || {};
   return new Promise((done) => {
     let keep = "";
@@ -426,7 +426,8 @@ function askWhichSent(id, files) {
       h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and nothing on record says it was sent."),
       h("ul", {}, files.map((file) => h("li", {}, folder
         ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
-      h("p", { class: "muted" }, "Your pick is kept as the record of what you sent. Nothing is deleted."),
+      h("p", { class: "muted" }, `Your pick is kept as the record of what you sent. Nothing is deleted.${keptOn
+        ? ` The copy in sent/ is recorded as sent on ${shortDate(keptOn)}, the day Pyrite kept it, and this draft as sent today.` : ""}`),
       h("div", { class: "row" }, pick("This draft", "draft"), pick("The copy in sent/", "sent"), pick("Cancel", "")));
     box.addEventListener("close", () => { box.remove(); done(keep); });
     document.body.append(box);
@@ -4018,9 +4019,11 @@ function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
   const notes = passNotes(job);
   const warned = ((job.check_result || {}).warnings || []).length > 0;
+  // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
+  const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `${notes}Record that you applied to ${job.company} today${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
+    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : " today"}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
