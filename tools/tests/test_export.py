@@ -4,6 +4,7 @@ import csv
 import errno
 import io
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -102,6 +103,28 @@ class Rows(Sent):
         for text in ("Acme", "3M", "AT&T", "O'Neil = Sons", "", "2026-12-01"):
             self.assertEqual(util.sheet_cell(text), text)
         self.assertEqual(worksearch._cell("@x"), "'@x")  # The work search record is held to the same.
+
+    def test_no_cell_runs_where_a_spreadsheet_splits_at_semicolons(self):
+        # As Excel does over much of Europe: a quote partway through a cell means nothing there, so a comma's quoting
+        # doesn't hold, and a line break ends the row (#699).
+        nasty = ("Engineer;=1+2;", "a;+1", "a;-2", "a;@SUM(A1)", "a; =1", "a;\t=1", "a;;=1", "a;\u00a0=1", "a;＝1", 'a;"=1"', 'a;""=1',
+                 "a, b;=1", 'Engineer;=HYPERLINK("http://x.example";"open")', "a\n=1+1", "a\r\n=1+1", "a;\n=1", 'a\n"=1', "=1;=1")
+        for text in nasty:
+            out = io.StringIO()
+            csv.writer(out).writerows([[util.sheet_cell(value) for value in row] for row in ((text, "x"), ("x", text, "y, z"), (text, text))])
+            for mark in ";,":
+                with self.subTest(text=text, split_at=mark):
+                    cells = [cell for row in csv.reader(io.StringIO(out.getvalue(), newline=""), delimiter=mark) for cell in row]
+                    self.assertEqual([cell for cell in cells if cell.strip().startswith(tuple("=+-@＝＋－＠"))], [])
+        for text in ("Acme; Tools", "R&D; C++; C#", "9;5", "a; b=c", "O'Neil;", ";", "Met Sam\nand Alex", "a;'x'"):
+            self.assertEqual(util.sheet_cell(text), text)
+        self.assertEqual(util.sheet_cell("Engineer;=1+2;"), "Engineer;'=1+2;")
+
+    def test_a_very_long_cell_is_quick(self):
+        for text in (";" * 200_000, "\n" * 200_000 + "x", '; "' * 70_000, ";" + " " * 200_000 + "x"):
+            began = time.perf_counter()
+            util.sheet_cell(text)
+            self.assertLess(time.perf_counter() - began, 2)
 
     def test_a_name_over_two_lines_is_one_line(self):
         self.sent("Two\r\nLines  Inc", "Engineer", "2026-12-20", "applied")

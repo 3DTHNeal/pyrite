@@ -28,9 +28,15 @@ _FORMULA = tuple("=+-@＝＋－＠")
 
 
 def sheet_cell(value: Any) -> str:
-    """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @."""
+    """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @. Where a
+    comma is the decimal point, Excel splits a CSV file at semicolons instead, and a line break ends its row there, so
+    what follows either is held to the same (#699)."""
     text = str(value or "")
-    return f"'{text}" if text[:1] in ("\t", "\r", "\n") or text.lstrip().startswith(_FORMULA) else text
+    first, *rest = re.split(r"([;\r\n])", text)
+    if text[:1] in ("\t", "\r", "\n") or text.lstrip().startswith(_FORMULA):
+        first = f"'{first}"
+    # A quote is passed over, since one that starts a cell is read as quoting it.
+    return first + "".join(f"'{part}" if part.replace('"', "").lstrip().startswith(_FORMULA) else part for part in rest)
 
 
 class Busy(PermissionError):
