@@ -209,7 +209,8 @@ def blocked_box(job) -> dict[str, Any]:
         fact = held.get((file, number)) or {"facts": [], "against": ""}
         says = RECORD_SAYS.search(fact["against"])
         found.append({"file": file, "line": number, "text": _cut(_claim(line["text"], set(line["values"]), line["quotes"]), line["values"]),
-                      "reasons": [*line["claims"], *line["values"]], "claims": line["claims"], "values": line["values"], "notes": line["notes"], "facts": fact["facts"],
+                      "reasons": [*line["claims"], *line["values"]], "claims": line["claims"], "values": line["values"],
+                      "notes": line["notes"], "facts": fact["facts"],
                       "record": f"Your sources say {fact['against'][says.end():]}" if says else ""})
     return {"lines": found, "other": other}
 

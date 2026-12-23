@@ -183,7 +183,8 @@ def _same(mine: Measure, theirs: Measure) -> bool:
 
 def nearest(line: str, value: str, bank: list[dict[str, str]]) -> dict[str, str] | None:
     """The fact that gives another number for what `value`, as the finding lists it, measures on this line of a draft, as
-    {"text", "section", "says": the number it gives instead, or "" when it gives more than one}. None when no fact plainly does, or when two that disagree fit as well as each other."""
+    {"text", "section", "says": the number it gives instead, or "" when it gives more than one}. None when no fact
+    plainly does, or when two that disagree fit as well as each other."""
     ours = _measures(plain(line))
     # A number the line gives too, for the same kind of thing, isn't what this one contradicts.
     said = {(measure.value, measure.what) for measure in ours}
