@@ -351,7 +351,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                 "limits, or clear them."})
     # What a blank search.toml leaves empty, and what each stops. An example's copy has both, so it's named above instead.
     if not cfg.get("track"):
-        todos.append({"what": "profile/search.toml lists no roles under [[track]], so a pan keeps no postings.",
+        todos.append({"what": "profile/search.toml lists no roles under [[track]], so a board check keeps no postings.",
                       "fix": "Add a [[track]] for each kind of role you want, with the title words that name it in plain words, "
                              "such as titles = [\"data engineer\"]. A blank search.toml shows the form in a comment where "
                              "they go.", "step": "roles",
@@ -366,14 +366,14 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "title": f"The role type {track} is only for postings in “{name}”, an industry Pyrite doesn't know, so it takes none.",
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
     if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
-        todos.append({"what": "profile/search.toml watches no companies, so a pan reads no job boards.",
+        todos.append({"what": "profile/search.toml watches no companies, so a board check reads no job boards.",
                       "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",
                       "detail": "Add each company in Companies to watch. Paste its careers page, and Pyrite finds its job board."})
     if isinstance(cfg.get("location"), dict) and nearby.unmeasured(cfg["location"]):
         todos.append({"what": "home and radius_miles under [location] in profile/search.toml are set, but the Census "
                               "Bureau's list of places that measures miles from home isn't downloaded yet.",
-                      "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "
+                      "fix": "Each board check tries to download it again. Until then only the towns you name, and your home town, "
                              "count as local. If it keeps failing, check this computer can reach www2.census.gov.",
                       "step": "where",
                       "title": "Miles from home can't be measured yet, so only the towns you name and your home town count "
@@ -382,13 +382,13 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                 "and once it's here, the postings left out meanwhile are read again. If it keeps failing, "
                                 "check this computer can reach www2.census.gov."})
     for problem in discover.watch_problems(cfg):
-        todos.append({"what": problem, "fix": 'Until then a pan skips that company and lists it as failing. See "Adding companies" '
+        todos.append({"what": problem, "fix": 'Until then a board check skips that company and lists it as failing. See "Adding companies" '
                                               "in docs/prospects.md.", "step": "companies",
                       "title": problem.replace("profile/search.toml", "your search settings"),
                       "detail": "Until it's fixed, a board check skips that company and lists it as failing. Fix it in "
                                 "Companies to watch, where Test reads its board once."})
     for table, problem in score.bad_patterns(cfg):
-        todos.append({"what": problem, "fix": "Until it's fixed, a pan stops before reading any job board. A literal character "
+        todos.append({"what": problem, "fix": "Until it's fixed, a board check stops before reading any job board. A literal character "
                                               "such as ( or + needs a backslash before it.", "severity": "bad",
                       "step": PATTERN_STEPS[table], "title": problem.replace(" in profile/search.toml", ""),
                       "detail": "Until it's fixed, a board check stops before reading any job board. Fix it in the section "
@@ -418,7 +418,7 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     run = cfg.get("run", {})
     limits = [run.get("min_score"), run.get("tailor_min_score")]
     if not cfg.get("track") or not all(isinstance(limit, int) and not isinstance(limit, bool) for limit in limits):
-        return []  # No role types yet keeps nothing, and a limit that isn't a number stops a pan: each is named already.
+        return []  # No role types yet keeps nothing, and a limit that isn't a number stops a board check: each is named already.
     try:
         plain, best = score.reach(cfg)
     except (TypeError, ValueError):
@@ -436,8 +436,8 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."
     if best < keep:
-        return [{"what": f"No posting can score {keep}, the least a pan keeps (min_score): with your settings the most "
-                         f"one can score is {best}. So a pan keeps none.",
+        return [{"what": f"No posting can score {keep}, the least a board check keeps (min_score): with your settings the most "
+                         f"one can score is {best}. So a board check keeps none.",
                  "fix": fix("min_score"), "step": "roles", "severity": "bad",
                  "title": f"No posting can score {keep}, the least a board check keeps: with your settings the most one "
                           f"can score is {best}. So a board check keeps none.", "detail": shown}]
@@ -452,7 +452,7 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                                "yourself.", "detail": shown})
     if plain < keep and not cfg.get("scoring", {}).get("keywords"):
         todos.append({"what": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
-                              f"points, under the {keep} a pan keeps (min_score). So a pan drops it.",
+                              f"points, under the {keep} a board check keeps (min_score). So it's dropped.",
                       "fix": fix("min_score"), "step": "roles",
                       "title": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
                                f"points, under the {keep} a board check keeps. So it's dropped.", "detail": shown})
@@ -480,7 +480,7 @@ def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
              "fix": "To catch those too, put this in place of its line"
                     + (". The rest is new, and marks what a posting says of visa sponsorship at no cost in points" if more else "") + ":\n"
                     + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines)
-                    + "\nIt marks every posting you have at once. Scores change at the next pan, or with pyrite rescore.", "severity": "info",
+                    + "\nIt marks every posting you have at once. Scores change at the next board check, or with pyrite rescore.", "severity": "info",
              "title": f"Your {old[0]} flag misses “U.S. persons”, green card holders and export control.",
              "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
                        + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "

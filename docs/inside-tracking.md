@@ -32,7 +32,7 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 
 `store.ACTIVE` is the open ones. Moving to any other stamps `closed_out_at` and clears the next step.
 
-Nearly every move goes through `store.set_status()`; the exception is a pan closing a prospect whose posting has gone, and reopening it, which write the status directly. `set_status()` writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
+Nearly every move goes through `store.set_status()`; the exception is a board check closing a prospect whose posting has gone, and reopening it, which write the status directly. `set_status()` writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
 
 | Who | What they can set |
 |---|---|
@@ -40,7 +40,7 @@ Nearly every move goes through `store.set_status()`; the exception is a pan clos
 | You, at a terminal | `pyrite status`, any status but the assay's two (`cli.SETTABLE`) |
 | The assay | `ready` and `needs_fix`, through `pipeline.finish_job()`. These are `store.CHECKER_ONLY`, so Ready always means the draft on disk passed |
 | A triage verdict | `new` to `shortlisted`, or `passed` for a skip, in `pipeline.apply_triage()`, which refuses any job ever sent |
-| A pan | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
+| A board check | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
 The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
@@ -59,7 +59,7 @@ Going back to an earlier open stage clears the stamps it undoes (`store.undone_m
 
 A job's `events` are its history in plain words, shown newest first. A status move writes a line whose kind is the status; everything else has its own kind, such as `sent_copy`, `reached_out`, `reply_detected` or `posting_down`, named for the page in `words.EVENT_NAMES`. The detail says why: a triage reason, the assay's errors, or your note.
 
-Lines are added, not rewritten, except that Undo removes the lines of the move it takes back and an application recorded for an earlier day has its line dated that day. The timeline is also data: Undo pass reads the status before the pass, a pan tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
+Lines are added, not rewritten, except that Undo removes the lines of the move it takes back and an application recorded for an earlier day has its line dated that day. The timeline is also data: Undo pass reads the status before the pass, a board check tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
 
 ## What "I applied" does
 
@@ -108,21 +108,21 @@ It matters because the reply rate divides by applications, and one application c
 
 ## Job numbers are never reused
 
-`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A pan, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
+`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A board check, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
 
-Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a pan and the dashboard adding at the same moment can't take the same number.
+Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a board check and the dashboard adding at the same moment can't take the same number.
 
 ## When a posting comes down after you applied
 
-Each pan checks which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
+Each board check looks at which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
 
-`settle_gone()` marks a sent application **ghosted** once its posting has been down `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off), and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `_ghosted_by_sweep()` knows the pan made that call. If the posting returns, `_reopen_if_closed()` puts a job the pan ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
+`settle_gone()` marks a sent application **ghosted** once its posting has been down `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off), and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `_ghosted_by_sweep()` knows the board check made that call. If the posting returns, `_reopen_if_closed()` puts a job the board check ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
 
 ## Deadlines
 
 Boards have no closing-date field, so [`deadline.py`](../tools/pyrite/deadline.py) `for_job()` works one out, in this order: a closing date you set on the panel (`closes_on`, always firm), else the `**Deadline:**` line a tailoring run wrote in `notes.md` after reading the whole posting, else the posting's own words. A deadline is firm unless it's worded as a floor, as in "accepted at least until", which says how long a posting stays up rather than when it comes down. [Applying and after](applying.md#deadlines-and-what-to-check-before-applying) lists the phrasings.
 
-Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a pan from storing a posting already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job.
+Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a board check from storing a posting already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job.
 
 ## Interview rounds, people and calendar files
 
@@ -166,7 +166,7 @@ Most US states ask people claiming unemployment benefits for a weekly record of 
 
 Alex Rivera, the fictional candidate in `example/`, follows one posting from first sight to an offer. Call it job 42.
 
-1. **Nov 4.** A pan finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Say the posting closes on Nov 20: a firm deadline, shown as **Apply by Nov 20**.
+1. **Nov 4.** A board check finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Say the posting closes on Nov 20: a firm deadline, shown as **Apply by Nov 20**.
 2. **Nov 5.** Triage calls it a strong fit (`shortlisted`). Tailoring writes the folder, `finish_job()` builds the documents and the assay passes them (`ready`).
 3. **Nov 9.** Alex applies on Globex's site and presses **I applied**. `applied_at` is stamped, **Follow up** is set for Nov 16, `sent/` gets read-only copies of the resume, the letter and their built documents, and the work search log gains `applied-42`. The deadline no longer matters.
 4. **Nov 11.** Alex writes to the hiring manager and logs **Reached out**. The follow-up moves to Nov 18, a week after the last contact, and the log gains a contact with an employer.
@@ -176,4 +176,4 @@ Alex Rivera, the fictional candidate in `example/`, follows one posting from fir
 8. **Dec 10.** Alex presses **Offer** and writes down a base of `158000` a year, answer by Dec 18, which becomes the next step **Answer the offer**.
 9. **Dec 15.** Alex presses **Accept this offer**: job 42 is `accepted`, and its work search result reads **Hired**. An Acme Robotics application is still Waiting to hear, so **Wrap up** stays on the to-do list until Alex tells Acme and presses **Withdraw** beside it.
 
-Had Globex taken the posting down after step 3 with nothing heard, a pan would have marked job 42 ghosted 14 days later, and put it back if the posting returned. If Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.
+Had Globex taken the posting down after step 3 with nothing heard, a board check would have marked job 42 ghosted 14 days later, and put it back if the posting returned. If Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.

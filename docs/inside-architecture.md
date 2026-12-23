@@ -48,9 +48,9 @@ The database is the one file that can't be regenerated: each job's history, what
 | `jobs` | One row per job: what the board supplied, its score and reasons, Claude's verdict (`fit`, `fit_reason`), its `status`, its application folder, the last fact check result, and the dates it reached each stage |
 | `events` | Each job's timeline: every status change, note, possible reply and outreach, with when |
 | `listings` | Every board listing of a job. One opening can be listed on several boards or in several places, and each listing points at the one job |
-| `rejected` | Postings the filters left out, with the reason, so the next pan skips them and the Profile tab can say what a change would let in. `discover --fresh` empties it |
+| `rejected` | Postings the filters left out, with the reason, so the next board check skips them and the Profile tab can say what a change would let in. `discover --fresh` empties it |
 | `source_status` | Each board's last read: when, whether it worked, the error if not, how many postings. The mail check reports here too |
-| `runs` | Each pan, with its counts |
+| `runs` | Each board check, with its counts |
 | `briefings` | The field report each daily run leaves |
 | `claude_runs` | Every Claude Code run Pyrite started, failures included: time, tokens and estimated cost |
 | `tasks` | Runs started from a button or the command line, with their progress, so the dashboard can show them |
@@ -69,17 +69,17 @@ Version 0 is a new file, or a database from before versions were kept. The first
 
 A database newer than the code is refused before anything in it changes (`Newer`), since this code could misread it. The message says to update, or to put back a backup from before. If the code in Pyrite's folder is new enough, as when an update landed under an open dashboard, it says to press **Restart to update** instead. Updating, restarting and Put back work on a newer database too, since they're the ways out. A release from before versions were kept can't tell, and opens it.
 
-Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_scoring()`), so a change to how postings are scored rescores the prospects on the next pan.
+Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_scoring()`), so a change to how postings are scored rescores the prospects on the next board check.
 
 ### Why a job's number is never reused
 
 `jobs.id` is a plain `INTEGER PRIMARY KEY`, not `AUTOINCREMENT`, so SQLite would give the next job the number of one deleted from the top. Jobs do get deleted: a posting you added and then removed, or a prospect a rescore drops. But a job's number is named in places the database doesn't control: the work search record calls an application `applied-12`, and a link or a note can say job 12. A new job taking 12 would inherit all of that.
 
-So [`store.py`](../tools/pyrite/store.py) `forget_job()` records the highest number ever removed in `meta` as `removed_job_high`, and every insert into `jobs` takes its id from `NEW_JOB_ID`, an expression that picks one past both the highest id there is and that number. It's worked out inside the `INSERT` rather than read first and written after, so a pan and the dashboard adding a job at the same moment can't pick the same one. `test_tracking.py` holds both.
+So [`store.py`](../tools/pyrite/store.py) `forget_job()` records the highest number ever removed in `meta` as `removed_job_high`, and every insert into `jobs` takes its id from `NEW_JOB_ID`, an expression that picks one past both the highest id there is and that number. It's worked out inside the `INSERT` rather than read first and written after, so a board check and the dashboard adding a job at the same moment can't pick the same one. `test_tracking.py` holds both.
 
 ### Backups
 
-[`backup.py`](../tools/pyrite/backup.py) copies the database into `data/backups/`. Three kinds are kept and counted apart, so none pushes out another: up to `KEEP` (10) you made, `KEEP_DAILY` (7) the pan makes when the newest copy is at least `DAILY_HOURS` (20) old, and `KEEP_AUTO` (10) Pyrite makes itself before a change it couldn't otherwise undo, such as a Put back. `make()` uses SQLite's own backup, which copies a consistent moment even while a run is writing, and refuses a copy that fails SQLite's quick check, since a damaged database copied every day would push out every good copy. `restore()` refuses while a run is going and copies the database as it stands first, so a restore can be undone. [Looking after Pyrite](upkeep.md) has the buttons.
+[`backup.py`](../tools/pyrite/backup.py) copies the database into `data/backups/`. Three kinds are kept and counted apart, so none pushes out another: up to `KEEP` (10) you made, `KEEP_DAILY` (7) the board check makes when the newest copy is at least `DAILY_HOURS` (20) old, and `KEEP_AUTO` (10) Pyrite makes itself before a change it couldn't otherwise undo, such as a Put back. `make()` uses SQLite's own backup, which copies a consistent moment even while a run is writing, and refuses a copy that fails SQLite's quick check, since a damaged database copied every day would push out every good copy. `restore()` refuses while a run is going and copies the database as it stands first, so a restore can be undone. [Looking after Pyrite](upkeep.md) has the buttons.
 
 ## The layers
 
@@ -108,7 +108,7 @@ It wasn't always so. An adversarial review found that the server, the daily run,
 
 ## Plain code, and the calls left to Claude
 
-Everything that can be a rule is a rule. Rules are free to run, so the morning pan uses no Claude at all; they can be tested; and they give the same answer every time, which matters most for the fact check, since a model can't vouch for a model. Claude gets the steps that need reading and judgment.
+Everything that can be a rule is a rule. Rules are free to run, so the morning board check uses no Claude at all; they can be tested; and they give the same answer every time, which matters most for the fact check, since a model can't vouch for a model. Claude gets the steps that need reading and judgment.
 
 | Plain code | Claude |
 |---|---|
@@ -125,16 +125,16 @@ The line is drawn by what each run can touch, not only by what it's asked. [`dai
 
 Here is one posting, start to finish. Say Acme Robotics, a company Alex Rivera's `search.toml` watches, lists a Principal Robotics Software Engineer opening on its job board.
 
-1. **The pan reads the board.** At 05:15, `pyrite sweep` runs [`discover.py`](../tools/pyrite/discover.py) `run()`. It fetches Acme's feed through `net.py`, strips hidden text with `sources.py`, passes over listings it already has or rejected before, and filters and scores the rest with [`score.py`](../tools/pyrite/score.py) `evaluate()`. The opening clears `min_score` and becomes a `new` job. Had it fallen short, it would have gone into `rejected` with why. [How postings are found](inside-discovery.md) and [How postings are ranked](inside-ranking.md).
-2. **The pan checks mail and makes a backup.** The same sweep runs the inbox check and the daily database copy. Nothing about this posting yet.
+1. **The board check reads the board.** At 05:15, `pyrite sweep` runs [`discover.py`](../tools/pyrite/discover.py) `run()`. It fetches Acme's feed through `net.py`, strips hidden text with `sources.py`, passes over listings it already has or rejected before, and filters and scores the rest with [`score.py`](../tools/pyrite/score.py) `evaluate()`. The opening clears `min_score` and becomes a `new` job. Had it fallen short, it would have gone into `rejected` with why. [How postings are found](inside-discovery.md) and [How postings are ranked](inside-ranking.md).
+2. **The board check reads mail and makes a backup.** The same sweep runs the inbox check and the daily database copy. Nothing about this posting yet.
 3. **The daily run picks it.** At 07:00, `pyrite run` asks `queue()` what to judge: your own picks first, then postings whose deadline is close, then the best by rank, up to `triage_per_day`. Postings that pay too little or trip one of your dealbreakers are held back.
 4. **Claude judges it.** `daily.judge()` sends the posting, fenced as untrusted, to a run with no tools. It answers `good`, with a reason. `apply_triage()` records that and moves the job to `shortlisted`. A `skip` would have moved it to `passed`.
 5. **Claude writes the draft.** `ensure_folder()` makes `applications/2026-11-acme-robotics-principal-robotics-software-engineer/` with `posting.md` in it, and a writing run drafts the resume, letter and notes there.
 6. **The assay decides.** `pipeline.finish_job()` checks the text first, so nothing confidential is ever built into a `.docx`, then builds the documents and checks again with page counts. A pass moves the job to `ready`. A block moves it to `needs_fix`, and the errors go back to Claude for another try, up to three in a run and `fix_attempts` (6 unless you set it) across runs. [How the fact check works](inside-fact-check.md).
 7. **You read it.** The dashboard shows it under Ready to send. You read the draft, change what you want (a change after it passed is flagged until it's checked again), and apply on Acme's own site. [How the dashboard works](inside-dashboard.md).
 8. **You say you applied.** **I applied** calls `set_status()` with `applied`, which stamps `applied_at`, sets a follow-up date, and has `freeze_sent()` copy the documents into the folder's `sent/`, read-only, with their fingerprints recorded. It's refused while anything is still writing or building the draft, so `sent/` holds what you saw pass. From then on `finish_job()` refuses to rebuild them: what Acme has is the record.
-9. **Mail comes back.** A later pan's inbox check finds a message from Acme's domain that matches the application. It logs a `reply_detected` event on the job's timeline, and the dashboard asks you about it. You confirm it, and the job moves to `responded`. [How reply detection works](inside-mail.md).
-10. **The posting comes down.** When a pan reads Acme's whole feed and the listing is gone, it sets `posting_closed_at` and logs that it's no longer listed. An empty feed never closes anything, since that's more likely an outage than every opening filling at once. [How a job is tracked](inside-tracking.md).
+9. **Mail comes back.** A later board check's inbox check finds a message from Acme's domain that matches the application. It logs a `reply_detected` event on the job's timeline, and the dashboard asks you about it. You confirm it, and the job moves to `responded`. [How reply detection works](inside-mail.md).
+10. **The posting comes down.** When a board check reads Acme's whole feed and the listing is gone, it sets `posting_closed_at` and logs that it's no longer listed. An empty feed never closes anything, since that's more likely an outage than every opening filling at once. [How a job is tracked](inside-tracking.md).
 
 ## Monitor and advise: you act
 

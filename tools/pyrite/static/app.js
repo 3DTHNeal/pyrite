@@ -1077,7 +1077,7 @@ function freshnessPills(job, hints = true) {
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
-  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last pan didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
+  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
   if (job.may_be_repost && hints) pills.push(pill("muted", "May be a repost", "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. A hint only."));
   return [...pills, ...judgedPills(job, hints)];
 }
@@ -1114,7 +1114,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
-  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next pan passes on it. Undo the pass if it's still up.");
+  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
@@ -2110,7 +2110,7 @@ function pausePanel() {
     };
     fill(box,
       paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
-        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
+        : h("p", { class: "muted" }, "Hold the scheduled board check and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
       h("div", { class: "row" },
         paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
         h("label", {}, paused ? "Or pause until " : "Pause until ", day),
@@ -2534,7 +2534,7 @@ function industryCard(industry, index, cards) {
       settingsField("Employers", companies, "One per line. These always count."),
       settingsField("Skills it wants", wants, "One per line, to compare with your fact bank.")),
     h("label", { class: "check" }, anywhere, h("span", {}, "Keep jobs outside your area",
-      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next pan finds them."))),
+      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next board check finds them."))),
     skills,
     h("div", { class: "part-actions" }, part.save, part.status, remove), part.error);
   cards.add(card);

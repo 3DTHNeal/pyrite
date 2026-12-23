@@ -52,7 +52,7 @@ def _ago(hours: float) -> str:
 
 
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
-    """A pan in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
+    """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
     if stats.get("partial"):
         read += " picked with --only"
@@ -124,7 +124,7 @@ def _queue_line(job: dict[str, Any]) -> str:
     if job.get("ghost_risk"):
         said.append(f"possible ghost: {plain(job['ghost_reason'])}")
     if job.get("unconfirmed"):
-        said.append("not rechecked by the latest pan")
+        said.append("not rechecked by the latest board check")
     if job.get("scam_signs"):
         said.append(f"scam signs: {plain(', '.join(job['scam_signs']))}")
     if job.get("dealbreakers"):
@@ -136,8 +136,8 @@ def _queue_line(job: dict[str, Any]) -> str:
 def queue(data: dict[str, Any]) -> str:
     """`pyrite queue` for a person: when the boards were last read, then each list, best first."""
     hours = data["hours_since_sweep"]
-    lines = [f"The last full pan finished {_ago(hours)}." if hours is not None
-             else "No full pan has finished yet. `pyrite sweep` runs one."]
+    lines = [f"The last full board check finished {_ago(hours)}." if hours is not None
+             else "No full board check has finished yet. `pyrite sweep` runs one."]
     failing = data["failing_sources"]
     if failing:
         names = ", ".join(plain(source["company"]) for source in failing)

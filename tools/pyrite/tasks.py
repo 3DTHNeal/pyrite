@@ -21,7 +21,7 @@ from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
-LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
+LABELS = {SWEEP: "board check", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
           CHECK: "check of your drafts"}
 WRITERS = (CLAUDE, TAILOR, GENERIC, AI_USAGE)  # all have Claude write, so they take turns
 # The writers that write from your fact bank, so can't start while it's the example's or blank. The AI usage review
@@ -40,7 +40,7 @@ STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC:
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
 WAIT_SECONDS = 30
-# How long it waits for today's pan to start when one looks due, as when the two timers catch up together after the
+# How long it waits for today's board check to start when one looks due, as when the two timers catch up together after the
 # computer was asleep and the pan's random delay puts it after the run's. Then it goes ahead without it.
 PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
@@ -212,7 +212,7 @@ def not_ready(kind: str) -> str | None:
     the run's button with this as its reason, rather than asking to spend your Claude plan and then refusing."""
     if IS_EXAMPLE:
         if kind == SWEEP:
-            return "The demo doesn't read real job boards. In your own workspace, this pans them and checks your mail."
+            return "The demo doesn't read real job boards. In your own workspace, this reads them and checks your mail."
         if kind == TAILOR:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
         if kind == GENERIC:
@@ -363,7 +363,7 @@ def waiting(conn) -> dict[str, dict[str, Any]]:
         if kind not in LABELS or kind in found or not (launch.process_started(pid) == started if started else _alive(pid)):
             continue
         if behind == DUE:
-            detail = (f"The scheduled {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes for today's pan to start, "
+            detail = (f"The scheduled {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes for today's board check to start, "
                       "to judge this morning's postings.")
         else:
             detail = (f"The scheduled {LABELS[kind]} waits for the {behind} to finish, for up to {WAIT_MINUTES} minutes, "
@@ -395,7 +395,7 @@ def _wait_turn(conn, kind: str, say) -> str | None:
         waited = time.monotonic() - begun
         if other is None and kind in WRITERS and waited < 60 * PAN_GRACE_MINUTES and pan_due(conn):
             if told != DUE:
-                say(f"Today's pan hasn't started yet, so the {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes "
+                say(f"Today's board check hasn't started yet, so the {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes "
                     "for it, to judge this morning's postings.")
                 told = DUE
                 _note_wait(conn, kind, DUE)

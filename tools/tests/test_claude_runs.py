@@ -1640,7 +1640,7 @@ class RunsYouStart(Base):
         self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))
         # One started after the pan ended is another's, such as `pyrite discover`'s, and still counts.
         self.conn.execute("UPDATE tasks SET finished_at = '2026-01-01T00:00:00+00:00', ok = 1 WHERE id = ?", (task,))
-        self.assertEqual(tasks.going(self.conn), "pan")
+        self.assertEqual(tasks.going(self.conn), "board check")
 
     def test_the_buttons_start_a_background_worker(self):
         with mock.patch.object(claude_code.subprocess, "Popen") as popen, \
@@ -1800,7 +1800,7 @@ class TheScheduledRun(Base):
 
     def test_a_wait_whose_process_has_ended_isnt_shown(self):
         # As when the computer restarted while it waited, or it was killed outright: nothing cleared its note.
-        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
         self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
         with mock.patch.object(tasks.launch, "process_started", return_value=None):
             self.assertEqual(tasks.waiting(self.conn), {})
@@ -1808,7 +1808,7 @@ class TheScheduledRun(Base):
         self.assertEqual(tasks.waiting(self.conn), {})
         # One from a process that couldn't say when it started counts while its id is in use, as a run's does.
         with mock.patch.object(tasks.launch, "process_started", return_value=None):
-            tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+            tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
             self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
             with mock.patch.object(tasks, "_alive", return_value=False):
                 self.assertEqual(tasks.waiting(self.conn), {})
@@ -1817,9 +1817,9 @@ class TheScheduledRun(Base):
     def test_a_second_run_waiting_beside_the_first_keeps_showing_once_the_first_stops(self):
         # As a run started by hand beside the timer's: each notes and clears its own wait.
         self.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{tasks.WAITING}{tasks.CLAUDE}:{os.getpid() + 1}",
-                          json.dumps({"behind": "pan", "since": store.now(), "pid": os.getpid(),
+                          json.dumps({"behind": "board check", "since": store.now(), "pid": os.getpid(),
                                       "pid_started": launch.process_started(os.getpid())})))
-        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
         tasks._note_wait(self.conn, tasks.CLAUDE, None)
         self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
 

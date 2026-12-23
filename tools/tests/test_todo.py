@@ -302,11 +302,11 @@ class NotJudgedYet(Base):
         self.assertIn("Tailoring 1 of 3", item["detail"])
 
     def test_a_run_waiting_its_turn_says_so(self):
-        waiting = {"claude": {"since": store.now(), "detail": "The scheduled Claude run waits for the pan to finish."}}
+        waiting = {"claude": {"since": store.now(), "detail": "The scheduled Claude run waits for the board check to finish."}}
         with mock.patch.object(tasks, "waiting", return_value=waiting):
             item, _ = self.item()
         self.assertEqual(item["text"], "Claude run waiting its turn")
-        self.assertIn("waits for the pan to finish", item["detail"])
+        self.assertIn("waits for the board check to finish", item["detail"])
         self.assertIsNone(item.get("action"))
         self.assertTrue(item["busy"])
 

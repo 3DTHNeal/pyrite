@@ -286,7 +286,7 @@ def set_up_git(folder: Path) -> list[str]:
         told.append("Wrote a .gitignore that leaves out what shouldn't be kept, such as SQLite's working files, the "
                     "backups a save makes and the browser profile autofill signs in with.")
     told.append("data/pyrite.db goes in the repository on purpose. It's everything Pyrite tracks and it can't be "
-                "regenerated, so the repository is its backup. Commit when nothing is running, with no pan, Claude run "
+                "regenerated, so the repository is its backup. Commit when nothing is running, with no board check, Claude run "
                 "or dashboard save under way, so the copy is whole. Then:\n"
                 f'  git -C "{folder}" add -A\n'
                 f'  git -C "{folder}" commit -m "Back up my job search"\n'

@@ -2,11 +2,11 @@
 
 [All of the guide](README.md) · [How it works](how-it-works.md)
 
-Every posting a pan reads goes through plain code before Claude sees any of it. Some checks drop a posting, some move it up or down the list, and some only mark it so you can decide. A worked example is at the end. [Finding and ranking postings](prospects.md) has the settings. How a pan reads boards and places is in [How postings are found](inside-discovery.md).
+Every posting a board check reads goes through plain code before Claude sees any of it. Some checks drop a posting, some move it up or down the list, and some only mark it so you can decide. A worked example is at the end. [Finding and ranking postings](prospects.md) has the settings. How a board check reads boards and places is in [How postings are found](inside-discovery.md).
 
 ## Two numbers: the score and the priority
 
-- **The score** ([`score.py`](../tools/pyrite/score.py) `evaluate()`) decides whether a posting is kept at all and whether it may be tailored. It's worked out when a pan finds the posting and stored on the job's row in `data/pyrite.db`, with its reasons (`score_reasons`), role type (`track`), flags and kind of place (`location_kind`). The marks themselves follow your settings as they stand: every load reads the posting for them again (`flags_now()`), and only the points wait for a rescore.
+- **The score** ([`score.py`](../tools/pyrite/score.py) `evaluate()`) decides whether a posting is kept at all and whether it may be tailored. It's worked out when a board check finds the posting and stored on the job's row in `data/pyrite.db`, with its reasons (`score_reasons`), role type (`track`), flags and kind of place (`location_kind`). The marks themselves follow your settings as they stand: every load reads the posting for them again (`flags_now()`), and only the points wait for a rescore.
 - **The priority** (`rank` in the code) decides the order you, the to-do list and the daily run see things in. It's the score plus or minus points for age, reposts, preferred cities and industries, pay, rarity, distance and past rejections. It's never stored: `score.freshness()` and [`signals.py`](../tools/pyrite/signals.py) `read()` work it out each time the dashboard loads or a run builds its queue.
 
 Claude's verdict, the fit, is a third measure and a different kind: the score and priority hold the posting against what you asked for in `search.toml`, and the fit holds your record against the posting. Drafts ready to send go by a deadline within `decide_days`, then fit, then priority ([`pipeline.py`](../tools/pyrite/pipeline.py) `send_order()`), and `send_reasons()` says, on each, which of those decided its place against its neighbour. `fit_disagreement()` writes one line for the job panel when the score and the fit fall far apart, a score in the upper half of those a draft is written for with a stretch or skip, or one under `tailor_min_score` with a strong fit. Both explain; neither changes a number or the order.
@@ -26,7 +26,7 @@ A board's posting
   8. Claude      the daily run's verdict: strong, good, stretch or skip
 ```
 
-Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later pans pass over it.
+Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later board checks pass over it.
 
 ## Matching the title
 
@@ -57,7 +57,7 @@ Both get the location kind `elsewhere`, the flag **Outside your area** and no po
 
 The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `asks for what you listed +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. That one is the posting asking for keywords you listed, not skills on your record, which is Fit's business, so it doesn't say skills; a reason stored as `skills +40: ...` by an older version is shown in these words (`score.said_now()`). It names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot. There, and only there, a keyword whose pattern, and whose words made singular or plural, find nothing in what `facts.md` holds as true (outside **Do not use**, **Unsupported**, the contact details and **Confirmed lines**) is marked `(not found as written in your fact bank)`, as in `manage a team (not found as written in your fact bank)` (`stretch.marked_reasons()`): its points stay, since the Score is what you asked for, but it's plain which of them your record doesn't back.
 
-The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a pan or rescore before it reads anything and names the setting.
+The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a board check or rescore before it reads anything and names the setting.
 
 ## What drops, what moves, what marks
 
@@ -73,9 +73,9 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 ## Priority: age, reposts and preferences
 
-**Age.** Points come from `age_points` under `[freshness]`, rows of `[days, points]`; the example's are `[[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]]`, with `older_points = -20` beyond. Age counts from the **earliest date on record**, `first_posted_at`, so a repost can't make an old job look new. A board can move a date forward unseen, so for a board's listing the day a pan first found it is a floor, though not when there's no date at all, since the day it was found says nothing about how new it was then.
+**Age.** Points come from `age_points` under `[freshness]`, rows of `[days, points]`; the example's are `[[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]]`, with `older_points = -20` beyond. Age counts from the **earliest date on record**, `first_posted_at`, so a repost can't make an old job look new. A board can move a date forward unseen, so for a board's listing the day a board check first found it is a floor, though not when there's no date at all, since the day it was found says nothing about how new it was then.
 
-**Reposts.** Each repost costs `repost_penalty` and each re-date `redate_penalty`, together at most `max_penalty`. What counts as a repost is decided by the pan once every board is read: see [One job, however many listings](inside-discovery.md#one-job-however-many-listings).
+**Reposts.** Each repost costs `repost_penalty` and each re-date `redate_penalty`, together at most `max_penalty`. What counts as a repost is decided by the board check once every board is read: see [One job, however many listings](inside-discovery.md#one-job-however-many-listings).
 
 **Preferred cities and industries.** `promotion()` adds `city_points` for a city under `[promote]` in the location and `industry_points` for an industry the posting is in. Each list counts once, at its best match, "so a posting naming five preferred cities doesn't outrank one naming the right one". Postings have no industry field, so `_in_industry()` looks for the employer under `companies`, a term in the employer's name or the title, or the terms at least `mentions_needed` times (3 unless set) in the description. One mention isn't enough: "customers in automotive and aerospace" doesn't make an automotive job. Promotion never raises the score, so it can't rescue a dropped posting or get one past `tailor_min_score`.
 
@@ -87,7 +87,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
 
-**Not rechecked** (the latest full pan didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
+**Not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
 
 ## Pay: reading it and comparing it
 
@@ -137,14 +137,14 @@ The verdict's reach is narrow. Skip passes the job; anything else moves it to Be
 
 ## When scores are worked out again
 
-A stored score goes stale when the scoring code changes or the settings it reads change. The `meta` table records both, and `discover.rescore_if_outdated()` checks them at the start of every pan, before any board is read, so a prospect it drops is already among the rejected ones the boards' listings skip.
+A stored score goes stale when the scoring code changes or the settings it reads change. The `meta` table records both, and `discover.rescore_if_outdated()` checks them at the start of every board check, before any board is read, so a prospect it drops is already among the rejected ones the boards' listings skip.
 
 - **`score.VERSION`** (8 now) is raised by any change to what `evaluate()`, `quality.rejection()` or `gate()` returns for a stored posting. Changes to `freshness()`, `promotion()` and signals don't need it, since they're worked out on every load. It came from #27: an update's scoring fixes reached old postings only after a manual `pyrite rescore`, nothing said one was due, and in one workspace a later rescore dropped 2 of 69 prospects.
 - **`settings_key()`** fingerprints the settings `evaluate()` reads: places, tracks, `[scoring]`, the industries that let a track or place through, and `min_score`. `[freshness]`, city points and dealbreakers aren't in it, so changing them drops nothing.
 
 `rescore()` then scores every prospect still new from a board again. One that still passes gets its new score and reasons. One that doesn't is dropped and remembered as rejected, unless you've acted on it (`acted_on()`: a note, a pick, a verdict, a status of your own), so its history stays. Postings you added are rescored and never dropped; jobs past new keep the score they were decided on. Two things are left alone on purpose: a prospect that fails only for a town that can't be measured while the Census list of places is missing, since by name alone a nearby town would be dropped; and the deadline gate, since a rescore mustn't drop a job for a date, so the sweep passes on those instead and their record stays.
 
-A dropped prospect can't be brought back and the database can't be regenerated, so a pan's rescore that would drop any first copies `data/pyrite.db` into `data/backups/`, or waits for the next pan if it can't. **Rescore now** on the Profile tab backs up first too, and is refused while a run is going, since it could drop a prospect the run is working on (#104). Its preview uses the same `discover.judge()`, so what it shows is what happens. Postings dropped before a settings change are re-read by the next pan through `_let_in_again()`.
+A dropped prospect can't be brought back and the database can't be regenerated, so a board check's rescore that would drop any first copies `data/pyrite.db` into `data/backups/`, or waits for the next board check if it can't. **Rescore now** on the Profile tab backs up first too, and is refused while a run is going, since it could drop a prospect the run is working on (#104). Its preview uses the same `discover.judge()`, so what it shows is what happens. Postings dropped before a settings change are re-read by the next board check through `_let_in_again()`.
 
 ## A worked example
 

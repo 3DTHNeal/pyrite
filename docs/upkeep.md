@@ -20,7 +20,7 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 
 ## Backups, and putting one back
 
-`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day, and Pyrite makes one itself before a change it can't otherwise undo: before Put back, and before a pan's rescore drops prospects. Pyrite keeps the newest 10 you made, the newest 7 daily ones and the newest 10 it made itself, each counted apart, so its own copies never push out yours, and putting a copy back never deletes that copy. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and when it's the pan's daily copy that fails, the **Workspace and backup** section says so until a copy is made. That's the time to put one back.
+`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The board check also makes a copy once a day, and Pyrite makes one itself before a change it can't otherwise undo: before Put back, and before a board check's rescore drops prospects. Pyrite keeps the newest 10 you made, the newest 7 daily ones and the newest 10 it made itself, each counted apart, so its own copies never push out yours, and putting a copy back never deletes that copy. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and when it's the board check's daily copy that fails, the **Workspace and backup** section says so until a copy is made. That's the time to put one back.
 
 **Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going or a draft is being rewritten or checked, and restarts the dashboard on the copy. A database so damaged it won't open, or that fails SQLite's own check, is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. One that's only busy with a write is left as it is, and Put back says to try again. A copy made by a newer Pyrite than this one isn't put back until you update. In a terminal:
 
@@ -64,11 +64,11 @@ Pyrite watches job boards and Claude, and it watches itself too. Eight checks sa
 
 | Check | Fails or warns when |
 |---|---|
-| Pan, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
+| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
 | Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
 | Job boards | A board still tried hasn't been read for three days (a warning), or none has (a failure). |
 | Mail | Reply detection is set up and hasn't read mail for two days. |
-| Backups | There's none, the newest is over three days old (eight while paused), or the pan's daily copy failed. |
+| Backups | There's none, the newest is over three days old (eight while paused), or the board check's daily copy failed. |
 | Disk | Under 1 GB is free where the workspace is (a warning), or under 256 MB (a failure). |
 | Database | SQLite's quick check finds damage. It reads the whole file, so only `pyrite health --deep` runs it. |
 
@@ -76,7 +76,7 @@ A check that warns or fails shows in the status pop-up at the top of the dashboa
 
 **Alerts.** When a check first fails, a notification says which part of Pyrite needs a look, and when it's fixed, one more says so. An overdue run is told only once it has stayed overdue for ten minutes, since a computer that wakes after a run's time starts the run itself. Never again for the same incident, never for a warning, not when a pause or a schedule taken away turns a check off, and never naming an employer or why. A run failure that **When a run finishes or fails** already announced isn't announced twice. **Settings › Notifications › When Pyrite itself needs a look** turns them off; it's on unless you do.
 
-**What checks.** The dashboard checks every 15 minutes while it runs, and each pan and daily run checks as it ends, so each notices when the other stops. Nothing inside Pyrite is running when the dashboard is closed and both scheduled runs have stopped, so then nothing can notice: the dashboard says so as soon as it opens. To watch from outside, have any scheduler run
+**What checks.** The dashboard checks every 15 minutes while it runs, and each board check and daily run checks as it ends, so each notices when the other stops. Nothing inside Pyrite is running when the dashboard is closed and both scheduled runs have stopped, so then nothing can notice: the dashboard says so as soon as it opens. To watch from outside, have any scheduler run
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py health
@@ -86,7 +86,7 @@ It prints each check and exits 0 when all is well, 1 for a warning, 2 for a fail
 
 ## When something goes wrong
 
-**This morning's run didn't happen.** The pan and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:
+**This morning's run didn't happen.** The board check and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:
 
 - Windows: open Task Scheduler, find **Pyrite pan** or **Pyrite daily run** in the top folder, and read **Last Run Result** and the **History** tab.
 - Mac: read `~/Library/Logs/Pyrite/pan.log` or `run.log`.

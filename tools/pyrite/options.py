@@ -87,7 +87,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      "notes": ("Employers whose mail comes from another domain are listed under [inbox.domains] in profile/search.toml. "
                "docs/mail.md covers setting up either way of reading.",)},
     {"id": "run", "label": "Daily run", "status": None,
-     "intro": "When the pan and the morning Claude run start, and how much the run does.",
+     "intro": "When the board check and the daily run start, and how much the run does.",
      "panels": (
          {"title": "Each morning", "hint": "",
           "fields": (
@@ -145,7 +145,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("dashboard.notify_mail", "switch", "When mail looks like a reply or a scam",
                      "After each mail check that finds one.", default=False),
               _field("dashboard.notify_closing", "switch", "When a job closes within two days",
-                     "Jobs you've shortlisted, drafted or are fixing, once a day after the pan.", default=False),
+                     "Jobs you've shortlisted, drafted or are fixing, once a day after the board check.", default=False),
               _field("dashboard.notify_health", "switch", "When Pyrite itself needs a look",
                      "When a scheduled run is overdue or failed, Claude calls keep failing, no job board can be read, "
                      "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "

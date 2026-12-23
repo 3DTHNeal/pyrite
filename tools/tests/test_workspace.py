@@ -478,8 +478,8 @@ class NewWorkspace(unittest.TestCase):
         self.assertEqual([todo["what"] for todo in todos], [
             "No posting can score 55, the least the daily run writes a draft for (tailor_min_score): with your settings the "
             "most one can score is 50. So no draft is written unless you pick the job yourself.",
-            "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a pan "
-            "keeps (min_score). So a pan drops it."])
+            "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a board check "
+            "keeps (min_score). So it's dropped."])
         self.assertIn("lower the least a draft is written for, under Score limits there (tailor_min_score under [run]", todos[0]["fix"])
         self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[1]["fix"])
         # Limits a title and place can reach are left alone, with skills or without.
@@ -489,8 +489,8 @@ class NewWorkspace(unittest.TestCase):
         cfg["run"].update(min_score=60, tailor_min_score=70)
         bad = [todo for todo in WORKSPACE_TODOS(self.root, cfg) if "can score" in todo["what"]]
         self.assertEqual([(todo["severity"], todo["what"]) for todo in bad],
-                         [("bad", "No posting can score 60, the least a pan keeps (min_score): with your settings the most "
-                                  "one can score is 50. So a pan keeps none.")])
+                         [("bad", "No posting can score 60, the least a board check keeps (min_score): with your settings the most "
+                                  "one can score is 50. So a board check keeps none.")])
         # No role types yet, or a limit that isn't a number, is named as that and not as this.
         cfg["run"]["min_score"] = "sixty"
         self.assertFalse([todo for todo in WORKSPACE_TODOS(self.root, cfg) if "can score" in todo["what"]])
@@ -1018,8 +1018,8 @@ class Init(unittest.TestCase):
         # It leads with the one step that fills most of setup (#634).
         self.assertIs(blank, todos[0])
         self.assertEqual((blank["title"], blank["step"], blank["action"]), ("Start with your resume", "masters", "pick-resume"))
-        self.assertIn("profile/search.toml lists no roles under [[track]], so a pan keeps no postings.", whats)
-        self.assertIn("profile/search.toml watches no companies, so a pan reads no job boards.", whats)
+        self.assertIn("profile/search.toml lists no roles under [[track]], so a board check keeps no postings.", whats)
+        self.assertIn("profile/search.toml watches no companies, so a board check reads no job boards.", whats)
         # Named as blank, so not again as masters the assay can't read, or as the example's.
         self.assertFalse([what for what in whats if "can pass the assay" in what or "example's" in what or "Do not use" in what])
         # Filling in a file takes it off. A label with nothing after it, or a comment, is still blank.
