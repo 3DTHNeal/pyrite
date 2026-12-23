@@ -2,8 +2,8 @@
 between the copy and the record, Undo, an older database put back, a second I applied, a check again, and the commands.
 
 The rule: the database says what was sent, by fingerprint, and sent/ holds those files. A copy the database doesn't have
-on record was never the record if Pyrite made it, and is yours if it didn't: then you say which was sent. What's kept is
-one draft whole, never a mix, and a copy that gives way is set aside, not deleted."""
+on record may be what went, whoever made it (#694): To do and the job say it's there, and when it isn't the draft you say
+which was sent. What's kept is one draft whole, never a mix, and a copy that gives way is set aside, not deleted."""
 import hashlib
 import json
 import os
@@ -11,7 +11,7 @@ import sqlite3
 import unittest
 import unittest.mock as mock
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 
 import support
 from support import CFG, OnThePage
@@ -62,10 +62,10 @@ class Copies(Record):
         self.assertIsNone(store.sent_drift(self.row()))
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".") and p.name != store.MADE], [])
 
-    def killed(self):
+    def killed(self, **more):
         """I applied, stopped once the copy is made and before it's recorded."""
         with mock.patch.object(tracking, "keep_undo", side_effect=Killed), closing(store.connect(self.db)) as page, self.assertRaises(Killed):
-            server.apply_action(page, self.job, APPLIED, CFG)
+            server.apply_action(page, self.job, {**APPLIED, **more}, CFG)
 
     def undo(self):
         with closing(store.connect(self.db)) as page:
@@ -96,8 +96,9 @@ class Copies(Record):
         (self.folder / store.MADE).unlink(missing_ok=True)
 
 
-class PyritesOwnCopyIsNeverTakenForYours(Copies):
-    """The draft you saw is kept, whichever of these left an earlier copy in sent/."""
+class ACopyNothingRecorded(Copies):
+    """Pyrite's own copy, with nothing on record: you may have sent it, or not, so you're asked (#694). Whichever of these
+    left it there, what's kept is what you say."""
 
     def left_by_a_stop(self):
         self.killed()
@@ -105,7 +106,7 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
     def left_by_a_stop_then_undo(self):
         self.killed()
         self.mark("v2")
-        self.assertIsNone(self.press())
+        self.assertIsNone(self.press(keep="draft"))
         self.undo()
 
     def left_by_put_back(self):
@@ -116,7 +117,7 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
     def left_by_put_back_and_a_stop(self):
         self.left_by_put_back()
         self.mark("v2")
-        self.killed()
+        self.killed(keep="draft")
 
     def left_by_an_undo_that_stopped(self):
         self.assertIsNone(self.press())
@@ -140,7 +141,7 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
         put_back()
         self.undo()
 
-    def test_the_next_i_applied_keeps_the_draft_as_it_is_then(self):
+    def test_the_next_i_applied_asks_and_keeps_the_draft_if_thats_what_went(self):
         for how in (self.left_by_a_stop, self.left_by_a_stop_then_undo, self.left_by_put_back, self.left_by_put_back_and_a_stop,
                     self.left_by_an_undo_that_stopped, self.left_by_an_undo_of_another):
             with self.subTest(how.__name__):
@@ -148,7 +149,10 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
                 self.assertEqual((self.row()["applied_at"], self.recorded()), (None, {}))
                 before = self.which()
                 self.mark("v3")
-                self.assertIsNone(self.press())
+                if before:
+                    self.assertIn("nothing on record says it was sent. Which did you send?", self.press() or "")
+                    self.assertEqual((self.row()["applied_at"], self.recorded(), self.which()), (None, {}, before))
+                self.assertIsNone(self.press(keep="draft"))
                 self.assertRecordIs("v3")
                 # Nothing is deleted: the copy that was there is set aside, and the timeline says where.
                 self.assertIn(before, [None, *self.aside().values()])
@@ -175,11 +179,20 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
         self.assertEqual(self.aside(), {})
         self.assertNotIn("set-aside", self.timeline()[-1])
 
+    def test_the_copy_is_the_record_if_thats_what_went(self):
+        self.left_by_put_back()
+        self.mark("v2")
+        self.assertIsNone(self.press(keep="sent"))
+        self.assertRecordIs("v1")
+        self.assertEqual(self.aside(), {})
+
     def test_two_in_a_day_each_keep_a_name_of_their_own(self):
+        put_back = self.backup()
         for name in ("v2", "v3"):
-            self.left_by_put_back()
+            self.assertIsNone(self.press(keep="draft"))
+            put_back()
             self.mark(name)
-        self.assertIsNone(self.press())
+        self.assertIsNone(self.press(keep="draft"))
         self.assertEqual(list(self.aside().values()), ["v1", "v2"])
         day = date.today().isoformat()
         self.assertEqual(list(self.aside()), [f"sent-set-aside-{day}", f"sent-set-aside-{day}-2"])
@@ -187,7 +200,9 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
     def test_the_commands_keep_to_the_same_rule(self):
         self.left_by_put_back()
         self.mark("v2")
-        said = self.command("status", self.job, "applied")
+        self.assertIn("--keep draft", self.command("status", self.job, "applied"))
+        self.assertIsNone(self.row()["applied_at"])
+        said = self.command("status", self.job, "applied", "--keep", "draft")
         self.assertIn("The copy that was there is in sent-set-aside-", said)
         self.assertRecordIs("v2")
 
@@ -197,17 +212,79 @@ class PyritesOwnCopyIsNeverTakenForYours(Copies):
         self.conn.commit()
         self.assertEqual(server.job_detail(self.conn, self.job, CFG)["sent_files"], [])
 
-    def test_a_list_that_cant_be_read_asks_rather_than_guess(self):
+    def test_an_undo_leads_to_no_question(self):
+        self.assertIsNone(self.press())
+        self.undo()
+        self.assertEqual(self.said(), "")
+        self.mark("v2")
+        self.assertIsNone(self.press())
+        self.assertRecordIs("v2")
+
+    # ---- What To do and the job say before you send it ----
+
+    KEPT = "Pyrite kept a copy to send on December 20. If you sent it, press I applied."
+
+    def dated(self, when=None):
+        when = when or datetime(datetime.now().year, 12, 20, 15, 30)
+        for path in store.sent_copies(self.folder):
+            os.chmod(path, 0o600)
+            os.utime(path, (when.timestamp(),) * 2)
+
+    def said(self):
+        return server.job_detail(self.conn, self.job, CFG)["kept_copy"]
+
+    def order(self):
+        return next(o for o in server.build_state(self.conn, CFG)["orders"] if o.get("job_id") == self.job)
+
+    def test_to_do_and_the_job_say_its_there_and_when(self):
+        self.assertEqual((self.said(), self.order()["detail"]), ("", "Read it through, then send."))
+        for how in (self.left_by_put_back, self.left_by_a_stop):
+            with self.subTest(how.__name__):
+                how()
+                self.dated()
+                self.assertEqual(self.said(), self.KEPT)
+                order = self.order()
+                self.assertEqual((order["kind"], order["detail"], order["whole"]), ("Send", self.KEPT, True))
+                self.start_again()
+
+    def test_it_leads_whatever_else_the_item_says_and_the_draft_may_have_changed_since(self):
         self.left_by_put_back()
         self.mark("v2")
-        for text in ("", "[]", '{"resume.md": 3}', "\x00"):
-            with self.subTest(text):
-                (self.folder / store.MADE).write_text(text, encoding="utf-8")
-                self.assertIn("Which did you send", self.press() or "")
+        self.dated()
+        self.conn.execute("UPDATE jobs SET fit = 'strong', fit_reason = 'Runs the same planner.' WHERE id = ?", (self.job,))
+        self.assertEqual(self.order()["detail"], f"{self.KEPT} Runs the same planner.")
+        self.resume.write_text("Edited since.", encoding="utf-8")
+        order = self.order()
+        self.assertEqual(order["kind"], "Check again")
+        for words in (order["detail"], order["own"]):
+            self.assertTrue(words.startswith(self.KEPT), words)
+
+    def test_one_from_another_year_gives_it(self):
+        self.left_by_put_back()
+        self.dated(datetime(2024, 1, 2, 12))
+        self.assertIn("a copy to send on January 2, 2024. If", self.said())
+
+    def test_one_pyrite_cant_say_it_made_isnt_called_its_own(self):
+        self.by_hand()
+        self.dated()
+        self.assertEqual(self.said(), "There's a copy in sent/ in this job's folder from December 20. If you sent it, press I applied.")
+
+    def test_nothing_is_said_once_its_on_record_or_before_its_ready(self):
+        self.left_by_put_back()
+        self.assertIsNone(self.press())
+        self.assertEqual(self.said(), "")
+        self.undo()
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
+        self.assertEqual(self.said(), "", "a blocked draft has no I applied to press")
+
+    def test_a_file_that_isnt_a_document_is_no_copy(self):
+        self.sent.mkdir()
+        (self.sent / "Thumbs.db").write_bytes(b"x")
+        self.assertEqual(self.said(), "")
 
 
 class WhichWasSent(Copies):
-    """A copy in sent/ that differs from the draft, and that Pyrite can't say it made: only you know which went."""
+    """A copy in sent/ that differs from the draft, and that Pyrite didn't make, or can't say it did."""
 
     def test_i_applied_names_it_and_records_nothing_until_you_say(self):
         for how in (self.by_hand, self.older_pyrite):
@@ -321,7 +398,7 @@ class TheRecordWinsOverTheFolder(Copies):
         put_back_v1 = self.backup()
         put_back_unsent()
         self.mark("v2")
-        self.assertIsNone(self.press())  # v1 is set aside.
+        self.assertIsNone(self.press(keep="draft"))  # v1 is set aside.
         put_back_v1()
         self.assertEqual((self.drift()["differs"], self.drift()["found"]), (["resume.md"], True))
         self.keeps()
@@ -452,6 +529,25 @@ class OnThePageWhichWasSent(OnThePage, Copies):
                 if pick != "Cancel":
                     self.undo()
                     store._remove_folder(self.sent)
+
+    def test_to_do_and_the_panel_say_you_may_have_sent_it(self):
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        put_back()
+        kept = "If you sent it, press I applied."
+
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            overview = page.inner_text("#job-panel-overview .kept-copy")
+            page.click("#drawer [role=tab][data-tab=documents]")
+            documents = page.inner_text("#job-panel-documents .kept-copy")
+            page.keyboard.press("Escape")
+            orders = page.inner_text("#orders")
+            page.evaluate("location.hash = '#pipeline/ready'")
+            page.wait_for_selector(".ready-holds")
+            return overview, documents, orders, page.inner_text(".ready-holds")
+        for said in self.on_page(look, f"#job-{self.job}"):
+            self.assertIn(kept, said)
 
     def test_a_record_that_came_apart_says_so_and_offers_the_way_back(self):
         self.assertIsNone(self.press())

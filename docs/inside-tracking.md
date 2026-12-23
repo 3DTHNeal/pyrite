@@ -79,11 +79,11 @@ Documents become a record the moment they leave: if Globex calls in three weeks,
 
 ### When `sent/` and the database disagree
 
-The database holds the fingerprints of what was sent and `sent/` holds the files, so a stop between the two, Undo, an older database put back or a file changed by hand can part them. One rule in `store.freeze_sent()` settles every case (#670, #673):
+The database holds the fingerprints of what was sent and `sent/` holds the files, so a stop between the two, Undo, an older database put back or a file changed by hand can part them. One rule in `store.freeze_sent()` settles every case (#670, #673, #694):
 
 - **What the database has on record is what was sent.** When `sent/` isn't that, `store.sent_drift()` says so on the job's Documents tab, with a button that puts the files back from wherever ones with those fingerprints still are: `sent/`, the folder or a copy set aside. If they're nowhere, only you can say that what's there now is what you sent.
-- **With nothing on record, a copy Pyrite made was never the record**, so the next **I applied** keeps the draft you see. `.sent-by-pyrite.json` (`store.MADE`) lists the fingerprint of every file Pyrite has put in `sent/`. It's written before the copy takes its place and only ever added to, so a stop can't leave a copy it doesn't know.
-- **A copy it didn't make is yours.** When it's the same as the draft, nothing is asked. When it isn't, **I applied** raises `store.WhichSent` and the page asks which you sent, as `--keep draft` or `--keep sent` says on the command line. A copy kept by an older Pyrite is asked about too, since nothing says who made it.
+- **With nothing on record, a copy in `sent/` may be what you sent, whoever made it**: after an older database is put back, or a stop as **I applied** was being recorded, only you know (#694). To do, the Ready to send page and the job all say it's there and from which day (`store.kept_copy()`), so you don't apply twice. When it's the same as the draft, nothing is asked. When it isn't, **I applied** raises `store.WhichSent` and the page asks which you sent, as `--keep draft` or `--keep sent` says on the command line.
+- **Pyrite knows its own copies.** `.sent-by-pyrite.json` (`store.MADE`) lists the fingerprint of every file Pyrite has put in `sent/`. It's written before the copy takes its place and only ever added to, so a stop can't leave a copy it doesn't know. It's how the job says "Pyrite kept a copy", and how one recorded as applied to without a draft doesn't show Pyrite's old copy as what went.
 - **What's kept is one draft, whole.** The copy that gives way is moved to `sent-set-aside-<date>/`, never deleted, and the timeline names the folder. Undo moves it back.
 
 An unsent job's old `sent/` doesn't make its folder a record: a check judges it as the draft it is (`checks.check_application()`'s `sent`).

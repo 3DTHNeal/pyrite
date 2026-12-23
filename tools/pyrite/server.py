@@ -296,6 +296,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["changed_after_sending"] = [] if acknowledged else changed
     # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.
     job["acknowledged_changes"] = changed if acknowledged else []
+    # A copy already in sent/ that nothing recorded: you may have applied before an older database was put back (#694).
+    job["kept_copy"] = store.kept_copy(row)
     job["sent_files"] = [p.relative_to(ROOT).as_posix() for p in store.sent_on_record(row)] if job["frozen"] else []
     # The whole row, because priority reads the description even when the page isn't sent it.
     job.update(scoring.freshness(dict(row), cfg, date.fromisoformat(today), swept_at))
@@ -547,6 +549,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
+    before_ready = len(orders)
     for job in ready:
         if job.get("refreshing"):
             continue  # Its new verdict isn't in yet. The Ready to send page says to wait for it.
@@ -573,7 +576,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                                                          "so check it again before you send.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
-                  or job["notes"] or "Read it through, then send.")
+                  or job["notes"] or ("" if job.get("kept_copy") else "Read it through, then send."))
         # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548). The first
         # is tagged Send first, and the one after it says the comparison (#635).
         why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
@@ -581,6 +584,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
+    # One you may have sent already says so first, and in full (#694).
+    kept = {job["id"]: job["kept_copy"] for job in ready if job.get("kept_copy")}
+    for order in orders[before_ready:]:
+        if said := kept.get(order["job_id"]):
+            order.update(detail=joined(said, order["detail"]), whole=True, **({"own": joined(said, order["own"])} if "own" in order else {}))
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.

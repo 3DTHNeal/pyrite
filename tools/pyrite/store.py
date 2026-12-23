@@ -917,8 +917,9 @@ def _remove_folder(folder: Path) -> None:
 # and the commit, Undo, an older database put back, a file changed by hand. One rule settles them all (#645, #670, #673):
 # - What the database has on record is what was sent. A sent/ that isn't that is said (`sent_drift`), and put right from
 #   wherever files with those fingerprints still are.
-# - With nothing on record, a copy Pyrite made was never the record: the next I applied keeps the draft you see. MADE
-#   says which those are. A copy it didn't make is yours, and counts: if it isn't the draft's, you say which was sent.
+# - With nothing on record, a copy there may be what went or may not, whoever made it: you may have applied before you put
+#   an older database back. A draft ready to send says it's there (`kept_copy`), and if it isn't the draft's, you say which
+#   was sent (#694). MADE says which copies are Pyrite's own.
 # - What's kept is one draft whole, never some of each, and a copy that gives way is set aside, never deleted.
 
 # Beside sent/: the fingerprints of every file Pyrite has put there, by name. It's written before a copy takes its place
@@ -929,12 +930,12 @@ KEEP_DRAFT, KEEP_SENT = "draft", "sent"
 
 
 class WhichSent(ValueError):
-    """A copy in sent/ that Pyrite didn't make isn't the draft's, so only the person knows which was sent. `files` are
+    """A copy in sent/ that nothing recorded isn't the draft's, so only the person knows which was sent. `files` are
     those there, and `str()` says which differ."""
 
     def __init__(self, files: list[str], differs: list[str]):
         super().__init__(f"{SENT_FOLDER}/ in this job's folder already holds a copy that isn't this draft, in "
-                         f"{_and(differs)}, and Pyrite can't tell who put it there. "
+                         f"{_and(differs)}, and nothing on record says it was sent. "
                          "Which did you send? Nothing was recorded.")
         self.files = files
 
@@ -997,6 +998,26 @@ def sent_on_record(job) -> list[Path]:
         return copies
     yours = _yours(folder, _held(folder))
     return [path for path in copies if path.name in yours]
+
+
+def kept_copy(job) -> str:
+    """What a draft ready to send says of a copy already in its sent/, or "". Nothing recorded it as sent, as after an older
+    database is put back or a stop as I applied was recorded, so you may have applied already, and only you know (#694)."""
+    if IS_EXAMPLE or job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
+        return ""
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    if not held:
+        return ""
+    # The day a copy was made is its files' own: copying a document stamps it anew.
+    try:
+        on = datetime.fromtimestamp(max((folder / SENT_FOLDER / name).stat().st_mtime for name in held)).astimezone().date()
+        day = f"{on:%B} {on.day}" + (f", {on.year}" if on.year != datetime.now().astimezone().year else "")
+    except (OSError, OverflowError, ValueError):
+        day = ""
+    said = (f"There's a copy in {SENT_FOLDER}/ in this job's folder" + (f" from {day}" if day else "") if _yours(folder, held)
+            else "Pyrite kept a copy to send" + (f" on {day}" if day else ""))
+    return f"{said}. If you sent it, press I applied."
 
 
 def sent_folders() -> dict[str, bool]:
@@ -1094,19 +1115,17 @@ def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None 
     source = source or folder
     here = {path.name: path for path in sorted(source.iterdir()) if path.is_file() and is_sent_document(path)} if source.is_dir() else {}
     differs = [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
-    yours = _yours(folder, held)
     if keep == KEEP_SENT and not held:
         raise ValueError(f"There's no copy in {SENT_FOLDER}/ to keep.")
-    if keep == KEEP_SENT or (yours and not here):
+    if keep == KEEP_SENT or (held and not here):
         import stat
 
         for name in held:
             os.chmod(folder / SENT_FOLDER / name, stat.S_IREAD)
         _record_copy(conn, job_id, held, f"Kept the {_files(held)} already in {SENT_FOLDER}/ as what you sent")
         return held
-    asked = [name for name in yours if name in differs]
-    if asked and not keep:
-        raise WhichSent(sorted(held), sorted(asked))
+    if differs and not keep:
+        raise WhichSent(sorted(held), sorted(differs))
     return _copy_in(conn, job_id, folder, here, held, "Kept a read-only copy of") if here else {}
 
 

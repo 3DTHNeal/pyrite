@@ -370,8 +370,8 @@ async function jobAction(id, body) {
   return answer;
 }
 
-// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and that Pyrite didn't make,
-// then sent again with the answer (#673). Not answered, nothing is recorded.
+// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
+// sent again with the answer (#673, #694). Not answered, nothing is recorded.
 async function sendAction(id, body) {
   const path = `/api/job/${id}/action`;
   try {
@@ -392,7 +392,7 @@ function askWhichSent(id, files) {
     const pick = (label, value, cls = "btn") => h("button", { class: cls, type: "button", onclick: () => { keep = value; box.close(); } }, label);
     const box = h("dialog", { class: "dialog which-sent", "aria-labelledby": "which-sent-title" },
       h("h2", { id: "which-sent-title" }, "Which did you send?"),
-      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and Pyrite can't tell who put it there."),
+      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and nothing on record says it was sent."),
       h("ul", {}, files.map((file) => h("li", {}, folder
         ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
       h("p", { class: "muted" }, "Your pick is kept as the record of what you sent. Nothing is deleted."),
@@ -3628,6 +3628,11 @@ function changedBlock(job) {
     recheckButton(job));
 }
 
+// A draft whose sent/ holds a copy already, which nothing recorded: you may have applied before an older database was put
+// back (#694).
+const keptCopyBlock = (job) => (job.kept_copy ? h("div", { class: "callout kept-copy" },
+  h("strong", {}, "You may have sent this one"), h("p", {}, job.kept_copy)) : null);
+
 // A sent job whose sent/ isn't what was recorded, as after an older database is put back: what's off, and the one button
 // that settles it. It takes the place of the block that calls those copies what went out.
 function sentDriftBlock(job) {
@@ -5394,6 +5399,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       replyBlock(job),
       applyRow(job, href),
       changedBlock(job),
+      keptCopyBlock(job),
       stuckBlock(job),
       beforeSendBlock(job),
       offerTermsBlock(job),
@@ -5418,6 +5424,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     documents: [
       autofillBlock(job),
       sentDriftBlock(job) || frozenBlock(job),
+      keptCopyBlock(job),
       checkBlock(job),
       job.status === "ready" ? null : toolsRow(job),
       refreshBlock(job),
