@@ -54,6 +54,12 @@ class Offer(Tmp):
         # Kept outside profile/, so a run doesn't take it for a change to the fact bank.
         self.assertFalse(any("offer" in path.name for path in (self.root / "profile").iterdir()))
 
+    def test_the_preview_says_once_what_it_fills_in(self):
+        # #689: the sentence above the box says it, so a box of file words under it pushed Save these off the screen.
+        found, _page = self.imported()
+        self.assertIn("facts", found["changes"])
+        self.assertEqual([note for note in found["notes"] if note.startswith("Fills in")], [])
+
     def test_to_do_lists_it_under_finish_setup(self):
         self.imported()
         items = self.todo()

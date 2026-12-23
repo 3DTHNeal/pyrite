@@ -480,7 +480,7 @@ class NewWorkspace(unittest.TestCase):
             "most one can score is 50. So no draft is written unless you pick the job yourself.",
             "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a pan "
             "keeps (min_score). So a pan drops it."])
-        self.assertIn("lower the least a draft is written for, under Score limits there (tailor_min_score under [run]", todos[0]["fix"])
+        self.assertIn("lower the least a draft is written for, in Score limits, under Advanced there (tailor_min_score under [run]", todos[0]["fix"])
         self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[1]["fix"])
         # Limits a title and place can reach are left alone, with skills or without.
         cfg["run"].update(min_score=25, tailor_min_score=35)
@@ -998,16 +998,17 @@ class Init(unittest.TestCase):
         self.assertIn("\ncurrent_pay = 90000  # a year's base pay now, before tax.", saved)
 
     def test_doctor_says_when_miles_from_home_cannot_be_measured(self):
-        # #333: Profile's Needs you lists it, under Where you'll work, while the Census list is missing.
+        # #333: Profile's Needs you lists it, under Where you'll work, while the Census list is missing. It opens that
+        # section without that section waiting on it, or setup would never end while the list can't be had (#680).
         self.init("--name", "Sam Doe")
         cfg = self.cfg()
         cfg["location"] = {**cfg.get("location", {}), "home": "Springfield, IL", "radius_miles": 25}
         with tempfile.TemporaryDirectory() as empty, mock.patch.object(doctor.nearby, "folder", lambda: Path(empty)):
-            found = [todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("step") == "where"]
+            found = [todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("tab") == "profile/where"]
             self.assertEqual([todo["title"] for todo in found], ["Miles from home can't be measured yet, so only the towns "
                                                                  "you name and your home town count as local."])
             cfg["location"]["radius_miles"] = None
-            self.assertFalse([todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("step") == "where"])
+            self.assertFalse([todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("tab") == "profile/where"])
 
     def test_doctor_reports_what_a_blank_workspace_leaves_empty(self):
         self.init("--name", "Sam Doe", "--blank")

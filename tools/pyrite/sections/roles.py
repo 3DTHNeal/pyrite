@@ -652,11 +652,6 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     levels = _with_scoring(new_cfg)["scoring"]
     if any(w["needs_level"] for w in wanted) and not levels["level_top"] and not levels["level_mid"]:
         notes.append("A role type that needs a senior title takes nothing while there are no top-level or senior words.")
-    if changed:
-        notes.append("Saving changes search.toml, not your prospects. Once it's saved, Rescore now under Your prospects "
-                     "scores them again as the preview shows. Left alone, they're scored again by the next pan, before it "
-                     "reads the boards, or by `pyrite rescore`. The next check of the boards also reads again the "
-                     "postings left out before that the new settings let in.")
     test = _one_line(edits.get("test"), "The title to try")
     return Draft(out, count, notes, {
         "test": try_title(test, new_cfg) if test else None,

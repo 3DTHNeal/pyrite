@@ -680,6 +680,9 @@ def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
         group["orders"].append(order)
     for group in groups.values():
         actions = {order.get("action") for order in group["orders"]}
+        # A first run's one step that fills most of setup is on show, however many follow it (#634).
+        if "pick-resume" in actions:
+            group["open_up_to"] = len(group["orders"])
         group["action"] = actions.pop() if len(actions) == 1 else None
         # Send says how many of its drafts have something worth a look, which each one's tag names (#582).
         warned = sum(bool(order.get("worth_a_look")) for order in group["orders"])
@@ -2409,6 +2412,12 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
         file, text = imported.get("file"), imported.get("text")
         if isinstance(file, str) and file.strip() and isinstance(text, str) and text.strip():
             resumeimport.keep_offer(file, text)
+        return _profile_page()
+    if body.get("step") == "where" and body.get("remote_only") is True:
+        # The answer "No, remote only" to setup's question may change no file, so it's kept on its own (#680).
+        if body.get("changes"):
+            _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "where")
+        workspace.say_remote_only()
         return _profile_page()
     if body.get("step") != "gaps":
         return _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), body.get("step"))

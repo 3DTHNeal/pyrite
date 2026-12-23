@@ -39,7 +39,16 @@ profileStep("roles", {
         profileLeftOut(leftOut, last.left_out, "title");
       }
     });
-    const changed = (now) => send({
+    // A role type you're still filling in has no title yet, which the draft refuses, so it waits until you leave it (#690).
+    const cards = new Map();
+    let held = null;
+    const filling = () => form.tracks.find((t) => !t.removed && !(t.name.trim() && (t.titles.length || t.patterns.length))
+      && (t.name.trim() || t.titles.length || t.patterns.length) && cards.has(t) && cards.get(t).contains(document.activeElement)) || null;
+    const changed = (now) => {
+      held = filling();
+      if (!held) draft(now);
+    };
+    const draft = (now) => send({
       tracks: form.tracks.filter((t) => !t.removed).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
         patterns: t.patterns, needs_level: t.needs_level, industries: t.industries, emphasis: t.emphasis })),
       roles_so_far: form.roles_so_far,
@@ -162,7 +171,7 @@ profileStep("roles", {
             ? "With any picked, this role type takes only postings in them, judged as Cities and industries judges them. With none, it takes any."
             : "Add industries under Settings › Cities and industries to pick from them here."));
       };
-      return h("div", { class: "profile-employer" },
+      const card = h("div", { class: "profile-employer" },
         h("div", { class: "row" }, h("small", { class: "muted" }, `${live + 1}.`), name, h("span", { class: "spacer" }),
           move(-1, "Move up", "↑"), move(1, "Move down", "↓"), remove),
         profileField("Job titles", editable(track.titles, track.index === null ? [] : was.titles,
@@ -180,6 +189,14 @@ profileStep("roles", {
         h("label", { class: "profile-choice" }, level, "Needs a senior title"),
         industries(),
         profileField("What drafts lead with", emphasis, "Saved under Emphasis by track in run-notes.md, which the daily run reads."));
+      card.addEventListener("focusout", (e) => {
+        if (held === track && !card.contains(e.relatedTarget)) {
+          held = null;
+          draft(true);
+        }
+      });
+      cards.set(track, card);
+      return card;
     };
     const drawTracks = () => {
       let live = 0;
@@ -271,6 +288,7 @@ profileStep("roles", {
         return;
       }
       const job = (j) => `${j.company}: ${j.title}`;
+      const after = h("p", { class: "muted" }, "After saving, press Rescore now, or the next board check does it.");
       const dropped = p.dropped.length + p.more_dropped;
       fill(prospects,
         h("p", {}, h("b", {}, `Of ${profileCount(p.total, "prospect")}, ${p.kept} would be kept and ${dropped} would no longer pass.`),
@@ -286,7 +304,7 @@ profileStep("roles", {
             : h("li", {}, `${job(j)}: ${j.before} → ${j.after}`,
               j.track_after !== j.track_before ? h("span", { class: "muted" }, `, ${j.track_before || "no role type"} → ${j.track_after || "no role type"}`) : null))),
           p.more_moved ? h("small", { class: "muted" }, `… and ${p.more_moved} more`) : null)
-          : h("p", { class: "muted" }, "No score that's kept would change."));
+          : h("p", { class: "muted" }, "No score that's kept would change."), after);
     }
 
     // ---- Never these titles: groups to tick, and taking off a pattern that drops a title you want ----
@@ -370,35 +388,37 @@ profileStep("roles", {
         h("h3", { class: "profile-sub" }, "Skills you'd like to use"),
         h("small", { class: "muted" }, `A posting that names one scores ${data.skill_points} more, up to 40 for skills in all, so the jobs that use what you know come first and reach the score a draft is written for. Write each as a posting would, such as Python, Kubernetes or data pipelines.`),
         skillsBox, skillAdder),
-      h("div", { class: "profile-pair" },
-        h("section", { class: "panel stack", "aria-label": "Senior titles" },
-          h("h3", { class: "profile-sub" }, "Senior titles"),
-          h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words. Top-level words add 10 points, senior ones 5."),
-          profileField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
-          profileField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
-        h("section", { class: "panel stack", "aria-label": "Never these titles" },
-          h("h3", { class: "profile-sub" }, "Never these titles"),
-          h("small", { class: "muted" }, "A title with any of these is dropped, whatever else it says. Each is whole words in any case, so intern doesn't catch Internal. Add \\w* to catch endings."),
-          editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None.", redraw: excludeDraws, onChange: () => drawGroups() }),
-          h("b", {}, "Common ones to leave out"),
-          h("small", { class: "muted" }, "Ticking one adds its words to the list above, and clearing it takes them off."),
-          groupsBox)),
-      h("section", { class: "panel stack", "aria-label": "Score limits" },
-        h("h3", { class: "profile-sub" }, "Score limits"),
-        h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second the morning run writes no draft for it, unless you pick the job yourself. Saved as min_score and tailor_min_score under [run] in search.toml."),
-        h("div", { class: "profile-pair" },
-          profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
-          profileField("The least a draft is written for", limit("tailor_min_score", "The least a draft is written for")))),
+      h("section", { class: "panel stack", "aria-label": "Never these titles" },
+        h("h3", { class: "profile-sub" }, "Never these titles"),
+        h("small", { class: "muted" }, "Tick what to leave out. A title with one of its words is dropped, whatever else it says. The words are under Advanced below."),
+        groupsBox),
       h("section", { class: "panel stack", "aria-label": "Try a title" },
         h("h3", { class: "profile-sub" }, "Try a title"), title, tested),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
-      h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: points for skills, and flags"),
-        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card; 0 only marks it, and points below 0 add. Below the least a board check keeps, under Score limits, it isn't kept.`),
+      // All of it works as it comes, so none of it is between a first job title and Save (#690).
+      h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: senior titles, words to drop, score limits, points and flags"),
+        h("div", { class: "profile-parts" }, h("div", { class: "profile-pair" },
+          h("section", { class: "stack", "aria-label": "Senior titles" },
+            h("b", {}, "Senior titles"),
+            h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words. Top-level words add 10 points, senior ones 5."),
+            profileField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
+            profileField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
+          h("section", { class: "stack", "aria-label": "Words to drop" },
+            h("b", {}, "Words to drop"),
+            h("small", { class: "muted" }, "What Never these titles goes by: the words ticked there, and any you add. Each is whole words in any case, so intern doesn't catch Internal. Add \\w* to catch endings."),
+            editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None.", redraw: excludeDraws, onChange: () => drawGroups() }))),
+        h("section", { class: "stack", "aria-label": "Score limits" },
+          h("b", {}, "Score limits"),
+          h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second the morning run writes no draft for it, unless you pick the job yourself. Saved as min_score and tailor_min_score under [run] in search.toml."),
+          h("div", { class: "profile-pair" },
+            profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
+            profileField("The least a draft is written for", limit("tailor_min_score", "The least a draft is written for")))),
+        h("section", { class: "stack", "aria-label": "Points and flags" }, h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card; 0 only marks it, and points below 0 add. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
         h("b", {}, "Flags"), flagsBox,
-        h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.flags.push(["", "", ""]); drawFlags(); } }, "+ Add a flag"))),
+        h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.flags.push(["", "", ""]); drawFlags(); } }, "+ Add a flag"))))),
       blockedBox, review);
     drawTracks();
     drawRows();
@@ -412,7 +432,7 @@ profileStep("roles", {
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How a title is read"),
         h("p", {}, "A plain title such as “data engineer” matches as whole words in any case, so it takes “Senior Data Engineer, Platform” but not “Data Engineering Manager”."),
         h("p", {}, "Order matters: a title goes to the first role type that takes it, and that decides what its drafts lead with."),
-        h("p", { class: "muted" }, "Saving changes search.toml, not the prospects you have. Rescore now, under Your prospects once you've saved, scores them again as the preview shows, or the next pan does before it reads the boards. The next board check also reads again the postings left out before that your new settings let in.")),
+        h("p", { class: "muted" }, "The next board check also reads again the postings left out before that your new settings let in.")),
     };
   },
 });

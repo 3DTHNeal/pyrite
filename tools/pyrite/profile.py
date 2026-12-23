@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import tomllib
+from collections.abc import Collection
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -335,8 +336,8 @@ def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
 
 
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
-               found: dict[str, Any] | None = None) -> dict[str, tuple[bool, str]]:
-    """Each section's one-line summary, and whether it's set at all."""
+               found: dict[str, Any] | None = None, used: Collection[str] = ()) -> dict[str, tuple[bool, str]]:
+    """Each section's one-line summary, and whether it's set at all. `used` names the sections you've saved from."""
     found = found or gaps.view()
     name = str(cfg.get("candidate", {}).get("name", "")).strip()
     contact = factsdoc.Doc(texts["facts"]).contact()
@@ -374,7 +375,6 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     # Places are plain names. Patterns are written by hand, and one may be a whole state, so they're counted apart.
     named = len(score._plain(location.get("places")))
     patterns = len(location.get("local", [])) + len(location.get("local_exact", []))
-    places = named + patterns
     counted = ([util.plural(named, "place")] if named else []) + \
         ([util.plural(patterns, "pattern" if named else "location pattern")] if patterns else [])
     where = [" and ".join(counted)] if counted else []
@@ -383,6 +383,9 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     where = [within, *where] if within else where
     where += ["remote" if location.get("accept_remote", True) else "no remote"]  # Taken unless it's turned off.
     where += ["will relocate"] if location.get("accept_relocation") else []
+    where_said = workspace.where_said(cfg)
+    if not where_said and where == ["remote"]:
+        where = ["remote only so far"]
     watched, by_hand = _watched(cfg), len(cfg.get("manual_check", []))
     promote = cfg.get("promote", {})
     cities, industries = len(promote.get("cities", [])), len(promote.get("industry", []))
@@ -393,9 +396,10 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "achievements": (facts > 0, f"{util.plural(facts, 'fact')} in {util.plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done" + _reviewed(cfg)),
         "skills": (terms > 0, f"{util.plural(terms, 'approved term')}" if terms else "No approved terms"),
-        # Each of these waits on something of yours to work with, so none is set until there is (#537).
-        "import_facts": (facts > 0, "From resumes and letters you have"),
-        "interview": (facts > 0, "A few questions about one role"),
+        # Each of these waits on something of yours to work with, so none is set until there is (#537). These two are
+        # ways to add facts, so they're set once one was used, and not by facts that came another way.
+        "import_facts": ("import_facts" in used, "From resumes and letters you have"),
+        "interview": ("interview" in used, "A few questions about one role"),
         "blocked": _blocked_summary(cfg),
         "gaps": (bool(found["applications"]), _questions(found)),
         "coverage": _coverage_summary(cfg, texts["facts"]),
@@ -403,7 +407,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "generic": _generic_summary(),
         "ai_usage": _ai_usage_summary(cfg),
         "roles": (bool(tracks), roles_summary(tracks)),
-        "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
+        "where": (where_said, _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), _companies_said(cfg)),
         "priorities": (bool(cities or industries), f"{util.plural(cities, 'city', 'cities')}, {util.plural(industries, 'industry', 'industries')}"),
         "avoid": dealbreakers.summary(cfg),
@@ -484,7 +488,7 @@ def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
         # No Task Scheduler to ask, or it didn't answer. Other systems start the runs themselves, where Pyrite can't look.
         where = "Scheduling is done outside Pyrite here" if not schedule.WINDOWS else "Settings › Daily run has the schedule"
         return False, f"{where}, {replies}"
-    named = {"pan": "pan", "run": "daily run"}
+    named = {"pan": "board check", "run": "daily run"}
     going = [f"{named[run]} {task['time'] or 'scheduled'}{' (turned off)' if task['disabled'] else ''}"
              for run, task in tasks.items() if task]
     missing = [named[run] for run, task in tasks.items() if not task]
@@ -512,7 +516,7 @@ def _workspace_summary() -> tuple[bool, str]:
         return True, "The demo's fictional example"
     failed = backup.daily_failed(store.ROOT)
     if failed:
-        return False, f"The pan's daily backup failed: {failed.split('. ')[0].rstrip('.')}."
+        return False, f"The daily backup failed: {failed.split('. ')[0].rstrip('.')}."
     made = backup.latest(store.ROOT)
     if made is None:
         return False, "No backup here yet"
@@ -522,6 +526,8 @@ def _workspace_summary() -> tuple[bool, str]:
 def setup_todos(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
     """What the workspace still needs, the ones that stop every draft first: the one list behind To do's Finish setup
     and Profile's Needs you, so the two can't disagree (#537). Notes, whose severity is "info", are Profile's alone.
+
+    `card` marks what a card at the top of Profile also says, so Needs you leaves it out there (#689).
 
     A resume you imported whose fact lines you haven't drafted, written or put off yet (#550) stands in for having no
     achievements, since drafting from it is the quickest way to them."""
@@ -533,7 +539,7 @@ def setup_todos(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
         title = f"{offer['file']} is saved. Next, draft fact lines from it"
         detail = ("Import facts has the resume in its box: Claude suggests lines and you keep, edit or drop each one. "
                   "Or write them by hand under Achievements, or put this away with Not now on Profile.")
-        todos = [{"what": title, "title": title, "fix": detail, "detail": detail, "step": "import_facts"},
+        todos = [{"what": title, "title": title, "fix": detail, "detail": detail, "step": "import_facts", "card": True},
                  *(todo for todo in todos if todo.get("id") != doctor.NO_FACTS)]
     rank = {"bad": 0, "warn": 1, "info": 2}
     # Run notes are optional, so they open a tab with no section waiting on them, and come after what a draft needs.
@@ -547,7 +553,7 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
     found: list[dict[str, Any]] = []
     if unusable:
         found.append({"severity": "bad", "title": unusable,
-                      "detail": "Pyrite reads every setting from it, so pans and the daily run stop until it's fixed. "
+                      "detail": "Pyrite reads every setting from it, so board checks and the daily run stop until it's fixed. "
                                 "Fix it in a text editor, then come back here.", "step": None})
     if not store.IS_EXAMPLE:  # The demo is the example on purpose, so it has nothing left to set up.
         # Settings that can't be read would only add findings about settings that look missing.
@@ -556,7 +562,7 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
             # A finding's own words for the dashboard where it has them, naming sections rather than files.
             found.append({"severity": todo.get("severity", "warn"), "title": todo.get("title", todo["what"]),
                           "detail": todo.get("detail", todo["fix"]), "step": step,
-                          **{key: todo[key] for key in ("action", "tab") if todo.get(key)}})
+                          **{key: todo[key] for key in ("action", "tab", "card") if todo.get(key)}})
     if unread:
         found.append({"severity": "info", "title": f"{util.plural(len(unread), 'line')} in the Timeline in facts.md "
                                                    f"{'reads' if len(unread) == 1 else 'read'} as neither an employer nor a labeled line.",
@@ -574,10 +580,10 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
     """Each section with its state and summary, and the list of what needs you."""
     found = gaps.view()
     waiting = needs(cfg, unread, len(gaps.questions(found)), unusable)
-    summaries = _summaries(texts, cfg or {}, employers, sections, found)
     changed: dict[str, str] = {}
     for entry in history(limit=10_000):
         changed.setdefault(str(entry.get("step") or ""), entry["at"])
+    summaries = _summaries(texts, cfg or {}, employers, sections, found, changed.keys())
     steps = []
     for step in STEPS:
         is_set, summary = summaries[step["id"]]

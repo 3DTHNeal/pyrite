@@ -13,7 +13,7 @@ profileStep("interview", {
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const list = profileSuggestions(ctx, memo, send, off);
-    const status = h("p", { class: memo.said ? "error" : "muted", role: "status" }, memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
+    const status = profileFactStatus(memo);
     const about = on(h("input", { type: "text", value: memo.about || found.about[0] || "", list: "profile-interview-about", disabled: off,
       placeholder: "A role, or a kind of work such as hiring", "aria-label": "What the interview is about" }), "input", (e) => { memo.about = e.target.value; });
     if (!memo.about) memo.about = about.value;

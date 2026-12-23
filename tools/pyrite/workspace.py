@@ -196,6 +196,41 @@ def setting_up(root: Path | None = None) -> bool:
     return (root or store.ROOT).joinpath(SETTING_UP).is_file() and not store.IS_EXAMPLE
 
 
+def remote_only_said(root: Path | None = None) -> bool:
+    """Whether setup was told you want remote roles only. That changes no setting, since remote alone is how a new
+    workspace starts, so it's kept with setup's own marker and goes with it (#680)."""
+    try:
+        said = json.loads((root or store.ROOT).joinpath(SETTING_UP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("remote_only") is True
+
+
+def say_remote_only(root: Path | None = None) -> None:
+    """Keep that answer, so setup doesn't ask again. Refused once setup is over, when nothing asks."""
+    if not setting_up(root):
+        raise ValueError("Setup is done here, so there's nothing to answer. Change it under Where you'll work.")
+    marker = (root or store.ROOT).joinpath(SETTING_UP)
+    try:
+        said = json.loads(marker.read_text(encoding="utf-8"))
+    except ValueError:
+        said = {}
+    marker.write_text(json.dumps({**(said if isinstance(said, dict) else {}), "remote_only": True}) + "\n", encoding="utf-8")
+
+
+def where_said(cfg: dict[str, Any], root: Path | None = None) -> bool:
+    """Whether search.toml, or an answer given in setup, says where you'll work. Taking remote roles is only an answer
+    once you've said that's all you want: a blank workspace starts that way, and every onsite job in your own town was
+    dropped without a word (#680). A workspace whose setup is done isn't asked."""
+    loc = cfg.get("location")
+    loc = loc if isinstance(loc, dict) else {}
+    reach = loc.get("radius_miles")
+    miles = str(loc.get("home") or "").strip() and isinstance(reach, int | float) and not isinstance(reach, bool)
+    if loc.get("places") or loc.get("local") or loc.get("local_exact") or miles or loc.get("accept_relocation"):
+        return True
+    return bool(loc.get("accept_remote", True)) and (not setting_up(root) or remote_only_said(root))
+
+
 def finish_setup(root: Path | None = None) -> None:
     """Setup is done: from now on, a change that loosens a check needs a code."""
     root = root or store.ROOT

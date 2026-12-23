@@ -112,7 +112,9 @@ profileStep("companies", {
         draw();
         showPasted();
         changed(true);
+        pasteField.focus();
       } }, "Add to the watchlist");
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); add.click(); } });
       fill(pasted, h("div", { class: "profile-board-found" },
         h("div", { class: "row" }, pill("info", kinds[board.kind]), h("b", {}, where(board))),
         profileField("Company name", name),

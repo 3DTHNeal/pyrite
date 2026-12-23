@@ -19,7 +19,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util
+from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util, workspace
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
@@ -258,15 +258,16 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
-        shown = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
+        shown: dict[str, Any] = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
                  "detail": "Optional. Roles you want fills in a line of them." if not step else
                            "Claude writes from them, and the assay checks every draft against them."
                            + (" Or start with the resume you have, in Master resume and letter." if "profile/resume.md" in blank else ""),
-                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]})}
+                 # Run notes alone are a note, not a step: a finished setup shouldn't say something needs you (#537).
+                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]], "severity": "info"})}
         if {"profile/facts.md", "profile/resume.md"} <= set(blank):
             # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
             # (#634). `action` has the page offer the file picker itself.
-            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume",
+            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume", "card": True,
                      "detail": "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and fills in "
                                "your contact details, work history and master resume."}
         todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.", "fix": _blank_fix(blank), **shown})
@@ -365,6 +366,13 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                              "Settings › Cities and industries, or add the industry there.", "step": "roles",
                       "title": f"The role type {track} is only for postings in “{name}”, an industry Pyrite doesn't know, so it takes none.",
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
+    if workspace.setting_up(root) and not workspace.where_said(cfg, root):
+        todos.append({"what": "profile/search.toml doesn't say where you'll work, so a pan drops every onsite posting that names a place.",
+                      "fix": "Under [location], name places, such as places = [\"Springfield, IL\"], or set home and "
+                             "radius_miles. If you want remote roles only, say so in Where you'll work on the Profile tab.",
+                      "step": "where",
+                      "title": "You haven't said where you'll work, so onsite jobs in your own town are dropped.",
+                      "detail": "Say in Where you'll work whether you want onsite jobs near you, or remote only."})
     if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
         todos.append({"what": "profile/search.toml watches no companies, so a pan reads no job boards.",
                       "fix": NO_COMPANIES_FIX, "step": "companies",
@@ -375,7 +383,9 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                               "Bureau's list of places that measures miles from home isn't downloaded yet.",
                       "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "
                              "count as local. If it keeps failing, check this computer can reach www2.census.gov.",
-                      "step": "where",
+                      # The section to look in, but not one that waits on you: Pyrite tries again by itself, and setup
+                      # would never end on a computer that can't reach the list (#680).
+                      "tab": "profile/where",
                       "title": "Miles from home can't be measured yet, so only the towns you name and your home town count "
                                "as local.",
                       "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "
@@ -431,7 +441,7 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     def fix(limit: str) -> str:
         return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, under Score limits there ({limit} under [run] in "
+                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, in Score limits, under Advanced there ({limit} under [run] in "
                 "profile/search.toml).")
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."

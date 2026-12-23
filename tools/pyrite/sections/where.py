@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, market, nearby, score, store, tomledit
+from .. import discover, factsdoc, market, nearby, score, store, tomledit, workspace
 from ..steps import Draft, _and, _config, _list, _one_line, _pattern, contact_parts, drafter, view_part
 
 MAX_PLACE = 120
@@ -39,7 +39,7 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
     found = factsdoc.Doc(facts).contact()
     parts = contact_parts(found[1])[0] if found else []
     town = next((part["text"] for part in parts if part["kind"] == "place"), "")
-    if not town or len(town) > 100 or not isinstance(cfg.get("location"), dict):
+    if not town or len(town) > 100 or score.REMOTE.search(town) or not isinstance(cfg.get("location"), dict):
         return None
     try:
         counted = _place_kind(town, "", cfg) == "local"
@@ -358,7 +358,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     prospects = _place_prospects(old_cfg, new_cfg)
     if filters_changed and prospects and prospects["moved"]:
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
-                     "under Your prospects once you've saved, or else by the next pan, before it reads the boards. Either "
+                     "under Your prospects once you've saved, or else by the next board check. Either "
                      "drops the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
                      "The next check of the boards also reads again the postings left out before that these settings "
                      "let in.")
@@ -385,4 +385,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
 
 @view_part("where")
 def _where_part(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
-    return {"where": {**_where_view(cfg), "contact_place": _contact_place(texts["facts"], cfg)}}
+    town = _contact_place(texts["facts"], cfg)
+    # Whether setup still has to ask where you'll work, and whether miles can be measured from that town: only a US town
+    # and its state can be (#680).
+    return {"where": {**_where_view(cfg), "contact_place": town, "ask": workspace.setting_up() and not workspace.where_said(cfg),
+                      "measurable": bool(town and nearby.towns_and_states(town))}}

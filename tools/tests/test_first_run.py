@@ -12,7 +12,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, server, store, tomledit, update, workspace
+from pyrite import doctor, factsuggest, profile, score, server, steps, store, tomledit, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -125,14 +125,29 @@ class FirstRun(unittest.TestCase):
             gold = lambda: page.locator("#profile-view .btn.primary:visible").all_inner_texts()
             order = "() => [...document.querySelectorAll('#profile-view section.panel')].map((s) => s.className.replace('panel ', ''))"
             before, sections, words = gold(), page.evaluate(order), page.inner_text("#profile-view")
-            with page.expect_file_chooser():
-                page.click(".profile-needs button:has-text('Pick a resume…')")
+            asked = lambda: (page.inner_text(".profile-needs"), page.locator(".profile-need:not(.info)").count())
+            needs = [asked()]
             self.import_resume(page, base, CV)
+            boxes = page.locator(".profile-import .callout").all_inner_texts()
+            needs.append(asked())
             page.click(".profile-import button:has-text('Save these')")
             page.wait_for_selector(".profile-imported")
-            return before, sections, words, gold(), page.evaluate(order)
+            needs.append(asked())
+            after, then = gold(), page.evaluate(order)
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders:has-text('Next, draft fact lines')")  # To do has no card, so it keeps it.
+            page.goto(f"{base}/#profile")
+            page.click(".profile-imported button:has-text('Not now')")
+            page.wait_for_selector(".profile-needs:has-text('no achievements yet')")
+            return before, sections, words, after, then, needs, boxes
 
-        before, sections, words, after, then = self.browse(look)
+        before, sections, words, after, then, needs, boxes = self.browse(look)
+        # Each step is said once: the card says it, so Needs you leaves it out and counts one fewer (#689).
+        for said, listed in needs:
+            self.assertNotIn("tart with your resume", said)
+            self.assertNotIn("Next, draft fact lines", said)
+            self.assertEqual(int(re.search(r"(?i)needs you · (\d+)", said).group(1)), listed, said)
+        self.assertEqual([box for box in boxes if "Fills in" in box], [])
         self.assertEqual(before, ["Pick a resume…"])
         self.assertEqual(sections[:3], ["profile-import", "profile-setup", "profile-needs"])
         self.assertEqual(words.count("with no AI"), 1)
@@ -172,6 +187,21 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Nothing here yet.", shown["pipeline"])
         self.assertIn("No postings left to look at.", none_left)
         self.assertIn("No prospects match.", filtered)
+
+    def test_a_link_followed_as_profile_draws_itself_isnt_undone(self):
+        # Profile drawing itself between the address changing and the page following it wrote its own address back.
+        def look(page, base):
+            page.goto(f"{base}/#profile/companies")
+            page.wait_for_function("() => state && state.jobs && profileData && profileAt === 'companies'")
+            page.evaluate("() => { location.hash = '#pipeline'; renderProfile(); }")
+            page.wait_for_function("() => !$('view-pipeline').hidden", timeout=5000)
+            named = page.evaluate("() => location.hash")
+            # The address a section answers to is still written as the section is called.
+            page.goto(f"{base}/#profile/name")
+            page.wait_for_function("() => location.hash === '#profile/basics'", timeout=5000)
+            return named
+
+        self.assertEqual(self.browse(look), "#pipeline")
 
     FILE_ONLY = re.compile(r"\bin (?:a|the) (?:text editor|terminal|file)\b|\btext editor\b")
 
@@ -242,7 +272,151 @@ class FirstRun(unittest.TestCase):
         self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
         self.facts("## Achievements\n", "## Achievements\n- Cut nightly batch time from 6 hours to 2 hours.\n")
         status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        # Facts typed by hand don't mean either was used: only a save from the section does.
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
+        for step in ("import_facts", "interview"):
+            facts = profile.read("facts").replace("## Achievements", f"## Achievements\n- Kept from {step}.", 1)
+            server._save_profile({"changes": {"facts": facts}, "based_on": profile.versions(), "step": step, "reason": "x"})
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
         self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, {"import_facts", "interview"})
+
+    def test_to_do_is_right_as_soon_as_you_open_it(self):
+        # #676: To do kept a step just done, and its count, until the page's next look a minute later.
+        self.health_check()
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x",
+                              "imported": {"file": "cv.txt", "text": "x"}})
+
+        def look(page, base):
+            seen = []
+
+            def todo(name, there, act):
+                page.goto(f"{base}/#todo")
+                page.wait_for_function("(t) => $('orders').textContent.includes(t)", arg=there)
+                act()
+                page.evaluate("() => showTab('todo')")
+                try:
+                    page.wait_for_function("(t) => !$('orders').textContent.includes(t)", arg=there, timeout=5000)
+                    seen.append((name, True))
+                except Exception:  # Named below with the ones that went.
+                    seen.append((name, False))
+
+            def offer():
+                page.goto(f"{base}/#profile")
+                page.click(".profile-imported button:has-text('Not now')")
+
+            def where():
+                page.goto(f"{base}/#profile/where")
+                page.click("button:has-text('No, remote only')")
+                page.wait_for_function("() => !location.hash.endsWith('where')")
+
+            def roles():
+                page.goto(f"{base}/#profile/roles")
+                page.click("button:has-text('+ Add a role type')")
+                page.fill("input[aria-label='Role type']", "Robotics")
+                page.fill("[aria-label*='titles'] input, input[aria-label*='title']", "robotics engineer")
+                page.keyboard.press("Enter")
+                page.click(".profile-foot button:has-text('Save and')")
+                page.wait_for_function("() => !location.hash.endsWith('roles')")
+
+            def put_back():
+                page.goto(f"{base}/#profile")
+                page.click(".profile-history .files button")
+                page.click(".profile-kept button:has-text('Put back profile/search.toml')")
+                page.wait_for_selector("#toast:has-text('Put back')")
+
+            todo("Not now on the resume's offer", "Next, draft fact lines", offer)
+            todo("an answer that changes no file", "said where", where)
+            todo("a save", "said what roles", roles)
+            put_back()
+            page.evaluate("() => showTab('todo')")
+            page.wait_for_function("() => $('orders').textContent.includes('said what roles')", timeout=5000)
+            badge = page.inner_text("#count-todo")
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-needs h2")
+            return seen, badge, page.inner_text(".profile-needs h2").split("·")[1].strip()
+
+        seen, badge, needs = self.browse(look)
+        self.assertEqual([name for name, gone in seen if not gone], [])
+        self.assertEqual(badge, needs)
+
+    def test_empty_run_notes_are_a_note_and_not_a_step(self):
+        # They're optional, so a finished setup doesn't say something still needs you (#537).
+        self.health_check()
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+        need = next(n for n in profile.view()["needs"] if "run notes" in n["title"])
+        self.assertEqual((need["severity"], need["tab"]), ("info", "profile/roles"))
+        self.assertFalse([o for o in server._setup_orders(store.load_config()) if "run notes" in o["text"]])
+
+    def imported(self):
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+
+    def test_an_empty_letter_says_so_where_it_said_it_passes(self):
+        # #682: green over the one thing missing, and nothing on the page said what setup was waiting for.
+        self.health_check()
+        self.imported()
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/masters")
+            page.wait_for_selector(".profile-unwritten")
+            page.wait_for_timeout(300)
+            read = lambda: (page.inner_text(".profile-aside"), page.inner_text(".profile-dirty"))
+            before = read()
+            at = page.evaluate("() => [document.activeElement.getAttribute('aria-label'), document.activeElement.getBoundingClientRect().top < innerHeight]")
+            described = page.evaluate("() => $(document.activeElement.getAttribute('aria-describedby')).textContent")
+            page.fill("[aria-label=Letter]", "I write state estimators for field robots.")
+            page.wait_for_function("() => !document.querySelector('.profile-unwritten')")
+            typed = read()
+            page.fill("[aria-label=Letter]", " ")
+            page.wait_for_selector(".profile-unwritten")
+            page.click(".profile-unwritten a")
+            page.wait_for_function("() => location.hash === '#settings/run'")
+            return before, at, described, typed
+
+        (aside, foot), at, described, (written, _) = self.browse(look)
+        self.assertIn("Not written yet. Every letter starts from this one.", aside)
+        self.assertNotIn("Passes", aside.split("cover-letter.md")[1])
+        self.assertEqual(foot, "Still to write: the cover letter.")
+        self.assertEqual(at, ["Letter", True])
+        self.assertIn("Not written yet.", described)
+        self.assertIn("Passes the fact check.", written.split("cover-letter.md")[1])
+
+    def test_with_letters_off_an_empty_one_isnt_missing(self):
+        self.imported()
+        config = tomledit.set_value(profile.read("config"), "run", "cover_letters", False)
+        profile.write({"config": config}, profile.versions(), "test")
+        self.assertFalse(steps.view()["letter_unwritten"])
+        self.assertFalse(steps.draft("masters", {}, profile.versions())["preview"]["letter"]["unwritten"])
+        self.assertEqual(self.step("masters")["status"], "set")
+
+    def test_when_setup_ends_focus_is_on_the_line_that_says_so(self):
+        # A keyboard or a screen reader was left on the word Profile, with nothing said (r3/findings-ux.md).
+        finished = {step["id"]: (step["id"] != "companies", "") for step in profile.STEPS}
+        for patcher in (mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=finished)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/companies")
+            page.fill("input[aria-label='A careers page address']", "boards.greenhouse.io/northfield")
+            page.wait_for_selector("text=Add to the watchlist")
+            page.fill("input[aria-label=\"The company's name\"]", "Northfield Robotics")
+            page.press("input[aria-label=\"The company's name\"]", "Enter")
+            heading = page.inner_text("h3:has-text('Watched boards')")
+            back = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+            finished["companies"] = (True, "")
+            page.click(".profile-foot button:has-text('Save and finish')")
+            page.wait_for_selector(".profile-setup.done")
+            page.wait_for_timeout(400)
+            return heading, back, page.evaluate("() => document.activeElement.textContent")
+
+        heading, back, at = self.browse(look)
+        self.assertEqual(heading, "Watched boards (1)")  # Enter adds, as it does in the other boxes.
+        self.assertEqual(back, "A careers page address")
+        self.assertEqual(at, "Every required section is set")
 
     def test_a_board_checked_by_hand_is_named_not_counted(self):
         def said(boards, watch=None):
@@ -300,7 +474,8 @@ class FirstRun(unittest.TestCase):
         shown, needs, badge, folded, later, cards = self.browse(look)
         required = [step["label"] for step in profile.STEPS if step["required"]]
         self.assertEqual(shown, required)
-        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "3"))
+        # Needs you leaves the resume to the card above it, so it's one fewer than To do's (#689).
+        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "4"))
         self.assertEqual(len(folded), len(profile.STEPS) - len(required))
         self.assertFalse([card for card in folded if "\nset" in card and not card.startswith(("Tools check", "Schedule"))], folded)
         self.assertTrue([card for card in folded if card.startswith("Import facts") and "optional" in card.lower()])
@@ -328,9 +503,152 @@ class FirstRun(unittest.TestCase):
             return seen, page.evaluate("location.hash")
 
         seen, after_optional = self.browse(look)
-        # Where you'll work is set from the start, so it isn't on the way.
-        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "companies"])
+        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "where", "companies"])
         self.assertEqual(after_optional, "#profile/masters")
+
+    # ---- Where you'll work is asked once (#680) ----
+
+    TOWN = "Springfield, IL"
+
+    def step(self, step_id):
+        return next(step for step in profile.view()["steps"] if step["id"] == step_id)
+
+    def lives_in(self, place):
+        self.facts("## Contact\n", f"## Contact\n{place} · (555) 010-0199 · jordan.lee@example.com\n")
+
+    def put(self, name, text):
+        (self.root / "profile" / name).write_bytes(text.encode())  # With the line endings it was read with.
+
+    def kept(self, location):
+        return score.classify_location(location, "", store.load_config())
+
+    def test_setup_waits_until_it_knows_where_youll_work(self):
+        # #680: remote alone counted as an answer, so setup said done while every onsite job in the user's town was dropped.
+        self.health_check()
+        self.lives_in(self.TOWN)
+        self.assertEqual(self.kept(self.TOWN), "out")
+        found = self.step("where")
+        self.assertEqual((found["status"], found["summary"]), ("attention", "Remote only so far"))
+        self.assertIn("where", profile.view()["guide"]["left"])
+        said = [n for n in profile.view()["needs"] if n["step"] == "where"]
+        self.assertEqual(len(said), 1)
+        self.assertIn(said[0]["title"], [order["text"] for order in server._setup_orders(store.load_config())])
+        # Changing something else there isn't an answer.
+        config = tomledit.set_value(profile.read("config"), "market", "state", "Illinois")
+        server._save_profile({"changes": {"config": config}, "based_on": profile.versions(), "step": "where"})
+        self.assertEqual(self.step("where")["status"], "attention")
+
+    def test_each_way_of_saying_where_is_an_answer(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        blank = profile.read("config")
+        ways = (("places", [("places", [self.TOWN])], "local"), ("miles", [("home", self.TOWN), ("radius_miles", 25)], "local"),
+                ("a pattern", [("local", ["springfield"])], "local"), ("relocating", [("accept_relocation", True)], "unknown"),
+                ("home with no miles", [("home", self.TOWN)], None), ("no remote either", [("accept_remote", False)], None))
+        for name, values, kind in ways:
+            with self.subTest(name):
+                config = blank
+                for key, value in values:
+                    config = tomledit.set_value(config, "location", key, value)
+                self.put("search.toml", config)
+                self.assertEqual(self.step("where")["status"], "set" if kind else "attention")
+                self.assertEqual(self.kept(self.TOWN), kind or "out")
+
+    def test_remote_only_is_an_answer_and_changes_no_file(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        before = profile.versions()
+        data = server._save_profile({"changes": {}, "based_on": before, "step": "where", "remote_only": True})
+        self.assertEqual(profile.versions(), before)
+        found = next(step for step in data["steps"] if step["id"] == "where")
+        self.assertEqual((found["status"], found["summary"]), ("set", "Remote"))
+        self.assertTrue(workspace.setting_up())
+        # Turning remote roles off afterwards leaves nothing kept at all, so it's asked again.
+        config = tomledit.set_value(profile.read("config"), "location", "accept_remote", False)
+        server._save_profile({"changes": {"config": config}, "based_on": profile.versions(), "step": "where"})
+        self.assertEqual(self.step("where")["status"], "attention")
+
+    def test_a_workspace_already_set_up_isnt_asked_where(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        workspace.finish_setup()
+        self.assertEqual(self.step("where")["status"], "set")
+        self.assertFalse([n for n in profile.view()["needs"] if n["step"] == "where"])
+        with self.assertRaises(ValueError):  # Nothing to answer, and nothing to save.
+            server._save_profile({"changes": {}, "based_on": profile.versions(), "step": "where", "remote_only": True})
+
+    def test_a_census_list_that_wont_download_doesnt_hold_setup_up(self):
+        # Pyrite tries again by itself and keeps the home town by name, so there's nothing for the user to do about it.
+        self.health_check()
+        self.lives_in(self.TOWN)
+        config = profile.read("config")
+        for key, value in (("home", self.TOWN), ("radius_miles", 25)):
+            config = tomledit.set_value(config, "location", key, value)
+        self.put("search.toml", config)
+        need = next(n for n in profile.view()["needs"] if "Miles from home" in n["title"])
+        self.assertEqual((need["step"], need["tab"]), (None, "profile/where"))
+        self.assertEqual(self.step("where")["status"], "set")
+
+    def answer_where(self, place, press, typed=None):
+        """Open Where you'll work in a workspace whose contact line gives `place`, press an answer, and say what followed."""
+        blank = profile.read("facts")
+        if place:
+            self.lives_in(place)
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/where")
+            page.wait_for_selector(".profile-where-ask")
+            asked = page.inner_text(".profile-where-ask")
+            if typed is not None:
+                page.fill(".profile-where-ask input", typed)
+            page.click(f".profile-where-ask button:has-text('{press}')")
+            page.wait_for_function("() => location.hash !== '#profile/where' || document.querySelector('.profile-where-ask [role=alert]').textContent")
+            page.wait_for_load_state("networkidle")
+            return asked, page.evaluate("location.hash"), page.evaluate("(document.querySelector('.profile-where-ask [role=alert]') || {}).textContent")
+
+        try:
+            return self.browse(look)
+        finally:
+            self.put("facts.md", blank)
+
+    def test_one_press_answers_where_and_setup_goes_on(self):
+        self.health_check()
+        config = profile.read("config")
+        for press, onsite, near in (("Yes, and towns nearby", "local", 25), ("Only Springfield", "local", None), ("No, remote only", "out", None)):
+            with self.subTest(press):
+                self.put("search.toml", config)
+                workspace._start_setup(self.root)
+                asked, at, _said = self.answer_where(self.TOWN, press)
+                self.assertIn("Do you want onsite jobs in Springfield, IL?", asked)
+                self.assertEqual(at, "#profile/companies")
+                self.assertEqual(self.kept(self.TOWN), onsite)
+                self.assertEqual(self.kept("Remote - US"), "remote")
+                self.assertEqual(store.load_config()["location"].get("radius_miles"), near)
+                self.assertEqual(self.step("where")["status"], "set")
+
+    def test_with_no_town_in_your_contact_line_it_asks_for_one(self):
+        self.health_check()
+        config = profile.read("config")
+        for typed, press, at, kept in (
+                ("Springfield, IL", "There, and towns nearby", "#profile/companies", "local"),
+                ("Springfield, IL", "Only there", "#profile/companies", "local"),
+                ("", "Only there", "#profile/where", "out"),
+                ("62701", "Only there", "#profile/where", "out"),
+                ("Toronto, Ontario", "There, and towns nearby", "#profile/where", "out"),
+                ("", "No, remote only", "#profile/companies", "out")):
+            with self.subTest(typed=typed, press=press):
+                self.put("search.toml", config)
+                workspace._start_setup(self.root)
+                asked, went, said = self.answer_where("", press, typed)
+                self.assertIn("Where do you want onsite jobs?", asked)
+                self.assertEqual(went, at)
+                self.assertEqual(bool(said), at == "#profile/where", said)
+                self.assertEqual(self.kept(typed or self.TOWN), kept)
+                self.assertEqual(self.step("where")["status"], "set" if at != "#profile/where" else "attention")
+
+    def test_a_contact_line_that_says_remote_isnt_a_town(self):
+        asked, _at, _said = self.answer_where("Remote, US", "No, remote only")
+        self.assertIn("Where do you want onsite jobs?", asked)
 
     def test_with_no_workspace_yet_nothing_asks_github(self):
         # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace
@@ -386,7 +704,7 @@ class FirstRun(unittest.TestCase):
         self.assertFalse([t for t in support.WORKSPACE_TODOS(self.root, store.load_config()) if t.get("severity") == "bad"])
 
     def test_a_long_file_name_wraps_on_a_phone(self):
-        # The name is one word to the browser, in the preview, the saved card and Needs you.
+        # The name is one word to the browser, in the preview, the saved card and To do.
         def look(page, base):
             page.set_viewport_size({"width": 390, "height": 844})
             wide = "() => document.documentElement.scrollWidth"
@@ -394,10 +712,12 @@ class FirstRun(unittest.TestCase):
             preview = page.evaluate(wide)
             page.click(".profile-import button:has-text('Save these')")
             page.wait_for_selector(".profile-imported")
-            page.wait_for_selector(".profile-need:has-text('resume_')")
-            return preview, page.evaluate(wide)
+            saved = page.evaluate(wide)
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders:has-text('resume_')")
+            return preview, saved, page.evaluate(wide)
 
-        self.assertEqual(self.browse(look), (390, 390))
+        self.assertEqual(self.browse(look), (390, 390, 390))
 
     def test_an_import_says_one_line_puts_you_on_the_preview_and_leaves_no_stray_separator(self):
         # #590, #594.
@@ -471,6 +791,8 @@ class FirstRun(unittest.TestCase):
         self.assertNotIn("Your first week", during)
 
     def test_where_youll_work_offers_your_town(self):
+        # Once setup is over, when it's an offer and not a question setup waits on (#680).
+        workspace.finish_setup()
         self.facts("## Contact\n", "## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com\n")
 
         def look(page, base):
@@ -498,6 +820,127 @@ class FirstRun(unittest.TestCase):
         section, review = self.browse(look)
         self.assertIn("Kubernetes", section)
         self.assertIn("search.toml", review)
+
+    def test_a_first_role_type_is_a_name_a_title_and_a_short_way_to_save(self):
+        # #690: 46 Tab stops past working defaults and regular expressions, a red line before the title could be typed,
+        # and a 60-word note about rescoring prospects nobody has yet.
+        def look(page, base):
+            page.goto(f"{base}/#profile/roles")
+            page.click("button:has-text('+ Add a role type')")
+            red = lambda: page.locator(".profile-review .callout.bad").all_inner_texts()
+            page.locator("[aria-label='Role type']").press_sequentially("Robotics", delay=15)
+            page.wait_for_timeout(700)
+            typing = red()
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(500)
+            within = red()  # Still in that role type, on its way to the titles.
+            page.focus("[aria-label='A job title to try']")
+            page.wait_for_selector(".profile-review .callout.bad")
+            left = red()
+            title = "[aria-label='A job title, such as data engineer']"
+            page.fill(title, "robotics engineer")
+            page.press(title, "Enter")
+            page.wait_for_selector(".profile-review details")
+            notes = page.locator(".profile-review .callout").all_inner_texts()
+            stops = 0
+            while not page.evaluate("() => document.activeElement.textContent.startsWith('Save and')") and stops < 80:
+                page.keyboard.press("Tab")
+                stops += 1
+            shown = page.inner_text(".profile-main")
+            fold = page.locator(".profile-main details", has_text="score limits").last
+            return typing, within, left, notes, stops, shown, fold.text_content()
+
+        typing, within, left, notes, stops, shown, fold = self.browse(look)
+        self.assertEqual((typing, within), ([], []))
+        self.assertIn("needs at least one job title", left[0])
+        self.assertEqual(notes, [])
+        self.assertLessEqual(stops, 26)
+        self.assertIn("Advanced: senior titles, words to drop, score limits, points and flags", shown)
+        self.assertIn("Not internships", shown)
+        for hidden in ("co-?op", "Top-level words", "The least a board check keeps"):
+            self.assertNotIn(hidden, shown)
+            self.assertIn(hidden, fold)
+
+    def test_a_role_type_left_half_filled_isnt_lost_without_a_word(self):
+        def look(page, base):
+            page.goto(f"{base}/#profile/roles")
+            page.click("button:has-text('+ Add a role type')")
+            page.locator("[aria-label='Role type']").press_sequentially("Robotics", delay=15)
+            page.wait_for_timeout(500)
+            page.click(".profile-foot .btn.primary")
+            page.wait_for_selector(".profile-review .callout.bad")
+            page.wait_for_timeout(300)
+            return page.evaluate("location.hash"), page.input_value("[aria-label='Role type']")
+
+        self.assertEqual(self.browse(look), ("#profile/roles", "Robotics"))
+
+    def drafted(self, section, press, answer, between=None):
+        """Run Draft facts in `section` with the server answering `answer`, and say where focus was while it ran and after,
+        what was announced, and what the page shows."""
+        going = threading.Event()
+
+        def suggest(body):
+            going.wait(20)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/{section}")
+            page.wait_for_selector(".profile-main textarea")
+            page.wait_for_load_state("networkidle")
+            page.fill(".profile-main textarea", "Built a state estimator for field robots.")
+            page.evaluate("""() => { window.heard = []; new MutationObserver((all) => all.forEach((m) => {
+                const live = (m.target.nodeType === 1 ? m.target : m.target.parentElement);
+                if (live && live.isConnected && live.closest("[aria-live], [role=status], [role=alert]") && live.textContent.trim()) heard.push(live.textContent); }))
+                .observe(document.body, { childList: true, characterData: true, subtree: true }); }""")
+            page.focus(f"button:has-text('{press}')")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(200)
+            during = page.evaluate("() => document.activeElement.textContent")
+            if between:
+                between(page)
+            going.set()
+            page.wait_for_selector("text=/lines? to look at|couldn't be read|No lines/")
+            page.wait_for_timeout(700)
+            return (during, page.evaluate("() => document.activeElement.textContent"),
+                    page.evaluate("() => document.activeElement.getBoundingClientRect().top > 50 && [...document.querySelectorAll('.profile-suggested ~ section')]"
+                                  ".every((s) => s.getBoundingClientRect().bottom < innerHeight - 60)"),
+                    page.evaluate("() => heard"), page.inner_text(".profile-main") if page.is_visible(".profile-main") else page.inner_text("#toast"))
+
+        with mock.patch.dict(server.PROFILE_WRITES, {"/api/profile/suggest-facts": suggest}):
+            return self.browse(look)
+
+    LINES = {"dropped": 0, "suggestions": [
+        {"text": "Built a state estimator for field robots", "quote": "Built a state estimator for field robots.", "section": "Achievements"},
+        {"text": "Built the estimator that field robots use", "quote": "Built a state estimator for field robots.", "section": "Achievements"}]}
+
+    def test_the_lines_claude_drafts_are_where_you_land(self):
+        # #681: focus fell to the page for the whole wait, then to the title above the box, and nothing said it had ended.
+        for section, press in (("import_facts", "Draft facts from this"), ("interview", "Draft facts from my answers")):
+            with self.subTest(section):
+                during, after, in_view, heard, shown = self.drafted(section, press, self.LINES)
+                self.assertIn("Claude is reading it", during)
+                self.assertEqual(after, "2 lines to look at")
+                self.assertTrue(in_view)
+                self.assertEqual([said for said in heard if "Claude is reading" not in said], [])  # The focus says it.
+                # A quote that's the line itself isn't read twice.
+                self.assertEqual(shown.count("From: “"), 1)
+
+    def test_a_draft_that_fails_says_what_to_do(self):
+        why = ValueError(factsuggest.REFUSED)
+        during, after, _in_view, _heard, shown = self.drafted("import_facts", "Draft facts from this", why)
+        self.assertIn("Claude is reading it", during)
+        self.assertEqual(after, "Claude's answer couldn't be read, so there's nothing to show. Try again, or write them by hand in Achievements.")
+        self.assertIn(after, shown)
+
+    def test_lines_that_come_once_youve_left_say_where_they_are(self):
+        def leave(page):
+            page.evaluate("() => { location.hash = '#settings'; }")
+            page.wait_for_function("() => !$('view-settings').hidden")
+
+        _during, _after, _in_view, _heard, shown = self.drafted("import_facts", "Draft facts from this", self.LINES, leave)
+        self.assertEqual(shown, "Import facts has 2 lines to look at.")
 
     def test_setup_done_names_what_makes_it_run_by_itself(self):
         def look(page, base):

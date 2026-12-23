@@ -422,7 +422,7 @@ class DamagedOrUnfinished(Workspace):
             backup.daily(self.root, now=datetime.now() + timedelta(days=2))
         ok, said = profile._workspace_summary()
         self.assertFalse(ok)
-        self.assertIn("The pan's daily backup failed: data/pyrite.db is damaged", said)
+        self.assertIn("The daily backup failed: data/pyrite.db is damaged", said)
         self.db.write_bytes(whole)  # Put back as the summary says, or fixed: the next copy is made, and it's cleared.
         backup.make(self.root)
         # #395: in the dashboard's one way of writing a date, "Dec 12, 2026", not "12 Dec 2026".

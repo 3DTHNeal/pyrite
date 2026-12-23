@@ -346,8 +346,8 @@ def import_review(resume: str, based_on, name: str = "") -> dict[str, Any]:
     keys = ("resume", "facts", "letter", *(["config"] if name else []))
     profile.refuse_stale({key: texts[key] for key in keys}, based_on if isinstance(based_on, dict) else {})
     after = {**texts, "resume": profile._clean("resume", resume)}
-    after["facts"], filled, failed = facts_from_resume(after)
-    path = profile.FILES["facts"]
+    # What it filled in isn't a note: the page says so in a sentence, and the diffs show it (#689).
+    after["facts"], _filled, failed = facts_from_resume(after)
     # The cover letter takes the contact line the resume has, as Name and contact would put it there, so that section
     # has nothing left to propose after the import.
     try:
@@ -356,7 +356,7 @@ def import_review(resume: str, based_on, name: str = "") -> dict[str, Any]:
             after["letter"] = profile._clean("letter", letter)
     except (ValueError, factsdoc.FactsError, tomledit.EditError):
         pass
-    notes = [f"Fills in {what} of {path} from it, since it has none yet." for what in filled] + failed
+    notes = list(failed)
     if name:
         renamed = DRAFTERS["basics"](after, _config(after["config"]), {"name": name})
         after = {key: profile._clean(key, text) if text != after[key] else text for key, text in renamed.texts.items()}

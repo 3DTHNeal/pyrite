@@ -6516,6 +6516,8 @@ function addressMatch(word, places) {
 // called, so a reload or a bookmark comes back to it.
 function addressSettle(tab, section) {
   if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
+  // An address already on another view is a move the page hasn't followed yet, which this would undo.
+  if (location.hash.slice(1).split("/")[0] !== tab) return;
   const hash = `#${tab}${section ? `/${section}` : ""}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }

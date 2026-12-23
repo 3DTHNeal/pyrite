@@ -40,17 +40,18 @@ let profileSaveAsks = () => true;
 // before, as after Discard or leaving the section, changes nothing.
 let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
-let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet.
+let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
-const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(true));
+const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(!profileTyping()));
 
 function profileDrafter(ctx, show) {
   const generation = profileGeneration;
   const current = () => generation === profileGeneration;
   let timer = null;
   let sent = 0;
+  let refused = false; // Whether the latest edits were refused, so moving on would lose them without a word (#690).
   let waiting = false; // Whether there are edits not sent yet, while the pause after typing runs.
   let latest;
   let opening; // The edits sent as the section opened, as text: the same edits again aren't a change.
@@ -73,6 +74,7 @@ function profileDrafter(ctx, show) {
       show(null, err);
     } finally {
       if (mine === sent && !waiting && done) {
+        refused = !good;
         done(good);
         done = settled = null;
         if (profileSettling === settle) profileSettling = null;
@@ -95,7 +97,7 @@ function profileDrafter(ctx, show) {
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
-    profileTyping = () => current() && Boolean(settled) && JSON.stringify(latest) !== opening;
+    profileTyping = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
@@ -110,7 +112,7 @@ function profileReview(result, err) {
   if (!result || !result.count) return h("p", { class: "muted" }, "No changes yet. What you change is shown here before you save it.");
   return h("div", { class: "stack" },
     result.notes.length ? h("div", { class: "callout info" }, h("b", {}, "Before you save"),
-      h("ul", {}, result.notes.map((note) => h("li", {}, note)))) : null,
+      h("ul", {}, result.notes.map((note) => h("li", {}, withCode(note))))) : null,
     result.code.length ? h("div", { class: "callout" }, h("b", {}, "Saving asks for a code from this computer, because it will:"),
       h("ul", {}, result.code.map((change) => h("li", {}, change)))) : null,
     h("details", { class: "profile-changes" },
@@ -118,8 +120,16 @@ function profileReview(result, err) {
       result.diffs.map((d) => h("div", {}, h("p", { class: "profile-file" }, d.path), profileDiff(d.lines, d.cut)))));
 }
 
+// A press that can't save says why in the review, which may be off the screen.
+function profileShowRefusal() {
+  const why = $("profile-view").querySelector(".profile-review [role=alert]");
+  if (why) why.scrollIntoView({ block: "center" });
+}
+
 // Draws a draft's review into `box`, keeping the file changes open if you had opened them.
 function profileShowReview(box, result, err) {
+  // Still nothing to save, so what's there stays, and a screen reader isn't told so again.
+  if (!err && !(result && result.count) && box.firstChild && box.textContent === profileReview(null).textContent) return;
   const was = box.querySelector(".profile-changes");
   fill(box, profileReview(result, err));
   const now = box.querySelector(".profile-changes");
@@ -166,7 +176,11 @@ function profileTextEditor(key) {
   let facts = null;
   // The top of the file, then one piece per "## " heading. Joined back together they are the file.
   const pieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
-  const saved = (data) => { facts = data; loadProfile(); };
+  const saved = (data) => {
+    facts = data;
+    if (!data.facts_changed) refresh();
+    loadProfile();
+  };
 
   function editor(file, initial, rebuild) {
     box.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
@@ -254,6 +268,10 @@ function profileField(label, input, help) {
   return h("label", { class: "profile-field" }, h("span", {}, label), input, help ? h("small", { class: "muted" }, help) : null);
 }
 
+// Whether two lines are the same words, whatever their case, spacing and last full stop.
+const profileSameWords = (a, b) => a.trim().replace(/\s+/g, " ").replace(/\.$/, "").toLowerCase()
+  === b.trim().replace(/\s+/g, " ").replace(/\.$/, "").toLowerCase();
+
 // Fact lines Claude suggested, for Import facts and Interview me: each kept, edited or dropped on its own, with the
 // passage it quotes, and the section it goes in. `memo.suggested` holds them and `memo.kept` what's kept, keyed by
 // index, so drawing the section again keeps the choices. `send` previews the kept ones as a save would write them.
@@ -269,13 +287,13 @@ function profileSuggestions(ctx, memo, send, off) {
     if (!found) { fill(box); return; }
     const dropped = found.dropped ? h("small", { class: "muted" },
       `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: one that doesn't quote your text word for word, says more than its quote (a number, name or term it doesn't have), or that your fact bank has already isn't shown.`) : null;
-    if (!found.suggestions.length) {
-      fill(box, h("p", { class: "muted" }, "No lines to suggest from that."), dropped);
-      return;
-    }
-    fill(box, dropped, ...found.suggestions.map((s, i) => {
+    const many = found.suggestions.length;
+    const head = h("h3", { class: "profile-sub profile-suggested", tabindex: "-1" }, many ? `${profileCount(many, "line")} to look at` : "No lines to suggest from that");
+    fill(box, head, dropped, ...found.suggestions.map((s, i) => {
       const kept = memo.kept[i];
-      const quote = h("small", { class: "muted" }, `From: “${s.quote}”`);
+      // Said only where it differs from the line, which would otherwise read twice (#681).
+      const same = profileSameWords(s.quote, kept ? kept.text : s.text);
+      const quote = same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
       if (!kept) {
         return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
           h("div", { class: "part-actions" },
@@ -311,6 +329,11 @@ function profileSuggestions(ctx, memo, send, off) {
   return { box, draw, changed };
 }
 
+// The line under Import facts' and Interview me's button: what a run is doing, or why it failed. The focus is put on it,
+// so it's read then, and it isn't a live region too, which would say it twice.
+const profileFactStatus = (memo) => h("p", { class: memo.said ? "error profile-asked" : "muted profile-asked", tabindex: "-1" },
+  memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
+
 // What Import facts and Interview me hold between drawings, by section: the suggestions, which are kept, the text or
 // answers typed, a run going and its error. It outlives leaving the section, since each run costs, and lasts until
 // the page reloads. After a save or Discard nothing is pending: lines now in facts.md leave the list, and the rest go
@@ -331,10 +354,11 @@ function profileFactMemo(ctx) {
 // The section is drawn again with the answer, if it's still open, so the preview starts from no lines kept.
 async function profileAskForFacts(memo, body, buttons, status) {
   buttons.forEach((b) => { b.disabled = true; });
-  status.className = "muted";
-  status.textContent = "Claude is reading it. This takes a minute or two…";
   memo.asking = true;
   memo.said = "";
+  const waiting = profileFactStatus(memo);
+  status.replaceWith(waiting);
+  waiting.focus(); // The button it was on is greyed, which would drop it to the page (#681).
   let drafted = false;
   try {
     memo.suggested = await api("/api/profile/suggest-facts", body);
@@ -346,7 +370,20 @@ async function profileAskForFacts(memo, body, buttons, status) {
   } finally {
     memo.asking = false;
   }
-  if (profileMemo.step === memo.step) renderProfile();
+  // Where the run ended is where you go on: the lines, or why there are none. Left meanwhile, it's said where you are.
+  const many = drafted ? memo.suggested.suggestions.length : 0;
+  if (profileMemo.step === memo.step && profileAt === memo.step && !$("view-profile").hidden) {
+    renderProfile();
+    const land = $("profile-view").querySelector(drafted ? ".profile-suggested" : ".profile-asked");
+    if (land) {
+      land.focus({ preventScroll: true });
+      land.scrollIntoView({ block: "start" });
+    }
+  } else {
+    const label = (profileSection(memo.step) || {}).label;
+    toast(!drafted ? `${label} has no lines for you: open it to see why.`
+      : many ? `${label} has ${profileCount(many, "line")} to look at.` : `${label} found no lines to suggest.`);
+  }
   // Whether Claude's lines came back, so what waits on them, such as the import's offer, knows.
   return drafted;
 }
@@ -388,8 +425,8 @@ function profileRescore() {
       due.held ? h("p", {}, `${profileCount(due.held, "prospect")} you've acted on would be kept as ${due.held === 1 ? "it is" : "they are"}.`) : null,
       h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, state.why_not || "It backs up data/pyrite.db first, as Back up now does.")),
       error,
-      h("p", { class: "muted" }, "Or leave them: the next pan scores them again before it reads the boards.",
-        state.last_pan ? ` The latest pan started ${profileWhen(state.last_pan)}.` : "")));
+      h("p", { class: "muted" }, "Or leave them: the next board check scores them again first.",
+        state.last_pan ? ` The latest one started ${profileWhen(state.last_pan)}.` : "")));
   };
   api("/api/profile/rescore").then((state) => draw(state, null), (err) => fill(box, h("p", { class: "error", role: "alert" }, err.message)));
   return box;
@@ -411,6 +448,7 @@ const PROFILE_TABS = { facts: "Facts", settings: "Settings" };
 // Setup is a guided path through these same sections while a new workspace is being set up. Its progress comes from
 // the server, which reads it from the files, so there's nothing here to keep in step.
 let profileDone = false; // Setup has finished, so the hub says so until you hide it.
+let profileJustDone = false; // The press that finished it is taking you there, so the focus goes to the line that says so.
 let profileDoneAt = ""; // When it finished, as the server says, which hiding it remembers in this browser.
 const PROFILE_DONE_SEEN = "pyrite-setup-done-seen";
 const profileGuiding = () => Boolean(profileData && profileData.guide && profileData.guide.active);
@@ -441,6 +479,13 @@ function profileTake(data) {
   profileAnnounce(data.guide);
   if (data.guide && was && !data.guide.active && !data.guide.finished) profileDone = true;
   profileRailCount(data.guide);
+}
+
+// The same for the answer to a save, which also changes what To do lists, so the dashboard's state is read again now and
+// not at its next look (#676). api() already did when facts.md changed.
+function profileSaved(data) {
+  profileTake(data);
+  if (!data.facts_changed) refresh();
 }
 
 // The app rail's Profile count: how many required sections are set while setup is going, and nothing after. A save
@@ -542,20 +587,20 @@ function profileStatusPill(step) {
   return pill(step.status === "not_set" && step.required ? "warn" : tone, label);
 }
 
-function profileNeeds() {
-  const items = profileData.needs;
+// `carded` says the resume's card is on show above, which says and does the same as its item here (#689).
+function profileNeeds(carded) {
+  const items = profileData.needs.filter((item) => !(carded && item.card));
   const list = items.length ? items.map((item) => {
     // `tab` is where an optional one is written, without that section waiting on it.
     const step = profileSection(item.step || String(item.tab || "").replace(/^profile\//, ""));
-    // The import's card is right above, with what this would say and the button this presses.
     const here = item.action === "pick-resume";
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), here ? null : h("small", {}, withCode(item.detail))),
+      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
       here ? h("button", { class: "btn small", type: "button", onclick: profilePickResume }, "Pick a resume…")
       : step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
-  }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
+  }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, items.length < profileData.needs.length ? "Nothing else needs you." : "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
   return h("section", { class: "panel profile-needs", "aria-label": "Needs you" },
     // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537).
@@ -662,7 +707,7 @@ async function profilePutBack(what, named, button, actions, error) {
   error.textContent = "";
   const body = { ...what, based_on: profileData.versions };
   const done = (data) => {
-    profileTake(data);
+    profileSaved(data);
     toast(`Put back ${named}. What ${what.whole ? "they" : "it"} replaced is in History.`);
     renderProfile();
   };
@@ -785,9 +830,15 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     ...(profileDone ? [setup, resume] : [resume, setup]),
-    profileNeeds(),
+    profileNeeds(Boolean(resume)),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
+  if (profileJustDone && setup) {
+    const head = setup.querySelector("h2");
+    head.tabIndex = -1;
+    head.focus();
+  }
+  profileJustDone = false;
 }
 
 // ---- One section ----
@@ -889,7 +940,10 @@ function profileSetupFoot(step, built) {
   const before = profileBefore(step);
   const after = profileNext(step);
   // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
-  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
+  const onward = () => {
+    profileJustDone = profileDone;
+    return (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
+  };
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo(before ? before.id : "") },
     before ? `← ${before.label}` : "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
@@ -899,7 +953,8 @@ function profileSetupFoot(step, built) {
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
     status.textContent = count ? profileCount(count, "unsaved change")
-      : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
+      : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
+        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
@@ -914,11 +969,15 @@ function profileSetupFoot(step, built) {
     if (!foot.isConnected) return;
     update();
     // The preview of the latest edits failed, and says why above: moving on would lose them without a word.
-    if (!answered) return;
+    if (!answered) {
+      profileShowRefusal();
+      return;
+    }
     if (profilePending) profileSave(step, foot, go, error, onward);
     else onward();
   });
   foot.update = update;
+  foot.onward = () => go.click();
   update();
   fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
   return foot;
@@ -933,6 +992,7 @@ async function profileSave(step, foot, button, error, then) {
   if (!foot.isConnected) return;
   if (!answered || !profilePending) {
     foot.update();
+    if (!answered) profileShowRefusal();
     return;
   }
   if (!profileSaveAsks()) {
@@ -947,7 +1007,7 @@ async function profileSave(step, foot, button, error, then) {
   };
   const from = profileFrom(step);
   const saved = (data) => {
-    profileTake(data);
+    profileSaved(data);
     profilePending = null;
     // Going back to a job checks its draft, and says both once it has (#662).
     if (!from) toast("Saved. The files as they were before are in History.");
@@ -1116,7 +1176,7 @@ function profileImporter() {
     const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
       imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
     const saved = (data) => {
-      profileTake(data);
+      profileSaved(data);
       profilePending = null;
       toast("Saved. The files as they were before are in History.");
       renderProfile();
@@ -1172,7 +1232,7 @@ function profileImportedOffer(step) {
   if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
   const go = async (answer, at) => {
     try {
-      profileTake(await api("/api/profile/resume-offer", { answer }));
+      profileSaved(await api("/api/profile/resume-offer", { answer }));
     } catch (err) {
       toast(err.message);
       return;
@@ -1239,6 +1299,8 @@ function renderProfileStep(root, step) {
         foot.update();
       },
       typing() { foot.update(); },
+      // Save and continue, for an answer in the section that does the same (#680).
+      onward() { if (foot.onward) foot.onward(); },
     };
     profileOpening = true;
     try {
@@ -1265,5 +1327,9 @@ function renderProfileStep(root, step) {
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));
   // A new section's heading takes focus, so a screen reader announces where you are.
-  if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) heading.focus({ preventScroll: true });
+  // One with a single thing left to fill in starts there instead.
+  if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) {
+    if (drawn.focus) drawn.focus.focus();
+    else heading.focus({ preventScroll: true });
+  }
 }
