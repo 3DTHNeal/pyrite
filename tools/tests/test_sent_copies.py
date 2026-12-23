@@ -325,6 +325,44 @@ class WhichWasSent(Copies):
         # Put back and applied again, it's still yours: nothing Pyrite did made it its own.
         self.assertIn("Which did you send", self.press())
 
+    def changed(self):
+        """What the job says of its folder since: (what changed after sending, what you've already settled)."""
+        job = server.job_detail(self.conn, self.job, CFG)
+        return job["changed_after_sending"], job["acknowledged_changes"]
+
+    def test_the_copy_you_pick_isnt_said_to_have_changed_after_sending(self):
+        """The draft isn't the copy, which is what you were just asked about (#703)."""
+        self.by_hand()
+        draft = self.resume.read_text(encoding="utf-8")
+        for undone in (False, True):  # And again, once Undo has taken the first pick back.
+            with self.subTest(undone=undone):
+                self.assertIsNone(self.press(keep="sent"))
+                self.assertEqual(self.changed(), ([], ["resume.md"]))
+                self.resume.write_text(f"Changed after that, {undone}.", encoding="utf-8")
+                self.assertEqual(self.changed(), (["resume.md"], []))
+                self.resume.write_text(draft, encoding="utf-8")
+                self.assertEqual(self.changed(), ([], ["resume.md"]))
+                self.undo()
+
+    def test_a_pick_taken_back_settles_nothing_for_the_draft_kept_after(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="sent"))
+        self.undo()
+        (self.sent / "cover-letter.md").write_text("Mine.", encoding="utf-8")
+        self.mark("v2")
+        self.assertIsNone(self.press(keep="draft"))
+        self.assertEqual(self.changed(), ([], []))
+        self.assertIsNone(self.row()["sent_ack"])
+
+    def test_got_it_still_stands_once_the_files_on_record_are_put_back(self):
+        self.assertIsNone(self.press())
+        self.resume.write_text("Changed since.", encoding="utf-8")
+        with closing(store.connect(self.db)) as page:
+            for action in ("acknowledge_changes", "keep_sent"):
+                server.apply_action(page, self.job, {"action": action}, CFG)
+                page.commit()
+        self.assertEqual(self.changed(), ([], ["resume.md"]))
+
     def test_a_copy_that_agrees_with_the_draft_isnt_asked_about(self):
         self.sent.mkdir()
         (self.sent / "resume.md").write_bytes(self.resume.read_bytes())
@@ -675,6 +713,26 @@ class OnThePageWhichWasSent(OnThePage, Copies):
             return overview, documents, orders, page.inner_text(".ready-holds")
         for said in self.on_page(look, f"#job-{self.job}"):
             self.assertIn(kept, said)
+
+    def test_the_copy_you_pick_is_what_you_sent_with_no_warning_till_a_file_changes(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="sent"))
+
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.click("#drawer [role=tab][data-tab=documents]")
+            box = page.query_selector("#drawer .sent-box")
+            return box.get_attribute("class"), box.inner_text(), page.inner_text("body")
+        cls, said, body = self.on_page(look, f"#job-{self.job}")
+        self.assertNotIn("bad", cls)
+        self.assertTrue(said.startswith("What you sent on "), said)
+        self.assertIn("resume.md in the folder isn't the same as what you sent.", said)
+        self.assertNotIn("Changed after sending", body)
+        self.assertNotIn("Got it", said)
+        self.resume.write_text("Changed after that.", encoding="utf-8")
+        cls, said, body = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("bad", cls)
+        self.assertIn("resume.md no longer matches the copy kept when you applied.", said)
 
     def test_a_record_that_came_apart_says_so_and_offers_the_way_back(self):
         self.assertIsNone(self.press())

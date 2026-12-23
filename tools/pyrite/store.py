@@ -1123,6 +1123,8 @@ def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None 
         for name in held:
             os.chmod(folder / SENT_FOLDER / name, stat.S_IREAD)
         _record_copy(conn, job_id, held, f"Kept the {_files(held)} already in {SENT_FOLDER}/ as what you sent")
+        # The folder isn't it, which is what you were just asked about, so that's no change since (#703).
+        conn.execute("UPDATE jobs SET sent_ack = ? WHERE id = ?", (json.dumps(_folder_fingerprints(job, held)), job_id))
         return held
     if differs and not keep:
         raise WhichSent(sorted(held), sorted(differs))
@@ -1134,7 +1136,9 @@ def _files(names) -> str:
 
 
 def _record_copy(conn, job_id: int, files: dict[str, str], said: str) -> None:
-    conn.execute("UPDATE jobs SET sent_files = ? WHERE id = ?", (json.dumps(files), job_id))
+    # What you said of the folder's changes since was about the copy on record, so it goes with that.
+    conn.execute("UPDATE jobs SET sent_ack = CASE WHEN sent_files = :files THEN sent_ack END, sent_files = :files WHERE id = :id",
+                 {"files": json.dumps(files), "id": job_id})
     log_event(conn, job_id, "sent_copy", said)
 
 
@@ -1251,7 +1255,8 @@ def _folder_fingerprints(job, names) -> dict[str, str | None]:
 
 def sent_changes(job) -> tuple[list[str], bool]:
     """Files in the folder that no longer match the sent copy, and whether you've said that's fine for the folder as
-    it is now. A change after that shows again. Nothing changed when nothing was recorded."""
+    it is now, by Got it or by picking the copy in sent/ over it as what you sent. A change after that shows again. Nothing
+    changed when nothing was recorded."""
     recorded = _recorded(job, "sent_files")
     if not recorded or not job["app_folder"]:
         return [], False

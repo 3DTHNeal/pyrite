@@ -294,7 +294,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
         job["check_where"] = drafts.check_where(drafts.texts(job), job["check_result"])
     changed, acknowledged = sent_changes(row) if job["frozen"] else ([], False)
     job["changed_after_sending"] = [] if acknowledged else changed
-    # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.
+    # Changes you've said are fine, or a draft you said isn't the copy you sent (#703).
+    # They show again, as changed_after_sending, if the folder changes after that.
     job["acknowledged_changes"] = changed if acknowledged else []
     # A copy already in sent/ that nothing recorded: you may have applied before an older database was put back (#694).
     job["kept_copy"] = store.kept_copy(row)
