@@ -284,6 +284,10 @@ class TheRightAmountOfAnotherThing(unittest.TestCase):
         # How often, with nothing counted.
         ("- Hired 4 engineers; 2 promoted", ("Hired 4 engineers.",), ("Hired 4 daily.", "Hired 4 weekly; 2 promoted.")),
         ("- Closed 300 tickets a day", ("Closed 300 daily.", "Closed 300 tickets daily."), ("Closed 300 weekly.",)),
+        # Years of work are said in a writer's own words. A line that says what else was measured is still held to it.
+        ("- 12 years in embedded firmware and robotics",
+         ("Engineer with 12 years of experience.", "I have spent 12 years building motor controllers.", "For 12 years I have shipped control software."),
+         ("Cut payroll processing time to 12 years.",)),
     )
 
     def test_other_units_and_how_often(self):

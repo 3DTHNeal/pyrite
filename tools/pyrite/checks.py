@@ -5684,7 +5684,9 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                             f"{label} gives {amount.text} as how much something changed in {re.sub(r'^(?:[-*+]|[0-9]+[.]) +', '', quoted)!r}, "
                             f"but your sources give it only as what it was before or after: {quotes}. If the line is true, add it to "
                             "your fact bank; if not, change the line.")
-                    elif found := measured.warning("amount", q.value, amount.text, q.start, amount.end, held):
+                    # "I've spent 12 years building controllers" says what the years were in in other words than the facts do.
+                    elif (not re.match(r"\s+years?\b", sentence[end:end + 12], re.I) or _measured(sentence, q.start, amount.end)[0]) and (
+                            found := measured.warning("amount", q.value, amount.text, q.start, amount.end, held)):
                         warnings.append(found)
                 elif not noun and not (sentence[end:end + 1] in tuple(")]/:-–x×") or q.start < opening
                                        or re.search(r"[\w/:#+–-]$|[(\[]$", sentence[max(0, q.start - 1):q.start])
@@ -5758,7 +5760,7 @@ _LOWER_PRIZE = (r"\b(?:(?:second|third|fourth|2nd|3rd|4th)[ -](?:place|prize)(?:
 LOWER_PLACE = re.compile(
     rf"\b(?:won|wins?|winning|awarded|took|taken|taking|claimed|received|earned|captured|secured|landed|got|given)\s+"
     rf"(?:(?!(?:{'|'.join(sorted(COUNT_STOP - {'a', 'an', 'the', 'my', 'our', 'his', 'her', 'their'}))}|\w+ing)\b)[\w'’-]+\s+){{0,7}}?{_LOWER_PRIZE}"
-    rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&)\s+(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
+    rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&|as\s+well\s+as)\s+(?:(?:the\s+)?(?:first|1st|gold|top\s+(?:spot|honou?rs))\s+(?:at|in)\s+)?(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
     rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
