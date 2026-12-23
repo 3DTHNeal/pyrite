@@ -266,10 +266,31 @@ class CloseDeadline(Browser):
                 def look(page, dialogs):
                     first = page.locator("#orders .pill:text-is('Send first')").get_attribute("title")
                     self.drawer(page, self.quill, "Overview")
+                    # The definitions are folded: the same on every job, and read once (#638).
+                    page.locator("#drawer .rank-why summary:text-is('What these mean')").click()
                     return first, page.locator("#drawer .rank-why").inner_text()
                 said = f"a deadline within {within} (Settings › {section} › {field}) goes first, then"
                 for shown in self.page(look):
                     self.assertIn(said, shown)
+
+    def test_what_the_numbers_mean_is_folded_and_says_the_order_only_on_a_draft_in_line(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', score_reasons = '[\"local +15\"]' WHERE id = ?", (self.halcyon,))
+        self.conn.commit()
+
+        def look(page, dialogs):
+            said = []
+            for job in (self.quill, self.halcyon):
+                self.drawer(page, job, "Overview")
+                block = page.locator("#drawer .rank-why")
+                closed = block.inner_text()
+                block.locator("summary").click()
+                said.append((closed, block.inner_text()))
+            return said
+        for (closed, opened), in_line in zip(self.page(look), (True, False), strict=True):
+            self.assertNotIn("out of 100", closed)
+            self.assertIn("what you asked for in Roles you want, out of 100", opened)
+            self.assertNotIn("search.toml", opened)
+            self.assertEqual("Of the drafts ready to send" in opened, in_line)
 
     def test_help_and_the_setting_say_it_too(self):
         text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")

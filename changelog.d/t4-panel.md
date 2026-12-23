@@ -14,3 +14,4 @@
 - A draft that passed with a line you confirmed as honest says so each time you open it, and **I applied** no longer asks whether to record it "anyway" for that alone.
 - The order to send says what decided each draft's place in one sentence, such as "both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)". The one tagged **Send first** no longer repeats it.
 - To do says what to do about a blocked draft before why, in one short line, such as "Edit 1 line: 5 isn't in your facts, which say 3." It gave the finding first, and the step was often cut off.
+- **Why it ranks here** lists the keywords your fact bank doesn't hold once, rather than saying so after each one, and folds what the numbers mean under **What these mean**.

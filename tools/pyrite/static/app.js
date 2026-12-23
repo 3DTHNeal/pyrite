@@ -1186,13 +1186,14 @@ function dealbreakerPill(job) {
 const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
 
 // What each number measures, said once for the card, its title and the job panel (#554).
-const SCORE_MEANS = "Score: how well the posting matches what you asked for in search.toml, out of 100.";
+const SCORE_MEANS = "Score: how well the posting matches what you asked for in Roles you want, out of 100.";
 const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
-const priorityMeans = () => "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. "
-  + `Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.`;
+// The order to send is a ready draft's alone (#638).
+const priorityMeans = (job) => "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts."
+  + (job.status === "ready" ? ` Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.` : "");
 
 // A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
-const priorityTitle = (job) => [priorityMeans(), [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
+const priorityTitle = (job) => [priorityMeans(job), [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
   .filter(Boolean).join("\n\n");
 
 // A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
@@ -4162,7 +4163,7 @@ function rankBlock(job) {
     reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
     points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
     job.send_why ? line("In line to send", job.send_why) : null,
-    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${priorityMeans()}`));
+    keptFold(job.id, "means", {}, "What these mean", h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${priorityMeans(job)}`)));
 }
 
 // What a stretch is missing and what you could honestly say about it, from the judging run (#579). The quoted lines are
