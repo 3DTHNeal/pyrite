@@ -4489,30 +4489,11 @@ function titleQuestion(titles, record) {
   return `This line calls you ${listed(titles.map(withArticle))}. ${held} Confirm only if you held ${titles.length === 1 ? "this title" : "these titles"}.\n\n`;
 }
 
-// Words that rank a title rather than say its field, left out when a title is said as the work.
-const TITLE_RANKS = /^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|deputy|assistant|associate|acting|interim)$/i;
-
-// Words that say what sort of role it is and no field, so "work" after one, as in "Tech work", isn't English (#605).
-const NO_FIELD = /^(?:tech|technical|general|global|regional|national|corporate|executive|managing|founding|vice|team|group|first|contract|professional)$/i;
-
-// A line that gives a title, written as the work instead: "Controls Engineer for 3 drive families" as "Controls work
-// for 3 drive families". Only where the line opens with the title, the title names a field, and what follows isn't who
-// was led, as in "Controls lead of a 6-person team"; otherwise "".
-function asWorkLine(line, title) {
-  const text = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
-  if (!text.toLowerCase().startsWith(title.toLowerCase())) return "";
-  const field = title.split(/\s+/).slice(0, -1).filter((word) => !TITLE_RANKS.test(word));
-  if (!field.length || NO_FIELD.test(field.at(-1)) || /^\s+of\b/i.test(text.slice(title.length))) return "";
-  return `${field.join(" ")} work${text.slice(title.length)}`.replace(/[.!?]+$/, "");
-}
-
 // The way past a title block that isn't confirming it: a note on saying it as the work, and Edit the draft before This
 // line is honest, so it's offered first (#580).
 function asWorkBlock(job, entry) {
-  const title = entry.titles[0];
-  const example = asWorkLine(entry.stored, title);
-  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(title)}, a title your record doesn't hold. `
-    + `If you didn't hold it, say it as the work you did${example ? `, as in “${example}”` : ", not as the title"}.`);
+  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(entry.titles[0])}, a title your record doesn't hold. `
+    + "If you didn't hold it, say it as the work you did, not as the title.");
   const edit = job.can_edit && !inDemo() ? h("button", { class: "btn", type: "button",
     title: "Change the line yourself. Saving checks it again, and keeps the file from before.",
     onclick: () => openEditor(job, true) }, "Edit the draft") : null;

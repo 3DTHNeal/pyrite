@@ -10,3 +10,4 @@
 - Adding or removing a person in a job's panel no longer drops the keyboard to the top of the page. Removing the last one goes to the People heading, never to an interview round's **Remove**.
 - A job's panel stays where you were in it when you save something, rather than going back to its top.
 - When **Tailor these now** ends, the page says so in the draft's own terms, such as "Brightwater Motion is ready to send.", where only a screen reader heard a line of usage figures. **Being tailored**, once empty, says how many drafts are ready, with **Ready to send**.
+- A line blocked for a title is answered with the rule alone, "say it as the work you did, not as the title". The example made from the line was broken English for titles such as "Director of Firmware".

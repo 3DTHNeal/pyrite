@@ -330,7 +330,7 @@ class TitleConfirm(Browser):
             return note, buttons, dialogs, focused
         note, buttons, dialogs, focused = self.page(look)
         self.assertEqual(note, "This line calls you a Firmware lead, a title your record doesn't hold. If you didn't hold "
-                               "it, say it as the work you did, as in “Firmware work on 3 robot launches”.")
+                               "it, say it as the work you did, not as the title.")
         self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
         self.assertTrue(dialogs[0].startswith(
             "This line calls you a Firmware lead. Your record's titles are Principal Firmware Engineer, Firmware "

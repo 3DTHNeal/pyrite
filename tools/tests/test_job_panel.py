@@ -1118,27 +1118,20 @@ class SaidOnce(Panel):
         self.assertNotIn("Counts ", said)
 
 
-class SaidAsWork(unittest.TestCase):
-    """The example of a title said as the work is offered only where it reads as English, since people copy it (#605)."""
+class SaidAsWork(Panel):
+    """A title your record doesn't hold is answered with the rule and no example: one made from the line was broken
+    English for one title after another (#605, #675)."""
 
-    def said(self, title, rest):
-        return node(["TITLE_RANKS", "NO_FIELD", "asWorkLine"], f"asWorkLine({json.dumps(f'- {title} {rest}')}, {json.dumps(title)})")
-
-    def test_a_title_that_names_a_field_is_said_as_its_work(self):
-        for title, rest, work in (("Controls Engineer", "for 3 drive families.", "Controls work for 3 drive families"),
-                                  ("Staff Robotics Engineer", "at Initech Controls", "Robotics work at Initech Controls"),
-                                  ("Firmware lead", "on 3 robot launches.", "Firmware work on 3 robot launches"),
-                                  ("Technical Program Manager", "for the drive line", "Technical Program work for the drive line")):
+    def test_every_title_gets_the_rule_alone(self):
+        for title, rest in (("Acting Director of Firmware", "for the warehouse program"), ("VP of Engineering", "for a 40-person group"),
+                            ("Head of Robotics", "for the program"), ("Controls Engineer", "for 3 drive families"),
+                            ("Tech lead", "of a 6-person team")):
             with self.subTest(title=title):
-                self.assertEqual(self.said(title, rest), work)
-
-    def test_one_that_names_none_or_a_team_of_people_gets_the_rule_alone(self):
-        for title, rest in (("Tech lead", "of a 6-person robotics software team."), ("Tech lead", "for the drive line"), ("Technical Lead", "on 3 launches"),
-                            ("Vice President", "at Initech Controls"), ("General Manager", "for 2 sites"), ("Senior Technical Lead", "for 2 sites"),
-                            ("Lead Engineer", "at Initech Controls"), ("Director", "of robotics"), ("Controls lead", "of a 6-person team"),
-                            ("Robotics Tech Lead", "at Initech Controls")):
-            with self.subTest(title=title, rest=rest):
-                self.assertEqual(self.said(title, rest), "")
+                self.assertFalse(self.draft(RESUME.replace("- Software lead on 3 robot launches.", f"- {title} {rest}.", 1))["ok"])
+                notes = self.panel(lambda page, _dialogs: page.locator("#drawer .confirm-as-work").all_inner_texts())
+                self.assertEqual(len(notes), 1)
+                self.assertTrue(notes[0].endswith(" a title your record doesn't hold. If you didn't hold it, say it as the work you did, "
+                                                  "not as the title."), notes)
 
 
 if __name__ == "__main__":
