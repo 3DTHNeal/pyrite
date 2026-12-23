@@ -13,3 +13,4 @@
 - Setup's **Continue** no longer leaves a section, and loses what you typed, when Pyrite refused it. It shows why instead.
 - **Import facts** and **Interview me** put you on the lines Claude drafted, or on why there are none and what to do. The keyboard and screen readers used to lose their place for the whole wait and never hear it end.
 - Importing a resume says each step once: the preview no longer repeats what it fills in under **Before you save**, and **Needs you** leaves out the step in the card above it.
+- A link, or Back, followed just as **Profile** or **Settings** finishes loading is no longer ignored.

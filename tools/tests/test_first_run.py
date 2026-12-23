@@ -188,6 +188,21 @@ class FirstRun(unittest.TestCase):
         self.assertIn("No postings left to look at.", none_left)
         self.assertIn("No prospects match.", filtered)
 
+    def test_a_link_followed_as_profile_draws_itself_isnt_undone(self):
+        # Profile drawing itself between the address changing and the page following it wrote its own address back.
+        def look(page, base):
+            page.goto(f"{base}/#profile/companies")
+            page.wait_for_function("() => state && state.jobs && profileData && profileAt === 'companies'")
+            page.evaluate("() => { location.hash = '#pipeline'; renderProfile(); }")
+            page.wait_for_function("() => !$('view-pipeline').hidden", timeout=5000)
+            named = page.evaluate("() => location.hash")
+            # The address a section answers to is still written as the section is called.
+            page.goto(f"{base}/#profile/name")
+            page.wait_for_function("() => location.hash === '#profile/basics'", timeout=5000)
+            return named
+
+        self.assertEqual(self.browse(look), "#pipeline")
+
     FILE_ONLY = re.compile(r"\bin (?:a|the) (?:text editor|terminal|file)\b|\btext editor\b")
 
     def test_everything_that_needs_you_opens_its_section_or_says_its_only_in_a_file(self):
