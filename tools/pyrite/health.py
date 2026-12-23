@@ -21,7 +21,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, notify, schedule, store, tasks, whyfailed
+from . import backup, doctor, inbox, interviews, notify, schedule, secondcopy, store, tasks, whyfailed
 from .discover import BOARD_KINDS
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -281,7 +281,7 @@ def _mail(conn, cfg: dict[str, Any], now: datetime, paused: dict[str, Any] | Non
     return _found("mail", "Mail", WARN, said, "unread", trouble)
 
 
-def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[str, Any]:
+def _backup(root: Path, now: datetime, paused: dict[str, Any] | None, cfg: dict[str, Any]) -> dict[str, Any]:
     failed = backup.daily_failed(root)
     if failed:
         return _found("backup", "Backups", WARN, f"The last daily backup failed: {failed}", "failed")
@@ -291,6 +291,9 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[st
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
     if now - made > timedelta(days=days):
         return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
+    second = secondcopy.behind(root, cfg, now)
+    if second:
+        return _found("backup", "Backups", WARN, second, "second")
     return _found("backup", "Backups", OK, f"The newest is from {_since(made, now)}.")
 
 
@@ -332,7 +335,7 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
         "claude": lambda: _claude(conn, now),
         "boards": lambda: _boards(conn, now),
         "mail": lambda: _mail(conn, cfg, now, paused),
-        "backup": lambda: _backup(root, now, paused),
+        "backup": lambda: _backup(root, now, paused, cfg),
         "disk": lambda: _disk(root),
         "database": lambda: _database(conn, deep),
     }

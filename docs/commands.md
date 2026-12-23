@@ -64,7 +64,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 | `demo`, `check` | [The README](../README.md) |
 | `import-resume`, `folder`, `finish`, `generic` | [Writing the documents](documents.md) |
 | `serve`, `open` | [The dashboard](dashboard.md) |
-| `stop`, `backup`, `restore`, `health` | [Looking after Pyrite](upkeep.md) |
+| `stop`, `backup`, `restore`, `export`, `health` | [Looking after Pyrite](upkeep.md) |
 | `relocate` | [Moving for a job](dashboard.md#moving-for-a-job) |
 | `add`, `skills`, `outlook` | [Finding and ranking postings](prospects.md) |
 | `culture`, `fill`, `autofill`, `sent`, `outreach`, `note`, `prep` | [Applying and after](applying.md) |

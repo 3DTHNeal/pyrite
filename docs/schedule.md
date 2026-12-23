@@ -30,6 +30,14 @@ Open **Settings › Daily run** on the dashboard. **When it runs** shows each on
 - On Linux, a user timer runs only while you're signed in. To have it run while you're signed out, run `loginctl enable-linger` once. Where systemd doesn't answer for your user, as in a container or over SSH, the section says so.
 - The runs look for Claude Code in `~/.local/bin`, and on a Mac in Homebrew's folders too. If `which claude` names another folder, set the runs up by hand.
 
+**Checking them.** `pyrite doctor` ends its list with **Scheduled runs**: whether each is set up here, at what time, and whether it opens this workspace with this copy of Pyrite. Moving either folder leaves the runs on the old one, which it says, and **Set up** again puts right.
+
+**On a Mac.** Nothing tests Pyrite on a Mac, so doctor says what it couldn't confirm as well as what's wrong:
+
+- *launchd hasn't loaded it*: the agent's file is there, but it never starts. Set the run up again. `launchctl print gui/$(id -u)/local.pyrite.pan` says what launchd has, and what a run printed is in `~/Library/Logs/Pyrite/`.
+- *Whether launchd has loaded it couldn't be confirmed*: launchd didn't say, as over SSH. Run doctor again in Terminal on the Mac itself.
+- *Pyrite can't confirm that this Mac shows them*: macOS takes a notification whether or not it's allowed to show, and tells no one. If none pops up, allow them for **Script Editor**, which macOS shows them as, under **System Settings › Notifications**. `pyrite code` shows a confirmation code without one.
+
 **By hand instead.** On Windows, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder. On Linux, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the pan at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and add Claude Code's folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Anywhere, `cron` can start the same two commands from the Pyrite folder, such as `15 5 * * * cd ~/pyrite && .venv/bin/python tools/pyrite.py sweep`.
 
 How much the run does, and which model does it, are set under **Settings** on the dashboard, in **Daily run** and **Claude**, or in `search.toml`: `triage_per_day` and `tailor_per_day` under `[run]`, and `model` and `effort` under `[claude]`. Without a `[claude]` line, Claude Code uses its own default for it.

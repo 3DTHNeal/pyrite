@@ -1,0 +1,512 @@
+"""A copy of each backup in a second folder you name, such as one on another drive (#253)."""
+import contextlib
+import errno
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import tomllib
+import unittest
+import unittest.mock as mock
+import zipfile
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
+
+from pyrite import backup, cli, health, options, secondcopy, settings, store, tasks
+from test_upkeep import Workspace
+
+
+class Second(Workspace):
+    """A workspace with a search.toml, and a second folder outside it, as on another drive."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.root / "profile" / "search.toml"
+        self.config.parent.mkdir()
+        self.config.write_bytes((store.EXAMPLE_ROOT / "profile" / "search.toml").read_bytes())
+        patcher = mock.patch.object(store, "CONFIG_PATH", self.config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        outside = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(outside.cleanup)
+        self.drive = Path(outside.name) / "drive"
+        self.drive.mkdir()
+
+    def name_it(self, folder=None):
+        """Name the folder as the page does."""
+        return secondcopy.save({"folder": str(self.drive if folder is None else folder), "version": options.view()["version"]})
+
+    def cfg(self, folder=None):
+        return {"backup": {"second_folder": str(folder or self.drive)}}
+
+    def there(self, folder=None):
+        return sorted(path.name for path in (folder or self.drive).rglob("pyrite-*.db"))
+
+    def send(self, **kw):
+        return secondcopy.send(self.root, self.cfg(), **kw)
+
+    def about(self):
+        return secondcopy.about(self.root, self.cfg())
+
+
+class Copied(Second):
+    def test_its_off_until_a_folder_is_named(self):
+        backup.make(self.root)
+        self.assertEqual(secondcopy.send(self.root, {})["state"], "off")
+        self.assertEqual(secondcopy.about(self.root, {})["folder"], "")
+        self.assertEqual(self.there(), [])
+
+    def test_a_backup_is_copied_there_whole_and_when_is_said(self):
+        made = backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+        self.assertEqual(self.there(), [made["name"]])
+        copy = next(self.drive.rglob(made["name"]))
+        with closing(sqlite3.connect(copy)) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual((self.about()["at"], self.about()["error"]), (made["at"], ""))
+        self.assertEqual(self.send()["state"], "copied")  # Already there, so nothing is written again.
+        self.assertEqual(self.there(), [made["name"]])
+
+    def test_it_keeps_as_many_there_as_here_each_kind_apart(self):
+        daily = backup.make(self.root, "daily")
+        self.send()
+        with mock.patch.object(backup, "KEEP", 2):
+            for _ in range(4):
+                backup.make(self.root)
+                self.send()
+            mine = [copy["name"] for copy in backup.copies(self.root)]
+        self.assertEqual(self.there(), sorted(mine))
+        self.assertIn(daily["name"], self.there())
+
+    def test_what_pyrite_copies_before_a_change_stays_here(self):
+        mine = backup.make(self.root)
+        backup.make(self.root, "auto")
+        self.send()
+        self.assertEqual(self.there(), [mine["name"]])
+
+    def test_another_workspaces_copies_there_are_never_touched(self):
+        others = self.drive / f"pyrite-backups-{self.root.name}"  # The same folder name, as on another computer.
+        others.mkdir()
+        (others / secondcopy.MARKER).write_text(json.dumps({"id": "someone-else", "workspace": self.root.name}), encoding="utf-8")
+        kept = [others / f"pyrite-202001{day:02d}-000000-000000.db" for day in range(1, 29)]
+        loose = self.drive / "pyrite-20200101-000000-000000.db"  # And copies someone put there by hand.
+        for path in (*kept, loose):
+            path.write_bytes(b"theirs")
+        for _ in range(3):
+            backup.make(self.root)
+            self.assertEqual(self.send()["state"], "copied")
+        for path in (*kept, loose):
+            self.assertEqual(path.read_bytes(), b"theirs")
+        self.assertEqual(len(self.there()), len(kept) + 1 + 3)
+        self.assertEqual(len([path for path in self.drive.iterdir() if path.is_dir()]), 2)
+
+
+class Failures(Second):
+    """The copy here is made whatever becomes of the second, and what went wrong is said once, plainly."""
+
+    def failed(self, said, **kw):
+        before = len(backup.copies(self.root))
+        backup.make(self.root)
+        found = self.send(**kw)
+        self.assertEqual(found["state"], "failed")
+        self.assertRegex(found["said"], said)
+        self.assertEqual(len(backup.copies(self.root)), before + 1)
+        self.assertEqual(self.about()["error"], found["said"])
+        self.assertNotRegex(found["said"], r"Errno|Traceback|WinError")
+        return found
+
+    def test_a_missing_folder_is_named_and_never_made(self):
+        self.drive.rmdir()
+        self.failed(r"isn't there\. If it's on a drive, plug it in")
+        self.assertFalse(self.drive.exists())
+
+    def test_a_file_in_its_place(self):
+        self.drive.rmdir()
+        self.drive.write_text("x", encoding="utf-8")
+        self.failed("a file, not a folder")
+
+    def test_a_full_drive_keeps_the_copies_it_has_and_leaves_no_half_copy(self):
+        backup.make(self.root)
+        self.send()
+        had = self.there()
+
+        def full(source, target, *args, **kw):
+            Path(target).write_bytes(b"half")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(secondcopy.shutil, "copyfile", full):
+            self.failed("is full")
+        self.assertEqual(self.there(), had)
+        self.assertEqual(list(self.drive.rglob("*.partial*")), [])
+
+    def test_a_read_only_drive(self):
+        real = os.mkdir
+        for code in (errno.EROFS, errno.EACCES, errno.EPERM):
+            def refuse(path, *args, code=code, **kw):
+                if Path(path).parent == self.drive:
+                    raise OSError(code, "no")
+                return real(path, *args, **kw)
+            with self.subTest(code=code), mock.patch.object(secondcopy.os, "mkdir", refuse):
+                self.failed("can't write in")
+
+    def test_a_drive_too_full_to_begin_on_gathers_no_empty_folders(self):
+        real = Path.write_text
+
+        def full(path, *args, **kw):
+            if path.name == secondcopy.MARKER:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real(path, *args, **kw)
+        with mock.patch.object(Path, "write_text", full):
+            for _ in range(3):
+                self.failed("is full")
+        self.assertEqual(list(self.drive.iterdir()), [])
+
+    def test_a_drive_that_never_answers_holds_nothing_up(self):
+        stuck, freed = threading.Event(), threading.Event()
+        real = secondcopy.shutil.copyfile
+
+        def hang(*args, **kw):
+            stuck.set()
+            freed.wait(20)
+            return real(*args, **kw)
+        with mock.patch.object(secondcopy.shutil, "copyfile", hang):
+            self.failed("didn't answer", wait=0.2)
+            self.assertTrue(stuck.is_set())
+            self.assertEqual(self.send(wait=0.1)["state"], "failed")  # And no second one is started behind it.
+            self.assertEqual(sum(thread.name == secondcopy.THREAD for thread in threading.enumerate()), 1)
+            freed.set()
+            for thread in threading.enumerate():
+                if thread.name == secondcopy.THREAD:
+                    thread.join(20)
+        self.assertEqual(self.about()["error"], "")  # It got there in the end, and says so.
+        self.assertTrue(self.there())
+
+    def test_a_drive_that_comes_and_goes(self):
+        backup.make(self.root)
+        self.send()
+        away = self.drive.with_name("unplugged")
+        self.drive.rename(away)
+        self.failed("isn't there")
+        self.drive.mkdir()  # An empty folder where the drive goes, as a mount point is left: not the drive.
+        self.failed("aren't in .* any more")
+        self.assertEqual(list(self.drive.iterdir()), [])
+        self.drive.rmdir()
+        away.rename(self.drive)
+        self.assertEqual(self.send()["state"], "copied")
+        self.assertEqual(self.about()["error"], "")
+        self.assertIn(backup.copies(self.root)[0]["name"], self.there())
+        # Moved for good: saving the folder again starts over there.
+        self.drive.rename(away)
+        self.drive.mkdir()
+        self.name_it()
+        self.assertEqual(self.send()["state"], "copied")
+
+    def test_a_folder_inside_the_workspace_named_by_hand_in_the_file(self):
+        inside = self.root / "copies"
+        inside.mkdir()
+        backup.make(self.root)
+        found = secondcopy.send(self.root, self.cfg(inside))
+        self.assertEqual(found["state"], "failed")
+        self.assertIn("inside your workspace", found["said"])
+        self.assertEqual(list(inside.iterdir()), [])
+
+    def test_a_pan_is_over_before_the_second_copy_and_never_fails_for_it(self):
+        self.drive.rmdir()
+        order = []
+        with (mock.patch.object(tasks, "_watch", side_effect=lambda *a: order.append("pan over")),
+              mock.patch.object(secondcopy, "send", side_effect=lambda *a, **kw: order.append("second"))):
+            tasks._after_pan(None, {})
+        self.assertEqual(order, ["pan over", "second"])
+        with mock.patch.object(tasks, "_watch"):
+            tasks._after_pan(None, self.cfg())
+        self.assertEqual(len(backup.copies(self.root)), 1)
+        self.assertIn("isn't there", self.about()["error"])
+
+    def test_a_search_toml_with_a_mistake_in_it_stops_no_backup_or_put_back(self):
+        self.config.write_text("[run\n", encoding="utf-8")
+        self.assertEqual(secondcopy.config(), {})
+        self.assertEqual(secondcopy.about(self.root)["folder"], "")
+
+    def test_state_that_cant_be_read_or_written_stops_nothing(self):
+        backup.make(self.root)
+        (self.root / secondcopy.STATE).write_text("not json", encoding="utf-8")
+        self.assertEqual(self.send()["state"], "copied")
+        with mock.patch.object(secondcopy.util, "write_atomic", side_effect=PermissionError("no")):
+            backup.make(self.root)
+            self.assertIn(self.send()["state"], ("copied", "failed"))
+
+
+class Files(Second):
+    """profile/ and applications/ go with each backup, in one zip beside it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "profile" / "facts.md").write_bytes("# Facts\n\nSøren's.\n".encode())
+        self.draft = self.root / "applications" / "2026-12-acme" / "resume.md"
+        self.draft.parent.mkdir(parents=True)
+        self.draft.write_text("# Alex\n", encoding="utf-8")
+
+    def zips(self):
+        return sorted(self.drive.rglob("*.zip"))
+
+    def test_both_folders_are_in_it_whole(self):
+        made = backup.make(self.root)
+        self.send()
+        (path,) = self.zips()
+        self.assertEqual(path.name, made["name"].replace(".db", "-files.zip"))
+        with zipfile.ZipFile(path) as found:
+            self.assertIsNone(found.testzip())
+            self.assertEqual(set(found.namelist()), {"profile/search.toml", "profile/facts.md", "applications/2026-12-acme/resume.md"})
+            self.assertEqual(found.read("profile/facts.md").decode("utf-8"), "# Facts\n\nSøren's.\n")
+
+    def test_logins_leftovers_and_links_out_of_the_workspace_stay_out(self):
+        for name in ("imap.env", ".env", "search.previous.toml", "~$resume.docx", "x.tmp"):
+            (self.root / "profile" / name).write_text("secret", encoding="utf-8")
+        outside = self.drive.parent / "outside.txt"
+        outside.write_text("not yours to take", encoding="utf-8")
+        with contextlib.suppress(OSError):  # Windows makes links only for some accounts.
+            (self.root / "profile" / "link.txt").symlink_to(outside)
+        backup.make(self.root)
+        self.send()
+        with zipfile.ZipFile(self.zips()[0]) as found:
+            self.assertEqual(sorted(found.namelist()), ["applications/2026-12-acme/resume.md", "profile/facts.md", "profile/search.toml"])
+
+    def test_the_newest_few_are_kept(self):
+        for _ in range(secondcopy.KEEP_FILES + 2):
+            made = backup.make(self.root)
+            self.send()
+        self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES)
+        self.assertTrue(self.zips()[-1].name.startswith(made["name"][:-3]))
+
+    def test_a_file_that_cant_be_read_is_named_and_the_rest_go(self):
+        real = Path.read_bytes
+
+        def locked(path):
+            if path == self.draft:
+                raise PermissionError(errno.EACCES, "in use")
+            return real(path)
+        backup.make(self.root)
+        with mock.patch.object(Path, "read_bytes", locked):
+            found = self.send()
+        self.assertEqual(found["state"], "failed")
+        self.assertIn("applications/2026-12-acme/resume.md", found["said"])
+        self.assertNotIn("can't write", found["said"])
+        with zipfile.ZipFile(self.zips()[0]) as zipped:
+            self.assertIn("profile/facts.md", zipped.namelist())
+        self.assertTrue(self.about()["at"])
+        self.assertEqual(self.send()["state"], "copied")  # Tried again, whole this time.
+        with zipfile.ZipFile(self.zips()[0]) as zipped:
+            self.assertIn("applications/2026-12-acme/resume.md", zipped.namelist())
+
+    def test_a_drive_that_fills_up_on_the_zip_keeps_the_database_copy(self):
+        backup.make(self.root)
+        with mock.patch.object(secondcopy.zipfile, "ZipFile", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertIn("is full", self.send()["said"])
+        self.assertEqual(len(self.there()), 1)
+        self.assertTrue(self.about()["at"])
+        self.assertEqual((self.zips(), list(self.drive.rglob("*.partial*"))), ([], []))
+
+
+class Named(Second):
+    def test_naming_one_writes_one_line_and_emptying_it_takes_it_out(self):
+        before = tomllib.loads(self.config.read_text(encoding="utf-8"))
+        self.name_it()
+        now = tomllib.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(now.pop("backup"), {"second_folder": str(self.drive)})
+        self.assertEqual(now, {key: value for key, value in before.items() if key != "backup"})
+        self.name_it("")
+        self.assertEqual(secondcopy.named(store.load_config()), "")
+
+    def test_what_naming_one_refuses(self):
+        inside, own = self.root / "data", self.drive / "pyrite-backups-x"
+        own.mkdir()
+        (own / secondcopy.MARKER).write_text('{"id": "x"}', encoding="utf-8")
+        link = self.drive / "link"
+        cases = [("backups", "whole path"), (str(self.drive / "nothing"), "isn't there"), (str(self.root), "inside your workspace"),
+                 (str(inside), "inside your workspace"), (str(store.CODE_ROOT / "docs"), "Pyrite's own folder"),
+                 (str(own), "Name the folder it's in"), ("x\ny", "one line"), (["a"], "path"), ("/" + "a" * 2000, "long")]
+        try:
+            link.symlink_to(inside, target_is_directory=True)
+            cases.append((str(link), "inside your workspace"))
+        except OSError:
+            pass  # Windows makes links only for some accounts.
+        text = self.config.read_bytes()
+        for folder, said in cases:
+            with self.subTest(folder=str(folder)[:60]), self.assertRaisesRegex(ValueError, said):
+                secondcopy.save({"folder": folder, "version": options.view()["version"]})
+        self.assertEqual(self.config.read_bytes(), text)
+
+    def test_a_path_pasted_with_quotes_or_a_tilde(self):
+        self.name_it(f'"{self.drive}"')
+        self.assertEqual(secondcopy.named(store.load_config()), str(self.drive))
+        with mock.patch.dict(os.environ, {"HOME": str(self.drive.parent), "USERPROFILE": str(self.drive.parent)}):
+            self.name_it("~/drive")
+            backup.make(self.root)
+            self.assertEqual(secondcopy.send(self.root, store.load_config())["state"], "copied")
+
+    def test_a_stale_form_is_refused(self):
+        version = options.view()["version"]
+        self.name_it()
+        with self.assertRaises(settings.Conflict):
+            secondcopy.save({"folder": "", "version": version})
+
+    def test_the_file_must_name_it_as_text(self):
+        self.assertIn("second_folder under [backup]", " ".join(store.config_problems({"backup": {"second_folder": 3}})))
+        self.assertIn("[backup]", " ".join(store.config_problems({"backup": "D:/"})))
+        self.assertEqual(secondcopy.named({"backup": "D:/"}), "")
+
+    def test_its_not_on_the_settings_tab(self):
+        shown = {field["id"] for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]}
+        self.assertNotIn("backup.second_folder", shown)
+
+    def test_the_demo_saves_none(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
+            self.name_it()
+
+
+class PutBack(Second):
+    def test_after_a_lost_disk_a_new_workspace_can_put_one_back(self):
+        old = backup.make(self.root)
+        self.send()
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        for path in (self.root / backup.FOLDER).iterdir():
+            path.unlink()
+        (self.root / secondcopy.STATE).unlink()  # Another workspace, as far as anything here says.
+        found = secondcopy.there(self.cfg())
+        self.assertEqual([(copy["name"], copy["workspace"]) for copy in found], [(old["name"], self.root.name)])
+        secondcopy.fetch(self.root, self.cfg(), old["name"])
+        done = backup.restore(self.root, old["name"])
+        self.assertEqual((done["restored"], self.ids()), (old["name"], ["1"]))
+
+    def test_only_a_copys_own_name_is_fetched(self):
+        backup.make(self.root)
+        self.send()
+        (self.drive / "secret.db").write_bytes(b"x")
+        for name in ("../secret.db", "secret.db", "", None):
+            with self.subTest(name=name):
+                secondcopy.fetch(self.root, self.cfg(), name)  # Left to backup.restore() to refuse.
+        self.assertEqual(len(list((self.root / backup.FOLDER).iterdir())), 1)
+
+    def test_a_folder_that_isnt_there_says_so(self):
+        self.drive.rmdir()
+        with self.assertRaisesRegex(ValueError, "isn't there"):
+            secondcopy.there(self.cfg())
+
+
+class Said(Second):
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                cli.main(list(args))
+            except SystemExit as stop:
+                return stop.code, out.getvalue(), err.getvalue()
+        return 0, out.getvalue(), err.getvalue()
+
+    def test_in_a_terminal(self):
+        self.name_it()
+        code, out, err = self.run_cli("backup")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(str(self.drive), out)
+        name = backup.copies(self.root)[0]["name"]
+        (self.root / backup.FOLDER / name).unlink()
+        self.assertIn(name, self.run_cli("restore")[1])
+        self.assertIn(self.run_cli("restore", name)[0], (0, None))
+        self.assertTrue((self.root / backup.FOLDER / name).is_file())
+
+    def test_a_failure_is_said_once_and_the_backup_still_counts(self):
+        self.name_it()
+        self.drive.rmdir()
+        code, out, err = self.run_cli("backup")
+        self.assertEqual(code, 0)
+        self.assertIn("Copied data/pyrite.db to", out)
+        self.assertEqual((out + err).count("isn't there"), 1)
+
+    def test_health_says_so_only_once_its_been_two_weeks(self):
+        # A drive you plug in now and then isn't a fault each day it's away.
+        backup.make(self.root)
+        now = datetime.now(UTC)
+        self.send(now=now)
+        self.assertEqual(health._backup(self.root, now, None, self.cfg())["state"], health.OK)
+        self.drive.rename(self.drive.with_name("away"))
+        self.assertEqual(self.send(now=now + timedelta(days=1))["state"], "failed")
+        self.assertEqual(health._backup(self.root, now + timedelta(days=1), None, self.cfg())["state"], health.OK)
+        late = now + timedelta(days=backup.FRESH_DAYS + 1)
+        with mock.patch.object(backup, "latest", return_value=late):
+            found = health._backup(self.root, late, None, self.cfg())
+            self.assertEqual((found["state"], found["cause"]), (health.WARN, "second"))
+            self.assertIn("second folder", found["detail"])
+            self.assertEqual(health._backup(self.root, late, None, {})["state"], health.OK)
+
+
+class Page(Second, support.OnThePage):
+    """The Workspace and backup section, in a browser."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn = store.connect()
+        self.addCleanup(self.conn.close)
+
+    def panel(self, page):
+        return page.locator("section[aria-label='A second folder']")
+
+    def test_naming_a_folder_copies_the_newest_backup_there_and_says_when(self):
+        made = backup.make(self.root)
+
+        def look(page, dialogs):
+            panel = self.panel(page)
+            panel.locator("input").fill(str(self.drive))
+            panel.locator("button", has_text="Save").click()
+            panel.get_by_text("The newest copy there is from").wait_for()
+            panel.locator("button", has_text="Show what's there").click()
+            panel.locator("li").wait_for()
+            return panel.locator("li").all_inner_texts()
+        items = self.on_page(look, "#profile/workspace")
+        self.assertEqual(len(items), 1)
+        self.assertIn(made["name"], items[0])
+        self.assertEqual(self.there(), [made["name"]])
+
+    def test_back_up_now_says_once_when_the_second_copy_failed(self):
+        self.name_it()
+        self.drive.rmdir()
+
+        def look(page, dialogs):
+            page.locator("button", has_text="Back up now").click()
+            self.panel(page).get_by_text("isn't there").wait_for()
+            return page.locator("body").inner_text(), page.locator("section[aria-label='Copies'] li").count()
+        text, copies = self.on_page(look, "#profile/workspace")
+        self.assertEqual(copies, 1)
+        self.assertEqual(text.count("isn't there"), 1)
+
+    def test_a_refusal_is_said_beside_the_box_and_what_was_typed_stays(self):
+        def look(page, dialogs):
+            panel = self.panel(page)
+            panel.locator("input").fill("backups")
+            panel.locator("input").press("Enter")
+            panel.locator(".error", has_text="whole path").wait_for()
+            return panel.locator("input").input_value()
+        self.assertEqual(self.on_page(look, "#profile/workspace"), "backups")
+
+    def test_put_back_works_from_a_copy_thats_only_there(self):
+        self.name_it()
+        made = backup.make(self.root)
+        self.send()
+        (self.root / backup.FOLDER / made["name"]).unlink()
+
+        def look(page, dialogs):
+            self.panel(page).locator("button", has_text="Show what's there").click()
+            self.panel(page).locator("button", has_text="Put back").click()
+            page.locator(".toast", has_text="Put back").wait_for()
+            return dialogs
+        self.assertIn("Put back the copy from", self.on_page(look, "#profile/workspace")[0])
+        self.assertTrue((self.root / backup.FOLDER / made["name"]).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

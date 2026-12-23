@@ -42,7 +42,11 @@ def _folder(root: Path) -> Path:
 
 def copies(root: Path) -> list[dict[str, Any]]:
     """The copies in data/backups, newest first, each as {"name", "at", "bytes"}."""
-    folder = _folder(root)
+    return copies_in(_folder(root))
+
+
+def copies_in(folder: Path) -> list[dict[str, Any]]:
+    """The copies in a folder of them, as copies() gives them."""
     if not folder.is_dir():
         return []
     found = []
@@ -82,10 +86,10 @@ def _problem(conn: sqlite3.Connection) -> str:
     return "" if found == "ok" else str(found)
 
 
-def _clear_unfinished(folder: Path) -> None:
+def clear_unfinished(folder: Path) -> None:
     """Delete what copies stopped partway left behind, once they're too old to be one still being made."""
     cutoff = datetime.now().timestamp() - PARTIAL_HOURS * 3600
-    for path in folder.glob("pyrite-*.db.partial*"):
+    for path in folder.glob("pyrite-*.partial*"):
         try:
             if path.stat().st_mtime < cutoff:
                 path.unlink()
@@ -110,7 +114,7 @@ def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
         raise ValueError("There's no data/pyrite.db yet, so there's nothing to back up.")
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
-    _clear_unfinished(folder)
+    clear_unfinished(folder)
     now = datetime.now()
     suffix = f"-{kind}" if kind else ""
     while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
@@ -358,7 +362,9 @@ def _git_state(root: Path) -> dict[str, Any]:
 
 def about(root: Path) -> dict[str, Any]:
     """What the Workspace and backup section shows: the folder in use and what named it, whether it's a git
-    repository and keeps the database, the database's size and age, and the copies in data/backups."""
+    repository and keeps the database, the database's size and age, the copies in data/backups, and the second folder."""
+    from . import secondcopy  # Here, since it's built on this module.
+
     database = root / "data" / "pyrite.db"
     stat = database.stat() if database.is_file() else None
     return {
@@ -373,4 +379,5 @@ def about(root: Path) -> dict[str, Any]:
         },
         "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "keep_auto": KEEP_AUTO,
                     "fresh_days": FRESH_DAYS, "copies": copies(root)},
+        "second": secondcopy.about(root),
     }

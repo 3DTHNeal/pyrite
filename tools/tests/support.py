@@ -181,6 +181,9 @@ doctor.program_todos = lambda: []
 # Nor is what this computer's Task Scheduler holds, which the Profile tab's Schedule and mail card asks about each time
 # it's drawn. Here both runs are set up, as in a finished workspace, and no test reaches Task Scheduler.
 OWN_TASKS = schedule.own_tasks
+# `pyrite doctor` would ask it too, more slowly, and say what this computer has.
+SCHEDULE_CHECKS = doctor.schedule_checks
+doctor.schedule_checks = lambda: []
 schedule.own_tasks = lambda: {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": False}}
 # Nor whether a model's name exists, which only a request to Claude can say, and a save of a model asks. Here no name
 # is refused, and no test reaches Claude Code. The tests of the check call the original kept here.

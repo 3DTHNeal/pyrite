@@ -11,7 +11,7 @@ profileStep("tools", {
     const again = h("button", { class: "btn small", type: "button" }, "Check again");
 
     const row = (tool) => {
-      const [tone, label] = PROFILE_TOOL_TONES[String(tool.ok)] || ["", "unknown"];
+      const [tone, label] = tool.unconfirmed ? ["warn", "not confirmed"] : PROFILE_TOOL_TONES[String(tool.ok)] || ["", "unknown"];
       const where = tool.settings ? h("button", { class: "btn small", type: "button", onclick: () => showTab(tool.settings) },
         `Set up on the Settings tab`) : null;
       return h("section", { class: "panel stack profile-tool", "aria-label": tool.name },
@@ -21,7 +21,7 @@ profileStep("tools", {
         h("dl", { class: "profile-facts" },
           h("dt", {}, "What it's for"), h("dd", {}, tool.for),
           h("dt", {}, "Without it"), h("dd", {}, tool.without),
-          tool.fix ? [h("dt", {}, tool.ok === true ? "Note" : "How to get it"), h("dd", { class: "profile-fix" }, withCode(tool.fix))] : null),
+          tool.fix ? [h("dt", {}, tool.ok === true || tool.unconfirmed ? "Note" : "How to get it"), h("dd", { class: "profile-fix" }, withCode(tool.fix))] : null),
         outsideLink(tool.link), where);
     };
 

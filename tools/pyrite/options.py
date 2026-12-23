@@ -17,6 +17,7 @@ from contextlib import closing
 from typing import Any
 
 from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit, util
+from .secondcopy import SETTING as SECOND_FOLDER
 
 CLAUDE_DEFAULT = "Claude Code's default"
 # Claude Code is asked whether it's signed in at most this often, since asking starts it.
@@ -209,6 +210,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                "the workspace.",)},
 )
 FIELDS: dict[str, dict[str, Any]] = {field["id"]: field for section in SECTIONS for panel in section["panels"] for field in panel["fields"]}
+# Named on the Profile tab, under Workspace and backup, so it's in no section here. secondcopy.save() checks it first.
+FIELDS[SECOND_FOLDER] = _field(SECOND_FOLDER, "folder", "Second folder")
 
 
 def _held(cfg: dict[str, Any], field: dict[str, Any]) -> Any:
@@ -267,6 +270,10 @@ def _clean(field: dict[str, Any], raw: Any) -> Any:
         return raw
     if empty:
         return None
+    if kind == "folder":
+        if not isinstance(raw, str):
+            raise ValueError(f"{label} needs a folder's path.")
+        return raw
     if not isinstance(raw, str) or not store.MODEL_NAME.fullmatch(raw.strip()):
         raise ValueError(f"{label}: that isn't a model's name. Use one such as sonnet or claude-sonnet-5-5.")
     return raw.strip()
@@ -286,8 +293,9 @@ def _check_models(cleaned: dict[str, Any], current: dict[str, Any]) -> None:
                              "Nothing was saved.")
 
 
-def save(body: dict[str, Any]) -> dict[str, Any]:
-    """Set the settings named in `values`, each by its id, and leave every other line of search.toml as it was."""
+def save(body: dict[str, Any], where: str = "on the Settings tab") -> dict[str, Any]:
+    """Set the settings named in `values`, each by its id, and leave every other line of search.toml as it was. `where`
+    is where the save was made, for History."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so settings can't be saved. Point PYRITE_HOME at your own workspace to change them.")
     values = body.get("values")
@@ -321,7 +329,7 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
         problems = store.config_problems(tomllib.loads(updated))
         if problems:
             raise ValueError(f"{problems[0]} Nothing was saved.")
-        profile.keep({"config": text}, "Changed on the Settings tab")
+        profile.keep({"config": text}, f"Changed {where}")
         settings._write(store.CONFIG_PATH, updated)
     return view()
 

@@ -47,6 +47,7 @@ from . import (
     doctor,
     drafthold,
     drafts,
+    export,
     facts,
     factsuggest,
     fill,
@@ -72,6 +73,7 @@ from . import (
     relocate,
     resumeimport,
     schedule,
+    secondcopy,
     sends,
     settings,
     signals,
@@ -1857,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
                 fresh = parse_qs(urlparse(self.path).query).get("fresh") == ["1"]
                 return self._json({"tools": doctor.tool_checks(load_config(), options.claude_status(fresh))})
             if path == "/api/profile/workspace":
-                return self._json(backup.about(store.ROOT))
+                return self._json(_workspace_page())
             if path == "/api/profile/rescore":
                 return self._json(_rescore_state())
             if path == "/api/profile/kept":
@@ -1892,6 +1894,17 @@ class Handler(BaseHTTPRequestHandler):
                                       {"Content-Disposition": f'attachment; filename="work-search-{date.today().isoformat()}.csv"'})
                 finally:
                     conn.close()
+            if path == "/api/applications.csv":
+                # Your applications as a spreadsheet, for the days asked for, with a byte-order mark as above.
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    first, last = export.days(query.get("from", [""])[0], query.get("to", [""])[0])
+                except ValueError as err:
+                    return self._json({"error": str(err)}, 400)
+                with closing(connect()) as conn:
+                    sheet = export.csv_text(conn, first, last).encode("utf-8-sig")
+                return self._send(200, sheet, "text/csv; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="applications-{date.today().isoformat()}.csv"'})
             match = re.fullmatch(rf"/api/job/{JOB_ID}", path)
             if match:
                 conn = connect()
@@ -1993,12 +2006,14 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if path == "/api/profile/restore":
             try:
+                # One that's only in the second folder, as after a lost disk, is brought here first.
+                secondcopy.fetch(store.ROOT, secondcopy.config(), body.get("name"))
                 done = backup.restore(store.ROOT, str(body.get("name") or ""))
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
             # Started again, so nothing the dashboard worked out from the database before stays on the page.
             restart = getattr(self.server, "restart_soon", None)
-            self._json({**done, **backup.about(store.ROOT), "restarting": restart is not None, "server": SERVER_ID})
+            self._json({**done, **_workspace_page(), "restarting": restart is not None, "server": SERVER_ID})
             if restart:
                 setattr(self.server, "restart_reason", f"{done['restored']} was put back")  # noqa: B010  For the console line.
                 restart()
@@ -2060,6 +2075,13 @@ class Handler(BaseHTTPRequestHandler):
 
                 said = aiusage.gathered_said(aiusage.gather(cfg, conn))
                 return self._json({"said": said, **_ai_usage_page(conn, cfg)})
+            if path == "/api/ai-usage/check":
+                # Check an out of date review's lines again. Only code reads them, and only the seal can change.
+                from . import aiusage_review
+
+                checked = aiusage_review.check_again(conn, cfg)
+                return self._json({"said": checked["said"] if checked["sealed"] else "", "checked_again": checked,
+                                   **_ai_usage_page(conn, cfg)})
             if path == "/api/ai-usage/line":
                 # Hide or show one line of the review. Only its id is read: no text from the page reaches the review.
                 from . import aiusage
@@ -2627,9 +2649,31 @@ def _test_board(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _back_up(body: dict[str, Any]) -> dict[str, Any]:
-    """Copy data/pyrite.db into data/backups. It adds a file and changes none, so it needs no code."""
+    """Copy data/pyrite.db into data/backups. It adds a file and changes none, so it needs no code. The second folder
+    is a request of its own, so a drive that's slow or gone never holds this one up."""
     made = backup.make(store.ROOT)
-    return {**backup.about(store.ROOT), "made": made}
+    return {**_workspace_page(), "made": made}
+
+
+def _workspace_page() -> dict[str, Any]:
+    """What Workspace and backup shows, with the version a save of the second folder is based on."""
+    try:
+        version = options.view()["version"]
+    except (OSError, ValueError):  # A search.toml that can't be read hides nothing else here, and refuses the save.
+        version = ""
+    return {**backup.about(store.ROOT), "version": version}
+
+
+def _second_folder(body: dict[str, Any]) -> dict[str, Any]:
+    """Name the second folder, or none, and copy the newest backup there at once, so a folder that won't do says so now."""
+    secondcopy.save(body)
+    return _second_copy(body)
+
+
+def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
+    """Copy the newest backup to the second folder."""
+    secondcopy.send(store.ROOT, secondcopy.config())
+    return _workspace_page()
 
 
 def _rescore_state() -> dict[str, Any]:
@@ -2788,6 +2832,9 @@ PROFILE_WRITES = {
     "/api/profile/put-back": _put_back,
     "/api/profile/code": _profile_code,
     "/api/profile/backup": _back_up,
+    "/api/profile/backup/folder": _second_folder,
+    "/api/profile/backup/second": _second_copy,
+    "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
     "/api/offlimits/review": _offlimits_review,

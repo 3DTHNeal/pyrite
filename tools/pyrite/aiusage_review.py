@@ -428,3 +428,43 @@ def run(conn, cfg: dict[str, Any], say=lambda text: None, claude: str | None = N
     review = sum(1 for section, _ in items if section in REVIEW_SECTIONS)
     return (f"Wrote the AI usage review: {util.plural(review, 'line')} of review and {util.plural(facts, 'fact line')}, each "
             f"checked against the evidence; {left_out}.")
+
+
+def check_again(conn, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Check every line of an out of date review against the evidence and rules there are now, as the run that wrote it
+    did, with no model, and seal it again if they all pass: {"sealed", "said", "failed"}, each failed line with its id,
+    section, text and errors. If any fails, the review is left as it was, out of date: the lines are the AI's, so none
+    is dropped or reworded here. review.md and hidden.json are only read. Hidden lines are held to it too, since showing
+    one asks for no check. Raises ValueError for a review that can't be checked, such as one changed by hand."""
+    from . import tasks  # Here, since it runs this module.
+
+    if store.IS_EXAMPLE:
+        raise ValueError(aiusage.DEMO)
+    if (tasks.latest(conn).get(tasks.AI_USAGE) or {}).get("state") == "running":
+        raise ValueError("The review is being written now, so there's nothing to check until it's done.")
+    folder = store.ROOT / aiusage.FOLDER
+    now = aiusage.state(cfg)
+    if now["status"] == "none":
+        raise ValueError("There's no review to check yet. Write one first.")
+    if now["status"] == "broken":
+        raise ValueError(now["why"])
+    if now["status"] == "sealed":
+        return {"sealed": True, "said": "The review is sealed, so there's nothing to check.", "failed": []}
+    if not now["checkable"]:
+        raise ValueError(aiusage.evidence_problem() or now["why"])
+    # Read once and sealed by what was read, so a change to either file as the lines are checked is never vouched for.
+    evidence_data, review_data = (folder / aiusage.EVIDENCE).read_bytes(), (folder / aiusage.REVIEW).read_bytes()
+    evidence, lines = evidence_data.decode("utf-8"), aiusage.parse_review(review_data.decode("utf-8"))
+    with checks.judged_in(store.ROOT):
+        blocked = checks.blocked_patterns(cfg)
+    failed = [{"id": line["id"], "section": line["section"], "text": aiusage.plain_line(line["text"]), "errors": errors}
+              for line in lines if (errors := line_errors(line["section"], line["text"], cfg, evidence, blocked))]
+    if failed:
+        return {"sealed": False, "failed": failed,
+                "said": f"{len(failed)} of {util.plural(len(lines), 'line')} no longer "
+                        f"{'passes' if len(failed) == 1 else 'pass'}, so the review is still out of date. "
+                        "Run it again to replace it."}
+    aiusage.reseal(cfg, aiusage.text_digest(review_data), aiusage.text_digest(evidence_data))
+    return {"sealed": True, "failed": [],
+            "said": f"All {util.plural(len(lines), 'line')} still pass, so the review is sealed again. No Claude was used."
+            if len(lines) != 1 else "Its line still passes, so the review is sealed again. No Claude was used."}

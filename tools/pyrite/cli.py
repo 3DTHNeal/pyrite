@@ -663,7 +663,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
     would, so a long pause doesn't leave the workspace without a recent copy. `limits` says the run is one your limits on
     Claude calls hold, which --anyway doesn't lift (#562)."""
-    from . import backup, interviews
+    from . import backup, interviews, secondcopy
 
     if getattr(args, "anyway", False):
         return False
@@ -688,6 +688,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
                 backup.daily(store.ROOT)
         except (OSError, ValueError, sqlite3.Error):
             pass  # As after a pan that ran: the Workspace section says when the newest copy was made.
+        secondcopy.send(store.ROOT, secondcopy.config(), wait=secondcopy.PAN_SECONDS)
     return True
 
 
@@ -809,6 +810,24 @@ def cmd_ai_usage(args):
             _print_json(found)
         else:
             print(aiusage.gathered_said(found))
+        return
+    if args.action == "check":
+        from . import aiusage_review
+
+        with closing(_open_db()) as conn:
+            try:
+                checked = aiusage_review.check_again(conn, load_config())
+            except ValueError as err:
+                sys.exit(str(err))
+        if _as_json(args):
+            _print_json(checked)
+            if not checked["sealed"]:
+                sys.exit(1)
+        elif checked["sealed"]:
+            print(checked["said"])
+        else:
+            sys.exit("\n".join([checked["said"], *(f"\n{line['section']}: {line['text']}\n" + "\n".join(
+                f"  - {error}" for error in line["errors"]) for line in checked["failed"])]))
         return
     if args.action in ("hide", "show"):
         if not args.line:
@@ -1315,30 +1334,66 @@ def cmd_stop(args):
 
 
 def cmd_backup(args):
-    """Copy data/pyrite.db into data/backups, as Back up now does."""
-    from . import backup
+    """Copy data/pyrite.db into data/backups, as Back up now does, and to the second folder if one is named."""
+    from . import backup, secondcopy
 
     try:
         made = backup.make(store.ROOT)
     except ValueError as err:
         sys.exit(str(err))
-    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.")
+    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
+    second = secondcopy.send(store.ROOT, secondcopy.config())
+    if second["state"] == "failed":
+        print(f"Your second folder: {second['said']}", file=sys.stderr)
+    elif second["said"]:
+        print(second["said"])
+
+
+def cmd_export(args, conn):
+    """Save your applications as a spreadsheet."""
+    from . import export
+
+    path = Path(args.file).expanduser()
+    if store.CODE_ROOT in path.resolve().parents:
+        sys.exit(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
+    try:
+        found = export.rows(conn, *export.days(args.first, args.last))
+    except ValueError as err:
+        sys.exit(str(err))
+    try:
+        path.write_text(export.as_csv(found), encoding="utf-8-sig", newline="")
+    except OSError as err:
+        sys.exit(f"{path} couldn't be written: {err.strerror or err}. If it's open in a spreadsheet, close it first.")
+    print(f"Saved {util.plural(len(found), 'application')} to {path}.")
 
 
 def cmd_restore(args):
-    """Put a copy from data/backups back, or list them."""
-    from . import backup
+    """Put a copy from data/backups, or the second folder, back, or list them."""
+    from . import backup, secondcopy
 
     if not args.name:
         copies = backup.copies(store.ROOT)
+        elsewhere, trouble = [], ""
+        try:
+            here = {copy["name"] for copy in copies}
+            elsewhere = [copy for copy in secondcopy.there(secondcopy.config()) if copy["name"] not in here]
+        except ValueError as err:
+            trouble = f"Your second folder couldn't be read. {err}"
         if not copies:
             print(f"There are no copies in {backup.FOLDER.as_posix()} yet. `pyrite backup` makes one.")
-            return
-        print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
+        else:
+            print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
         for copy in copies:
             print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB")
+        if elsewhere:
+            print("Only in your second folder, put back the same way:")
+        for copy in elsewhere:
+            print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB  from {copy['workspace']}")
+        if trouble:
+            print(trouble, file=sys.stderr)
         return
     try:
+        secondcopy.fetch(store.ROOT, secondcopy.config(), args.name)
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
@@ -1608,11 +1663,16 @@ def cmd_doctor(args):
         link = tool.get("link")  # The dashboard shows it as a link. Here it's the address.
         fix = f"{tool['fix']}\n{link['label']}: {link['href']}" if link else tool["fix"]
         print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
+    scheduled = doctor.schedule_checks()
+    if scheduled:
+        print("Scheduled runs:")
+    for check in scheduled:
+        print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[check["ok"]], check["what"], check["fix"]))
     if cfg is not None:
         limits = calllimit.check(cfg, spend.worst_case(cfg))
         print("Claude calls:")
         print(_doctor_line("ok   " if limits["ok"] else "note ", limits["what"], limits["fix"]))
-    left = len(todos) + sum(tool["ok"] is False for tool in tools)
+    left = len(todos) + sum(check["ok"] is False for check in (*tools, *scheduled))
     if left:
         print(f"\n{util.plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "
               "to see what's left.")
@@ -1863,9 +1923,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
                             "the evidence supports, in profile/ai-usage/review.md.",
                 epilog="See docs/profile.md under AI usage review.")
-    p.add_argument("action", nargs="?", choices=("gather", "review", "hide", "show"),
-                   help="gather the evidence, run the review, or hide or show one of its lines. Left out, shows the "
-                        "review, each line with its id, and whether it's sealed")
+    p.add_argument("action", nargs="?", choices=("gather", "review", "check", "hide", "show"),
+                   help="gather the evidence, run the review, check an out of date one again with no Claude, or hide or "
+                        "show one of its lines. Left out, shows the review, each line with its id, and whether it's sealed")
     p.add_argument("line", nargs="?", help="hide and show: the line's id, as `pyrite ai-usage` lists it")
     _json_flag(p)
     p.set_defaults(func=cmd_ai_usage)
@@ -1969,6 +2029,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
     p.set_defaults(func=cmd_restore)
 
+    p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")
+    p.add_argument("file", help="where to save it, such as ~/applications.csv, outside Pyrite's own folder")
+    p.add_argument("--from", dest="first", metavar="DAY", help="only those sent on this day or later, as YYYY-MM-DD")
+    p.add_argument("--to", dest="last", metavar="DAY", help="only those sent on this day or earlier, as YYYY-MM-DD")
+    p.set_defaults(func=_with_db(cmd_export))
     command("seed", "import applications listed in profile/seed.toml",
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "
                         "entries first. Running this again skips applications already in the workspace.",
