@@ -119,6 +119,11 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
 # A finding that quotes the line it's about, up to the quote and after it.
 _QUOTING = re.compile(rf"^(?P<before>.*?)(?::| in)? {_QUOTE}(?P<after>.*)$", re.S)
 UNSUPPORTED_CLAIM = re.compile(r"^(?:Resume|Cover letter) makes an unsupported claim$")
+# A contact line that isn't yours (checks.contact_error): what it says once the line it reads is said above it, up to the
+# approved line (#706). And what a finding can't end on without what it quotes, as "signs off as" can't.
+CONTACT_LINE = re.compile(r"contact line doesn't match the approved one\. It reads$")
+CONTACT_NOTE = "It isn't the contact line you've approved. If it's from before you changed it, change it to "
+NEEDS_QUOTE = re.compile(r" (?:reads|as|prints)$")
 # Shorter than this, what a finding quotes is a word or two of a line, and says which, so the finding keeps it.
 WHOLE_LINE = 30
 
@@ -144,6 +149,12 @@ def _shorter(finding: str, line: str) -> tuple[str, str, str]:
     after = found["after"].strip(" .")
     if UNSUPPORTED_CLAIM.match(found["before"]):
         return "an unsupported claim", f"{after}." if after else "", quote
+    if CONTACT_LINE.search(found["before"]) and "change it to " in after:
+        approved = after.partition("change it to ")[2]
+        mine = approved.replace(checks.ELSEWHERE.strip(), "with Edit, or Draft again")
+        return "", f"{CONTACT_NOTE}{mine}.", quote
+    if NEEDS_QUOTE.search(found["before"]):
+        return "", finding, quote
     return "", f"{found['before']}{found['after'] if found['after'][:1] in ('.', ',') else f' {after}'}".strip(), quote
 
 
