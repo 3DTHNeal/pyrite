@@ -39,7 +39,7 @@ class Yours(Companies):
         found = self.view()
         self.assertEqual({name: (c["sent"], c["you_want"], c["you_said"]) for name, c in found.items()},
                          {"Abc": (2, True, None), "Efg": (1, False, None), "Hij": (0, True, True), "Klm": (0, False, None)})
-        self.assertTrue(self.job(ticked)["you_want"])
+        self.assertEqual(self.job(ticked)["company_key"], "hij")
 
     def test_your_own_word_wins_over_the_count_and_can_be_taken_back(self):
         for n in range(3):
@@ -88,11 +88,45 @@ class Theirs(Companies):
         self.assertEqual(self.job(job)["status"], "applied")
         self.assertEqual(sorted(s["kind"] for s in self.view()["Nimbus"]["signs"]), ["invited", "recruiter"])
 
+    def test_undo_takes_it_back_when_the_rejection_was_logged_first(self):
+        job = self.sent("Nimbus", "1")
+        self.act(job, action="heard_back", kind="rejected")
+        self.act(job, action="heard_back", kind="rejected", encouraged=True)
+        sign = self.view()["Nimbus"]["signs"][0]["id"]
+        tracking.undo(self.conn, job)
+        self.assertFalse(self.view()["Nimbus"]["they_want"])
+        with self.assertRaisesRegex(ValueError, "undone"):
+            companies.act(self.conn, {"action": "restore_sign", "id": sign})
+
+    def test_a_later_plain_rejection_isnt_an_encouraging_one(self):
+        job = self.sent("Nimbus", "1")
+        self.act(job, action="heard_back", kind="rejected", encouraged=True)
+        self.act(job, action="reopen")
+        self.act(job, action="heard_back", kind="rejected")
+        self.assertEqual((self.job(job)["encouraged"], self.view()["Nimbus"]["they_want"]), (False, True))
+
+    def test_a_long_name_from_a_board_can_be_encouraged_too(self):
+        job = self.sent("Nimbus " * 60, "1")
+        self.act(job, action="heard_back", kind="rejected", encouraged=True)
+        self.assertTrue(self.job(job)["encouraged"])
+
+    def test_triage_hears_that_they_asked_for_more(self):
+        self.act(self.sent("Nimbus", "1"), action="heard_back", kind="rejected", encouraged=True)
+        self.act(self.sent("Orbital", "2"), action="heard_back", kind="rejected")
+        said = outcomes.prompt_section(outcomes.history(self.conn, support.WORKSPACE, date.today()))
+        self.assertEqual(said.count("asked for another application"), 1)
+
     def test_pressed_twice_it_is_logged_once(self):
         job = self.sent("Nimbus", "1")
         for _ in range(2):
             self.act(job, action="heard_back", kind="rejected", encouraged=True)
         self.assertEqual(len(self.view()["Nimbus"]["signs"]), 1)
+
+    def test_the_same_sign_logged_again_is_one_sign(self):
+        said = {"action": "sign", "company": "Nimbus", "kind": "recruiter", "note": "Dana called"}
+        self.assertEqual(companies.act(self.conn, said)["id"], companies.act(self.conn, {**said, "company": "Nimbus, Inc."})["id"])
+        companies.act(self.conn, {**said, "note": "Dana called back"})
+        self.assertEqual(len(self.view()["Nimbus"]["signs"]), 2)
 
     def test_a_sign_can_be_logged_at_any_time_and_taken_off_and_put_back(self):
         self.add(company="Nimbus", source_id="1")
@@ -121,7 +155,7 @@ class Theirs(Companies):
                      {"action": "sign", "company": "Nimbus", "kind": "recruiter", "day": "soon"},
                      {"action": "sign", "company": "Nimbus", "kind": "recruiter", "note": "x" * 2001},
                      {"action": "sign", "company": "Nimbus", "kind": "recruiter", "job": 999},
-                     {"action": "sign", "company": "N" * 201, "kind": "recruiter"}, {"action": "you", "company": "Nimbus", "value": "yes"},
+                     {"action": "you", "company": "Nimbus", "value": "yes"},
                      {"action": "you", "company": 7, "value": True}, {"action": "remove_sign", "id": 999}, {"action": "remove_sign", "id": True},
                      {"action": "elope", "company": "Nimbus"}):
             with self.subTest(body), self.assertRaises(ValueError):
@@ -173,6 +207,25 @@ class Told(Companies):
         self.assertFalse(self.job(again)["over_limit"])
 
 
+    def test_a_sign_doesnt_answer_for_a_rejection_after_it(self):
+        old = (date.today() - timedelta(days=60)).isoformat()
+        companies.act(self.conn, {"action": "sign", "company": "Nimbus", "kind": "recruiter", "day": old})
+        self.sent("Nimbus", "1", "rejected")
+        self.assertTrue(self.read(self.add(company="Nimbus", source_id="new"))["turned_down"])
+
+    def test_a_sign_from_years_ago_is_kept_but_says_nothing_about_now(self):
+        for n in range(3):
+            self.sent("Nimbus", str(n))
+        new = self.add(company="Nimbus", source_id="new")
+        for days, now in ((companies.SIGN_LASTS + 1, False), (companies.SIGN_LASTS - 1, True)):
+            with self.subTest(days=days):
+                companies.act(self.conn, {"action": "sign", "company": "Nimbus", "kind": "recruiter",
+                                          "day": (date.today() - timedelta(days=days)).isoformat()})
+                row = self.job(new)
+                self.assertEqual((self.view()["Nimbus"]["they_want"], row["they_want"], row["over_limit"]), (True, now, not now))
+                self.assertEqual(any("Interested in you" in said for said in self.read(new)["signal_reasons"]), now)
+
+
 class WhatsThere(Companies):
     def test_every_job_is_counted_once_where_it_stands(self):
         new = self.add(company="Nimbus", source_id="1")
@@ -197,10 +250,34 @@ class WhatsThere(Companies):
         by_hand = companies.view(self.conn, jobs, [], [{"name": "NIMBUS", "url": "https://nimbus.example/jobs"}])[0]
         self.assertEqual((by_hand["watched"], by_hand["by_hand"]), (False, "https://nimbus.example/jobs"))
 
-    def test_names_in_another_script_arent_one_company(self):
-        self.assertNotEqual(outcomes.company_key("株式会社青空"), outcomes.company_key("Яндекс"))
-        self.assertEqual(outcomes.company_key("Acme, Inc."), outcomes.company_key("ACME"))
+    def test_a_name_is_one_company_however_its_written_and_never_two(self):
+        same = [("Acme, Inc.", "ACME"), ("Nestlé", "Nestle"), ("Société Générale", "Societe Generale"), ("Straße AG", "Strasse AG"),
+                ("AT&T", "at&t corp"), ("Ａｃｍｅ", "Acme"), ("The Co", "the co.")]
+        apart = [("株式会社青空", "Яндекс"), ("北京科技 Group", "上海集团 Group"), ("Éclair", "Clair Inc"), ("Zoë Labs", "Zo Labs"),
+                 ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme")]
+        for one, other in same:
+            with self.subTest(same=(one, other)):
+                self.assertEqual(outcomes.company_key(one), outcomes.company_key(other))
+        for one, other in apart:
+            with self.subTest(apart=(one, other)):
+                self.assertNotEqual(outcomes.company_key(one), outcomes.company_key(other))
         self.assertEqual(outcomes.company_key(" ., "), "")
+
+    def test_every_way_its_postings_write_a_name_is_kept_for_the_search(self):
+        for n, name in enumerate(("Nimbus", "Nimbus", "Nimbus, Inc.")):
+            self.add(company=name, source_id=str(n))
+        self.assertEqual(self.view()["Nimbus"]["also"], ["Nimbus, Inc."])
+
+    def test_the_last_contact_is_something_that_passed_between_you(self):
+        ago = lambda days: (date.today() - timedelta(days=days)).isoformat()
+        job = self.sent("Nimbus", "1", "ghosted", days=90)
+        self.conn.execute("UPDATE jobs SET closed_out_at = ? WHERE id = ?", (store.now(), job))
+        self.assertEqual(self.view()["Nimbus"]["last"], ago(90))  # Giving up on them isn't hearing from them.
+        self.conn.execute("INSERT INTO rounds (job_id, at, kind, created_at) VALUES (?, ?, 'phone', ?), (?, ?, 'phone', ?)",
+                          (job, f"{ago(40)}T10:00", store.now(), job, f"{ago(-5)}T10:00", store.now()))
+        self.assertEqual(self.view()["Nimbus"]["last"], ago(40))  # Not a round still to come.
+        store.log_event(self.conn, job, store.REACHED_OUT, "Wrote to Dana")
+        self.assertEqual((self.view()["Nimbus"]["last"], server.job_detail(self.conn, job, CFG)["employer"]["last"]), (ago(0), ago(0)))
 
     def test_a_corrected_name_takes_its_interest_along(self):
         job = self.add(company="Nimbuss", source_id="1", source_key="manual")
@@ -217,6 +294,15 @@ class WhatsThere(Companies):
         companies.act(self.conn, {"action": "sign", "company": "Nimbus", "kind": "recruiter"})
         tracking.edit(self.conn, job, {"company": "Orbital"}, CFG)
         self.assertEqual({name: c["they_want"] for name, c in self.view().items()}, {"Nimbus": True, "Orbital": False})
+
+    def test_a_corrected_name_takes_the_jobs_own_signs_along(self):
+        job = self.sent("Nimbus", "1", source_key="manual")
+        self.sent("Nimbus", "2")
+        self.act(job, action="heard_back", kind="rejected", encouraged=True)
+        companies.act(self.conn, {"action": "sign", "company": "Nimbus", "kind": "recruiter"})
+        tracking.edit(self.conn, job, {"company": "Orbital"}, CFG)
+        self.assertEqual({name: [s["kind"] for s in c["signs"]] for name, c in self.view().items()},
+                         {"Nimbus": ["recruiter"], "Orbital": ["encouraged"]})
 
     def test_removing_a_job_keeps_the_sign_it_was_logged_on(self):
         job = self.add(company="Nimbus", source_id="1", source_key="manual")
@@ -336,6 +422,155 @@ class OnThePage(Browser):
         self.assertIn("3 applications", why)
         self.assertEqual((rows, shown), ([], "Abc"))
 
+    def test_the_company_on_show_stays_while_the_list_moves_under_it(self):
+        for name in ("Abc", "Klm"):
+            companies.act(self.conn, {"action": "you", "company": name, "value": True})
+            for n in range(3):
+                self.add(company=name, source_id=f"{name}-new-{n}", title=f"New {n}")
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.wait_for_selector(".company-detail")
+            page.select_option("#company-sort", "new")
+            shown = page.inner_text(".company-detail h3")
+            page.click(".company-detail .company-job.unseen button")
+            page.wait_for_selector("#drawer:not([hidden])")
+            page.wait_for_function("() => document.querySelectorAll('.company-detail .company-job.unseen').length === 2")
+            return shown, page.inner_text(".company-detail h3")
+        shown, still = self.page(look)
+        self.assertEqual(shown, still)
+
+    def test_a_company_with_nothing_left_stays_on_show_until_you_leave_it(self):
+        companies.act(self.conn, {"action": "sign", "company": "Orbital", "kind": "recruiter"})
+        companies.act(self.conn, {"action": "sign", "company": "Nimbus", "kind": "recruiter"})
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies/orbital'")
+            page.wait_for_selector(".company-detail h3:text-is('Orbital')")
+            page.focus(".company-detail .company-signs button")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => !state.companies.some((c) => c.name === 'Orbital')")
+            page.wait_for_timeout(200)
+            left = page.inner_text(".company-detail h3"), page.is_checked(".company-tick input")
+            page.click("#toast button")
+            page.wait_for_function("() => state.companies.some((c) => c.name === 'Orbital')")
+            page.wait_for_timeout(200)
+            back = page.inner_text(".company-detail h3"), page.locator(".company-detail .company-signs li").count()
+            page.click(".company-row:has-text('Nimbus')")
+            return left, back, page.inner_text(".company-detail h3")
+        self.assertEqual(self.page(look), (("Orbital", False), ("Orbital", 1), "Nimbus"))
+
+    def test_a_reload_opens_a_list_that_has_the_company(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies/klm'")
+            page.reload()
+            page.wait_for_function("() => !keptAt && document.querySelector('.company-detail h3')?.textContent === 'Klm'")
+            return page.locator(".company-row[aria-current] .company-name").all_inner_texts(), page.title()
+        rows, title = self.page(look)
+        self.assertEqual(rows, ["Klm"])
+        self.assertIn("Klm", title)
+
+    def test_a_search_that_finds_none_here_says_where_there_are_some(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.wait_for_selector(".company-detail")
+            page.fill("#company-search", "klm")
+            page.click("#company-list button:has-text('1 under All')")
+            return self.rows(page), page.input_value("#company-search")
+        self.assertEqual(self.page(look), (["Klm"], "klm"))
+
+    def test_on_a_phone_an_address_brings_the_company_into_view(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies/klm'")
+            page.wait_for_selector(".company-detail h3:text-is('Klm')")
+            page.wait_for_timeout(300)
+            return page.evaluate("""() => { const at = document.querySelector('.company-detail h3').getBoundingClientRect();
+                const over = document.elementFromPoint(at.left + 5, at.top + 5);
+                return at.top >= 0 && at.bottom < innerHeight && over === document.querySelector('.company-detail h3'); }""")
+        self.assertTrue(self.page(look, width=390, height=600))
+
+    def test_a_redraw_keeps_the_keyboard_and_the_lists_place(self):
+        for n in range(40):
+            self.add(company=f"Firm {n:02}", source_id=f"f{n}")
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.wait_for_selector(".company-detail")
+            page.click(".company-lens [data-lens=all]")
+            page.locator(".company-row", has_text="Firm 30").focus()
+            page.keyboard.press("Enter")
+            at = page.evaluate("document.querySelector('.company-rows').scrollTop")
+            page.evaluate("look()")
+            page.wait_for_timeout(300)
+            return at, page.evaluate("[document.querySelector('.company-rows').scrollTop, document.activeElement.dataset.key]")
+        at, (after, focused) = self.page(look)
+        self.assertGreater(at, 0)
+        self.assertEqual((after, focused), (at, "firm 30"))
+
+    def test_your_word_can_be_given_taken_back_and_confirmed(self):
+        def look(page, dialogs):
+            said = "(name) => state.companies.find((c) => c.name === name).you_said"
+            settled = "([name, want]) => state.companies.find((c) => c.name === name).you_said === want && !document.querySelector('.company-tick input').disabled"
+            page.evaluate("location.hash = '#companies/klm'")
+            page.wait_for_selector(".company-detail h3:text-is('Klm')")
+            page.check(".company-detail .company-tick input")
+            page.wait_for_function(settled, arg=["Klm", True])
+            page.uncheck(".company-detail .company-tick input")
+            page.wait_for_function(settled, arg=["Klm", None])
+            found = [page.evaluate(said, "Klm")]
+            page.evaluate("location.hash = '#companies/abc'")
+            page.wait_for_selector(".company-detail h3:text-is('Abc')")
+            page.click(".company-detail .company-why button")  # Ticked by the count: yes, really.
+            page.wait_for_function(settled, arg=["Abc", True])
+            return found, page.evaluate(said, "Abc")
+        self.assertEqual(self.page(look), ([None], True))
+
+    def test_a_tick_beside_an_open_panel_keeps_its_edit_form(self):
+        def look(page, dialogs):
+            self.drawer(page, self.new, "Overview")
+            page.click("#drawer details.more > summary")
+            page.click("#drawer .more-menu button:text-is('Edit')")
+            page.fill("#drawer .edit-form input >> nth=0", "Half typed")
+            page.click("#drawer .company-tick input")
+            page.wait_for_function("() => state.companies.some((c) => c.name === 'Nimbus' && c.you_said === true)")
+            page.wait_for_timeout(300)
+            return page.input_value("#drawer .edit-form input >> nth=0")
+        self.assertEqual(self.page(look), "Half typed")
+
+    def test_what_youve_begun_can_be_cancelled_and_holds_a_restart_until_then(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies/klm'")
+            page.wait_for_selector(".company-detail h3:text-is('Klm')")
+            sizes = []
+            page.click(".company-detail .company-interest summary")
+            page.fill(".company-detail [aria-label='Note on the sign']", "Dana")
+            sizes.append(page.evaluate("drafts.size"))
+            page.click(".company-detail .company-interest button:text-is('Cancel')")
+            sizes.append(page.evaluate("drafts.size"))
+            page.click("#company-add")
+            page.fill("#company-add-form input[type=text]", "Orbital")
+            sizes.append(page.evaluate("drafts.size"))
+            page.click("#company-add-form button:text-is('Cancel')")
+            sizes.append(page.evaluate("drafts.size"))
+            return sizes
+        self.assertEqual(self.page(look), [1, 0, 1, 0])
+
+    def test_closed_finds_an_encouraging_rejection_by_its_words(self):
+        self.sentback = self.add(company="Orbital", source_id="o", status="rejected", applied_at=store.now(), closed_out_at=store.now())
+        companies.act(self.conn, {"action": "sign", "company": "Orbital", "kind": "encouraged", "job": self.sentback})
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#archive'")
+            page.fill("#archive-search", "encouraged")
+            return page.locator("#archive tbody tr").all_inner_texts()
+        rows = self.page(look)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("Orbital", rows[0])
+
     def test_the_stage_pages_offer_it_too(self):
         sent = self.add(company="Orbital", source_id="o", status="applied", applied_at=local_noon(date.today() - timedelta(days=2)))
         self.conn.commit()
@@ -343,8 +578,13 @@ class OnThePage(Browser):
         def look(page, dialogs):
             page.evaluate("location.hash = '#pipeline/interviewing'")
             page.click("#stage-page button:text-is('Rejected, but encouraged')")
+            page.evaluate("window.prompt = () => 'Dana said so'")
             page.evaluate("location.hash = '#pipeline/waiting'")
             page.click("#stage-page button:text-is('Update status')")
+            page.click("#stage-page button:text-is('Rejected, but encouraged')")
+            page.wait_for_function("() => (state.companies.find((c) => c.name === 'Orbital') || {}).they_want")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("() => !(state.companies.find((c) => c.name === 'Orbital') || {}).they_want")
             page.click("#stage-page button:text-is('Rejected, but encouraged')")
             page.wait_for_function("() => (state.companies.find((c) => c.name === 'Orbital') || {}).they_want")
             return dialogs
@@ -353,6 +593,7 @@ class OnThePage(Browser):
         # Interviewing asks first, and was told no.
         self.assertEqual([store.get_job(self.conn, job)["status"] for job in (self.live, sent)], ["interviewing", "rejected"])
         self.assertEqual(companies.encouraged(self.conn), {sent})
+        self.assertEqual([s["note"] for s in companies.said(self.conn)["orbital"]["signs"]], ["Dana said so"])
 
 
 if __name__ == "__main__":

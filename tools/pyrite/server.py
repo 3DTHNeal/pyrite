@@ -1111,17 +1111,14 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
     # Of those, how many have warnings under Worth a look, which the header's tooltip says (#582).
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
-    employers = companies.view(conn, jobs, source_rows, cfg.get("manual_check", []))
-    interest = {employer["key"]: employer for employer in employers}
     for job in jobs:
-        # The company it's listed under on Companies, and whether either of you is interested in the other.
+        # The company it's listed under on Companies, and whether that has lately shown it's interested.
         job["company_key"] = outcomes.company_key(job["company"])
-        found = interest.get(job["company_key"]) or {}
-        job["they_want"], job["you_want"] = bool(found.get("they_want")), bool(found.get("you_want"))
+        job["they_want"] = job["company_key"] in context.keen
     return {
         "jobs": jobs,
         # Every employer with a job here or an interest logged, with what's new and what's been done (companies.py).
-        "companies": employers,
+        "companies": companies.view(conn, jobs, source_rows, cfg.get("manual_check", [])),
         "company_signs": companies.SIGNS,
         "stats": stats,
         "funnel": funnel,
@@ -1269,7 +1266,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     _attach_runs(job, possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
-                    companies.keen(conn))
+                    companies.keen(conn, date.today()))
     job["encouraged"] = job_id in companies.encouraged(conn)
     # Its employer: each other's interest, and how much has been done there (companies.py).
     job["employer"] = companies.of_job(conn, get_job(conn, job_id))
@@ -1492,12 +1489,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
-        moved = None
         if job["status"] != HEARD_BACK[kind]:
             set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
-            moved = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ?", (job_id,)).fetchone()[0]
         if encouraged:
-            companies.encourage(conn, job_id, note, moved)
+            # Tied to the rejection, whichever tab logged it, so Undo takes both.
+            said_no = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'rejected'", (job_id,)).fetchone()[0]
+            companies.encourage(conn, job_id, note, said_no)
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":

@@ -253,7 +253,8 @@ function waitingToggle(ctx, job, name, label, part, cls = "btn small") {
 }
 
 const waitingOutcome = (job, key, cls = "btn small") => stageAct(job, WAITING_OUTCOMES[key].label, WAITING_OUTCOMES[key].body,
-  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null });
+  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null, undo: key === "encouraged",
+    askNote: key === "encouraged" ? encouragedAsk(job) : "" });
 
 // Logs a note sent today, as Reached out in the job's panel does, but in one click. While the reminder is the automatic
 // one, it moves on to count from today. The panel also logs who it went to and what it said.

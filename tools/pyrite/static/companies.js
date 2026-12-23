@@ -9,6 +9,8 @@
 // interested in you.
 const ENCOURAGED_LABEL = "Rejected, but encouraged";
 const ENCOURAGED_MEANS = "They said no to this one and asked you to keep applying. The job closes, and the company goes under Interested in you.";
+// What a stage's page asks before it logs one. What you type is kept with the sign.
+const encouragedAsk = (job) => `Log that ${job.company} turned you down and asked you to keep applying?\n\nThe job moves to Closed, and the company goes under Interested in you. What did they say? (optional)`;
 
 const COMPANY_LENSES = [
   { id: "them", label: "Interested in you", has: (c) => c.they_want },
@@ -28,7 +30,10 @@ const COMPANY_JOBS_SHOWN = 10;  // Jobs in one part of a company's page before "
 
 let companyLens = "";  // The list on show. Until you pick one, the first that has a company in it.
 let companyLensPicked = false;
-let companyAt = "";  // The key of the company you picked. Empty shows the first in the list.
+let companyLensKept = false;  // Whether that first was chosen from the copy kept from last time, which may be out of date.
+let companyAt = "";  // The key of the company on show, which stays while the list moves under it.
+let companyLast = null;  // That company as the page last drew it.
+let companyReveal = false;  // Whether an address or a link has just asked for one, to bring into view on a narrow window.
 let companyAsked = "";  // An address's word for a company, until the state that says which it is.
 let companiesAll = false;  // Whether every row of a long list is drawn.
 const companyOpened = new Set();  // The folds and long parts opened, by company and part, so a redraw leaves them so.
@@ -40,31 +45,52 @@ const companyNamed = (key) => companiesOf().find((c) => c.key === key) || null;
 
 // ---- Which company is on show ----
 
-function companyRows() {
+// What the search and the number sent keep, whichever list is on show.
+function companiesMatching() {
   const query = searchText($("company-search").value.trim());
   const sent = Number($("company-sent").value) || 0;
+  return companiesOf().filter((c) => c.sent >= sent && (!query || [c.name, ...(c.also || [])].some((name) => searchText(name).includes(query))));
+}
+
+function companyRows() {
   const lens = COMPANY_LENSES.find((l) => l.id === companyLens) || COMPANY_LENSES.at(-1);
-  return companiesOf().filter((c) => lens.has(c) && c.sent >= sent && (!query || searchText(c.name).includes(query)))
+  return companiesMatching().filter(lens.has)
     .sort(COMPANY_SORTS[$("company-sort").value] || COMPANY_SORTS.sent);
 }
 
-// The one you picked, though an answer you just gave may have taken it off the list, or the first.
-const companyShown = (rows) => companyNamed(companyAt) || rows[0] || null;
+// The one on show, though an answer you just gave may have taken it off the list, or the first.
+const companyShown = (rows) => companyNamed(companyAt) || companyEmptied() || rows[0] || null;
+
+// One with no job here goes from the lists as its last sign or your tick does. Its page stays while you're on it, so
+// what you press next is still about it, and a tick or a sign brings it back.
+const companyEmptied = () => (companyLast && companyLast.key === companyAt && !keptAt
+  ? { ...companyLast, signs: [], they_want: false, you_said: null, you_want: false, jobs: 0 } : null);
 
 // Coming to the view with no list picked opens the first that has a company in it, so a new user doesn't meet an empty
 // one. It isn't chosen again while you're there, or a tick would change the list under you.
 function companyLensSettled() {
   if (companyLensPicked && companyLens) return;
+  companyLensKept = Boolean(keptAt) || !state.companies;
   companyLens = COMPANY_LENSES.filter((l) => l.id !== "both").find((l) => companiesOf().some(l.has))?.id || "all";
+}
+
+function companyLensPick(id) {
+  companyLens = id;
+  companyLensPicked = true;
+  companiesNarrowed();
 }
 
 // Picks a company, and widens the list to one that has it when what narrows it leaves it out.
 function companyPick(key) {
   companyAt = key;
-  if (companyRows().some((c) => c.key === key)) return;
+  companyReveal = true;
+  companyLensKept = false;  // The list is this company's now, whatever the server then says of the others.
+  const there = () => companyRows().some((c) => c.key === key);
+  if (there()) return;
   $("company-search").value = "";
   $("company-sent").value = "0";
-  if (!companyRows().some((c) => c.key === key)) companyLens = "all";
+  const c = companyNamed(key);
+  if (!there()) companyLens = COMPANY_LENSES.find((lens) => c && lens.has(c))?.id || "all";
   companiesAll = companiesAll || companyRows().findIndex((c) => c.key === key) >= COMPANIES_SHOWN;
 }
 
@@ -96,14 +122,25 @@ function companyFound() {
 
 function companyChoose(c) {
   companyAt = c.key;
-  if (!openJobId) history.replaceState(null, "", `#${companyAddress(c)}`);
-  else hashBeforeJob = `#${companyAddress(c)}`;
+  companyAddressed(c);
   // The list stays as drawn, so the keyboard stays on the row that was pressed.
   document.querySelectorAll("#company-list .company-row").forEach((row) => companyMarkRow(row, c.key));
   renderCompany(c);
-  // Stacked on a narrow window, what was asked for is under the list.
-  const at = $("company-page").getBoundingClientRect().top;
-  if (at > window.innerHeight - 160) $("company-page").scrollIntoView({ block: "start" });
+  announce(`${c.name}, shown beside the list. ${companySaid(c)}.`);
+  companyInView();
+}
+
+// Stacked on a narrow window, the company is under the list.
+function companyInView() {
+  companyReveal = false;
+  if ($("company-page").getBoundingClientRect().top > window.innerHeight * 0.6) $("company-page").scrollIntoView({ block: "start" });
+}
+
+// The address names the company on show, or will once an open job's panel closes.
+function companyAddressed(c) {
+  const word = c ? encodeURIComponent(companyWord(c)) : "";
+  if (openJobId) hashBeforeJob = `#companies${word ? `/${word}` : ""}`;
+  else addressSettle("companies", word);
 }
 
 function companyMarkRow(row, key) {
@@ -129,32 +166,41 @@ const COMPANIES_NONE = {
   them: "No company has been logged as interested in you. When a recruiter gets in touch, or a rejection comes with “keep applying”, log it on the job's panel or with Add a company.",
   you: "Nothing here yet. Tick “I'm interested” on a job's panel, or apply to a company twice, and it's listed here.",
   both: "No company is on both lists yet.",
-  all: "No companies yet. They come with the postings the board check finds.",
+  all: "No companies yet. They come with the postings the board check finds, or with Add a company.",
 };
 
 function renderCompanies() {
   if ($("view-companies").hidden || !state) return;
-  if (!companyLens) companyLensSettled();
+  if (!companyLens || companyLensKept) companyLensSettled();
   companyFound();
   const all = companiesOf();
   fill($("company-lens"), COMPANY_LENSES.map((lens) => h("button", { type: "button", "data-lens": lens.id, "aria-pressed": String(lens.id === companyLens),
-    onclick: () => {
-      companyLens = lens.id;
-      companyLensPicked = true;
-      companiesNarrowed();
-    } }, lens.label, " ", h("span", { class: "company-count" }, all.filter(lens.has).length.toLocaleString()))));
+    onclick: () => companyLensPick(lens.id) }, lens.label, " ", h("span", { class: "company-count" }, all.filter(lens.has).length.toLocaleString()))));
   const rows = companyRows();
   const shown = companyShown(rows);
+  if (shown && !companyAsked && shown.key !== companyAt) {
+    companyAt = shown.key;
+    companyAddressed(shown);
+  }
+  const scrolled = $("company-list").querySelector(".company-rows")?.scrollTop || 0;
   const narrowed = $("company-search").value.trim() || $("company-sent").value !== "0";
   $("company-search").classList.toggle("filtered", Boolean($("company-search").value.trim()));
   $("company-sent").classList.toggle("filtered", $("company-sent").value !== "0");
   const drawn = companiesAll ? rows : rows.slice(0, COMPANIES_SHOWN);
   fill($("company-list"),
     rows.length ? h("ul", { class: "company-rows" }, drawn.map((c) => h("li", {}, companyRow(c, shown))))
-      : emptyState("pan", narrowed ? "None match." : COMPANIES_NONE[companyLens]),
-    drawn.length < rows.length ? h("button", { class: "btn small", type: "button", onclick: () => { companiesAll = true; renderCompanies(); } }, `Show all ${rows.length}`) : null,
+      : emptyState("pan", narrowed ? "None match in this list." : COMPANIES_NONE[companyLens]),
+    !rows.length && narrowed && companyLens !== "all" && companiesMatching().length
+      ? h("button", { class: "btn small", type: "button", onclick: () => companyLensPick("all") }, `See ${companiesMatching().length} under All`) : null,
+    drawn.length < rows.length ? h("button", { class: "btn small", type: "button", onclick: () => {
+      companiesAll = true;
+      renderCompanies();
+      $("company-list").querySelectorAll(".company-row")[COMPANIES_SHOWN].focus();
+    } }, `Show all ${rows.length}`) : null,
     companyLens === "them" ? companyHeardHint(all) : null);
+  if (rows.length) $("company-list").querySelector(".company-rows").scrollTop = scrolled;
   renderCompany(shown);
+  if (companyReveal && shown && !companyAsked) companyInView();
 }
 
 function companyRow(c, shown) {
@@ -165,12 +211,13 @@ function companyRow(c, shown) {
   return row;
 }
 
-// Companies that interviewed you and have nothing logged. An interview isn't taken as interest, but it's the likeliest
-// place for a word you haven't logged yet.
+// Companies that turned you down after an interview and have nothing logged. That isn't taken as interest, but it's the
+// likeliest place for a word you haven't logged yet.
 function companyHeardHint(all) {
-  const heard = all.filter((c) => c.interviews && !c.they_want).sort(COMPANY_SORTS.last);
+  const heard = all.filter((c) => c.interviews && !c.they_want
+    && state.jobs.some((j) => j.company_key === c.key && j.status === "rejected" && j.interview_at)).sort(COMPANY_SORTS.last);
   if (!heard.length) return null;
-  return h("p", { class: "muted company-hint" }, "Interviewed you, with nothing logged: ",
+  return h("p", { class: "muted company-hint" }, "Turned you down after an interview, with nothing logged: ",
     heard.slice(0, 5).map((c, i) => [i ? ", " : "", h("button", { class: "linkish", type: "button", onclick: () => companyGo(c.key) }, c.name)]),
     heard.length > 5 ? ` and ${heard.length - 5} more` : "", ". If one asked you to keep applying, open it and add a sign.");
 }
@@ -180,7 +227,7 @@ function companiesNarrowed() {
   companiesAll = false;
   if (companyAt && !companyRows().some((c) => c.key === companyAt)) {
     companyAt = "";
-    addressSettle("companies", "");
+    companyAddressed(null);
   }
   renderCompanies();
 }
@@ -240,6 +287,8 @@ function companyWatched(c) {
 
 function renderCompany(c) {
   const root = $("company-page");
+  companyLast = c;
+  renderTitle();
   if (!c) return void fill(root);
   const parts = companyParts(c);
   const goneKey = `${c.key}|gone`;
@@ -277,41 +326,55 @@ async function companySay(body, draft = "", saves = []) {
   const answer = await api("/api/company", body);
   forgetDraft(draft, saves);
   await refresh();
-  if (openJobId) await openJob(openJobId);
+  if (openJobId) await redrawKeeping(openJobId);
   return answer;
 }
 
 // Your tick and their signs, as a job's panel and the Companies view both have them. `job` is the one the panel is for.
 function companyInterest(c, job = null) {
-  const why = h("p", { class: "muted company-why" }, c.you_said === null && c.you_want ? `Ticked because you've sent ${plural(c.sent, "application")} here. Untick it if you aren't.` : "");
+  // One the count ticked raises nothing in Priority until you say so yourself.
+  const why = c.you_said === null && c.you_want ? h("p", { class: "muted company-why" }, `Ticked because you've sent ${plural(c.sent, "application")} here. Untick it if you aren't, or `,
+    h("button", { class: "linkish", type: "button", onclick: async () => {
+      await companyTicked(c, true, tick);
+      const box = $(job ? "drawer" : "company-page").querySelector(".company-tick input");
+      if (box) box.focus({ preventScroll: true });
+    } }, "say so yourself"), " to raise its openings in Priority.") : null;
   const tick = h("input", { type: "checkbox" });
   tick.checked = c.you_want;
-  tick.addEventListener("change", async () => {
-    if (!job) companyAt = c.key;
-    tick.disabled = true;
-    try {
-      await companySay({ action: "you", company: c.name, value: tick.checked });
-      announce(tick.checked ? `${c.name} is on your list.` : `${c.name} is off your list.`);
-    } catch (err) {
-      tick.checked = !tick.checked;
-      tick.disabled = false;
-      toast(`${c.name}: ${err.message}`);
-    }
-  });
-  return h("div", { class: "company-interest" },
-    job ? h("h3", {}, "The company") : null,
-    h("label", { class: "company-tick" }, tick, h("span", {}, "I'm interested in this company")), why,
-    c.signs.length ? [h("p", { class: "company-them" }, pill("info", "Interested in you")), h("ul", { class: "company-signs" }, c.signs.map((sign) => companySign(c, sign, job)))]
-      : h("p", { class: "muted" }, "No sign logged that they're interested in you."),
-    companySignForm(c, job),
-    job ? h("p", {}, h("a", { href: `#${companyAddress(c)}` }, c.jobs > 1 ? `See all ${c.jobs} jobs at ${c.name}` : `See ${c.name} under Companies`)) : null);
+  tick.addEventListener("change", () => companyTicked(c, tick.checked, tick));
+  const yours = h("label", { class: "company-tick" }, tick, h("span", {}, "I'm interested in this company"));
+  const theirs = c.signs.length ? [h("p", { class: "company-them" }, pill(c.lately ? "info" : "muted", "Interested in you"),
+    c.lately ? null : h("span", { class: "muted" }, " Over a year ago, so it no longer changes Priority.")),
+    h("ul", { class: "company-signs" }, c.signs.map((sign) => companySign(c, sign, job)))] : null;
+  // A panel has a lot to say, so there it takes two lines until there's more to it.
+  if (job) {
+    return h("div", { class: "company-interest" },
+      h("div", { class: "company-line" }, h("h3", {}, "The company"),
+        h("a", { href: `#${companyAddress(c)}` }, c.jobs > 1 ? `See all ${c.jobs} jobs here` : "See it under Companies")),
+      h("div", { class: "company-line" }, yours, theirs ? null : companySignForm(c, job)), why, theirs, theirs ? companySignForm(c, job) : null);
+  }
+  return h("div", { class: "company-interest" }, yours, why,
+    theirs || h("p", { class: "muted" }, "No sign logged that they're interested in you."), companySignForm(c, job));
+}
+
+// Unticking leaves a no on record only where the count alone would list the company. Elsewhere it takes your tick back,
+// so one pressed by mistake doesn't keep the company off the list for good.
+async function companyTicked(c, yes, tick) {
+  tick.disabled = true;
+  try {
+    await companySay({ action: "you", company: c.name, value: yes || (c.often ? false : null) });
+    announce(yes ? `${c.name} is under You're interested in.` : `${c.name} is off You're interested in.`);
+  } catch (err) {
+    tick.checked = c.you_want;
+    tick.disabled = false;
+    toast(`${c.name}: ${err.message}`);
+  }
 }
 
 function companySign(c, sign, job) {
   const from = sign.job_id && (!job || job.id !== sign.job_id) ? state.jobs.find((j) => j.id === sign.job_id) : null;
   const remove = h("button", { class: "btn small", type: "button", "aria-label": `Remove: ${sign.label}, ${shortDate(sign.day)}`, onclick: async () => {
     remove.disabled = true;
-    if (!job) companyAt = c.key;
     try {
       await companySay({ action: "remove_sign", id: sign.id });
       toast(`${c.name}: took off “${sign.label}”.`, () => api("/api/company", { action: "restore_sign", id: sign.id }));
@@ -335,14 +398,14 @@ const companySignBoxes = (kind) => ({
 // What you type is kept through a redraw, as the panel's other boxes are.
 function companySignForm(c, job) {
   const id = `company:${c.key}`;
-  const turned = job ? job.status === "rejected" : companyParts(c).before.some((j) => j.status === "rejected");
+  // The same first choice wherever the form is, since what's typed in one is in the other.
+  const turned = companyParts(c).before.some((j) => j.status === "rejected");
   const boxes = companySignBoxes(turned && !c.they_want ? "encouraged" : "recruiter");
   const begun = keepForm(id, boxes);
   const error = h("p", { class: "error", role: "alert" });
   const add = h("button", { class: "btn small primary", type: "button", onclick: async () => {
     add.disabled = true;
     error.textContent = "";
-    if (!job) companyAt = c.key;
     try {
       const body = { action: "sign", company: c.name, kind: boxes.kind.value, day: boxes.day.value, note: boxes.note.value, job: job ? job.id : null };
       await companySay(body, id, Object.keys(boxes));
@@ -352,8 +415,16 @@ function companySignForm(c, job) {
       error.textContent = err.message;
     }
   } }, "Add");
-  return h("details", { class: "add-person", open: begun }, h("summary", {}, c.signs.length ? "Add another sign" : "They're interested in me"),
-    h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note, h("div", { class: "row" }, add), error));
+  boxes.note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) add.click(); });
+  const cancel = h("button", { class: "btn small", type: "button", onclick: () => {
+    forgetDraft(id, Object.keys(boxes));
+    const fresh = companySignForm(c, job);
+    fold.replaceWith(fresh);
+    fresh.querySelector("summary").focus();
+  } }, "Cancel");
+  const fold = h("details", { class: "add-sign", open: begun }, h("summary", {}, c.signs.length ? "Add another sign" : "They're interested in me"),
+    h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note, h("div", { class: "row" }, add, cancel), error));
+  return fold;
 }
 
 // ---- A company with no posting here ----
@@ -362,6 +433,7 @@ function companyAddForm() {
   const box = $("company-add-box");
   const opener = $("company-add");
   const close = () => {
+    forgetDraft("company-add", ["name", "kind", "day", "note"]);
     fill(box);
     opener.setAttribute("aria-expanded", "false");
   };
@@ -371,6 +443,8 @@ function companyAddForm() {
   }
   const name = h("input", { type: "text", maxlength: "200", required: true, autocomplete: "off", list: "company-names", placeholder: "The company's name", "aria-label": "The company's name" });
   const boxes = companySignBoxes("recruiter");
+  // Kept as a panel's boxes are, so a restart onto newer code waits for them.
+  keepForm("company-add", { name, ...boxes });
   const theirs = h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note);
   const pick = (value, label, checked) => {
     const input = h("input", { type: "radio", name: "company-add-who", value, checked });
@@ -394,9 +468,8 @@ function companyAddForm() {
         : { action: "sign", company: name.value, kind: boxes.kind.value, day: boxes.day.value, note: boxes.note.value });
       close();
       companyPick(key);
-      const c = companyNamed(key);
-      if (c) companyChoose(c);
       renderCompanies();
+      companyAddressed(companyNamed(key));
       const title = $("company-page").querySelector("h3");
       if (title) title.focus();
     } catch (err) {

@@ -219,7 +219,7 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
         lines.append(line)
     if "company" in changes:
         from . import companies  # Here, since companies reads its days through this module.
-        companies.renamed(conn, job["company"], changes["company"])
+        companies.renamed(conn, job_id, job["company"], changes["company"])
     return lines
 
 

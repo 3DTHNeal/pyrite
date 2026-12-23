@@ -328,15 +328,15 @@ Pick a company and its page shows every job Pyrite has from it, under **What's n
 
 A rejection isn't always the end: a recruiter may ask you to apply again. Log it when it happens or any time after:
 
-- **Rejected, but encouraged** closes the job as **Rejected** does and logs that the company asked you to keep applying. It's under **More** on the job's panel, and on the Waiting to hear, Replied and Interviewing pages. **Undo** takes back both.
+- **Rejected, but encouraged** closes the job as **Rejected** does and logs that the company asked you to keep applying. It's under **More** on the job's panel, where the note you add goes with it, and on the Waiting to hear, Replied and Interviewing pages, which ask what they said. **Undo**, on the message that follows, takes back both.
 - **They're interested in me**, on any job's panel and on the company's page, logs a sign on a day you pick: they encouraged you to keep applying, a recruiter got in touch, they suggested a job to you, someone there is referring you, or another sign, with a note if you like.
 - **Add a company**, on the Companies view, is for one with no posting here yet.
 
-While a sign stands, the company's other openings gain `interest_points` in Priority, show **Interested in you**, and lose nothing for having turned you down before. Your limit on applications to one company doesn't warn you there either. **Remove** takes a sign off, with **Undo**.
+For a year after a sign, the company's other openings gain `interest_points` in Priority and show **Interested in you**, and your limit on applications to one company doesn't warn you there. They also lose nothing for a rejection that the sign came with or after; one that comes days later counts as any does. An older sign still lists the company but changes nothing else. **Remove** takes a sign off, with **Undo**.
 
 ### When you're interested in a company
 
-Tick **I'm interested in this company** on any job's panel or on the company's page. Its openings gain `interest_points` in Priority too. Without a tick, a company counts once you've sent it two applications, and its box shows ticked and says why. Applying often adds nothing to Priority, since that would push you towards wherever you've already applied most. Untick the box and the company stays off the list however often you apply.
+Tick **I'm interested in this company** on any job's panel or on the company's page. Its openings gain `interest_points` in Priority too. Without a tick, a company counts once you've sent it two applications, and its box shows ticked and says why. Applying often adds nothing to Priority by itself, since that would push you towards wherever you've already applied most, so **say so yourself** there turns it into your own tick. Untick a company you've applied to often and it stays off the list.
 
 Neither kind of interest changes a job's score, its fit or its status, or lets a draft claim more.
 

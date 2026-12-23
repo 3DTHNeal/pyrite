@@ -1651,7 +1651,7 @@ function renderRadar() {
   fill($("radar"),
     h("thead", {}, h("tr", {},
       h("th", { class: "tick" }, h("label", {}, tickAll, h("span", {}, "Select all"))),
-      h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
+      h("th", { class: "num", title: "Score plus points for a recent posting, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
       h("th", { class: "col-track" }, "Track"),
@@ -1793,7 +1793,7 @@ function renderArchive() {
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
   const rows = all.filter((j) => (!outcome || j.status === outcome)
-    && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)}`).includes(query)))
+    && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
   $("archive-count").textContent = rows.length < all.length ? `${rows.length} of ${plural(all.length, "job")}.` : `${plural(all.length, "job")}.`;
@@ -3308,7 +3308,8 @@ function render() {
 const APP_NAME = document.title;
 function renderTitle() {
   const tab = tabs.find((t) => t.hasAttribute("aria-current")) || tabs[0];
-  const view = stageOnShow() ? stageColumn(stageAt).title : tab.querySelector(".rail-label").textContent;
+  const company = !$("view-companies").hidden && companyNamed(companyAt);
+  const view = stageOnShow() ? stageColumn(stageAt).title : company ? company.name : tab.querySelector(".rail-label").textContent;
   const todo = state ? todoCounts().now : 0;
   document.title = `${!todo ? view : tab === tabs[0] ? `${view} (${todo})` : `(${todo}) ${view}`} · ${APP_NAME}`;
 }
@@ -4465,10 +4466,11 @@ function replyBlock(job) {
   if (!reply) return null;
   const more = reply.count > 1 ? ` This is the latest of ${reply.count} messages: the timeline has the rest.` : "";
   const looks = REPLY_LOOKS[reply.kind];
-  const log = (label, kind) => h("button", { class: "btn primary", type: "button",
-    onclick: () => tryAct(job.id, { action: "heard_back", kind }, undefined, ["update"]) }, label);
+  const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
+    onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other.
-  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) ? log("Log the rejection", "rejected")
+  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) 
+    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn")]
     : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
@@ -5479,7 +5481,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
-  } }, "Blocked by the fact check") : statusName(job.status);
+  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : statusName(job.status);
   const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],

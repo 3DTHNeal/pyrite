@@ -327,7 +327,7 @@ function repliedPrep(ctx, job, detail) {
 // ---- What happened, and reaching out ----
 
 const repliedEncouraged = (job, cls) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" }, {
-  cls, title: ENCOURAGED_MEANS, ask: `Log that ${job.company} turned you down and asked you to keep applying?\n\nIt moves to Closed, and the company goes under Interested in you.`,
+  cls, undo: true, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
   done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` });
 
 const repliedRejected = (job, label, cls) => stageAct(job, label, { action: "heard_back", kind: "rejected", note: "" }, {

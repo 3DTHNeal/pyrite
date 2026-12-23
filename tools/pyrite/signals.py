@@ -15,7 +15,7 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   the same kind, by `elsewhere_penalty` under [freshness], until triage calls it a strong fit. Moving is a lot to ask,
   so only a near-perfect role is worth seeing beside the ones near home.
 - Turned down here before (outcomes.py): an employer that turned you down before an interview lately already said no
-  to the resume once. One that has since shown it's interested, such as by asking for another application, is let off.
+  to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
 - Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
   `interest_points` under [freshness], so what's new at one isn't lost among the rest.
 
@@ -56,7 +56,7 @@ class Context:
     counted: bool = False
     # The days each employer turned you down before an interview lately, by outcomes.company_key.
     turned_down: dict[str, list[date]] = field(default_factory=dict)
-    # The employers that showed they're interested in you, and those you said you're interested in, by the same key.
+    # The employers that lately showed they're interested in you, and those you said you're interested in, by the same key.
     keen: frozenset[str] = frozenset()
     ticked: frozenset[str] = frozenset()
 
@@ -76,10 +76,9 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     local = Counter(row["track"] for row in rows if row["location_kind"] == "local" and row["track"] and _recent(row["first_seen"], today))
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
-    keen = companies.keen(conn)
-    turned_down = {key: days for key, days in outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]).items() if key not in keen}
+    turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
     return Context(today, pay.peers(rows, pay.settings(cfg)["currency"]), local, watched, decide_days(cfg), counted=True,
-                   turned_down=turned_down, keen=keen, ticked=companies.ticked(conn))
+                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn))
 
 
 def alone(cfg: dict[str, Any], today: date) -> Context:

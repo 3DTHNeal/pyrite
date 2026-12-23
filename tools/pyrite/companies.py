@@ -9,14 +9,14 @@ A company is an employer's name by outcomes.company_key, so "Acme, Inc." and "AC
 recruiter can call before Pyrite has seen one.
 
 Neither interest moves a job or changes its score. A sign, and a tick, each add `interest_points` under [freshness] to
-the priority of that employer's other openings (signals.py). An employer that gave a sign isn't held to have turned you
-down either, nor to your limit on applications at one company, since it asked for more. Applying often adds nothing:
-that would push you towards wherever you've already applied most.
+the priority of that employer's other openings (signals.py). A sign also answers for a rejection it came with or after,
+and lifts your limit on applications at that company, since it asked for more. After SIGN_LASTS days a sign still shows
+but does none of that. Applying often adds nothing: that would push you towards wherever you've already applied most.
 """
 import re
 from collections import Counter
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import store
@@ -29,8 +29,11 @@ SIGNS = {ENCOURAGED: "Encouraged you to keep applying", "recruiter": "A recruite
 # Applications to one employer that say you're interested in it without a tick: one says you wanted that job.
 ENOUGH_SENT = 2
 INTEREST_POINTS = 10
+# How long a sign counts towards what to do next, in days: a recruiter who called two years ago has moved on.
+SIGN_LASTS = 365
 MAX_NAME = 200
 MAX_NOTE = 2000
+ANSWERED = ("rejected", "accepted")  # Closed by a word between you.
 WAITING = ("shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer")
 
 
@@ -51,9 +54,26 @@ def said(conn) -> dict[str, dict[str, Any]]:
     return found
 
 
-def keen(conn) -> frozenset[str]:
-    """The employers that gave a sign they're interested in you."""
-    return frozenset(row[0] for row in conn.execute("SELECT DISTINCT key FROM company_signs WHERE removed_at IS NULL"))
+def _lately(day: date, today: date) -> bool:
+    return (today - day).days <= SIGN_LASTS
+
+
+def _latest_signs(conn) -> dict[str, date]:
+    return {row[0]: date.fromisoformat(row[1]) for row in conn.execute(
+        "SELECT key, MAX(day) FROM company_signs WHERE removed_at IS NULL GROUP BY key")}
+
+
+def keen(conn, today: date) -> frozenset[str]:
+    """The employers that gave a sign they're interested in you, in the last SIGN_LASTS days."""
+    return frozenset(key for key, day in _latest_signs(conn).items() if _lately(day, today))
+
+
+def unanswered(conn, turned_down: dict[str, list[date]]) -> dict[str, list[date]]:
+    """Of the days each employer turned you down, those no sign of its interest came with or after. A rejection's day
+    is in UTC and a sign's is yours, so the day after a sign counts as with it."""
+    signs = _latest_signs(conn)
+    left = {key: [day for day in days if key not in signs or day > signs[key] + timedelta(days=1)] for key, days in turned_down.items()}
+    return {key: days for key, days in left.items() if days}
 
 
 def ticked(conn) -> frozenset[str]:
@@ -62,24 +82,28 @@ def ticked(conn) -> frozenset[str]:
 
 
 def encouraged(conn) -> set[int]:
-    """The jobs whose rejection came with encouragement to apply again."""
+    """The jobs whose latest rejection came with encouragement to apply again: logged with it, or by hand since. One
+    reopened and turned down again without it isn't one."""
     return {row[0] for row in conn.execute(
-        "SELECT job_id FROM company_signs WHERE kind = ? AND removed_at IS NULL AND job_id IS NOT NULL", (ENCOURAGED,))}
+        """SELECT s.job_id FROM company_signs AS s LEFT JOIN (
+               SELECT job_id, MAX(id) AS id, MAX(ts) AS ts FROM events WHERE kind = 'rejected' GROUP BY job_id
+           ) AS no ON no.job_id = s.job_id
+           WHERE s.kind = ? AND s.removed_at IS NULL AND s.job_id IS NOT NULL
+           AND (s.event_id = no.id OR (s.event_id IS NULL AND s.created_at >= COALESCE(no.ts, '')))""",
+        (ENCOURAGED,))}
 
 
 # ---- What you say ----
 
 def _named(raw: Any) -> tuple[str, str]:
-    """A company's name as given, tidied, and its key."""
+    """A company's name as given, tidied, and its key. A longer name than you'd type is cut, since a board can send one."""
     if not isinstance(raw, str):
         raise ValueError("Say which company.")
     name = " ".join(raw.split())
     key = company_key(name)
     if not key:
-        raise ValueError("Give the company's name.")
-    if len(name) > MAX_NAME:
-        raise ValueError(f"A company's name can be at most {MAX_NAME} characters.")
-    return name, key
+        raise ValueError("Give the company's name, with a letter or a digit in it.")
+    return name[:MAX_NAME], key
 
 
 def _day(raw: Any) -> str:
@@ -134,6 +158,10 @@ def add_sign(conn, company: Any, kind: Any, day: Any = "", note: Any = "", job_i
         except store.JobNotFound as err:
             raise ValueError(str(err)) from None
     _on_record(conn, name, key)
+    again = conn.execute("""SELECT id FROM company_signs WHERE key = ? AND day = ? AND kind = ? AND note = ? AND job_id IS ? AND event_id IS ?
+                            AND removed_at IS NULL""", (key, when, kind, note, job_id, event_id)).fetchone()
+    if again:
+        return again[0]
     return conn.execute("INSERT INTO company_signs (key, day, kind, note, job_id, event_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                         (key, when, kind, note, job_id, event_id, store.now())).lastrowid
 
@@ -149,8 +177,11 @@ def _sign(conn, raw: Any, removed: bool) -> None:
         raise ValueError("Say which one.")
     done = conn.execute(f"UPDATE company_signs SET removed_at = ? WHERE id = ? AND removed_at IS {'NULL' if removed else 'NOT NULL'}",
                         (store.now() if removed else None, raw))
-    if not done.rowcount:
-        raise ValueError("That one was already taken off." if removed else "That one is already there.")
+    if done.rowcount:
+        return
+    if not conn.execute("SELECT 1 FROM company_signs WHERE id = ?", (raw,)).fetchone():
+        raise ValueError("That sign is gone. The rejection it came with was undone.")
+    raise ValueError("That one was already taken off." if removed else "That one is already there.")
 
 
 def act(conn, body: dict[str, Any]) -> dict[str, Any]:
@@ -168,11 +199,16 @@ def act(conn, body: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unknown action {action!r}")
 
 
-def renamed(conn, was: str, now: str) -> None:
-    """Take what's on record for a company to its corrected name, once no other job has the old one. What's on record
-    under the new name already is kept, with your word there first."""
+def renamed(conn, job_id: int, was: str, now: str) -> None:
+    """Take what's on record for a job's company to its corrected name: the signs that came with that job, and the rest
+    once no other job has the old name. What's on record under the new name already is kept, with your word there first."""
     old, new = company_key(was), company_key(now)
-    if old == new or not old or not new or any(company_key(row[0]) == old for row in conn.execute("SELECT DISTINCT company FROM jobs")):
+    if old == new or not old or not new:
+        return
+    if conn.execute("SELECT 1 FROM company_signs WHERE job_id = ? AND key = ?", (job_id, old)).fetchone():
+        _on_record(conn, now, new)
+        conn.execute("UPDATE company_signs SET key = ? WHERE job_id = ? AND key = ?", (new, job_id, old))
+    if any(company_key(row[0]) == old for row in conn.execute("SELECT DISTINCT company FROM jobs")):
         return
     row = conn.execute("SELECT * FROM companies WHERE key = ?", (old,)).fetchone()
     if row is None:
@@ -185,32 +221,53 @@ def renamed(conn, was: str, now: str) -> None:
 
 # ---- What the page shows ----
 
-def _name(jobs: list[dict[str, Any]], given: str) -> str:
-    """What to call a company: as most of its jobs write it, the shortest of those that tie, or else as you wrote it."""
+def _names(jobs: list[dict[str, Any]], given: str) -> list[str]:
+    """What to call a company, then the other ways it's written, for a search: as most of its jobs write it, the shortest
+    of those that tie, or else as you wrote it."""
     names = Counter(" ".join(job["company"].split()) for job in jobs)
-    return min(names, key=lambda name: (-names[name], len(name), name)) if names else given
+    return sorted(names, key=lambda name: (-names[name], len(name), name)) or [given]
 
 
-def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]]) -> str:
-    """The last day anything passed between you: an application, an answer to one or a sign. Empty when nothing has."""
+def _touched(conn) -> tuple[set[int], dict[int, str]]:
+    """The jobs with an interview round, and the last day each job had one, or you logged reaching out."""
+    days: dict[int, str] = {row[0]: store.local_day(row[1]).isoformat() for row in conn.execute(
+        "SELECT job_id, MAX(ts) FROM events WHERE kind = ? GROUP BY job_id", (store.REACHED_OUT,))}
+    booked = set()
+    today = datetime.now().astimezone().date().isoformat()
+    for job_id, at in conn.execute("SELECT job_id, at FROM rounds"):
+        booked.add(job_id)
+        if at[:10] <= today:
+            days[job_id] = max(days.get(job_id, ""), at[:10])
+    return booked, days
+
+
+def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]], touched: dict[int, str]) -> str:
+    """The last day anything passed between you: an application, a note, an answer, a round or a sign. Giving up on a
+    job, as ghosted or withdrawn, isn't one. Empty when nothing has."""
     stamps = [job[key] for job in jobs if job["applied_at"]
-              for key in ("applied_at", "response_at", "interview_at", "offer_at", "closed_out_at") if job[key]]
+              for key in ("applied_at", "response_at", "interview_at", "offer_at", *(["closed_out_at"] if job["status"] in ANSWERED else []))
+              if job[key]]
     days = [store.local_day(stamp).isoformat() for stamp in stamps] + [sign["day"] for sign in signs]
-    return max(days, default="")
+    return max([*days, *(touched[job["id"]] for job in jobs if job["id"] in touched)], default="")
 
 
-def _one(key: str, jobs: list[dict[str, Any]], word: dict[str, Any] | None, booked: set[int]) -> dict[str, Any]:
+def _one(key: str, jobs: list[dict[str, Any]], word: dict[str, Any] | None, touched: tuple[set[int], dict[int, str]]) -> dict[str, Any]:
+    booked, days = touched
+    name, *also = _names(jobs, (word or {}).get("name", ""))
     word = word or {"name": "", "you": None, "signs": []}
     sent = [job for job in jobs if job["applied_at"]]
     new = [job for job in jobs if job["status"] == "new" and not job["applied_at"] and not job["posting_closed_at"]]
     return {
-        "key": key, "name": _name(jobs, word["name"]), "jobs": len(jobs), "sent": len(sent),
+        "key": key, "name": name, "also": also, "jobs": len(jobs), "sent": len(sent),
         "in_play": sum(job["status"] in WAITING for job in jobs), "new": len(new),
         "unseen": sum(not job.get("seen") for job in new),
         "interviews": sum(bool(job["interview_at"]) or job["id"] in booked for job in sent),
         "signs": word["signs"], "they_want": bool(word["signs"]),
-        "you_said": word["you"], "you_want": word["you"] if word["you"] is not None else len(sent) >= ENOUGH_SENT,
-        "last": _last(jobs, word["signs"]),
+        "lately": any(_lately(date.fromisoformat(sign["day"]), datetime.now().astimezone().date()) for sign in word["signs"]),
+        # `often` is what the count alone says, so the page knows whether unticking needs a no on record.
+        "often": len(sent) >= ENOUGH_SENT, "you_said": word["you"],
+        "you_want": word["you"] if word["you"] is not None else len(sent) >= ENOUGH_SENT,
+        "last": _last(jobs, word["signs"], days),
     }
 
 
@@ -221,12 +278,11 @@ def view(conn, jobs: Iterable[dict[str, Any]], sources: Iterable[dict[str, Any]]
     grouped: dict[str, list[dict[str, Any]]] = {}
     for job in jobs:
         grouped.setdefault(company_key(job["company"]), []).append(job)
-    words = said(conn)
-    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
+    words, touched = said(conn), _touched(conn)
     watched = {company_key(row["company"]) for row in sources if row["company"] and not row["source_key"].startswith("inbox:")}
     pages = {company_key(entry["name"]): entry.get("url") for entry in by_hand if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
     keys = [*grouped, *(key for key, word in words.items() if key not in grouped and (word["you"] or word["signs"]))]
-    found = [{**_one(key, grouped.get(key, []), words.get(key), booked), "watched": key in watched, "by_hand": pages.get(key) or ""}
+    found = [{**_one(key, grouped.get(key, []), words.get(key), touched), "watched": key in watched, "by_hand": pages.get(key) or ""}
              for key in keys if key]
     return sorted(found, key=lambda c: (-c["sent"], not c["they_want"], not c["you_want"], -c["new"], c["name"].casefold()))
 
@@ -238,5 +294,4 @@ def of_job(conn, job) -> dict[str, Any] | None:
         return None
     columns = "id, company, status, applied_at, response_at, interview_at, offer_at, closed_out_at, posting_closed_at"
     jobs = [dict(row) for row in conn.execute(f"SELECT {columns} FROM jobs") if company_key(row["company"]) == key]
-    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
-    return _one(key, jobs, said(conn).get(key), booked)
+    return _one(key, jobs, said(conn).get(key), _touched(conn))

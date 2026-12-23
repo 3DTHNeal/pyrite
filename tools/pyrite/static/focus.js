@@ -12,7 +12,7 @@
 const FOCUS_ON = "a[href], button, input, select, textarea, summary, [tabindex]";
 const FOCUS_ROW = "[data-id], [data-job], [data-key], [data-round]";
 // What names each view's page, where it isn't the heading across its top. A Settings section is named by its button.
-const FOCUS_HEADINGS = { "view-stage": "#stage-page h2", "view-profile": "#profile-view h2", "view-help": "#help-page h1",
+const FOCUS_HEADINGS = { "view-stage": "#stage-page h2", "view-profile": "#profile-view h2", "view-help": "#help-page h1", "view-companies": "#company-page h3",
   "view-settings": "#settings-form .subnav [aria-current]" };
 
 let focusPlace = null;  // Where focus last was, as focusNoted() has it. Null once a click on the page let go of it.
@@ -25,8 +25,8 @@ const focusBefore = new Map();  // Each open dialog or panel, with where focus w
 const focusShown = (el) => Boolean(el && el.isConnected && el.getClientRects().length && (!el.checkVisibility || el.checkVisibility()));
 const focusLayer = (el) => el.closest("dialog, #drawer");
 // Which page is on show, in the panel or behind it: another one is read from its heading, not from a button like the
-// last one's.
-const focusPage = (layer) => (layer && layer.id === "drawer" ? `job-${openJobId}` : tabAddress());
+// last one's. Companies is one page whichever company it's at: picking one leaves the list, and focus, where they were.
+const focusPage = (layer) => (layer && layer.id === "drawer" ? `job-${openJobId}` : tabAddress().replace(/^(#companies)\/.*/, "$1"));
 const focusScope = (layer) => layer || document.querySelector(".view:not([hidden])");
 const focusName = (el) => (el.getAttribute("aria-label") || (el.labels && el.labels[0] ? el.labels[0].textContent : el.textContent))
   .replace(/\s+/g, " ").trim();

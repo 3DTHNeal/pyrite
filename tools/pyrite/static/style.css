@@ -1021,9 +1021,11 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .company-count { font: 600 12px/1.5 var(--mono); color: var(--ink-3); }
 #company-search { width: 260px; }
 .company-split { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+/* Brought into view under the top bar, which stays over the page. */
+#company-page { min-width: 0; scroll-margin-top: 72px; }
 #company-list { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .company-rows, .company-jobs, .company-signs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.company-rows { max-height: max(320px, calc(100vh - 240px)); overflow-y: auto; padding: 2px; }
+.company-rows { max-height: max(320px, calc(100vh - 290px)); overflow-y: auto; padding: 2px; }
 .company-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); text-align: left; cursor: pointer; }
 .company-row:hover { border-color: var(--accent); }
 .company-row[aria-current] { border-color: var(--brass-lo); background: color-mix(in srgb, var(--brass) 18%, var(--surface)); }
@@ -1032,17 +1034,21 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .company-marks:empty { display: none; }
 .company-said { flex: 1 0 100%; font-size: 12px; color: var(--ink-2); }
 .company-hint { font-size: 13px; }
-.company-hint .linkish, .company-detail p .linkish { color: var(--accent-ink); text-decoration: underline; }
+.company-hint .linkish, .company-detail p .linkish, .company-why .linkish { color: var(--accent-ink); text-decoration: underline; }
 .company-detail { display: grid; gap: 14px; align-content: start; }
 .company-detail h3 { font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
 .company-detail h4 { margin: 0 0 6px; font: 650 12px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
-.company-interest { display: grid; gap: 6px; justify-items: start; }
+.company-interest { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; overflow-wrap: anywhere; }
 .company-interest > details { justify-self: stretch; }
+.company-line { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; justify-self: stretch; }
+.drawer .company-line h3 { margin-bottom: 0; }
+.company-line .add-sign > summary { margin-top: 0; }
+.company-line .add-sign[open] { flex: 1 0 100%; }
 .company-tick { display: flex; gap: 8px; align-items: baseline; font-weight: 600; cursor: pointer; }
-.company-why:empty { display: none; }
 .company-signs { justify-self: stretch; }
 .company-signs li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 6px 0 6px 10px; border-left: 2px solid var(--info); }
-.company-signs li > div { min-width: 0; overflow-wrap: anywhere; }
+.company-signs li > .btn { flex: none; white-space: nowrap; overflow-wrap: normal; }
+.company-signs li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .company-signs .linkish { font-weight: 500; }
 .company-note { color: var(--ink-2); white-space: pre-wrap; }
 .company-job { padding: 5px 8px; border-radius: 4px; overflow-wrap: anywhere; }
@@ -1070,8 +1076,8 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .rounds, .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .round { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .round-notes { white-space: pre-wrap; color: var(--ink-2); }
-.add-round > summary, .add-person > summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; margin-top: 6px; }
-.add-round .stack, .add-person .stack { margin-top: 8px; }
+.add-round > summary, .add-person > summary, .add-sign > summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; margin-top: 6px; }
+.add-round .stack, .add-person .stack, .add-sign .stack { margin-top: 8px; }
 
 /* The job the panel shows, beside a pinned panel. */
 #board .card.open-job { outline: 2px solid var(--accent); outline-offset: 1px; }

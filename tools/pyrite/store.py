@@ -810,13 +810,13 @@ def _add_columns(conn) -> None:
 # of yours; and each sign one gave of being interested in you, on the day it came. A sign logged with a rejection has that
 # timeline line's id, so Undo takes both back. One taken off keeps its row, with the time, so it can be put back.
 COMPANIES = """
-CREATE TABLE companies (
+CREATE TABLE IF NOT EXISTS companies (
     key TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     you INTEGER,
     you_at TEXT
 );
-CREATE TABLE company_signs (
+CREATE TABLE IF NOT EXISTS company_signs (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL REFERENCES companies (key),
     day TEXT NOT NULL,
@@ -827,7 +827,7 @@ CREATE TABLE company_signs (
     created_at TEXT NOT NULL,
     removed_at TEXT
 );
-CREATE INDEX company_signs_key ON company_signs (key);
+CREATE INDEX IF NOT EXISTS company_signs_key ON company_signs (key);
 """
 
 
