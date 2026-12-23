@@ -146,7 +146,13 @@ data/market/qcew/
 
 
 class Refused(ValueError):
-    """Nothing was made, and the message says why."""
+    """Nothing was made, and the message says why, in a terminal's words. `page` says it for Setup's form, which has no
+    commands or flags, and `workspace` is the folder when it's one already, which the form offers to use (#306)."""
+
+    def __init__(self, message: str, page: str = "", workspace: Path | None = None):
+        super().__init__(message)
+        self.page = page or message
+        self.workspace = workspace
 
 
 def _named(text: str, old: str, name: str) -> str:
@@ -360,25 +366,32 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
 
     # Placeholders copied from the docs as they are. Angle brackets can't be in a Windows folder name either.
     if any(mark in folder_text for mark in "<>"):
-        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}` with your own name in the quotes.")
+        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}` with your own name in the quotes.",
+                      page=f"{folder_text} is a placeholder. Put the folder you want in its place. Nothing was made.")
     name = name.strip()
     if name.strip("<>[]").lower() in PLACEHOLDER_NAMES or any(mark in name for mark in "<>[]"):
-        raise Refused(f'"{name}" is a placeholder. Use your own name, in quotes, such as --name "Sam Doe". Nothing was made.')
+        raise Refused(f'"{name}" is a placeholder. Use your own name, in quotes, such as --name "Sam Doe". Nothing was made.',
+                      page=f"{name} is a placeholder. Use your own name. Nothing was made.")
     folder = Path(folder_text).expanduser().resolve()
     code_root = store.CODE_ROOT
     if folder == code_root or code_root in folder.parents:
         beside = Path("..") / folder.name if folder != code_root else Path("..") / "my-job-search"
         raise Refused(f"{folder} is inside this repository. Make your workspace outside it, so nothing personal can be "
                       f"committed here.\nTo put it beside this repository instead: pyrite init {beside} "
-                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}" + ("" if name else ", with your own name in the quotes"))
+                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}" + ("" if name else ", with your own name in the quotes"),
+                      page=f"{folder} is inside Pyrite's code folder, whose files can be public. Make your workspace outside it, "
+                           f"such as {(code_root / beside).resolve()}. Nothing was made.")
     if git and not shutil.which("git"):
-        raise Refused("--git needs git, which isn't installed or isn't on PATH. Install it, or leave out --git. Nothing was made.")
+        raise Refused("--git needs git, which isn't installed or isn't on PATH. Install it, or leave out --git. Nothing was made.",
+                      page="A private git repository needs git, which isn't installed or isn't on PATH. Install it, or untick that. "
+                           "Nothing was made.")
     if folder.exists() and not folder.is_dir():
         raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}` with your own name in the quotes. "
-                      "Nothing was made.")
+                      "Nothing was made.", page=f"{folder} is a file, not a folder. Name a folder for your workspace. Nothing was made.")
     if use and not (folder / "profile").exists():
         raise Refused(f"{folder} isn't a workspace, since it has no profile/ folder, so nothing was changed. To make one there, "
-                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.')
+                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.',
+                      page=f"{folder} isn't a workspace, since it has no profile folder, so nothing was changed.")
     if (folder / "profile").exists():
         if folder == store.ROOT:
             # Asking again for what's already true isn't an error, so a setup script can run this twice.
@@ -395,8 +408,10 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
         if state != "free":
             raise Refused(f"{said} {how}")
         if (folder / "profile" / "search.toml").is_file():
-            raise Refused(f'{said} To use it, `pyrite init "{folder}" --use` puts its path in {store.HOME_POINTER}.')
-        raise Refused(f"{said} Then `pyrite init \"{folder}\" --use` puts its path in {store.HOME_POINTER}.")
+            raise Refused(f'{said} To use it, `pyrite init "{folder}" --use` puts its path in {store.HOME_POINTER}.',
+                          page=f"{folder} already holds a workspace, so nothing was made. Use it as it is, or name another folder.",
+                          workspace=folder)
+        raise Refused(f"{said} Then `pyrite init \"{folder}\" --use` puts its path in {store.HOME_POINTER}.", page=said)
     if not name:
         # Without it the workspace would carry the fictional candidate's name, which every draft is checked for.
         raise Refused(f"Give your name as it goes on your documents, such as `{INIT_EXAMPLE}` with yours in the quotes. "
@@ -416,11 +431,14 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
     except OSError as err:
         # Half a profile would stop the next try with "already has a profile/ folder", so what this made goes again.
         shutil.rmtree(profile, ignore_errors=True)
-        (folder / SETTING_UP).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # Under a file there's no such folder to look in, which isn't "missing".
+            (folder / SETTING_UP).unlink()
         if made:
             shutil.rmtree(folder, ignore_errors=True)
         raise Refused(f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to, such "
-                      f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.") from None
+                      f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.",
+                      page=f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to. "
+                           "Nothing was made.") from None
     if made and os.name != "nt":
         # Whatever the umask: the database, its backups and the kept sign-ins go in here. Windows has no such modes.
         # Only a folder this made: one you named that was there already is yours to set, and `pyrite doctor` notes

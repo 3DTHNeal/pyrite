@@ -179,6 +179,28 @@ class Layouts(Tmp):
         self.assertIn("- Built websites.", found.text)
         self.assertIn("no '### Employer | dates' heading", found.problems)
 
+    def test_a_dash_in_a_certification_or_a_degree_stays_as_written(self):
+        # #306: "Architect – Associate" became "Architect, Associate", with nothing under Check to say so.
+        found = resumeimport.convert([resumeimport.Line(t) for t in (
+            "Sam Doe", "sam@example.com", "Education", "B.S. Physics – Honors, Lakeview College | Madison, WI | 2011 – 2015",
+            "M.S. Statistics – Lakeview College – 2015 – 2017", "Certifications",
+            "AWS Certified Solutions Architect – Associate", "Project Management Professional (PMP) — 2019", "PMP\t2020")])
+        self.assertIn("## Education\n- B.S. Physics – Honors, Lakeview College, Madison, WI, 2011 – 2015\n"
+                      "- M.S. Statistics – Lakeview College, 2015 – 2017\n", found.text)
+        self.assertIn("## Certifications\n- AWS Certified Solutions Architect – Associate\n"
+                      "- Project Management Professional (PMP) — 2019\n- PMP, 2020\n", found.text)
+
+    def test_reading_a_pdf_without_its_reader_names_one_for_each_system(self):
+        with mock.patch.object(resumeimport.shutil, "which", return_value=None), self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.draft(self.write("r.pdf", "x"))
+        for way in ("Git for Windows", "brew install poppler", "apt install poppler-utils"):
+            self.assertIn(way, str(caught.exception))
+            self.assertIn(way, next(c["fix"] for c in self.programs() if c["id"] == "pdftotext"))
+
+    def programs(self):
+        with mock.patch.object(doctor.shutil, "which", return_value=None):
+            return doctor.program_checks()
+
     def experience(self, *lines: str) -> str:
         found = resumeimport.convert([resumeimport.Line(t) for t in ("Sam Doe", "sam@example.com", "Experience", *lines)]
                                      + [resumeimport.Line("Wrote the bootloader.", bullet=True)])

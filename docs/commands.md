@@ -2,7 +2,7 @@
 
 [All of the guide](README.md)
 
-Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py sweep

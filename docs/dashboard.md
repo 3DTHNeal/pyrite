@@ -2,13 +2,15 @@
 
 [All of the guide](README.md) · Inside: [How the dashboard is built and guarded](inside-dashboard.md)
 
-`tools/pyrite.py serve` runs it at <http://127.0.0.1:8787>. It only listens on this machine. `tools/pyrite.py open` opens it in your browser, starting it in the background first if it isn't running, and replacing it if it holds the port but has stopped answering. If another program holds the port, it says so and closes nothing.
+`tools/pyrite.py serve` runs it at <http://127.0.0.1:8787>. It only listens on this machine. `tools/pyrite.py open` opens it in your browser, or says how to get in where there's no browser to open, starting it in the background first if it isn't running, and replacing it if it holds the port but has stopped answering. If another program holds the port, it says so and closes nothing.
 
 On Windows, double-click `Pyrite.cmd`, which runs `open`, and on a Mac `Pyrite.command`, or on Linux `Pyrite.desktop`, which do the same.
 
 To start it at login, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder, with this folder as its working directory, or on Linux use `tools/pyrite/systemd/pyrite-dashboard.service`.
 
-To stop it, `tools/pyrite.py stop`, or **Stop the dashboard** on the Profile tab. [Looking after Pyrite](upkeep.md) covers stopping, backups, moving and troubleshooting.
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
+
+To stop it, `pyrite stop`, or **Stop the dashboard** on the Profile tab. [Looking after Pyrite](upkeep.md) covers stopping, backups, moving and troubleshooting.
 
 ### The dashboard's key
 

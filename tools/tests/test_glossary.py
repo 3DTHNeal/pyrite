@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 import support
-import test_announce
 
+import test_announce
 from pyrite import daily, guide, health, store, words
 
 PACKAGE = store.CODE_ROOT / "tools" / "pyrite"

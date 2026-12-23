@@ -1,6 +1,6 @@
 # The guide
 
-How to set Pyrite up and use it day to day, and how each part of it works inside. The [project README](../README.md) says what Pyrite is and why it's built the way it is. The first three parts are about using it. [How it works](#how-it-works) explains the machinery: what happens at each step, where things are kept, and why. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+How to set Pyrite up and use it day to day, and how each part of it works inside. The [project README](../README.md) says what Pyrite is and why it's built the way it is. The first three parts are about using it. [How it works](#how-it-works) explains the machinery: what happens at each step, where things are kept, and why. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ## Getting started
 

@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · Inside: [How the dashboard is built and guarded](inside-dashboard.md)
 
-Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ## Stopping the dashboard
 
@@ -36,7 +36,7 @@ A copy on this computer is lost with it. Copy `data/backups/` somewhere else fro
 
 1. Stop the dashboard and wait for any run to finish.
 2. Copy the whole workspace folder, the one `pyrite where` names, to the new computer.
-3. Get Pyrite on the new computer as [Setting up](setup.md) says, and point it at the copied folder: put the folder's path in `.pyrite-home` in Pyrite's folder, or set `PYRITE_HOME`.
+3. Get Pyrite on the new computer as [Setting up](setup.md) says, and point it at the copied folder: open Pyrite, name that folder in **Make your workspace** and press **Use that workspace**. By hand, put its path in `.pyrite-home` in Pyrite's folder, or set `PYRITE_HOME`.
 4. If reply detection uses IMAP, copy `~/.config/pyrite/imap.env` too, and keep it private to you. If it uses the Gmail connector, sign in to Claude Code on the new computer.
 5. Set up the runs again under **Settings › Daily run**, and take them away on the old computer.
 6. Workday autofill signs in with a browser profile of its own, which doesn't move. Sign in again the first time it asks.

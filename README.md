@@ -132,7 +132,7 @@ This project runs on my real job search, and it has to be public without showing
 | What | For | Where to get it |
 |---|---|---|
 | Python 3.11 or newer | Everything | [python.org](https://www.python.org/downloads/) |
-| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume | [git-scm.com](https://git-scm.com/downloads) |
+| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume; elsewhere it's `brew install poppler` or `sudo apt install poppler-utils` | [git-scm.com](https://git-scm.com/downloads) |
 | Claude Code, signed in | Judging postings and writing the drafts. Without it, finding, scoring and the fact check still work | [Claude Code](https://code.claude.com/docs/en/setup) |
 | Word or LibreOffice | Building each resume and letter as a `.docx` and the PDF you send | [LibreOffice](https://www.libreoffice.org/download/) is free |
 

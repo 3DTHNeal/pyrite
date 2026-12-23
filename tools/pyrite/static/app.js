@@ -6881,7 +6881,16 @@ $("setup-later").addEventListener("click", () => {
 });
 // Escape doesn't close it while the workspace is being made, since the page still has to follow the restart.
 $("setup-dialog").addEventListener("cancel", (e) => { if (setupGoing) e.preventDefault(); });
-$("setup-form").addEventListener("submit", async (e) => {
+// A folder that's a workspace already, such as one copied from another computer, is offered as it is (#306), until the
+// folder in the box is another.
+let setupUse = "";
+function offerToUse(folder) {
+  setupUse = folder;
+  $("setup-use").hidden = !folder;
+}
+$("setup-folder").addEventListener("input", () => offerToUse(""));
+$("setup-use").addEventListener("click", () => setUp({ folder: setupUse, use: true }));
+$("setup-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const start = document.querySelector("input[name='setup-start']:checked");
   const body = {
@@ -6892,23 +6901,29 @@ $("setup-form").addEventListener("submit", async (e) => {
     // Asked once, here: either answer is written into the new workspace's settings (#566).
     updates: (document.querySelector("input[name='setup-updates']:checked") || {}).value !== "off",
   };
-  setupGoing = true;
-  $("setup-go").disabled = true;
-  $("setup-later").disabled = true;
+  setUp(body);
+});
+
+async function setUp(body) {
+  const going = (on) => {
+    setupGoing = on;
+    for (const id of ["setup-go", "setup-later", "setup-use"]) $(id).disabled = on;
+  };
+  going(true);
   $("setup-error").textContent = "";
-  $("setup-note").textContent = "Making your workspace…";
+  $("setup-note").textContent = body.use ? "Opening your workspace…" : "Making your workspace…";
   let done;
   try {
     done = await api("/api/setup", body);
   } catch (err) {
-    setupGoing = false;
-    $("setup-go").disabled = false;
-    $("setup-later").disabled = false;
+    going(false);
     $("setup-note").textContent = "";
     $("setup-error").textContent = err.message;
+    offerToUse((err.data && err.data.workspace) || "");
+    if (setupUse) $("setup-use").focus();
     return;
   }
-  const said = `Made your workspace at ${done.folder}.`;
+  const said = done.used ? `Using your workspace at ${done.folder}.` : `Made your workspace at ${done.folder}.`;
   // The copy kept from the old workspace isn't this one's, so the new one's first load waits for its own.
   try { localStorage.removeItem(LAST_STATE); } catch (err) { /* Then it shows until the new state comes. */ }
   if (!done.restarting) {
@@ -6916,15 +6931,15 @@ $("setup-form").addEventListener("submit", async (e) => {
     return;
   }
   $("setup-note").textContent = `${said} Opening it…`;
-  try { sessionStorage.setItem(SETUP_DONE, `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
+  try { sessionStorage.setItem(SETUP_DONE, done.used ? said : `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
   try {
-    // The Profile tab is where setup goes on: it lists what's left, most important first.
-    await waitForRestart(done.server, "Your workspace was made", "#profile");
+    // The Profile tab is where setup goes on: it lists what's left, most important first. One used as it is opens on To do.
+    await waitForRestart(done.server, done.used ? "Pyrite uses your workspace now" : "Your workspace was made", done.used ? "#todo" : "#profile");
   } catch (err) {
     setupGoing = false;
     $("setup-error").textContent = err.message;
   }
-});
+}
 
 $("update-open").addEventListener("click", openUpdate);
 $("update-recheck").addEventListener("click", openUpdate);

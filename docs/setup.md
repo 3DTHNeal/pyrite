@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · Inside: [How Pyrite fits together](inside-architecture.md)
 
-Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ## The guided way
 
@@ -74,7 +74,9 @@ With no workspace set yet, open the dashboard: double-click `Pyrite.cmd` on Wind
 
 Under **Updates** it says that the dashboard asks GitHub once an hour whether a newer Pyrite is out, which shows GitHub your IP address and nothing about you, and asks whether to keep that or turn it off. Your answer goes into the new workspace's settings, so it isn't asked again, and **Settings › Dashboard › Updates** changes it later.
 
-**Make my workspace** does what `init` does, points this folder at the new workspace, and restarts the dashboard on it, at the Profile tab, where [the guided way](#the-guided-way) goes on. **Look around the demo first** closes the box for now: **Make your workspace** at the top of the page opens it again.
+**Make my workspace** does what `init` does, points this folder at the new workspace, and restarts the dashboard on it, at the Profile tab, where [the guided way](#the-guided-way) goes on. For a folder that holds a workspace already, such as one copied from another computer, it changes nothing and offers **Use that workspace** instead.
+
+**Look around the demo first** closes the box for now: **Make your workspace** at the top of the page opens it again.
 
 It only works while nothing names a workspace, so the dashboard can never make a second one or move Pyrite off the one in use. A new workspace needs no confirmation codes until its required Profile sections are set, since there's nothing in it of yours yet to loosen. See [Confirming with a code](profile.md#confirming-with-a-code).
 

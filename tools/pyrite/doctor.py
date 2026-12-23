@@ -827,6 +827,10 @@ LIBREOFFICE_HELP = ("Install LibreOffice from https://www.libreoffice.org/downlo
                     "`brew install --cask libreoffice`, or on Debian or Ubuntu, `sudo apt install libreoffice-writer`.")
 
 
+PDFTOTEXT_HELP = ("Git for Windows includes it. On a Mac with Homebrew, `brew install poppler`, or on Debian or Ubuntu, "
+                  "`sudo apt install poppler-utils`.")
+
+
 def program_checks() -> list[dict[str, Any]]:
     """The programs that build the documents, each as {"id", "ok": True | False | None, "what", "fix"} with what
     TOOLS_ABOUT says of it. None means optional and missing. Each is a quick look, so the Profile tab can ask often."""
@@ -842,7 +846,7 @@ def program_checks() -> list[dict[str, Any]]:
                       "fix": f"{LIBREOFFICE_HELP} Until then `pyrite finish` can't build a draft."})
     found.append({"id": "pdftotext", "ok": True if shutil.which("pdftotext") else None,
                   "what": "poppler's pdftotext, which reads each PDF back as a parser would",
-                  "fix": "" if shutil.which("pdftotext") else "Optional. Git for Windows includes it. Without it that step is skipped."})
+                  "fix": "" if shutil.which("pdftotext") else f"Optional. {PDFTOTEXT_HELP} Without it that step is skipped."})
     return [{**check, **TOOLS_ABOUT[check["id"]]} for check in found]
 
 

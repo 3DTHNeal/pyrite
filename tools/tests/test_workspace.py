@@ -1228,6 +1228,15 @@ class Open(unittest.TestCase):
         self.assertEqual(self.opened, [dashkey.link("http://127.0.0.1:8790/")])
         self.assertIn("keeps running", out)
 
+    def test_with_no_browser_to_open_it_says_so_and_how_to_get_in(self):
+        # #306: it said "Pyrite is open" over SSH or on a server, where nothing had opened.
+        with mock.patch.object(launch, "answering", return_value=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            launch.open_dashboard(8790, browse=lambda link: False)
+        self.assertNotIn("Pyrite is open", out.getvalue())
+        self.assertIn("no browser", out.getvalue())
+        self.assertIn("`pyrite key`", out.getvalue())
+        self.assertNotIn(dashkey.link("http://127.0.0.1:8790/"), out.getvalue())
+
     def test_a_hung_dashboard_is_replaced(self):
         self.listener.return_value = 4321
         self.command_line.return_value = r'"C:\pyrite\.venv\Scripts\pythonw.exe" tools\pyrite.py serve'
