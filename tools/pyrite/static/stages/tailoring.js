@@ -339,7 +339,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const confirmOnly = job.blocked_fix === "confirm" || toConfirm ? h("p", { class: "callout" },
     job.blocked_fix === "confirm"
       ? "Every finding here is on a line you could confirm as honest, if it's true as written where it sits. Look at it before you spend a refresh: "
-      : `${plural(toConfirm, "line")} ${toConfirm === 1 ? "is" : "are"} blocked for a title or a role. `,
+      : `${plural(toConfirm, "line")} ${toConfirm === 1 ? "is" : "are"} blocked for ${blockedFor(toConfirmLines(detail))}. `,
     h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => BLOCKED_FIX.confirm.run(job)) },
       toConfirm > 1 ? "See the lines to confirm" : "See the line to confirm")) : null;
   return h("article", { class: `panel tailoring-fix${yours ? " yours" : ""}` },

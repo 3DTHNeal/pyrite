@@ -2007,7 +2007,7 @@ CREDIT_DISHONEST = tuple((kind, line, RESEARCH) for kind in ("resume", "letter",
     "- Led a $450K, 3-year research program."))
 
 # #583: a win claimed over an event the sources give only as a finalist, a nomination, a shortlisting, a runner-up or an
-# honorable mention is warned about, never blocked, with the source line quoted. These are added to the engineer's fact
+# honorable mention blocks a draft and warns on an answer (#736), with the source line quoted. These are added to the engineer's fact
 # bank, with one award that was won, so a true win stays silent beside them.
 AWARDS = ("- Best Paper finalist, ICRA 2024, for work on visual-inertial odometry",
           "- Nominated for the Lakeshore Engineering Excellence Award, 2021",
@@ -2532,59 +2532,58 @@ class NumbersAndCredit(unittest.TestCase):
 
 class Awards(unittest.TestCase):
     """A win claimed over an event the sources give only as a finalist, a nomination, a shortlisting, a runner-up or an
-    honorable mention is warned about with the source line quoted, and blocks nothing; a line that says what the record
-    says, or claims a win the record holds, isn't warned about (#583)."""
+    honorable mention blocks a draft, with the source line quoted, and warns on an answer, which has no line to confirm
+    (#736); a line that says what the record says, or claims a win the record holds, does neither (#583)."""
 
     def findings(self, kind, line, facts):
         errors, warnings = draft_result(kind, line, facts)
         return ([error for error in errors if CLAIMS_A_WIN in error],
                 [warning for warning in warnings if CLAIMS_A_WIN in warning])
 
-    def test_each_honest_line_has_no_warning(self):
+    def test_each_honest_line_passes(self):
         for kind, line, facts in AWARD_HONEST:
             with self.subTest(line, kind=kind):
                 self.assertEqual(self.findings(kind, line, facts), ([], []))
 
-    def test_each_win_over_a_lesser_honour_warns_and_quotes_the_source(self):
+    def test_each_win_over_a_lesser_honour_blocks_and_quotes_the_source(self):
         for kind, line, facts, said in AWARD_DISHONEST:
             with self.subTest(line, kind=kind):
                 errors, warnings = self.findings(kind, line, facts)
-                self.assertEqual(errors, [])
-                self.assertEqual(len(warnings), 1, warnings)
-                self.assertIn(f"your sources say {said}:", warnings[0])
+                found, none = (warnings, errors) if kind == "answer" else (errors, warnings)
+                self.assertEqual(none, [])
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f"your sources say {said}:", found[0])
                 source = next(fact[2:] for fact in AWARDS if said.split()[0] in fact.lower())
-                self.assertIn(repr(source), warnings[0])
+                self.assertIn(repr(source), found[0])
 
     def test_the_issue_line(self):
         facts = ("- Best Paper finalist at ICRA 2024 (visual-inertial odometry)",)
         line = "- Won the ICRA 2024 Best Paper Award for work on visual-inertial odometry."
-        errors, warnings = draft_result("resume", line, facts)
-        mine = [warning for warning in warnings if CLAIMS_A_WIN in warning]
-        self.assertEqual(mine, [
+        errors, warnings = self.findings("resume", line, facts)
+        self.assertEqual(errors, [
             "Resume claims a win in 'Won the ICRA 2024 Best Paper Award for work on visual-inertial odometry.', but your "
             "sources say finalist: 'Best Paper finalist at ICRA 2024 (visual-inertial odometry)'. Say what the record "
             "says."])
-        # Approving the word "Award" for a real award elsewhere doesn't let it pass unseen.
-        self.assertFalse([error for error in errors if CLAIMS_A_WIN in error])
+        self.assertEqual(warnings, [])
 
     def test_a_win_the_sources_also_give_is_left_alone(self):
         facts = ("- Best Paper finalist, ICRA 2023", "- Won the IROS 2024 Best Paper Award")
         self.assertEqual(self.findings("resume", "- Won the IROS 2024 Best Paper Award.", facts), ([], []))
-        _, warnings = self.findings("resume", "- Won the ICRA 2023 Best Paper Award.", facts)
-        self.assertEqual(len(warnings), 1, warnings)
+        errors, _ = self.findings("resume", "- Won the ICRA 2023 Best Paper Award.", facts)
+        self.assertEqual(len(errors), 1, errors)
 
     def test_the_year_says_which_of_a_series_it_is(self):
-        """A runner-up one year and a win another: a win claimed for the runner-up's year is warned about (round 4's
+        """A runner-up one year and a win another: a win claimed for the runner-up's year is blocked (round 4's
         QA, bug 5), a win for the year won isn't, and neither is one that names no year, which the win may be."""
         facts = ("- Runner-up, 2018 Ridgeline hackathon", "- Won the 2017 Ridgeline hackathon for a CAN bus sniffer")
         cases = (("- Won the 2018 Ridgeline hackathon.", 1), ("- Won the 2017 Ridgeline hackathon.", 0),
                  ("- Won the Ridgeline hackathon.", 0), ("- Ridgeline hackathon winner, 2018.", 1))
-        for line, warned in cases:
+        for line, blocked in cases:
             with self.subTest(line):
-                _, warnings = self.findings("resume", line, facts)
-                self.assertEqual(len(warnings), warned, warnings)
-                if warned:
-                    self.assertIn("'Runner-up, 2018 Ridgeline hackathon'", warnings[0])
+                errors, _ = self.findings("resume", line, facts)
+                self.assertEqual(len(errors), blocked, errors)
+                if blocked:
+                    self.assertIn("'Runner-up, 2018 Ridgeline hackathon'", errors[0])
 
     def test_nominating_or_shortlisting_others_is_no_lesser_honour_of_yours(self):
         facts = ("- Nominated 3 engineers for the Lakeshore Mentor Award", "- Shortlisted 40 candidates for the Kestrel graduate scheme")
@@ -2594,7 +2593,7 @@ class Awards(unittest.TestCase):
         facts = ("- Nominated for the Lakeshore Mentor Award by my manager", "- Was shortlisted, Kestrel graduate scheme")
         for line in ("- Won the Lakeshore Mentor Award.", "- Won a place on the Kestrel graduate scheme."):
             with self.subTest(line):
-                self.assertEqual(len(self.findings("resume", line, facts)[1]), 1)
+                self.assertEqual(len(self.findings("resume", line, facts)[0]), 1)
 
     def test_a_long_line_of_wins_takes_linear_time(self):
         import time
@@ -2604,7 +2603,7 @@ class Awards(unittest.TestCase):
         for repeat in (200, 800):
             body = " ".join(["Won the ICRA 2024 Best Paper Award."] * repeat)
             started = time.perf_counter()
-            checks.award_warnings(body, sources, "Resume")
+            checks.award_errors(body, sources, "Resume")
             times.append(time.perf_counter() - started)
         self.assertLess(times[1], times[0] * 8 + 0.05)
 

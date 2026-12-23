@@ -1,0 +1,3 @@
+### Added
+
+- The fact check blocks a resume or cover letter that claims a win, with won, winner, award, prize or first place, or by naming the honour with any verb or none, over an event your sources give only as a finalist, a nomination, a shortlisting, a runner-up or an honorable mention, as "Took Best Paper at ICRA" where your fact bank says "Best Paper finalist". It quotes the source line. Say what your record says, or, if you did win, press **This line is honest**, which quotes your record before it asks. A year in the line says which of a series it's about, so a win claimed for the year you were runner-up is blocked even when the record holds a win another year. An answer to an application's question is only warned about it (#583, #603, #736).

@@ -296,7 +296,7 @@ function profileTextEditor(key) {
       h("div", { class: "facts-head" },
         file.key === "facts" ? h("h3", {}, heading || "Top of the file") : null,
         APPROVES_NOTHING.test(piece) ? pill("warn", "Approves nothing", "The assay never treats this section as a source. To block one of these by name, it also has to be listed under [guard] in profile/search.toml.") : null,
-        CONFIRMED_LINES.test(piece) ? pill("info", "Confirmed by you", "Lines you confirmed as honest on a blocked draft. Each lets that exact line through the title and role checks, and approves nothing else: its numbers, terms and citations are checked as on any line. Taking one off blocks it again; adding one here asks for a code.") : null,
+        CONFIRMED_LINES.test(piece) ? pill("info", "Confirmed by you", "Lines you confirmed as honest on a blocked draft. Each lets that exact line through the title, role and win checks, and approves nothing else: its numbers, terms and citations are checked as on any line. Taking one off blocks it again; adding one here asks for a code.") : null,
         facts.editable ? edit : null),
       body);
   }

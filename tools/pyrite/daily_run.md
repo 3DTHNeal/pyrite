@@ -70,7 +70,7 @@ Start from the model resume named in `run-notes.md`. Check `tools/build_resume.p
 - **Reorder and rewrite for the role:** the skills (8 to 15 items, each backed by a bullet) and the choice and order of bullets. Lead with what this job cares about, in its vocabulary where that's truthful, using roughly 60 to 80% of its skill terms. `run-notes.md` says what to emphasize for each track.
 - **Keep a `Scope:` bullet under each leadership role,** and make every bullet one that survives a follow-up question, with the basis of each number labeled.
 - **Must fit on two pages.** Cut the least relevant bullets to get there.
-- **Word results as the facts allow.** The "Do not use" and "Unsupported" sections of `facts.md` are absolute, and nothing in them counts as an approved word or number. A line under "Confirmed lines" was confirmed by the candidate: use it only word for word, never add one, and don't take any other claim from it. It clears only its title, so its numbers, terms and citations still need the facts.
+- **Word results as the facts allow.** The "Do not use" and "Unsupported" sections of `facts.md` are absolute, and nothing in them counts as an approved word or number. A line under "Confirmed lines" was confirmed by the candidate: use it only word for word, never add one, and don't take any other claim from it. It clears only its title or the win it claims, so its numbers, terms and citations still need the facts.
 - **Write numbers as digits.** The checker compares them with the fact bank, and blocks ones spelled out such as "forty".
 - **Voice:** plain verbs, no em dashes, none of "spearheaded, leveraged, orchestrated, honed, streamlined, results-driven". `docs/resume-playbook.md` has the evidence behind all of this.
 

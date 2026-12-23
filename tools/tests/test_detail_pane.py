@@ -292,6 +292,44 @@ class PuttingItRight(Browsing):
 
         self.assertEqual(self.browse(look), 1)
 
+    def late(self, first, then):
+        """The panel's address and whether it's open, once an answer about its job that was asked for by `first` comes in
+        after `then`: each is JavaScript that may name `job` and `other`."""
+        job, other = self.job_at("applied"), self.job_at("interviewing")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            self.open(page, base, job)
+            held = []
+            page.route(f"**/api/job/{job}", lambda route: held.append(route))
+            with page.expect_request(f"**/api/job/{job}"):
+                page.evaluate(f"([job, other]) => {{ {first}; }}", [job, other])
+            page.evaluate(f"async ([job, other]) => {{ {then}; }}", [job, other])
+            with page.expect_response(f"**/api/job/{job}"):
+                held[0].continue_()
+            page.wait_for_timeout(200)
+            return page.evaluate("[location.hash, !document.getElementById('drawer').hidden]")
+        return self.browse(look), job, other
+
+    def test_a_panel_you_closed_stays_closed_when_a_late_answer_comes(self):
+        # On a slow machine the panel opened itself again, and took the address with it.
+        for closed in ("closeDrawer()", "location.hash = '#pipeline'; await new Promise((done) => setTimeout(done, 100))"):
+            with self.subTest(closed):
+                (address, shown), job, _other = self.late("openJob(job)", closed)
+                self.assertFalse(shown)
+                self.assertNotEqual(address, f"#job-{job}")
+
+    def test_a_late_answer_never_takes_the_place_of_a_job_opened_since(self):
+        (address, shown), _job, other = self.late("openJob(job)", "await openJob(other)")
+        self.assertEqual((address, shown), (f"#job-{other}", True))
+        # Nor does one for a job you asked for and then closed, or passed over for another.
+        (address, shown), _job, _other = self.late("closeDrawer(); openJob(job)", "closeDrawer()")
+        self.assertFalse(shown)
+        (address, shown), _job, _other = self.late("closeDrawer(); location.hash = `#job-${job}`", "location.hash = '#pipeline'")
+        self.assertEqual((address, shown), ("#pipeline", False))
+        (address, shown), _job, other = self.late("closeDrawer(); location.hash = `#job-${job}`", "await openJob(other)")
+        self.assertEqual((address, shown), (f"#job-{other}", True))
+
     def test_a_posting_you_added_can_be_edited_and_removed(self):
         job = server.add_manual_job(self.conn, CFG, "Umbrela Systems", "Controls Lead")
         self.conn.commit()

@@ -58,7 +58,7 @@ def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> 
 
 
 # A warning that a line says more than your record does, with the line as it quotes it: a win where the sources say
-# finalist, or sole credit where they say it was shared (checks.award_warnings and count_warnings).
+# finalist, or sole credit where they say it was shared (checks.award_errors and count_warnings).
 _QUOTE = r"""(?P<quote>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 RECORD_SAYS = re.compile(rf" in {_QUOTE}(?: \([^)]*\))?, but your sources say ")
 # A block for what your fact bank says never to claim: a line under Unsupported, or a term under Do not use.
@@ -232,7 +232,7 @@ def blocked_fix(job) -> str:
     """What fixes a blocked draft now, read from its last verdict, so its main button and To do's Blocked item name that
     rather than a run that would most likely be blocked again (#533): "recheck" when no rewrite of the text can fix what
     blocked it, such as a converter that failed or a document under an older name, so the fix is outside the draft and
-    Check again follows it; "confirm" when it was blocked only for titles and roles, which a line confirmed as honest can
+    Check again follows it; "confirm" when it was blocked only for titles, roles and wins, which a line confirmed as honest can
     clear, if it's true; "letter" when only the cover letter was blocked; otherwise "resume". A build that failed on a
     line of a draft is that draft's to fix, as the daily run reads it (#428)."""
     result = job["check_result"] or {}
@@ -308,7 +308,7 @@ def panel_fix(job) -> str | None:
         return "confirm"
     fix = blocked_fix(job)
     if fix != "recheck":
-        # One blocked for titles and roles only, but for no line the panel offers, such as a bare title, is a rewrite's.
+        # One blocked for titles, roles and wins only, but for no line the panel offers, such as a bare title, is a rewrite's.
         fix = rewrite_fix(job)
     if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
         return "edit"
@@ -334,11 +334,18 @@ def _count(number: int, noun: str) -> str:
 
 
 def _confirm_why(offered: list[dict[str, Any]]) -> str:
-    """Why the lines the panel offers to confirm are blocked: the titles they give, or that a role isn't on record."""
+    """Why the lines the panel offers to confirm are blocked: the titles they give, that a role isn't on record, or
+    what the record calls a win they claim."""
+    wins = [win["called"] for entry in offered for win in entry["wins"]]
     titles = list(dict.fromkeys(title for entry in offered for title in entry["titles"]))
     one = len(offered) == 1
     if one and titles:
         return f"it gives you the title{'' if len(titles) == 1 else 's'} {' and '.join(repr(title) for title in titles[:2])}."
+    if wins and one:
+        return f"it claims a win, but your record says {wins[0]}."
+    if wins:
+        every = not titles and all(len(entry["errors"]) == len(entry["wins"]) for entry in offered)
+        return f"they {'claim wins' if every else 'give titles, roles or wins'} your record doesn't hold."
     return f"{'it names a role' if one else 'they give titles or roles'} your record doesn't hold."
 
 
@@ -541,8 +548,10 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
                                frozenset(held))
-    # Each line with the titles it gives that the record doesn't hold, so confirming it names them (#580).
-    return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"])} for entry in found[name]]
+    # Each line with the titles it gives that the record doesn't hold, and what the record calls each win it claims, so
+    # confirming it names them (#580).
+    return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"]), "wins": checks.wins_claimed(entry["errors"])}
+                   for entry in found[name]]
             for kind, name in FILES.items() if name in found}
 
 

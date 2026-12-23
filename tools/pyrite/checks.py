@@ -123,8 +123,10 @@ DRAFTER_VERSION = "3"
 # 16: a name under "Do not use" run into a number or an underscore, "SkyLift900" or "bluebird_v2", is the name, whatever
 # terms are approved (#482), and a line that gives an amount or a count beside a title is more than a bare title, so one
 # you confirmed counts (#570).
+# 17: a win over an event the sources give as less, "Won the ICRA 2024 Best Paper Award" where they say finalist, blocks
+# a draft instead of warning, and a line confirmed as honest passes it as it does a title (#736).
 # After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "16"
+CHECKS_VERSION = "17"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -1409,14 +1411,14 @@ def check_text(
     own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
     terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox.
     confirmed is the lines you confirmed as honest, as confirmed_lines() gives them and by default read from the
-    workspace: a line that reads the same skips the title and role checks, and no other (#417). Its numbers, terms and
+    workspace: a line that reads the same skips the title, role and win checks, and no other (#417). Its numbers, terms and
     citations, and "Do not use" and "Unsupported", are checked as on any line.
-    claims_out, when given, gains each title and role finding, the ones a confirmation can cover.
+    claims_out, when given, gains each title, role and win finding, the ones a confirmation can cover.
     where_out, when given, gains for each finding that lists numbers or terms the lines of `text` where the check read
     each one as flagged, {finding: {value: [{"line": n, "text": the line as written}]}}, read from the same view of the
     draft the check judged, so a line it set aside, such as the contact line or a letter's date, is never one of them.
     A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
-    titles_at, when given, gains for each title finding the numbers of the lines that claim it, counting from 1, since a
+    titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
     line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched."""
     errors, warnings = [], []
     given = text.split("\n")
@@ -1493,8 +1495,8 @@ def check_text(
     body = "\n".join(line for line in text.splitlines() if line.strip() not in exempt)
     # The row as written that each row of the body is, for where_out.
     kept = [i for i, row in enumerate(read_rows) if row.strip() not in exempt] if aligned else None
-    # And the lines you confirmed as honest, from the title and role checks, each left as a blank row (#417). Nothing
-    # else reads this: every other check reads the body.
+    # And the lines you confirmed as honest, from the title, role and win checks, each left as a blank row (#417).
+    # Nothing else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
     claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() not in exempt)
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
@@ -1576,7 +1578,23 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
-    warnings += award_warnings(body, _without_terms(sources, cfg), label)
+    # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
+    won = body
+    if marked:
+        won = set_aside_text(claimed)
+        for pattern, _where in blocked:
+            won = re.sub(pattern, " ", won, flags=re.I)
+    win_rows: dict[str, set[int]] = {}
+    wins_found = award_errors(won, _without_terms(sources, cfg), label, win_rows)
+    if kind == "answer":
+        warnings += wins_found  # An answer has no line to confirm, so a block would have no way past.
+    else:
+        errors += wins_found
+        won_at = _row_map(kept, won)
+        if titles_at is not None and won_at is not None:
+            titles_at.update({message: {won_at[row] + 1 for row in rows} for message, rows in win_rows.items()})
+        if claims_out is not None:
+            claims_out += wins_found
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
@@ -4853,6 +4871,11 @@ _NOT_HELD_TITLE = re.compile(r"gives a title your record doesn't hold(?: as expe
                              r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 
 
+# A win finding's parts, as award_errors writes them, each quote by repr().
+_WIN_CLAIMED = re.compile(r"^.+? claims a win in (?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"), but your sources say (?P<called>[^:]+): "
+                          r"(?P<fact>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\. Say what the record says\.$")
+
+
 def titles_claimed(findings: list[str]) -> list[str]:
     """The titles these findings say a line gives that the record doesn't hold, once each, in order: what confirming the
     line would let it claim, for the question to name (#580)."""
@@ -4865,6 +4888,18 @@ def titles_claimed(findings: list[str]) -> list[str]:
                 continue
             if isinstance(title, str) and title not in found:
                 found.append(title)
+    return found
+
+
+def wins_claimed(findings: list[str]) -> list[dict[str, str]]:
+    """What the record calls each win these findings say a line claims, once each, in order, as {"called": "finalist",
+    "fact": the source line}, for the question to quote before the line is confirmed."""
+    found: list[dict[str, str]] = []
+    for finding in findings:
+        said = _WIN_CLAIMED.match(finding)
+        win = {"called": said["called"], "fact": str(ast.literal_eval(said["fact"]))} if said else None
+        if win and win not in found:
+            found.append(win)
     return found
 
 
@@ -5699,8 +5734,8 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
 
 
 # #583: a win claimed over an event the sources give as less than a win, "Won the ICRA 2024 Best Paper Award" where the
-# fact bank says "Best Paper finalist, ICRA 2024", is warned about with the source line quoted, as sole credit for shared
-# funding is (#568). It never blocks: the record may hold the win in other words, and judging that is the writer's.
+# fact bank says "Best Paper finalist, ICRA 2024", blocks a draft with the source line quoted (#736). The record may hold
+# the win in other words, so the line can be confirmed as honest, as one blocked for a title can.
 # What a draft says that claims the win, and what a source says that is less than one.
 WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place|champions?|"
                  r"victor(?:y|ious)|(?:placed|came|finished|took|ranked)\s+(?:in\s+)?(?:first|1st|(?:the\s+)?top\s+(?:spot|place|honou?rs)))\b", re.I)
@@ -5874,18 +5909,18 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], 
     return tuple(lesser.values()), tuple(wins)
 
 
-def award_warnings(body: str, sources: str, label: str) -> list[str]:
-    """A warning for each sentence that claims a win (won, winner, award, prize, first place), or names the honour with
+def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[int]] | None = None) -> list[str]:
+    """A finding for each win a sentence claims (won, winner, award, prize, first place), or names the honour with
     any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
     a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
     sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
-    claims a win shares as many. A sentence that says the lesser honour itself or denies the win isn't warned
-    about, and a placing below first claims none. It never blocks."""
+    claims a win shares as many. A sentence that says the lesser honour itself or denies the win has none, and a
+    placing below first claims none. rows_out is as in title_errors."""
     lesser, wins = _honours(sources)
     if not lesser:
         return []
-    warnings: list[str] = []
-    for row in body.splitlines():
+    errors: list[str] = []
+    for at, row in enumerate(body.splitlines()):
         if row.lstrip().startswith(("#", "= ", "@ ")):
             continue
         for sentence in _sentences(row):
@@ -5903,23 +5938,27 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
             # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
             # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
             years = _event_years(sentence)
-            shared, best = 0, None
-            for honour in lesser:
-                if _other_year(years, _marked_years(honour[2])):
-                    continue
-                if not claimed and not (honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
-                                                          for m in re.finditer(honour[3], sentence, re.I))):
-                    continue
-                count = len(words & _named_by(honour[2]))
-                if count >= min(2, len(_named_by(honour[2]))) and count > shared:
-                    shared, best = count, honour
-            if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
-                                   for won in wins):
-                continue
-            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
-            warnings.append(f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what "
-                            "the record says.")
-    return list(dict.fromkeys(warnings))
+            named = [honour for honour in lesser if not _other_year(years, _marked_years(honour[2]))
+                     and (claimed or honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
+                                                       for m in re.finditer(honour[3], sentence, re.I)))]
+            # Each event in turn, nearest first, by the words no event before it has taken, so a line that claims two
+            # wins has a finding for each: confirming it lets both by (#736).
+            while True:
+                shared, best = 0, None
+                for honour in named:
+                    count = len(words & _named_by(honour[2]))
+                    if count >= min(2, len(_named_by(honour[2]))) and count > shared:
+                        shared, best = count, honour
+                if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
+                                       for won in wins):
+                    break
+                words -= _named_by(best[2])
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
+                message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
+                errors.append(message)
+                if rows_out is not None:
+                    rows_out.setdefault(message, set()).add(at)
+    return list(dict.fromkeys(errors))
 
 
 def wording_warnings(body: str, kind: str, label: str) -> list[str]:
@@ -8328,7 +8367,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
-    confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings.
+    confirmed as honest (see check_text), and claims_out, when given, gains each document's title, role and win findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
     on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
     starts with its document's label, so the two documents' are apart."""
@@ -8366,7 +8405,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
 # The most lines of one document offered to confirm at once. Each costs a check of its own, and a draft with more lines
 # blocked for titles than this needs rewriting more than confirming line by line. The rest are listed, saying so.
 CONFIRMABLE_LINES = 10
-# Why a line the check blocks for a title or a role can't be confirmed, when it isn't the line itself (confirmed.refusal).
+# Why a line the check blocks for a title, a role or a win can't be confirmed, when it isn't the line itself (confirmed.refusal).
 NOT_A_SOURCE = (f"{FACTS_FILE} isn't one of the approved_sources under [guard] in profile/search.toml, so a line "
                 "confirmed there would count for nothing. Add it back to approved_sources to confirm a line.")
 ABSOLUTE = ("This line also names something under “Do not use” or “Unsupported”, or holds a link or a placeholder, "
@@ -8379,8 +8418,8 @@ LICENCE_REFUSAL = ("That line gives a licence and its dates, which is held to yo
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
                 confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
-    """The lines of each draft blocked for a title or a role, by file name (#417), as [{"line": n, "text": the line as
-    the file has it, "stored": as the fact bank would hold it, "errors": the title and role findings confirming it
+    """The lines of each draft blocked for a title, a role or a win, by file name (#417), as [{"line": n, "text": the line as
+    the file has it, "stored": as the fact bank would hold it, "errors": the title, role and win findings confirming it
     would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
     confirmed, when it can't, and "later": true on a line refused only for coming past the first CONFIRMABLE_LINES,
     which the panel lists once for them all}], counting from 1. A line with no "refused" can be confirmed. Confirming
@@ -8399,11 +8438,12 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     own = own_links(sources)
     readable = FACTS_FILE in guard["approved_sources"]
 
-    def judged(name: str, text: str, also: frozenset[str]) -> tuple[list[str], list[str]]:
-        """A document's title and role findings, and all its findings, with the lines `also` confirmed too."""
+    def judged(name: str, text: str, also: frozenset[str], at: dict[str, set[int]] | None = None) -> tuple[list[str], list[str]]:
+        """A document's title, role and win findings, and all its findings, with the lines `also` confirmed too. `at` is
+        check_text's titles_at."""
         said: dict[str, list[str]] = {}
         found = check_drafts({name: text}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
-                             confirmed=confirmed | also, claims_out=said)
+                             confirmed=confirmed | also, claims_out=said, titles_at=at)
         return said.get(name, []), found[name][0]
 
     def absolute(row: str) -> bool:
@@ -8426,7 +8466,11 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     found: dict[str, list[dict[str, Any]]] = {}
     for name, text in drafts.items():
         rows = text.split("\n")
-        everything = judged(name, text, frozenset())[0]
+        at_rows: dict[str, set[int]] = {}
+        everything = judged(name, text, frozenset(), at_rows)[0]
+        # A win's finding quotes the sentence as the check read it, cut short, and the record's line too, so it's placed
+        # by its row. A title's is placed by what it quotes: a line that only names the title is dropped below.
+        wins_at = {message: rows for message, rows in at_rows.items() if _WIN_CLAIMED.match(message)}
         # Each row's place, so the same words under two roles are two candidates, each confirmed where it sits, and a
         # row confirmed already is skipped for the one still blocked (#433, r4 adversarial 3). check_text reads places
         # with notes taken out, so they're read the same way here, but each note leaves its row breaks behind: the lines
@@ -8436,7 +8480,7 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         # By the key a confirmation at that place is held by, as check_text compares it.
         candidates: dict[str, int] = {}
         pointed: dict[int, list[str]] = {}  # What each line's findings quote, for the lines no check of their own reads.
-        for mark in locate(text, everything):
+        for mark in locate(text, everything, titles_at=wins_at):
             pointed.setdefault(mark["line"], []).extend(mark["errors"])
             row = rows[mark["line"] - 1]
             line_key = confirmations.key(row)
@@ -8488,7 +8532,7 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
                 if not refused:
                     # Listed once for them all by the panel, not line by line.
                     listed.append({**entry(number, row, own_findings, [], (
-                        f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are "
+                        f"It's blocked for a title, a role or a win, and only the first {CONFIRMABLE_LINES} such lines are "
                         "offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
                         "this many usually means it needs it.")), "later": True})
                     continue
@@ -8525,7 +8569,7 @@ def locate(text: str, errors: list[str], where: dict[str, Any] | None = None,
     placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
     document and marks no line. One that lists numbers or terms is placed only by `where`, check_drafts' where_out for
     this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). A title
-    finding `titles_at` holds is placed on the lines it gives, not on every line naming the title (#484). This only
+    or win finding `titles_at` holds is placed on the lines it gives, not on every line naming the title (#484). This only
     points: the verdict is check_text's, never this."""
     lines = text.split("\n")
     marks: dict[int, list[str]] = {}
@@ -8800,7 +8844,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         warnings += found_warnings
         documents[name]["errors"] += found_errors
         documents[name]["warnings"] += found_warnings
-    # Which of the errors are title and role findings, which a line confirmed as honest can clear (#417), so To do can
+    # Which of the errors are title, role and win findings, which a line confirmed as honest can clear (#417), so To do can
     # say when that's the way out without reading every line again (#533). Only a pointer: the verdict is the errors.
     title_role = [error for error in dict.fromkeys(error for said in claimed.values() for error in said) if error in errors]
     if not called:
