@@ -4833,11 +4833,7 @@ async function openEditor(job, fromElsewhere = false) {
 }
 
 // The panel drawn again where it stands, for a change of view inside it such as opening the editor.
-async function redrawInPlace(id) {
-  const at = $("drawer").scrollTop;
-  await openJob(id);
-  $("drawer").scrollTop = at;
-}
+const redrawInPlace = (id) => openJob(id);
 
 // The live check's verdict on the whole draft in one line, as a screen reader is told it (#578): the draft's verdict
 // first, then what blocks it, document by document, then the documents with nothing to fix, as in "Blocked: the resume
@@ -5173,6 +5169,8 @@ async function openJob(id, list, advance = false) {
     navAdvance = false;
   }
   const wasOpen = !$("drawer").hidden;
+  // Drawn again for the same job, it stays where you were in it, so you see what the button did (#678).
+  const at = wasOpen && openJobId === id ? $("drawer").scrollTop : 0;
   if (!wasOpen) hashBeforeJob = tabAddress();
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
@@ -5292,13 +5290,13 @@ async function openJob(id, list, advance = false) {
   $("drawer").hidden = false;
   placeDrawer();
   markOpenJob();
-  $("drawer").scrollTop = 0;
+  $("drawer").scrollTop = at;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
   // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
   const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
   if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
   if (!wasOpen || !$("drawer").contains(document.activeElement)) {
-    const again = wasOpen && !then ? focusAgain(focusPlace) : null;
+    const again = wasOpen && !then && focusPlace && focusPlace.layer === $("drawer") ? focusNearest(focusPlace) : null;
     if (again) focusPut(again, focusPlace.el);
     else $("drawer").focus();
   }

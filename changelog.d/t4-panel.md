@@ -7,3 +7,5 @@
 
 - After a check, a job's panel says how many lines are still blocked, as its box lists them, such as "Checked again. 1 line still blocked." It counted every finding, so one line could be 4 problems.
 - A sent job's **Documents** shows the text of what you sent. It showed the folder's files, which may have changed since.
+- Adding or removing a person in a job's panel no longer drops the keyboard to the top of the page. Removing the last one goes to the People heading, never to an interview round's **Remove**.
+- A job's panel stays where you were in it when you save something, rather than going back to its top.

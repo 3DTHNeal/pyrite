@@ -21,7 +21,8 @@ let focusByKey = false;  // Whether the last thing pressed was a key, so what ge
 let focusMoved = false;  // Whether it was put somewhere since the key now down was pressed.
 const focusBefore = new Map();  // Each open dialog or panel, with where focus was before it.
 
-const focusShown = (el) => Boolean(el && el.isConnected && el.getClientRects().length);
+// Chromium gives a control inside a closed fold a size, though it can't take focus (#674).
+const focusShown = (el) => Boolean(el && el.isConnected && el.getClientRects().length && (!el.checkVisibility || el.checkVisibility()));
 const focusLayer = (el) => el.closest("dialog, #drawer");
 // Which page is on show, in the panel or behind it: another one is read from its heading, not from a button like the
 // last one's.
@@ -32,6 +33,11 @@ const focusName = (el) => (el.getAttribute("aria-label") || (el.labels && el.lab
 // A heading's words without its count, which changes as jobs move.
 const FOCUS_UNDER = "h2, h3, h4";
 const focusCounted = (head) => focusName(head).replace(/[\d,]+/g, "").trim();
+// The words of the heading a control is under.
+function focusUnder(scope, el) {
+  const over = [...scope.querySelectorAll(FOCUS_UNDER)].filter((head) => head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return over.length ? focusCounted(over[over.length - 1]) : "";
+}
 const focusVerb = (name) => name.split(" ")[0];
 
 // The job a row, a card or a To do item is about, as app.js's orderKey() and the pages' data- attributes give it.
@@ -43,13 +49,16 @@ function focusJob(row) {
 const focusRowKey = (row) => ["id", "job", "key", "round"].filter((name) => name in row.dataset)
   .map((name) => `[data-${name}="${CSS.escape(row.dataset[name])}"]`).join("");
 
-// The controls like this one on its page: the same words, or, for one in a row or with a word such as Remove in
-// common, the same kind.
+// The controls like this one on its page: the same words, and which of those are under the same heading; or, for one in
+// a row or with a word such as Remove in common, the same kind. Out of a row that's under the same heading too, since
+// another part's Remove takes off something else (#674).
 function focusLike(scope, place) {
   const all = [...scope.querySelectorAll(FOCUS_ON)].filter((el) => el.tagName === place.tag && el.type === place.type);
-  const inRow = place.row ? all.filter((el) => el.closest(place.row)) : all;
-  return { same: inRow.filter((el) => focusName(el) === place.name),
-    kind: all.filter((el) => el.className === place.cls && (place.row ? el.closest(FOCUS_ROW) : focusVerb(focusName(el)) === focusVerb(place.name))) };
+  const near = (el) => focusUnder(scope, el) === place.under;
+  const same = (place.row ? all.filter((el) => el.closest(place.row)) : all).filter((el) => focusName(el) === place.name);
+  return { same, here: same.filter(near),
+    kind: all.filter((el) => el.className === place.cls
+      && (place.row ? el.closest(FOCUS_ROW) : focusVerb(focusName(el)) === focusVerb(place.name) && near(el))) };
 }
 
 function focusNoted(el) {
@@ -59,10 +68,9 @@ function focusNoted(el) {
     row: row && row !== layer ? focusRowKey(row) : "", job: focusJob(row) };
   const scope = focusScope(layer);
   if (scope && scope.contains(el)) {
-    const over = [...scope.querySelectorAll(FOCUS_UNDER)].filter((head) => head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-    place.under = over.length ? focusCounted(over[over.length - 1]) : "";
+    place.under = focusUnder(scope, el);
     const like = focusLike(scope, place);
-    Object.assign(place, { nth: like.same.indexOf(el), nthOfKind: like.kind.indexOf(el) });
+    Object.assign(place, { nth: like.here.indexOf(el), nthOfKind: like.kind.indexOf(el), only: like.same.filter(focusShown).length === 1 });
   }
   return place;
 }
@@ -78,8 +86,12 @@ function focusHeading(scope) {
 function focusAgain(place) {
   if (!place || !place.tag || place.page !== focusPage(place.layer)) return null;
   const scope = focusScope(place.layer);
-  const { same } = scope ? focusLike(scope, place) : { same: [] };
-  const shown = same.filter((el) => focusShown(el) && !el.matches(":disabled"));
+  if (!scope) return null;
+  const { same, here } = focusLike(scope, place);
+  const on = (some) => some.filter((el) => focusShown(el) && !el.matches(":disabled"));
+  // Its heading may have changed, so one that was the only one with its words is still the same control.
+  const near = on(here);
+  const shown = near.length || !(place.only || place.row) ? near : on(same);
   return shown[place.nth] || shown[shown.length - 1] || null;
 }
 
