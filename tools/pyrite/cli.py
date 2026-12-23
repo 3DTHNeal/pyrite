@@ -1327,7 +1327,7 @@ def cmd_backup(args):
     print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
     second = secondcopy.send(store.ROOT, secondcopy.config())
     if second["state"] == "failed":
-        print(f"It wasn't copied to your second folder. {second['said']}", file=sys.stderr)
+        print(f"Your second folder: {second['said']}", file=sys.stderr)
     elif second["said"]:
         print(second["said"])
 

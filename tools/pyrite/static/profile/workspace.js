@@ -128,13 +128,13 @@ profileStep("workspace", {
       });
       return h("section", { class: "panel stack", "aria-label": "A second folder" },
         h("h3", { class: "profile-sub" }, "A second folder"),
-        h("p", {}, "A copy on this computer is lost with it. Name a folder on another drive and each backup goes there too. "
+        h("p", {}, "A copy on this computer is lost with it. Name a folder on another drive and each backup goes there too, with profile/ and applications/ in a zip. "
           + "In a synced folder, your data leaves this computer."),
         h("div", { class: "profile-add" }, field, save),
         error,
         !second.folder ? null : h("div", { class: "part-actions" }, h("span", { class: "muted" }, copying ? "Copying there…"
           : second.at ? `The newest copy there is from ${profileDay(second.at)}.` : "No copy there yet."), look),
-        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, "The last copy there failed. "), second.error) : null,
+        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, "The last copy there went wrong. "), second.error) : null,
         list);
     };
 

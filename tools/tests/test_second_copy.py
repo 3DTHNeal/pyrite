@@ -1,4 +1,5 @@
 """A copy of each backup in a second folder you name, such as one on another drive (#253)."""
+import contextlib
 import errno
 import io
 import json
@@ -9,6 +10,7 @@ import threading
 import tomllib
 import unittest
 import unittest.mock as mock
+import zipfile
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -236,6 +238,77 @@ class Failures(Second):
         with mock.patch.object(secondcopy.util, "write_atomic", side_effect=PermissionError("no")):
             backup.make(self.root)
             self.assertIn(self.send()["state"], ("copied", "failed"))
+
+
+class Files(Second):
+    """profile/ and applications/ go with each backup, in one zip beside it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "profile" / "facts.md").write_bytes("# Facts\n\nSøren's.\n".encode())
+        self.draft = self.root / "applications" / "2026-12-acme" / "resume.md"
+        self.draft.parent.mkdir(parents=True)
+        self.draft.write_text("# Alex\n", encoding="utf-8")
+
+    def zips(self):
+        return sorted(self.drive.rglob("*.zip"))
+
+    def test_both_folders_are_in_it_whole(self):
+        made = backup.make(self.root)
+        self.send()
+        (path,) = self.zips()
+        self.assertEqual(path.name, made["name"].replace(".db", "-files.zip"))
+        with zipfile.ZipFile(path) as found:
+            self.assertIsNone(found.testzip())
+            self.assertEqual(set(found.namelist()), {"profile/search.toml", "profile/facts.md", "applications/2026-12-acme/resume.md"})
+            self.assertEqual(found.read("profile/facts.md").decode("utf-8"), "# Facts\n\nSøren's.\n")
+
+    def test_logins_leftovers_and_links_out_of_the_workspace_stay_out(self):
+        for name in ("imap.env", ".env", "search.previous.toml", "~$resume.docx", "x.tmp"):
+            (self.root / "profile" / name).write_text("secret", encoding="utf-8")
+        outside = self.drive.parent / "outside.txt"
+        outside.write_text("not yours to take", encoding="utf-8")
+        with contextlib.suppress(OSError):  # Windows makes links only for some accounts.
+            (self.root / "profile" / "link.txt").symlink_to(outside)
+        backup.make(self.root)
+        self.send()
+        with zipfile.ZipFile(self.zips()[0]) as found:
+            self.assertEqual(sorted(found.namelist()), ["applications/2026-12-acme/resume.md", "profile/facts.md", "profile/search.toml"])
+
+    def test_the_newest_few_are_kept(self):
+        for _ in range(secondcopy.KEEP_FILES + 2):
+            made = backup.make(self.root)
+            self.send()
+        self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES)
+        self.assertTrue(self.zips()[-1].name.startswith(made["name"][:-3]))
+
+    def test_a_file_that_cant_be_read_is_named_and_the_rest_go(self):
+        real = Path.read_bytes
+
+        def locked(path):
+            if path == self.draft:
+                raise PermissionError(errno.EACCES, "in use")
+            return real(path)
+        backup.make(self.root)
+        with mock.patch.object(Path, "read_bytes", locked):
+            found = self.send()
+        self.assertEqual(found["state"], "failed")
+        self.assertIn("applications/2026-12-acme/resume.md", found["said"])
+        self.assertNotIn("can't write", found["said"])
+        with zipfile.ZipFile(self.zips()[0]) as zipped:
+            self.assertIn("profile/facts.md", zipped.namelist())
+        self.assertTrue(self.about()["at"])
+        self.assertEqual(self.send()["state"], "copied")  # Tried again, whole this time.
+        with zipfile.ZipFile(self.zips()[0]) as zipped:
+            self.assertIn("applications/2026-12-acme/resume.md", zipped.namelist())
+
+    def test_a_drive_that_fills_up_on_the_zip_keeps_the_database_copy(self):
+        backup.make(self.root)
+        with mock.patch.object(secondcopy.zipfile, "ZipFile", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertIn("is full", self.send()["said"])
+        self.assertEqual(len(self.there()), 1)
+        self.assertTrue(self.about()["at"])
+        self.assertEqual((self.zips(), list(self.drive.rglob("*.partial*"))), ([], []))
 
 
 class Named(Second):

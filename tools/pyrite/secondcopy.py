@@ -1,7 +1,10 @@
 """A copy of each backup in a second folder you name, such as one on another drive: `second_folder` under [backup] in
 search.toml, off until it's there.
 
-A copy in data/backups is lost with this computer, so each backup you or the pan makes goes to the second folder too.
+A copy in data/backups is lost with this computer, so each backup you or the pan makes goes to the second folder too,
+with profile/ and applications/ in a zip beside it, which are as hard to replace. Put back reads the database alone:
+the zip is for unzipping by hand.
+
 The first is made and kept whatever becomes of the second. The second folder can be missing, full, read-only or on a
 drive that has stopped answering, so every touch of it happens on a thread of its own with a limit on how long
 anything waits, and a failure is kept in data/second-backup.json, as one plain sentence, until a copy gets there.
@@ -18,6 +21,7 @@ import re
 import shutil
 import threading
 import uuid
+import zipfile
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -38,6 +42,12 @@ SECONDS = 60
 PAN_SECONDS = 300
 MAX_CHARS = 1000
 FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+# The zip beside a backup is its name with this in place of .db. Fewer are kept than of the backups, since they're larger.
+FILES = "-files.zip"
+KEEP_FILES = 3
+FOLDERS = ("profile", "applications")
+# Logins, which have no business on another drive, and what editors, Word and a save leave behind.
+LEFT_OUT = re.compile(r".*\.env|.*\.previous\..*|~\$.*|.*\.tmp|.*\.partial.*", re.I | re.S)
 REFUSED = {errno.EACCES, errno.EPERM, errno.EROFS}
 
 _lock = threading.Lock()
@@ -284,9 +294,39 @@ def _copy(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
+def _pack(root: Path, target: Path) -> list[str]:
+    """profile/ and applications/ in one zip, whole or not at all. Returns the files that couldn't be read, such as one
+    another program has locked. A link is passed over, since it may lead out of the workspace."""
+    partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
+    unread = []
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as packed:
+            for top in FOLDERS:
+                for folder, inner, names in os.walk(root / top):
+                    inner[:] = sorted(name for name in inner if name != ".git")
+                    for name in sorted(names):
+                        path = Path(folder) / name
+                        if LEFT_OUT.fullmatch(name) or path.is_symlink():
+                            continue
+                        rel = path.relative_to(root).as_posix()
+                        try:
+                            info, data = zipfile.ZipInfo.from_file(path, rel, strict_timestamps=False), path.read_bytes()
+                        except FileNotFoundError:
+                            continue  # Gone since the folder was listed, as a run's own working files go.
+                        except OSError:
+                            unread.append(rel)
+                            continue
+                        packed.writestr(info, data, zipfile.ZIP_DEFLATED)
+        os.replace(partial, target)
+    finally:
+        with suppress(OSError):
+            partial.unlink(missing_ok=True)
+    return unread
+
+
 def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[str, Any]:
-    """Copy the newest backup to this workspace's folder there, unless it has it, then delete the older ones of its kind
-    beyond what's kept here. Nothing is deleted before the new one is whole."""
+    """Copy the newest backup to this workspace's folder there, unless it has it, with the zip of the files beside it,
+    then delete the older ones beyond what's kept. Nothing is deleted before the new one is whole."""
     path = _usable(root, state["folder"])
     place = _place(root, path, state)
     backup.clear_unfinished(place)
@@ -299,7 +339,17 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
         for old in names[most:]:
             with suppress(OSError):
                 (place / old).unlink()
-    return {"place": place.name, "name": newest["name"], "at": newest["at"], "error": ""}
+    done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
+    _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
+    files, unread = target.with_name(target.stem + FILES), []
+    if not files.is_file() or state.get("error"):
+        unread = _pack(root, files)
+    for old_files in sorted(place.glob(f"pyrite-*{FILES}"), reverse=True)[KEEP_FILES:]:
+        with suppress(OSError):
+            old_files.unlink()
+    more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
+    return {**done, "error": f"The zip there is missing {unread[0]}{more}, which couldn't be read. If it's open in another "
+                             "program, close it, then back up again." if unread else ""}
 
 
 def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None) -> dict[str, Any]:
@@ -316,7 +366,9 @@ def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime |
             return {"state": "nothing", "said": f"The next backup is copied to {folder} too."}
         found = _within(wait, folder, lambda: _bring(root, state, newest), note=lambda **value: _keep(root, **value))
         _keep(root, **found)
-        return {"state": "copied", "said": f"Copied it to {folder} too."}
+        if found["error"]:
+            return {"state": "failed", "said": found["error"]}
+        return {"state": "copied", "said": f"Copied it to {folder} too, with profile/ and applications/ in a zip."}
     except Silent as err:
         return {"state": "failed", "said": str(err)}
     except Exception as err:

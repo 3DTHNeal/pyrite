@@ -89,7 +89,7 @@ def _problem(conn: sqlite3.Connection) -> str:
 def clear_unfinished(folder: Path) -> None:
     """Delete what copies stopped partway left behind, once they're too old to be one still being made."""
     cutoff = datetime.now().timestamp() - PARTIAL_HOURS * 3600
-    for path in folder.glob("pyrite-*.db.partial*"):
+    for path in folder.glob("pyrite-*.partial*"):
         try:
             if path.stat().st_mtime < cutoff:
                 path.unlink()
