@@ -124,6 +124,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     } catch (err) {
       button.disabled = false;
       toast(`${job.company}: ${err.message}`);
+      if (err.status === 409) await refresh();
       return;
     }
     if (done) toast(done);

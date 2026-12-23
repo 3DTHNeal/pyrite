@@ -66,7 +66,7 @@ Lines are added, not rewritten, except that Undo removes the lines of the move i
 You send the application yourself, on the employer's site, then press **I applied**. What it keeps has to be the draft you saw pass, so the first time, before anything is recorded (#645):
 
 - It's refused while anything is writing or building the draft (`refresh.unsettled()`): a rewrite, a run, or a check. The question is asked inside a write transaction that lasts until the copy is recorded (`drafthold.free()`), so nothing can start on the draft in between. `pyrite status <id> applied` asks the same.
-- The page sends which files the pass it showed you covered, by hash. If a file has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`).
+- The page sends which files the pass it showed you covered, by hash. If a file or a source has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`). It also sends the verdict it showed (`verdict`, from `server._verdict_key()`), so a draft a check has blocked since, or found something new in, is refused too. An open panel follows on the page's next look (`look()` in `app.js`), keeping what you're typing and where.
 
 Then `set_status(..., "applied")`:
 

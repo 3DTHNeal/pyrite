@@ -5,6 +5,7 @@ requests from other websites can neither read this data nor change it.
 """
 import base64
 import functools
+import hashlib
 import http.cookies
 import json
 import os
@@ -281,6 +282,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
+    job["verdict"] = "" if job["frozen"] else _verdict_key(job["check_result"], job["confirmed_in_draft"])
     if job["frozen"]:
         job["check_result"] = checks.as_sent(job["check_result"])
     # Which drafter built the documents is worth a word only when it's an older one.
@@ -313,6 +315,16 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     if job["status"] not in NOT_SENT:
         job["blockers"], job["decide_soon"] = [], False
     return job
+
+
+def _verdict_key(result: dict[str, Any] | None, confirmed: list[str]) -> str:
+    """What the assay's last check says of a draft, as a few letters: whether it passed, what it found, and the lines you
+    confirmed that it holds. The page sends it back with I applied, and draws an open job again when it's another (#667).
+    The same said again, by a check that ran since, is the same verdict."""
+    if not result:
+        return ""
+    said = [bool(result.get("ok")), result.get("errors") or [], result.get("warnings") or [], confirmed]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
 
 
 def _changed_since_check(job: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
@@ -1387,12 +1399,13 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
 
 def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     """I applied: keep the documents as what was sent, only while nothing is writing them and, when the page says which
-    draft it showed, only if they're still that one (#645). Nothing can start on the draft until it's recorded."""
+    draft and verdict it showed, only if they're still those (#645, #667). Nothing can start on the draft until it's
+    recorded."""
     drafthold.free(conn, lambda: refresh.unsettled(conn, get_job(conn, job_id)))
     try:
         job = get_job(conn, job_id)
-        if "seen" in body and not job["applied_at"] and job["app_folder"]:
-            _as_seen(ROOT / job["app_folder"], body["seen"])
+        if not job["applied_at"] and job["app_folder"]:
+            _as_seen(job_dict(job), body, cfg)
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)
@@ -1403,17 +1416,33 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
     store.sent_recorded(job)
 
 
-def _as_seen(folder: Path, seen: Any) -> None:
-    """Refuse a draft that isn't the one the page showed. `seen` is what that draft's pass covered, each file's hash
-    under "checked", and the files the page said had changed after it, under "changed", which the question named."""
+def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> None:
+    """Refuse a draft that isn't as the page showed it. `verdict` is what its check said there, as _verdict_key() has it.
+    `seen` is what that draft's pass covered, each file's hash under "checked", and what the page said had changed after
+    it, under "changed", which the question named. A request with neither, from a script, is recorded as it is."""
+    if "verdict" in body:
+        verdict = body["verdict"]
+        if not isinstance(verdict, str):
+            raise ValueError("The verdict as the page showed it should be text.")
+        result = job["check_result"]
+        if verdict != _verdict_key(result, drafts.confirmed_in(job, cfg)):
+            raise settings.Conflict(
+                "The assay blocked this draft after this page showed it. Nothing was recorded." if result and not result.get("ok")
+                else "This draft was checked again after this page showed it, and the check says something else now. "
+                     "Nothing was recorded. Look it over, then press I applied again.")
+    if "seen" not in body:
+        return
+    seen = body["seen"]
     checked, changed = (seen.get("checked"), seen.get("changed")) if isinstance(seen, dict) else (None, None)
     if (not isinstance(checked, dict) or not all(value is None or isinstance(value, str) for value in checked.values())
             or not isinstance(changed, list) or not all(isinstance(name, str) for name in changed)):
         raise ValueError("The draft as the page showed it should be the files its pass covered and those that changed since.")
-    moved = [name for name in checks.changed_since(folder, checked) if name not in changed]
+    # The files against the draft shown, and what its pass was judged by, such as the fact bank, against the pass.
+    now = dict.fromkeys([*checks.changed_since(ROOT / job["app_folder"], checked), *_changed_since_check(job, cfg)])
+    moved = [name for name in now if name not in changed]
     if moved:
         raise settings.Conflict(f"{' and '.join(moved)} changed after this page showed you the draft, so nothing was "
-                                "recorded. Reload the page, look the draft over, then press I applied again.")
+                                "recorded. Look the draft over, then press I applied again.")
 
 
 def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:

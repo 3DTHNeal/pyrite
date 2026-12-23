@@ -61,6 +61,10 @@ class Record(Hold):
         job = server._enrich(self.row(), CFG, "2026-01-05")
         return {"checked": job["check_result"]["checked"], "changed": job["changed_since_check"]}
 
+    def shown(self):
+        """What the page sends as the verdict it showed, with the draft."""
+        return {"seen": self.seen(), "verdict": server._enrich(self.row(), CFG, "2026-01-05").get("verdict")}
+
     def assertNothingSent(self):
         row = self.row()
         self.assertEqual((row["applied_at"], row["sent_files"] or ""), (None, ""))
@@ -289,6 +293,64 @@ class WhatThePageShowed(Record):
                 self.assertIn("draft as the page showed it", self.press(seen=bad) or "")
         self.assertNothingSent()
 
+    def judged_again(self, errors=(), warnings=()):
+        """The same files checked again by itself, as after an edit to the fact bank, with this said about them (#667)."""
+        real = checks.check_application
+
+        def said(*args, **kw):
+            found = real(*args, **kw)
+            return {**found, "ok": not errors, "errors": list(errors), "warnings": [*found["warnings"], *warnings]}
+        with mock.patch.object(checks, "check_application", side_effect=said):
+            pipeline.finish_job(self.conn, CFG, self.job)
+
+    def test_a_draft_blocked_since_is_refused_though_its_files_are_the_same(self):
+        shown = self.shown()
+        self.judged_again(errors=["7 isn't in your facts."])
+        said = self.press(**shown)
+        self.assertEqual(said, "The assay blocked this draft after this page showed it. Nothing was recorded.")
+        self.assertNothingSent()
+        self.assertEqual(self.row()["status"], "needs_fix")
+
+    def test_a_pass_that_says_something_else_now_is_refused(self):
+        # The question names the first warning, so a new one hasn't been asked about.
+        shown = self.shown()
+        self.judged_again(warnings=["Something new to read."])
+        said = self.press(**shown)
+        self.assertIn("checked again after this page showed it", said or "")
+        self.assertIn("Nothing was recorded", said)
+        self.assertNothingSent()
+        self.assertIsNone(self.press(**self.shown()))
+
+    def test_the_same_verdict_reached_again_is_what_the_page_showed(self):
+        shown = self.shown()
+        self.judged_again()
+        self.assertIsNone(self.press(**shown))
+
+    def test_a_blocked_draft_the_page_showed_as_blocked_can_still_be_recorded(self):
+        self.resume.write_text(self.blocked, encoding="utf-8")
+        pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertIsNone(self.press(verdict=self.shown_blocked()))
+
+    def shown_blocked(self):
+        return server._enrich(self.row(), CFG, "2026-01-05")["verdict"]
+
+    def test_a_fact_changed_since_the_page_showed_the_pass_is_named(self):
+        # Before the check that follows an edit to the fact bank has run, the page still says it passed.
+        shown = self.shown()
+        facts = support.WORKSPACE / "profile" / "facts.md"
+        was = facts.read_bytes()
+        self.addCleanup(facts.write_bytes, was)
+        facts.write_bytes(was + b"\n- Something new.\n")
+        self.assertIn("facts.md changed after this page showed you the draft", self.press(**shown) or "")
+        self.assertNothingSent()
+        self.assertIsNone(self.press(**self.shown()))  # Named in the question now, so it's yours to record.
+
+    def test_a_verdict_that_isnt_text_is_refused(self):
+        for bad in ({}, 3, ["x"]):
+            with self.subTest(bad):
+                self.assertIn("verdict", self.press(verdict=bad) or "")
+        self.assertNothingSent()
+
     def test_its_a_conflict_to_the_page(self):
         seen = self.seen()
         self.resume.write_text("Other.", encoding="utf-8")
@@ -412,6 +474,94 @@ class OnThePageItself(OnThePage, Record):
                 document.body.append(button); button.click(); await new Promise((r) => setTimeout(r, 50)); return sent[0]; }""")
         body = self.on_page(look)
         self.assertEqual(body["seen"], json.loads(json.dumps(self.seen())))
+        self.assertEqual(body["verdict"], self.shown()["verdict"])
+        self.assertTrue(body["verdict"])
+
+
+class TheOpenPanelKeepsUp(OnThePage, Record):
+    """A job's panel left open while its draft is checked again by itself (#667)."""
+
+    TYPING = "#drawer textarea[aria-label='Your notes']"
+
+    def blocked_meanwhile(self):
+        with closing(store.connect(self.db)) as other:
+            self.resume.write_text(self.blocked, encoding="utf-8")
+            pipeline.finish_job(other, CFG, self.job)
+
+    def test_it_shows_the_new_verdict_and_keeps_what_you_were_doing(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.set_viewport_size({"width": 1400, "height": 500})  # So the panel scrolls to where you type.
+            page.click(self.TYPING)
+            page.keyboard.type("Ask about travel")
+            page.keyboard.press("ArrowLeft")
+            page.evaluate("() => { window.drawn = document.querySelector('#drawer .job-number'); }")
+            page.evaluate("look()")
+            same = page.evaluate("() => window.drawn.isConnected")
+            self.blocked_meanwhile()
+            before = page.evaluate("() => document.activeElement.getBoundingClientRect().top")
+            page.evaluate("look()")
+            page.wait_for_function("() => !window.drawn.isConnected")
+            after = page.evaluate("""() => { const el = document.activeElement; return {
+                label: el.getAttribute('aria-label'), text: el.value, caret: el.selectionStart, top: el.getBoundingClientRect().top,
+                tab: document.querySelector('#drawer [role=tab][aria-selected=true]').dataset.tab,
+                applied: [...document.querySelectorAll('#drawer .job-actions > .row > button')].map((b) => b.textContent) }; }""")
+            page.wait_for_function("() => document.querySelector('#said').textContent")
+            return same, before, after, page.inner_text("#drawer"), page.inner_text("#said")
+        same, before, after, drawer, said = self.on_page(look, f"#job-{self.job}")
+        self.assertTrue(same, "nothing changed, so nothing is drawn again")
+        self.assertEqual((after["label"], after["text"], after["caret"]), ("Your notes", "Ask about travel", len("Ask about travel") - 1))
+        self.assertAlmostEqual(before, after["top"], delta=2)
+        self.assertEqual(after["tab"], "overview")
+        self.assertNotIn("I applied", after["applied"])
+        self.assertIn("Blocked by the fact check", drawer)
+        self.assertIn("The assay blocked this draft", said)
+
+    def test_an_open_form_and_fold_stay_as_they_are(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.click("#drawer details.more summary")
+            page.click("#drawer .more-menu button:text-is('Edit')")
+            page.fill("#drawer .edit-form input[type=date]", "2026-01-02")
+            self.blocked_meanwhile()
+            page.evaluate("look()")
+            page.wait_for_function("() => document.querySelector('#drawer').innerText.includes('Blocked by the fact check')")
+            return page.evaluate("""() => { const box = document.querySelector('#drawer .edit-form'); return [box.hidden,
+                box.querySelector('input[type=date]').value, box.contains(document.activeElement)]; }""")
+        self.assertEqual(self.on_page(look, f"#job-{self.job}"), [False, "2026-01-02", True])
+
+    def test_the_panel_you_closed_or_left_isnt_drawn_back(self):
+        other = self.add(source_id="o1", company="Firm", title="Engineer", status="new")
+
+        def look(page, dialogs):
+            found = []
+            for to in (None, other):
+                page.evaluate(f"openJob({self.job})")
+                page.wait_for_function(f"() => openJobId === {self.job}")
+                self.passed()
+                page.evaluate("refresh()")
+                page.evaluate(f"openJob({self.job})")
+                self.blocked_meanwhile()
+                # The panel's own request is on its way when you go.
+                page.evaluate("""async (to) => { const real = api; let gone = false;
+                    api = async (path, body) => { const answer = await real(path, body);
+                        if (!gone && path.startsWith('/api/job/')) { gone = true; api = real; await (to ? openJob(to) : closeDrawer()); } return answer; };
+                    await look(); if (!gone) throw new Error('nothing was asked for'); }""", to)
+                found.append(page.evaluate("() => [openJobId, document.querySelector('#drawer').hidden]"))
+            return found
+        self.assertEqual(self.on_page(look, f"#job-{self.job}"), [[None, True], [other, False]])
+
+    def test_i_applied_refused_for_a_new_verdict_shows_that_verdict(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            self.blocked_meanwhile()
+            page.click("#drawer button.primary:text-is('I applied')")
+            page.wait_for_selector("#refresh-error .callout")
+            return page.inner_text("#refresh-error"), page.inner_text("#drawer")
+        said, drawer = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("The assay blocked this draft after this page showed it. Nothing was recorded.", said)
+        self.assertIn("Blocked by the fact check", drawer)
+        self.assertNothingSent()
 
 
 if __name__ == "__main__":

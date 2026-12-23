@@ -2898,9 +2898,9 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up: a job's own run too, such as
   // an interview prep brief started from the Interviewing page, whose end is said there (r4 QA 1).
   clearTimeout(runWatch);
-  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(refresh, 5000);
+  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(look, 5000);
   // A waiting run starts by itself, so look now and then for it to.
-  else if (waits.length) runWatch = setTimeout(refresh, 15000);
+  else if (waits.length) runWatch = setTimeout(look, 15000);
 }
 
 // Each run's question and what it does, which the estimate goes between (#574).
@@ -3253,15 +3253,34 @@ async function refresh() {
   }
 }
 
+// The page's own look at the server, every so often and when you come back to it. A panel left open is drawn again when
+// its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
+// assay passed a draft that was blocked by then.
+async function look() {
+  await refresh();
+  const id = openJobId;
+  const job = id && state && state.jobs.find((j) => j.id === id);
+  if (job && panelSays(job) !== panelDrawn.says) await redrawKeeping(id);
+}
+
+// What the open panel was drawn with, kept by openJob().
+let panelDrawn = { says: "", verdict: "" };
+const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
+
 // ---- Job drawer ----
 
 // The panel's buttons stay disabled while a request is out, so a second click can't send it twice.
+// `buttonsHeld` counts those requests: the panel is drawn again once each is answered.
+let buttonsHeld = 0;
+
 async function holdButtons(root, work) {
   const held = [...root.querySelectorAll("button:not(:disabled)")];
   held.forEach((button) => { button.disabled = true; });
+  buttonsHeld += 1;
   try {
     return await work();
   } finally {
+    buttonsHeld -= 1;
     held.forEach((button) => { button.disabled = false; });
   }
 }
@@ -3447,6 +3466,37 @@ async function backToVerdict(id, saved) {
   toast(`${lead} ${verdict.split(". ")[0].replace(/\.$/, "")}.`, null, false);
 }
 
+// The open panel drawn again while you may be at work in it: what you type, where you are in it, an open form and the
+// folds you opened all stay. Not while a button's request is out or a code is asked for, which draw it again
+// themselves, nor once you've closed it or gone on to another job, even while its answer was on the way.
+async function redrawKeeping(id) {
+  const drawer = $("drawer");
+  const before = panelDrawn.verdict;
+  let kept = null;
+  const still = () => {
+    if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
+    const had = drawer.contains(document.activeElement) ? document.activeElement : null;
+    kept = { had, top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
+      folds: [...drawer.querySelectorAll("details[open] > summary")].map(focusName),
+      forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
+    return true;
+  };
+  if (!(await openJob(id, null, false, still))) return;
+  drawer.querySelectorAll("details:not([open]) > summary").forEach((summary) => {
+    if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
+  });
+  kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
+  if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
+  drawer.scrollTop = kept.scroll;
+  const now = document.activeElement;
+  if (kept.had && now !== drawer && drawer.contains(now)) {
+    drawer.scrollTop += now.getBoundingClientRect().top - kept.top;
+    now.scrollTop = kept.inside;
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${verdictSaid(job)}`);
+}
+
 const recheckButton = (job) => (job.can_recheck
   ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => recheck(job) }, "Check again"))
   : null);
@@ -3600,6 +3650,8 @@ async function moveWithUndo(job, body) {
   try {
     await act(job.id, body, ["update"]);
   } catch (err) {
+    if (err.status === 409) await showWhatChanged(job.id);
+    if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
     return;
   }
@@ -3612,6 +3664,13 @@ async function moveWithUndo(job, body) {
       await openJob(job.id);
     }
   });
+}
+
+// After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
+// the open panel.
+async function showWhatChanged(id) {
+  await refresh();
+  if (openJobId === id) await redrawKeeping(id);
 }
 
 // What a job's panel adds under More besides the status buttons: going back a stage, correcting it, and taking away a
@@ -3754,11 +3813,12 @@ function appliedQuestion(job) {
     : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
-// I applied, with the draft the page showed: the files its pass covered, and those the question named as changed since.
-// If the draft isn't that one any more, the server refuses rather than keep another as what was sent (#645).
+// I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
+// as changed since. If any of that is out of date, the server refuses rather than keep another as what was sent (#645,
+// #667).
 function appliedAction(job, note) {
   const checked = job.check_result && job.check_result.checked;
-  return { action: "status", status: "applied", note, ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
+  return { action: "status", status: "applied", note, ...(job.verdict === undefined ? {} : { verdict: job.verdict }), ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
 }
 
 function confirmApplied(job, note) {
@@ -5105,13 +5165,16 @@ function outreachBlock(job) {
 // `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
 // tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
 // Answers whether it opened: false when it couldn't, and null when the server says there's no such job.
-async function openJob(id, list, advance = false) {
+// `still`, asked once the job's answer is in, says whether to go on: false leaves the panel as it is.
+async function openJob(id, list, advance = false, still = () => true) {
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
     return err.status === 404 ? null : false;
   }
+  if (!still()) return false;
+  panelDrawn = { says: panelSays(job), verdict: job.verdict || "" };
   if (list) {
     nav = list;
     navAdvance = advance;
@@ -6954,5 +7017,5 @@ if (!startJob) showTab(addressNamed());
 showKept();
 refresh().then(() => (startJob ? followAddress() : null));
 // Pick up what the morning run does while the page sits open, and catch up at once when you come back to the tab.
-setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) look(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
