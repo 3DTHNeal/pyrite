@@ -1,19 +1,15 @@
-"""Drafts of the note to a hiring manager, the follow-up and the thank-you after an interview (#229, #644).
+"""The note to a hiring manager, the follow-up and the thank-you after an interview (#229, #644, #685).
 
-One kind is offered at a time, by where the application stands (`due`). Every sentence of a note comes one of two ways,
-and there is no third:
+One kind is due at a time, by where the application stands (`due`). Pyrite writes every word of it (`frame`): the greeting,
+what the note is about with the role and the day, the ask and your name. It's filled in from the record each time the note
+is shown, so it's there as soon as it's due, costs nothing, and a day or a name you correct corrects the note.
 
-- Pyrite's own frame (`frame`): the greeting, what the note is about with the role, the employer and the day, the ask and
-  your name. It's filled in from the record each time the note is shown, so a day or a name you correct corrects the note.
-- One or two sentences about your work, which Claude picks from your fact bank. Each must be one fact as you wrote it:
-  "I", then the fact's own words, all of them and in order, with only JOINING words added (`fact_for`). The assay reads
-  each too. One that doesn't pass is left out, never sent back, and a note without any is still a whole note.
+A first note can also hold up to two lines of your fact bank. Claude is given the posting and a numbered list of them, and
+answers with numbers, so nothing it writes is ever in a note: Pyrite copies the lines it picked, word for word after "I".
+A line is on the list (`offered`) only when it stands alone and reads as yours, and the assay passes it. Which were picked
+is kept in `outreach-note.json` in the job's folder, and each is held to the list again whenever the note is shown.
 
-Claude is given the facts and the posting, and nothing else you recorded: not your interview notes, the people, what
-you've sent, or your other applications. So it has none of them to repeat. What you talked about is yours to add, with
-your notes from that interview beside the note.
-
-`outreach-note.json` in the job's folder holds only the sentences and the facts they rest on. Pyrite drafts and you send:
+What you talked about is yours to add, with your notes from that interview beside the note. Pyrite drafts and you send:
 nothing here contacts anyone, or logs a note as sent.
 """
 import json
@@ -28,23 +24,18 @@ from typing import Any
 from . import checks, claude_code, factsdoc, interviews, worksearch
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .inbox import LEGAL_SUFFIX
-from .pipeline import write_posting
-from .prep import no_resume
-from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, get_job, load_config, local_day, log_event, now, possible_replies
+from .store import ACTIVE, IS_EXAMPLE, REACHED_OUT, ROOT, get_job, load_config, local_day, log_event, possible_replies
 
 DATA, BLOCK, FACTS = "outreach-note.json", "note-lines.txt", "facts.txt"
 STARTED, DONE, FAILED = "note_started", "note_done", "note_failed"
 STATE_NAMES = {STARTED: "running", DONE: "done", FAILED: "failed"}
 USAGE = "note"
-KINDS = {"reach_out": "a note to the hiring manager", "follow_up": "a follow-up", "thank_you": "a thank-you"}
-# The most sentences about your work each kind takes, and how many Claude is asked for, so one left out has another behind it.
-LINES = {"reach_out": 2, "follow_up": 1, "thank_you": 1}
-ASKED = 4
+MOST_PICKED = 2
 MAX_LINE_WORDS = 45
 # The statuses a note is offered in. An offer is answered, not nudged.
 OPEN = ("applied", "responded", "interviewing")
-NOT_DUE = ("A note is drafted for an application you've sent and are waiting to hear on, or after an interview, and not while "
-           "the next interview, or the day of your next step, is still to come.")
+NOT_DUE = ("No note is due: one is there for an application you've sent and are waiting to hear on, or after an interview, and "
+           "not while the next interview, or the day of your next step, is still to come.")
 # How long after a round a thank-you is still worth sending.
 THANKS_DAYS = 7
 INSTRUCTIONS = Path(__file__).parent / "outreach_note.md"
@@ -62,11 +53,9 @@ def _now() -> datetime:
 
 @dataclass(frozen=True)
 class Due:
-    """The note an application is due. `key` is what a draft is for, so one for another round, or from before a note
-    was logged as sent, is never shown as this one."""
+    """The note an application is due: "reach_out", the first one, "follow_up" or "thank_you", with the round to thank for."""
     kind: str
     round: dict[str, Any] | None
-    key: str
 
 
 def _sent(conn, job_id: int) -> list[Any]:
@@ -102,11 +91,10 @@ def due(conn, job, cfg: dict[str, Any]) -> Due | None:
         return None
     today = _now()
     rounds, sent = interviews.rounds(conn, job["id"]), _sent(conn, job["id"])
-    last = f"{sent[-1]['id'] if sent else 0}"
     over = [row for row in rounds if interviews._over(row["at"], today)]
     recent = [row for row in over if row["kind"] != "take_home" and _day(row) >= today.date() - timedelta(days=THANKS_DAYS)]
     if recent and not _thanked(recent[-1]["at"], sent):
-        return Due("thank_you", recent[-1], f"thank_you:{recent[-1]['id']}:{last}")
+        return Due("thank_you", recent[-1])
     if len(over) < len(rounds):
         return None  # The next conversation is set, so there's nothing to chase.
     applied, wait = local_day(job["applied_at"]), timedelta(days=cfg["run"]["follow_up_days"])
@@ -116,18 +104,15 @@ def due(conn, job, cfg: dict[str, Any]) -> Due | None:
     # last contact does (#660).
     come = step is not None and max([applied, *wrote]) < step <= today.date()
     if job["status"] == "applied" and not sent and not rounds and today.date() < applied + wait and not (come and job["next_action"] == "Follow up"):
-        return Due("reach_out", None, f"reach_out::{last}")
+        return Due("reach_out", None)
     contact = [applied, *wrote, *(_day(row) for row in over), *([local_day(job["status_changed_at"])] if job["status"] != "applied" else [])]
     if step is not None and step > today.date() or not come and today.date() < max(contact) + wait:
         return None
-    return Due("follow_up", None, f"follow_up::{last}")
+    return Due("follow_up", None)
 
 
 def held_back(conn, job, which: Due) -> str:
-    """Why the note that's due can't be drafted yet, or ""."""
-    missing = no_resume(job)
-    if missing:
-        return f"Pyrite has no resume on file for this job, so it can't draft {KINDS[which.kind]}."
+    """Why the note that's due waits, or ""."""
     if which.kind != "thank_you" and job["id"] in possible_replies(conn):
         return "There's mail that may be their reply. Log what it says, or dismiss it, first."
     return ""
@@ -178,14 +163,19 @@ def _names(text: str, company: str = "") -> list[str]:
     return list(dict.fromkeys(name for piece in found if piece.casefold() != ours and (name := _called(piece))))
 
 
+def _talked(conn, job) -> dict[str, Any] | None:
+    """The last round you spoke with someone in, or None."""
+    return next((row for row in reversed(interviews.rounds(conn, job["id"])) if row["kind"] != "take_home" and interviews._over(row["at"], _now())), None)
+
+
 def _to(conn, job, which: Due) -> list[str]:
-    """Whom the note greets: who the interview was with, or who the last note went to, or the one person recorded in the
-    role it's for. Nobody when the record doesn't plainly say."""
-    if which.round:
-        names = _names(which.round["with_whom"] or "", job["company"])
-        roles: tuple[str, ...] = {"hiring_manager": ("hiring_manager",), "recruiter": ("recruiter", "outside_recruiter")}.get(which.round["kind"], ())
+    """Whom the note greets: who the interview it's about was with, or who the last note went to once one has gone since, or
+    the one person recorded in the role it's for. Nobody when the record doesn't plainly say."""
+    sent, about = _sent(conn, job["id"]), which.round or _talked(conn, job)
+    if about and not (which.kind == "follow_up" and _thanked(about["at"], sent)):
+        names = _names(about["with_whom"] or "", job["company"])
+        roles: tuple[str, ...] = {"hiring_manager": ("hiring_manager",), "recruiter": ("recruiter", "outside_recruiter")}.get(about["kind"], ())
     else:
-        sent = _sent(conn, job["id"])
         to = SENT_TO.match(sent[-1]["detail"] or "") if sent else None
         names = _names(TO_ENDS.split(to.group(1))[0]) if to else []
         roles = ("hiring_manager",) if which.kind == "reach_out" else ("hiring_manager", "recruiter", "outside_recruiter")
@@ -207,12 +197,14 @@ def _plain(text: str) -> str:
                             if unicodedata.category(char) not in ("Cf", "Co", "Cs", "Cn")).split())
 
 
-def _role(job) -> str:
-    """ "the Staff Firmware Engineer role at Acme". A posting's title may end in where it is, "(Remote)", or run on."""
+def _role(job, at: bool = True) -> str:
+    """ "the Staff Firmware Engineer role at Acme". A posting's title may end in where it is, "(Remote)", or run on. Without
+    `at`, the role alone, for someone who has told you about it."""
     title, company = re.sub(r"(?:\s*[(\[][^()\[\]]*[)\]])+$", "", _plain(job["title"])).strip(" -–—,:|"), _plain(job["company"])
+    where = f" at {company}" if at else ""
     if not title or len(title) > 100 or checks.link(title, checks.own_links("")):
-        return f"the role at {company}"
-    return f"the {title}{'' if re.search(r'(?:role|position|job)$', title, re.I) else ' role'} at {company}"
+        return f"the role{where}"
+    return f"the {title}{'' if re.search(r'(?:role|position|job)$', title, re.I) else ' role'}{where}"
 
 
 def _on(day: date, weekday: bool = False) -> str:
@@ -221,216 +213,185 @@ def _on(day: date, weekday: bool = False) -> str:
     return f"{text}, {day.year}" if abs((_now().date() - day).days) > 180 else text
 
 
-# What leads into the sentences about your work.
-LEAD = {"reach_out": "A little about my work:", "follow_up": "One thing I'd point to from my own work:",
-        "thank_you": "One thing I'd point to from my own work:"}
-
-
 def frame(conn, job, which: Due, cfg: dict[str, Any], lines: list[str]) -> str:
-    """The whole note, filled in from the record as it is now, with `lines` about your work in the middle."""
+    """The whole note, filled in from the record as it is now, with `lines` of your fact bank in the middle of a first one."""
     to = _to(conn, job, which)
     if len(to) > MOST_GREETED:
         hello = "Hi all,"
     else:
         hello = f"Hi {', '.join(to[:-1])}{' and ' if len(to) > 1 else ''}{to[-1]}," if to else "Hello,"
+    still = ""
     role, applied = _role(job), _on(local_day(job["applied_at"]))
     if which.round:
-        opening = f"Thank you for taking the time to speak with me on {_on(_day(which.round), True)}, about {role}"
+        opening = f"Thank you for taking the time to speak with me on {_on(_day(which.round), True)}, about {_role(job, at=False)}"
         ask = "If there's anything else you'd like to know, I'm happy to answer."
     elif which.kind == "reach_out":
-        opening = f"I applied for {role} on {applied}, and I wanted to introduce myself"
+        opening = f"I applied for {role} on {applied}{', and I wanted to introduce myself' if lines else ''}"
         ask = "Would you be open to a short conversation about the role?"
     else:
-        talked = [row for row in interviews.rounds(conn, job["id"]) if row["kind"] != "take_home" and interviews._over(row["at"], _now())]
-        opening = (f"I'm following up on our conversation on {_on(_day(talked[-1]), True)}, about {role}" if talked
+        talked = _talked(conn, job)
+        opening = (f"I'm following up on our conversation on {_on(_day(talked), True)}, about {role}" if talked
                    else f"I'm following up on my application for {role}, which I sent on {applied}")
-        opening += ". I'm still interested, and I'd be glad to hear where things stand"
+        still = " I'm still interested, and I'd be glad to hear where things stand."
         ask = "Is there anything else you need from me?"
-    middle = [f"{LEAD[which.kind]} {' '.join(lines)}"] if lines else []
     # "Acme Inc." brings a full stop of its own.
-    return "\n\n".join([hello, f"{opening.removesuffix('.')}.", *middle, ask, f"Best,\n{_plain(str(cfg['candidate']['name']))}"])
+    middle = [" ".join(lines)] if lines else []
+    return "\n\n".join([hello, f"{opening.removesuffix('.')}.{still}", *middle, ask, f"Best,\n{_plain(str(cfg['candidate']['name']))}"])
 
 
-# ---- The sentences about your work ----
+# ---- The lines of your fact bank a first note can take ----
 
 @dataclass(frozen=True)
 class Fact:
-    """One line of the fact bank, read for holding a sentence to: its words, where each statement in it starts, where each
-    bracket runs, and its parts as written, each with where its words run."""
+    """One line of the fact bank, as written, with the section it's under."""
     text: str
     id: str
-    words: tuple[str, ...]
-    starts: frozenset[int]
-    brackets: dict[int, int]
-    parts: tuple[tuple[int, int, str], ...]
+    section: str
 
 
-# The only words a sentence may add to a fact: these before it, and these anywhere.
-OPENING = frozenset({"have", "also", "was", "worked", "on"})
-JOINING = frozenset({"a", "an", "the", "and", "also", "was", "were", "which", "from", "i"})
-# A sentence that speaks of anyone else isn't about your work, whatever fact it's from.
+# What a line opens with to read after "I": a verb in the past, with what it was done to next ("Built the rig"), or one that
+# needs nothing ("Worked on the rig"). Left off are the ones that open a line saying what was done to you, or what a
+# thing is like: "Promoted twice", "Awarded best demo", "Embedded C firmware".
+DID = "|".join(re.findall(r"\w+", """
+accelerated achieved adapted added administered analysed analyzed applied architected assembled audited authored automated
+balanced benchmarked boosted brought bought built calibrated centralized chaired championed changed closed coached
+coded commissioned completed conducted configured consolidated constructed converted coordinated created cut debugged
+decreased defined delivered deployed derived designed developed devised diagnosed directed documented doubled drafted drew
+drove earned edited eliminated enabled engineered enhanced established evaluated examined executed expanded extended
+facilitated fielded finished fixed forecast founded gained gathered gave generated grew guided halved handled headed held
+helped hired identified implemented improved increased initiated inspected installed instituted integrated introduced
+invented investigated isolated kept launched led lowered made maintained managed mapped measured mentored merged migrated
+modeled modelled modernized modified monitored moved negotiated opened operated optimised optimized orchestrated organised
+organized overhauled oversaw owned patented performed piloted pioneered planned ported prepared presented prevented
+processed procured produced profiled programmed proposed prototyped proved provided published purchased put raised ran rebuilt
+recovered recruited redesigned reduced refactored released removed reorganized repaired replaced researched resolved
+restored restructured retired reviewed revised rewrote rolled saved scaled scheduled secured set shaped shipped shortened
+simplified simulated sold solved specified split sped staffed standardised standardized started steered stood streamlined
+strengthened supervised supplied supported synthesized taught tested took traced tracked trained transformed translated
+tripled troubleshot tuned turned unified updated upgraded used validated verified visualized won wrote"""))
+DID_ALONE = "|".join(re.findall(r"\w+", """
+collaborated competed consulted contributed graduated interned lectured participated partnered presented reported served
+specialised specialized spoke studied volunteered worked"""))
+READS_AFTER_I = re.compile(
+    rf"(?:(?:{DID})(?:\s+and\s+(?:{DID}))?"
+    # "Built by Sam", "Hired in 2019", "Cut from 42 s", "Set of 3 tools", and one that leans on the line before: "Measured it".
+    r"\s+(?!(?:of|by|to|as|for|from|in|on|at|with|under|during|since|and|or|it|its|this|that|these|those|both|one|author)\s)"
+    rf"|(?:{DID_ALONE})\s+)(?!\w+\s+(?:it|this|these|those)\b)(?=\S)")
+# Someone else in the line: it isn't only about your work.
 OTHERS = frozenset({
     "you", "your", "yours", "yourself", "yourselves", "we", "us", "our", "ours", "ourselves", "they", "them", "their", "theirs",
     "he", "him", "his", "she", "her", "hers"})
-# A word or a number, whole: "C++", "1,400", "$5", "35%", "don't", ".5". Any other mark, but for plain punctuation, is a
-# word of its own, so "~40" is never 40, nor "-5" 5.
-TOKEN = re.compile(r"(?<!\S)[-−](?=[\d.$])|(?<![\w.])\.(?=\d)|[$€£]?\w+(?:[.,:/'’]\w+)*(?:\+\+|[+#%])?|[^\s\w.,;:()\[\]–—-]")
-BRACKETED = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
-# Where one statement of a fact ends and the next begins, and the label some lines open with, "Boot time: ".
-NEXT_STATEMENT = re.compile(r";\s*|[.!?]\s+(?=[A-Z])")
-LABEL = re.compile(r"^(?:[\w/&+'’-]+\s+){0,4}[\w/&+'’-]+\s*:\s+")
-QUOTE_OR_MARKUP = re.compile(r'["“”„«»‘*`\n]')
+# A line that takes something back, or says whose it was: "not mine", "done by the platform team", "Sam's part".
+QUALIFIED = re.compile(
+    r"(?<![\w-])(?:not|never|only|except|unless|mine|me|cannot|tb[cd]|todo|unconfirmed|unverified)\b|n['’]t\b"
+    r"|\b(?:done|built|made|written|led|run|owned|designed|shipped) by\b|['’]s?(?=\s+(?:part|work|side|share)\b|\s*(?:[,.;:]|$))", re.I)
+LABEL = re.compile(r"(?:\S+\s+){0,4}\S*:(?:\s|$)")
+# Quotation marks, and brackets, which most often hold an aside to yourself. A line with a second sentence in it reads
+# "I built the rig. Tested it.", and one that ends in "?" or a comma isn't finished.
+ODD_MARKS = re.compile(r"""["“”„«»‘*`<>()\[\]{}?]|~~|[.!]\s|[^\w%+#.]$""")
+ARTICLES = frozenset({"the", "a", "an"})
 
 
-def _as_read(text: str) -> str:
-    """Text with what's only another way to write the same word read as one."""
-    text = unicodedata.normalize("NFC", text).replace("’", "'")
-    return " ".join(re.sub(r"→|->|=>", " to ", text).replace("&", " and ").split())
+def _says_what_you_did(line: str) -> bool:
+    return bool(READS_AFTER_I.match(line[:1].lower() + line[1:]))
 
 
-def _words(text: str) -> list[str]:
-    return [match.group(0).casefold() for match in TOKEN.finditer(_as_read(text))]
-
-
-def _fact(text: str, fact_id: str) -> Fact:
-    read = _as_read(text)
-    found = list(TOKEN.finditer(read))
-
-    def at(place: int) -> int:
-        """The first word at or after a place in the text."""
-        return next((i for i, match in enumerate(found) if match.start() >= place), len(found))
-    aside = [match.span() for match in BRACKETED.finditer(read)]
-    label = LABEL.match(read)
-    cuts = {0, *([label.end()] if label else []),
-            *(m.end() for m in NEXT_STATEMENT.finditer(read) if not any(start < m.start() < end for start, end in aside))}
-    edges = sorted({*cuts, *(edge for span in aside for edge in span), len(read)})
-    parts = tuple((at(start), at(end), read[start:end].strip(" ;.")) for start, end in zip(edges, edges[1:], strict=False) if at(start) < at(end))
-    return Fact(text, fact_id, tuple(match.group(0).casefold() for match in found), frozenset(at(cut) for cut in cuts) - {len(found)},
-                {at(start): at(end) for start, end in aside if at(start) < at(end)}, parts)
+def _stands_alone(line: str) -> bool:
+    """Whether one line reads after "I" as something you did, with nothing in it that takes it back."""
+    words = re.findall(r"\w+", line)
+    return (_says_what_you_did(line) and len(line.split()) <= MAX_LINE_WORDS and line == _plain(line)
+            and not OTHERS.intersection(word.lower() for word in words if word != "US")
+            and not (QUALIFIED.search(line) or LABEL.match(line) or ODD_MARKS.search(line)))
 
 
 def facts(text: str) -> list[Fact]:
-    """The fact bank's lines a sentence may rest on: its themed sections', never one under Do not use or Unsupported, nor
-    your contact details. A line that runs on is read whole, and one under "Pilot only:" with that before it."""
+    """The fact bank's lines that stand alone: each a bullet at the top of a themed section, with nothing under it. What
+    speaks for the lines around it (#668) puts them all out: a line of text, a sub-heading above, or a bullet that says
+    whose the next one was."""
     doc = factsdoc.Doc(checks.COMMENT.sub("", text))
     found = []
     for section in doc.sections():
-        if section.kind != "facts":
+        if section.kind != "facts" or QUALIFIED.search(section.title):
             continue
-        above: dict[int, str] = {}
-        items = doc.items(section)
-        for i, item in enumerate(items):
-            stop = min(item.end, items[i + 1].line if i + 1 < len(items) else item.end)
-            line, fact_id = factsdoc.split_id(" ".join([item.text, *(doc.bare(row).strip() for row in range(item.line + 1, stop))]).strip())
-            line = " ".join(re.sub(r"\*\*|`", "", line).split())
-            above[item.level] = line
-            under = above.get(item.level - 1, "") if item.level else ""
-            line = f"{under} {line}" if under.endswith(":") else line
-            if line and not line.endswith(":"):
-                found.append(_fact(line, fact_id))
+        rows = range(section.start + 1, section.end)
+        end = next((row for row in rows if doc.bare(row).lstrip().startswith("#")), section.end)
+        items = [item for item in doc.items(section) if item.line < end]
+        bullets = {row for item in items for row in range(item.line, item.end)}
+        if any(doc.bare(row).strip() for row in rows if row < end and row not in bullets):
+            continue
+        lines = []
+        for item, below in zip(items, [*items[1:], None], strict=False):
+            if item.level or below and below.level:
+                continue
+            whole = " ".join([item.text, *(doc.bare(row) for row in range(item.line + 1, item.end))])
+            line, fact_id = factsdoc.split_id(" ".join(whole.split()))
+            lines.append(Fact(re.sub(r"\*\*|`", "", line).removeprefix("I "), fact_id, section.title))
+        # A line that opens as something you did speaks for itself alone, whatever it takes back.
+        if not any((QUALIFIED.search(fact.text) or fact.text.endswith(":")) and not _says_what_you_did(fact.text) for fact in lines):
+            found += [fact for fact in lines if _stands_alone(fact.text)]
     return found
 
 
-def _passed_over(fact: Fact, at: int) -> list[int]:
-    """The places a reading that has come to `at` may go on from: there, or past a bracket, or past the fact's own "I"."""
-    found = [at]
-    while at in fact.brackets or at in fact.starts and fact.words[at] == "i":
-        at = fact.brackets.get(at, at + 1)
-        found.append(at)
-    return found
+def sentence(fact: str) -> str:
+    """The line as a note says it: "I", then the line as you wrote it, with only its first letter made small."""
+    return f"I {fact[:1].lower()}{fact[1:]}{'' if fact.endswith('.') else '.'}"
 
 
-def _rests_on(said: list[str], fact: Fact) -> frozenset[int] | None:
-    """Which of the fact's words the sentence says, when it says one or more whole statements of it in order, leaving out
-    nothing but what's in brackets and adding only JOINING words. None when it doesn't."""
-    if not set(said) <= {*fact.words} | JOINING | OPENING:
-        return None
-    readings: dict[int, frozenset[int]] = {start: frozenset() for start in fact.starts}
-    for word in said:
-        following: dict[int, frozenset[int]] = {}
-        for at, spoken in readings.items():
-            ways = [(at, spoken)] if word in JOINING or not spoken and word in OPENING else []
-            ways += [(place + 1, spoken | {place}) for place in _passed_over(fact, at) if place < len(fact.words) and fact.words[place] == word]
-            for place, heard in ways:
-                if len(heard) >= len(following.get(place, ())):
-                    following[place] = heard
-        readings = following
-    whole = [spoken for at, spoken in readings.items() if fact.starts.union({len(fact.words)}).intersection(_passed_over(fact, at))]
-    best = max(whole, key=len, default=frozenset())
-    return best if len({fact.words[at] for at in best} - JOINING) >= 2 else None
-
-
-def fact_for(sentence: str, bank: list[Fact]) -> Fact | None:
-    """The fact a sentence states, and nothing more, or None. It opens with "I", quotes nobody and speaks of nobody else."""
-    said = _words(sentence)
-    if not re.match(r"I\s", sentence) or QUOTE_OR_MARKUP.search(sentence) or len(said) > MAX_LINE_WORDS or OTHERS & set(said):
-        return None
-    return next((fact for fact in bank if _rests_on(said[1:], fact)), None)
-
-
-def _unsaid(sentence: str, fact: Fact) -> str:
-    """What the fact also says that the sentence doesn't, or ""."""
-    spoken = _rests_on(_words(sentence)[1:], fact) or frozenset()
-    return "; ".join(text for start, end, text in fact.parts if not spoken & set(range(start, end)))
-
-
-def _other_employers(conn, job) -> list[re.Pattern[str]]:
-    """The names of the employers you have another application open with. A note never says one, even from your facts."""
-    def short(name: str) -> str:
-        return LEGAL_SUFFIX.sub("", _plain(name)).strip(" ,.")
+def _other_employers(conn, job) -> re.Pattern[str] | None:
+    """The first word of the name of each employer you have another application open with, which is how people say it."""
+    def first(name: str) -> str:
+        return next((word.casefold() for word in re.findall(r"\w[\w.&'’-]*", _plain(name)) if word.lower() not in ARTICLES), "").rstrip(".'’-")
     marks = ", ".join("?" * len(ACTIVE))
     rows = conn.execute(f"SELECT DISTINCT company FROM jobs WHERE id != ? AND applied_at IS NOT NULL AND status IN ({marks})", (job["id"], *ACTIVE))
-    names = {short(row["company"]) for row in rows} - {""}
-    return [re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I) for name in names if name.casefold() != short(job["company"]).casefold()]
+    here = LEGAL_SUFFIX.sub("", _plain(job["company"])).strip(" ,.").casefold()
+    names = {first(row["company"]) for row in rows if LEGAL_SUFFIX.sub("", _plain(row["company"])).strip(" ,.").casefold() != here} - {""}
+    return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(names)))})(?!\w)", re.I) if names else None
 
 
-def passing(conn, job, cfg: dict[str, Any], sentences: list[str], most: int, checked: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
-    """The first `most` sentences that each state one fact and pass the assay, no two from the same fact, each with its
-    fact and what's worth a look in it. `checked` holds the ones the assay has passed on these same sources, with what it
-    said was worth a look, so opening a job doesn't read them all again."""
-    posting = job["description"] or (checks.saved_posting(ROOT / job["app_folder"]) if job["app_folder"] else "")
-    bank, others = facts(checks.fact_bank(cfg)), _other_employers(conn, job)
-    kept: list[dict[str, Any]] = []
-    sources = None  # Read once there's a sentence to check.
-    for sentence in sentences:
-        fact = fact_for(sentence, bank)
-        if len(kept) == most or not fact or any(line["fact"] == fact.text for line in kept) or any(name.search(sentence) for name in others):
-            continue
-        if checked and sentence in checked:
-            kept.append({"text": sentence, "fact": fact.text, "warnings": checked[sentence]})
-            continue
-        sources = sources or checks._sealed_sources(cfg)
-        cited = f"{sentence} [#{fact.id}]" if fact.id else sentence
-        errors, warnings = checks.check_text(cited, "answer", cfg, sources[0], job["company"], job["title"], posting=posting, record=sources[1])
-        if not errors:
-            unsaid = _unsaid(sentence, fact)
-            kept.append({"text": sentence, "fact": fact.text, "warnings": [
-                *([f"That fact also says: {unsaid}"] if unsaid else []), *(re.sub(r"^Answer\b", "Note", warning) for warning in warnings)]})
+def offered(conn, job, cfg: dict[str, Any]) -> list[Fact]:
+    """The lines a first note to this employer can take: each stands alone, and neither it nor its section's heading has
+    the name of another employer you have an application with (#669)."""
+    others = _other_employers(conn, job)
+    return [fact for fact in facts(checks.fact_bank(cfg)) if not (others and others.search(f"{fact.section}\n{fact.text}"))]
+
+
+def _passing(job, cfg: dict[str, Any], bank: list[Fact]) -> list[Fact]:
+    """The lines the assay has nothing to say of, as they'd be in the note."""
+    if not bank:
+        return []
+    texts, record, _ = checks._sealed_sources(cfg)
+    kept = []
+    for fact in bank:
+        cited = f"{sentence(fact.text)} [#{fact.id}]" if fact.id else sentence(fact.text)
+        if not any(checks.check_text(cited, "answer", cfg, texts, job["company"], job["title"], posting=_posting(job), record=record)):
+            kept.append(fact)
     return kept
 
 
-def sentences(text: str) -> list[str]:
-    """What Claude handed back, a sentence at a time, each ending in a full stop."""
-    rows = (re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", row).strip() for row in checks.printed(text).splitlines())
-    found = [part.strip() for row in rows for part in re.split(r"(?<=[.!?])\s+(?=I\b)", row) if part.strip()]
-    return [part if part[-1] in ".!?" else f"{part}." for part in found][:ASKED * 3]
+def _posting(job) -> str:
+    return job["description"] or (checks.saved_posting(ROOT / job["app_folder"]) if job["app_folder"] else "")
 
 
 # ---- The run ----
 
 def states(conn) -> dict[int, dict[str, Any]]:
-    return claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, "The run stopped without finishing, so no new note was kept.")
+    return claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, "The run stopped without finishing, so no new facts were picked.")
 
 
 def refusal(conn, job) -> str | None:
     if IS_EXAMPLE:
-        return "The demo doesn't run Claude. In your own workspace, this drafts the note."
-    which = due(conn, job, load_config())
-    if which is None:
-        return NOT_DUE
+        return "The demo doesn't run Claude. In your own workspace, this picks facts for the note."
+    cfg = load_config()
+    which = due(conn, job, cfg)
+    if which is None or which.kind != "reach_out":
+        return "Claude only picks facts for the first note, before there's a reply, an interview or a note logged as sent."
     if states(conn).get(job["id"], {}).get("state") == "running":
-        return "A note for this job is already being drafted."
-    return held_back(conn, job, which) or None
+        return "Claude is already picking facts for this note."
+    if waits := held_back(conn, job, which):
+        return waits
+    if not job["app_folder"]:
+        return "This job has no application folder, so there's nowhere to keep what Claude picks."
+    return None if offered(conn, job, cfg) else NONE_OFFERED
 
 
 def begin(conn, job_id: int) -> None:
@@ -439,85 +400,61 @@ def begin(conn, job_id: int) -> None:
 
 def start(conn, job_id: int) -> None:
     claude_code.start_run(conn, job_id, "note", refusal=refusal, begin=begin, failed=FAILED, find=find_claude, cwd=ROOT,
-                          cannot="the note can't be drafted", name="drafting the note")
+                          cannot="it can't pick facts for the note", name="picking facts for the note")
 
 
-def prompt(job, bank: list[Fact], which: Due) -> str:
-    """The instructions, the facts and the posting. Nothing you recorded on the job goes in."""
+def prompt(job, bank: list[Fact]) -> str:
+    """The instructions, the numbered list and the posting. Nothing you recorded on the job goes in."""
     text = INSTRUCTIONS.read_text(encoding="utf-8")
-    text += "\n## The files\n\n" + claude_code.file_block(FACTS, "\n".join(f"- {fact.text}" for fact in bank))
-    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
-    text += "\n" + claude_code.file_block("posting.md", posting, untrusted="posting") + claude_code.job_line(job)
-    return text + (f"\n## Hand it back\n\nThe sentences go in {KINDS[which.kind]}. You have no tools. Your closing message carries up to {ASKED} "
-                   f"sentences, the best first, one to a line, exactly like this:\n\n<document name=\"{BLOCK}\">\nI ...\nI ...\n</document>\n")
+    text += "\n## The files\n\n" + claude_code.file_block(FACTS, "\n".join(f"{i}. {fact.text}" for i, fact in enumerate(bank, 1)))
+    text += "\n" + claude_code.file_block("posting.md", _posting(job), untrusted="posting") + claude_code.job_line(job)
+    return text + (f"\n## Hand it back\n\nYou have no tools. Your closing message carries up to {MOST_PICKED} numbers from the list, the best "
+                   f"first, one to a line and nothing else, like this:\n\n<document name=\"{BLOCK}\">\n7\n3\n</document>\n")
 
 
-NONE_PASSED = "Claude gave no line about your work that matches your fact bank, so the note has none."
+def picked(answer: str, bank: list[Fact]) -> list[Fact]:
+    """The lines an answer names, by the numbers on lines that hold nothing else, up to two and none twice."""
+    numbers = [int(number) for row in answer.splitlines() if re.fullmatch(r"[\s,.#*•-]*[0-9]{1,4}(?:[\s,#]+[0-9]{1,4})*[\s,.]*", row)
+               and not re.search(r"-[0-9]", row) for number in re.findall(r"[0-9]+", row)]
+    return [bank[number - 1] for number in dict.fromkeys(numbers) if 1 <= number <= len(bank)][:MOST_PICKED]
 
 
-def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
-    """Keep a note: Pyrite's own, with what Claude adds that passes. Returns what to say of it. A Claude that can't be
-    asked still leaves a note, and raises why."""
+NONE_OFFERED = "No line of your fact bank stands alone as something you did, so there's none to add to the note."
+NONE_PICKED = "Claude picked none of your facts, so the note is as it was."
+
+
+def _pick(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
+    """Have Claude pick, and keep what it picked. Returns what to say of it."""
     job = get_job(conn, job_id)
-    which = due(conn, job, cfg)
-    if which is None:
-        raise ClaudeFailed(NOT_DUE)
-    path = ROOT / job["app_folder"] / DATA
-    earlier = load(path.parent)
-    mine = earlier.get("about") == which.key
-    prints: dict[str, Any] = {}
-    used = [*earlier.get("used", []), *([] if mine else [line["fact"] for line in earlier.get("lines", [])])]
-
-    def keep(lines: list[dict[str, Any]], why: str = "") -> bool:
-        """Write it down. False when the last try's lines still stand and this one has none: it takes nothing away."""
-        if not lines and mine and passing(conn, job, cfg, [line["text"] for line in earlier["lines"]], 1):
-            return False
-        data = {"about": which.key, "lines": lines, "why": why, "used": used, "checked_sources": prints, "at": now()}
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-        return True
-
-    # A fact an earlier note on this job gave isn't given again.
-    bank = [fact for fact in facts(checks.fact_bank(cfg)) if fact.text not in used]
-    if not bank:
-        keep([])
-        return "Drafted the note. Your fact bank has no line left to add about your work."
-    try:
-        if not claude:
-            raise ClaudeFailed("Claude Code wasn't found on this PC.")
-        # An empty folder of its own, so Claude Code picks up nothing from where it starts, such as commits that name employers.
-        with tempfile.TemporaryDirectory(prefix="pyrite-note-", ignore_cleanup_errors=True) as nowhere:
-            answer = claude_code.ask(conn, job_id, USAGE, claude_code.command(claude, [], cfg), prompt(job, bank, which), Path(nowhere),
-                                     TIME_LIMIT_MINUTES * 60, TIME_LIMIT_MINUTES)
-    except Exception as err:  # Whatever went wrong with asking, there's a note.
-        left = "The note is there, with no line about your work" if keep([]) else "The note is as it was"
-        raise ClaudeFailed(f"{left}: {err}") from err
-    # A note logged as sent, a reply or a rejection while it was written makes this the wrong note.
-    job = get_job(conn, job_id)
-    before, which_now = which, due(conn, job, cfg)
-    if which_now is None or which_now.key != before.key:
-        raise ClaudeFailed("This job moved on while the note was being drafted, so it wasn't kept.")
-    try:
-        found, _ = claude_code.documents(answer, BLOCK)
-    except NoDocument:
-        claude_code.mark_failed(conn, answer)
-        found = {BLOCK: ""}
     # Read before the check, so a source saved while it runs is seen to have changed.
     prints = checks._sealed_sources(cfg)[2]
-    lines = passing(conn, job, cfg, [line for line in sentences(found[BLOCK]) if (fact := fact_for(line, bank)) and fact.text not in used],
-                    LINES[which.kind])
-    if not keep(lines, "" if lines else NONE_PASSED):
-        return f"The note is as it was. {NONE_PASSED}"
-    return "Drafted the note." if lines else f"Drafted the note. {NONE_PASSED}"
+    bank = _passing(job, cfg, offered(conn, job, cfg))
+    if not bank:
+        return NONE_OFFERED
+    if not claude:
+        raise ClaudeFailed("Claude Code wasn't found on this PC.")
+    # An empty folder of its own, so Claude Code picks up nothing from where it starts, such as commits that name employers.
+    with tempfile.TemporaryDirectory(prefix="pyrite-note-", ignore_cleanup_errors=True) as nowhere:
+        answer = claude_code.ask(conn, job_id, USAGE, claude_code.command(claude, [], cfg), prompt(job, bank), Path(nowhere),
+                                 TIME_LIMIT_MINUTES * 60, TIME_LIMIT_MINUTES)
+    try:
+        found = picked(claude_code.documents(answer, BLOCK)[0][BLOCK], bank)
+    except NoDocument:
+        claude_code.mark_failed(conn, answer)
+        found = []
+    if not found:
+        return NONE_PICKED
+    data = {"facts": [fact.text for fact in found], "checked_sources": prints}
+    (ROOT / job["app_folder"] / DATA).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return f"Claude picked {len(found)} line{'' if len(found) == 1 else 's'}."
 
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
-    """Draft the note. Returns whether nothing went wrong: even when something did, there's most often a note."""
+    """Have Claude pick facts for the first note. Returns whether nothing went wrong. The note is there either way."""
     claude_code.note_process(conn, job_id, STARTED)
     try:
-        job = get_job(conn, job_id)
-        write_posting(ROOT / job["app_folder"], job, overwrite=False)
-        said = _write(conn, cfg, job_id, claude or find_claude())
-    except Exception as err:  # Anything uncaught would leave the panel saying "drafting" until the run counts as dead.
+        said = _pick(conn, cfg, job_id, claude or find_claude())
+    except Exception as err:  # Anything uncaught would leave the panel saying "picking" until the run counts as dead.
         conn.rollback()
         log_event(conn, job_id, FAILED, f"{err}"[:1500])
         conn.commit()
@@ -529,39 +466,39 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
 
 # ---- What the panel shows ----
 
+GONE = "A line picked before isn't in your facts as it was, or can't go in this note now, so it's out."
+
+
 def load(folder: Path) -> dict[str, Any]:
+    """What was picked for this job's first note, by the lines as they were then."""
     try:
         data = json.loads((folder / DATA).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    good = (isinstance(data, dict) and isinstance(data.get("about"), str) and isinstance(data.get("lines"), list)
-            and all(isinstance(line, dict) and isinstance(line.get("text"), str) and isinstance(line.get("fact"), str) for line in data["lines"]))
+    good = isinstance(data, dict) and isinstance(data.get("facts"), list) and all(isinstance(fact, str) for fact in data["facts"])
     return data if good else {}
 
 
 def panel(conn, job, cfg: dict[str, Any]) -> dict[str, Any] | None:
-    """The note this job is due, None when it's due none: its kind, why it can't be drafted yet, its run, and the note.
-    A note for another round, or from before one was logged as sent, isn't this one. The frame is read from the record
-    now, and each sentence about your work is held to your fact bank now, so one that no longer stands is out."""
+    """The note this job is due, None when it's due none: its kind, why it waits, the note, whether Claude can pick facts
+    for it, that run, and what to say under it. The note is read from the record now, and each line picked is held to your
+    fact bank now, so one that no longer stands is out."""
     which = due(conn, job, cfg)
     if which is None:
         return None
-    ran = states(conn).get(job["id"])
-    sent = _sent(conn, job["id"])
-    if ran and ran["state"] != "running" and sent and sent[-1]["ts"] > ran["at"]:
-        ran = None  # What it said was of the note before the one logged since.
-    found: dict[str, Any] = {"kind": which.kind, "blocked": held_back(conn, job, which), "run": ran, "text": "", "warnings": [],
+    waits = held_back(conn, job, which)
+    found: dict[str, Any] = {"kind": which.kind, "blocked": waits, "text": "" if waits else frame(conn, job, which, cfg, []), "said": "",
+                             "can_pick": False, "picked": False, "run": None,
                              "talked": bool(which.round), "round_notes": (which.round or {}).get("notes") or ""}
-    data = load(ROOT / job["app_folder"]) if job["app_folder"] else {}
-    if data.get("about") != which.key:
+    if waits or which.kind != "reach_out" or not job["app_folder"]:
         return found
-    prints = data.get("checked_sources")
-    checked = ({line["text"]: line["warnings"] for line in data["lines"] if isinstance(line.get("warnings"), list)}
-               if data["lines"] and prints and not checks.sources_changed(cfg, prints) else None)
-    lines = passing(conn, job, cfg, [line["text"] for line in data["lines"]], LINES[which.kind], checked)
-    warnings = [warning for line in lines for warning in line["warnings"]]
-    if len(lines) < len(data["lines"]):
-        warnings.append("A line about your work no longer matches your record, so it's out. Draft it again for another.")
-    elif isinstance(data.get("why"), str) and data["why"]:
-        warnings.append(data["why"])
-    return {**found, "text": frame(conn, job, which, cfg, [line["text"] for line in lines]), "warnings": warnings}
+    ran, data = states(conn).get(job["id"]), load(ROOT / job["app_folder"])
+    bank, wanted = offered(conn, job, cfg), data.get("facts", [])
+    by_text = {fact.text: fact for fact in reversed(bank)}
+    lines = [by_text[text] for text in dict.fromkeys(wanted) if text in by_text][:MOST_PICKED]
+    if lines and checks.sources_changed(cfg, data.get("checked_sources")):
+        lines = _passing(job, cfg, lines)
+    under = ", then ".join(dict.fromkeys(fact.section for fact in lines))
+    said = [f"From your facts, under {under}."] if lines else [ran["detail"]] if not wanted and ran and ran["detail"] in (NONE_PICKED, NONE_OFFERED) else []
+    return {**found, "run": ran, "can_pick": bool(bank), "picked": bool(lines), "said": " ".join([*said, *([GONE] if len(lines) < len(wanted) else [])]),
+            "text": frame(conn, job, which, cfg, [sentence(fact.text) for fact in lines])}

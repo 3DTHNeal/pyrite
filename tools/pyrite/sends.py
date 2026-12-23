@@ -64,11 +64,19 @@ SENDS: dict[str, str] = {
 # What a question says a run sends, in one short sentence, where the whole of it is long (#574). The estimate is what
 # you decide on every time, so it comes first, and these follow it; Help's page and test_sends keep the full list above,
 # which the question points to. Each names only what its full sentence names, and ends "and more", so it never reads as
-# all of it. The other runs' sentences are short enough to say whole.
+# all of it. The same for the runs on one job (#608). The other runs'
+# sentences are short enough to say whole.
 BRIEF: dict[str, str] = {
     "claude": ("each posting it judges, with your fact bank, run notes and how your recent applications went; then for "
                "each draft it writes, the posting, your profile files and more"),
     "tailor": "for each draft it writes, the posting, your fact bank and run notes, this job's drafts so far, and more",
+    "refresh": "the posting, your fact bank and run notes, this job's resume and notes, the line you typed for it if any, and more",
+    "refresh_letter": ("the posting, your fact bank and run notes, this job's resume, cover letter and notes, the line you typed for it "
+                       "if any, and more"),
+    "redraft": "the posting, your fact bank and run notes, the line you typed for it if any, and more",
+    "prep": ("the posting, your fact bank, this job's resume, cover letter and notes, your notes from earlier interview rounds at this "
+             "employer, and more"),
+    "answers": "the questions you pasted, the posting, your fact bank and run notes, this job's resume, cover letter and notes, and more",
 }
 # Said only where the run can happen: the mail step runs Claude only with Gmail as the source.
 GMAIL_ONLY = frozenset({"mail"})

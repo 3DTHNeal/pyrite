@@ -1322,7 +1322,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)
     job["can_answer"] = answers.refusal(conn, job) is None
-    # The note the application is due, with the draft of it that passed (#229).
+    # The note the application is due, with the facts Claude picked for a first one (#229).
     job["note"] = outreach.panel(conn, get_job(conn, job_id), cfg)
     job["note_run"] = outreach.states(conn).get(job_id)
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
@@ -1577,7 +1577,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:
         refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
-    elif action == "draft_note":
+    elif action == "note_facts":
         outreach.start(conn, job_id)
     elif action == "interview_prep":
         prep.start(conn, job_id)

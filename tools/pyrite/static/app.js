@@ -3079,13 +3079,13 @@ function sayWhatEnded(focusWas) {
   });
 }
 
-// A note drafted, or not, said wherever you are. With its job's panel open, focus that was on "Drafting" or lost goes
+// Facts picked for a note, or not, said wherever you are. With its job's panel open, focus that was on "Picking" or lost goes
 // to the note once the panel is drawn with it, never from something you've gone on to.
 function noteEnded(job) {
   const run = job.note_run || {};
   if (!["done", "failed"].includes(run.state)) return;
   const name = `${job.company}: ${job.title}`;
-  announce(run.state === "failed" ? `The note for ${name} wasn't drafted: ${run.detail}` : `Note drafted for ${name}. It's on Overview, under Reaching out.`);
+  announce(run.state === "failed" ? `Picking facts for the note for ${name} stopped: ${run.detail}` : `The note for ${name}, on Overview under Reaching out: ${run.detail}`);
   const had = document.activeElement;
   if (openJobId === job.id && (focusLost() || had.matches("#reaching-out .note-going"))) {
     focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
@@ -4694,13 +4694,13 @@ const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).joi
 const REWRITES = {
   resume: { action: "refresh_resume", spend: "refresh", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
     question: "Have Claude rewrite this resume from the posting and your fact bank?",
-    kept: "The resume now is kept as resume.previous.md in its folder." },
+    kept: "The new resume replaces this one only if it passes the assay, and this one is kept as resume.previous.md." },
   letter: { action: "refresh_letter", spend: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
     question: "Have Claude rewrite this cover letter from the posting and your fact bank?",
-    kept: "The letter now is kept as cover-letter.previous.md in its folder." },
+    kept: "The new letter replaces this one only if it passes the assay, and this one is kept as cover-letter.previous.md." },
   again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
-    kept: "The resume and letter now are kept as resume.previous.md and cover-letter.previous.md in its folder." },
+    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md and cover-letter.previous.md." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
@@ -4735,9 +4735,9 @@ async function startRefresh(job, which, askEl) {
   const resumeFirst = which === "letter" && job.resume_blocks;
   const lead = resumeFirst ? "The resume is blocked, so this draft can't pass until the resume is fixed: Refresh resume or "
     + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
-  const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
-    + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
-  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
+  const kept = resumeFirst ? "The new letter is kept only if it passes the assay, with this one as cover-letter.previous.md, and a failed try "
+    + "doesn't count against the daily run's tries." : kind.kept;
+  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\n${kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
@@ -4799,7 +4799,7 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nEach answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
@@ -5010,8 +5010,8 @@ function draftEditor(job) {
 }
 
 async function startPrep(job) {
-  const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`;
+  const kept = job.prep_file ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     // The brief it writes opens unfolded, where the run's note now is, rather than folded below the draft (round 3's
@@ -5151,16 +5151,14 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-// #229, #644: the note this application is due. Pyrite writes it from the record, Claude adds a line or two about your
-// work that your fact bank holds, and you copy it and send it.
-const NOTE_KINDS = { reach_out: "a note to the hiring manager", follow_up: "a follow-up", thank_you: "a thank-you" };
-
+// #229, #685: the note this application is due. Pyrite writes it from the record, so it's there to copy at once. For a
+// first note Claude can pick up to two lines of your fact bank, which are copied in as you wrote them.
 async function startNote(job, error) {
-  if (!window.confirm(`Draft ${NOTE_KINDS[job.note.kind]}?${spendLead("note")}\n\nPyrite writes the note from what's on this job, and Claude adds what fits from your fact bank. You send it yourself.${spendSaid("note")}${sendsSaid("note")}`)) return;
-  if (!await actHere(job, { action: "draft_note" }, error)) return;
+  if (!window.confirm(`Have Claude pick facts for this note?${spendLead("note")}\n\nUp to two lines of your fact bank go in word for word. Claude writes nothing.${spendSaid("note")}${sendsSaid("note")}`)) return;
+  if (!await actHere(job, { action: "note_facts" }, error)) return;
   const going = $("drawer").querySelector("#reaching-out .note-going");
   if (going) going.focus();
-  announce("Drafting the note. This says when it's done.");
+  announce("Picking facts for the note. This says when it's done.");
 }
 
 function noteBlock(job) {
@@ -5180,20 +5178,20 @@ function noteBlock(job) {
   } }, "Copy");
   const run = note.run || {};
   const error = h("p", { class: "error", role: "alert" });
-  const label = noting(job) ? "Drafting…" : note.text ? "Draft it again" : `Draft ${NOTE_KINDS[note.kind]}`;
+  const label = noting(job) ? "Picking…" : note.picked ? "Pick again" : "Add facts that fit";
   return h("div", { class: "stack note-block" },
-    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Drafting it"),
-      h("p", {}, "This takes a minute or two. You can close this panel."))
-      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
+    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Picking facts"),
+      h("p", {}, "This takes a minute. You can close this panel."))
+      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Picking facts stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
     note.text ? text : null,
-    note.warnings.map((w) => h("p", { class: "muted" }, w)),
-    // What holds it back is a line, not a greyed button whose reason only a mouse could find (#660).
-    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
-    note.text || !note.blocked ? h("div", { class: "row" }, note.text ? copy : null, note.blocked ? null
-      : h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label)) : null,
-    // What was said there is yours to add: Claude never sees your notes, and Copy doesn't take them (#646).
+    note.said ? h("p", { class: "muted" }, note.said) : null,
+    // What was said there is yours to add, so it's read before Copy, which doesn't take your notes (#646, #685).
     note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
     note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
+    // What holds it back is a line in place of the note (#660).
+    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
+    note.text ? h("div", { class: "row" }, copy, note.can_pick
+      ? h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label) : null) : null,
     error);
 }
 
@@ -5209,8 +5207,8 @@ function outreachBlock(job) {
   keepDraft(job.id, "outreachNote", note, "");
   const said = job.reached_out
     ? "Logged in the timeline. Log each note you send."
-    : job.note && job.note.kind !== "reach_out" ? "Logging a note moves the follow-up reminder to a week after it."
-    : "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it.";
+    : job.note && job.note.kind === "reach_out" ? "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it."
+    : "Logging a note moves the follow-up reminder to a week after it.";
   return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), noteBlock(job),
     h("div", { class: "stack" }, to, note, h("div", { class: "row" }, day,
       h("button", { class: "btn", type: "button",

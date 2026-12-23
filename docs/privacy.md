@@ -45,7 +45,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 
 ## Each Claude run
 
-Each of these goes to Anthropic, through Claude Code signed in to your own account, and the button that starts it says the same words before it starts.
+Each of these goes to Anthropic, through Claude Code signed in to your own account, and the button that starts it says so first, in these words or, where they're long, in short.
 
 | Run | What it sends |
 |---|---|
@@ -56,7 +56,7 @@ Each of these goes to Anthropic, through Claude Code signed in to your own accou
 | **Draft again** | The posting, your fact bank, run notes, approved terms and the model documents your run notes name, the line you typed for it if any, your AI usage review's lines when the posting asks for AI skills, and, as it retries, the drafts it wrote. |
 | **Interview prep** | The posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and your notes from earlier interview rounds at this employer. |
 | **Draft answers** | The questions you pasted, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume, cover letter and notes, and your AI usage review's lines when the posting asks for AI skills. |
-| A follow-up, thank-you or first note, under **Reaching out** | The posting, and your fact bank's lines about your work. Nothing you recorded on the job goes: not its people, your interview notes or what you've sent. |
+| **Add facts that fit**, on a first note under **Reaching out** | The posting, and your fact bank's lines about your work. Nothing you recorded on the job goes: not its people, your interview notes or what you've sent. |
 | Generic resume, **Write one** | Your fact bank, run notes, approved terms and the model documents your run notes name, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean towards AI. The run can also open the files in its own folder. |
 | AI usage review, **Write the review** | The evidence Pyrite counted for it: each figure with the folder or repository it came from, as you named it, and never a prompt, a commit message or a file's text. |
 | **Check boards now**, and the morning pan, with Gmail as your mail | The names of the companies you've applied to, and of any you listed with their mail domains, the domains of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to Anthropic too. |

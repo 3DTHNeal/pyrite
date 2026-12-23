@@ -29,8 +29,9 @@ WARNED = "- Cut motion-controller boot time from 42 s to 9 s \u2014 on every boa
 
 def function(name: str) -> str:
     """One top-level function or constant of app.js, as written."""
-    start = APP.index(f"function {name}(") if f"\nfunction {name}(" in APP else APP.index(f"const {name} =")
-    end = APP.index("\n}\n", start) + 3 if APP.startswith("function", start) else APP.index(";\n", start) + 2
+    whole = next((f"{kind} {name}(" for kind in ("function", "async function") if f"\n{kind} {name}(" in APP), None)
+    start = APP.index(f"\n{whole}") + 1 if whole else APP.index(f"const {name} =")
+    end = APP.index("\n}\n", start) + 3 if whole else APP.index(";\n", start) + 2
     return APP[start:end]
 
 

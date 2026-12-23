@@ -93,17 +93,21 @@ Its question is the last place a warning can reach you before the documents are 
 
 After applying, find the hiring manager and send one short note within a few days. Log it under **Reaching out** in the job panel with **Reached out**: the day (today unless you change it), who it went to and what you sent or asked, both optional. It goes in the job's timeline, the card shows **Reached out**, and the status stays as it is. Applications one to three days old with nothing logged share one **Reach out** item at the bottom of the to-do list, naming the one whose window closes first and counting the rest. `reach_out = false` under `[dashboard]` in `search.toml` leaves it off. Logging it moves the follow-up reminder to 7 days after the later of the application and the note, so it comes a week after you last made contact; a next step you set yourself is left alone. Log each later note the same way. `pyrite outreach <id> --to "the hiring manager" --note "..."` does it from the command line, with `--on YYYY-MM-DD` for a day before today.
 
-**Reaching out** can draft the note for you, one kind at a time:
+**Reaching out** has the note you're due, written and ready to copy, one kind at a time:
 
 - a note to the hiring manager, on an application you've just sent;
 - a follow-up, once the day in **Next step** has come, or with none set, once you were last in touch as long ago as **Follow up after** says;
 - a thank-you, for a week after an interview, until you log a note since.
 
-Pyrite writes the note itself from what's on the job: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. Claude adds only one or two sentences about your work, each a line of your fact bank in your own words, chosen to fit the posting. One that says anything else is left out, and the note is whole without it. It asks first, with what it may use of your Claude plan and what it sends, which is the posting and your facts: Claude never sees your interview notes, the people or your other applications. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears the draft.
+Pyrite writes it from what's on the job, without Claude: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. It greets who the interview was with, who your last note went to, or the hiring manager or recruiter under **People**, and says "Hello," when the record doesn't plainly name one. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears it.
 
-It greets who the round was with, who your last note went to, or the hiring manager or recruiter under **People**, and says "Hello," when the record doesn't plainly name one. A thank-you is better with something you talked about, so your notes from that round show under it to add a line from, in your own words. They aren't in the note, and **Copy** leaves them out. Read it before you send it: a true fact may still be the wrong one to give.
+A thank-you needs something you talked about, so your notes from that round are right under it, for you to add a line from in your own words. They aren't in the note, and **Copy** leaves them out.
 
-No note is offered while an interview is still to come, or for an offer. A line says why in place of the button on a job with no resume in its folder, or while mail that may be their reply waits to be logged or dismissed. `pyrite note <id>` drafts and prints the same note from the command line.
+A first note is better with a fact or two about your work. **Add facts that fit** has Claude pick up to two lines of your fact bank for the posting, and Pyrite copies them in word for word, saying which heading each is from. Claude writes none of the note. It asks first, with what it may use of your Claude plan and what it sends, which is the posting and your fact lines, never your interview notes, the people or your other applications. **Pick again** asks for others. Read it before you send it: a true fact may still be the wrong one to give.
+
+Claude is only offered lines that can be said as they're written. A line has to open with what you did, such as "Built" or "Cut", and stand alone: a bullet with nothing under it, no sub-heading or line of text around it, no brackets or quotation marks, and nothing that takes it back, such as "not mine". A line with the name of another employer you have an application with is left out too. With no such line there's no **Add facts that fit**, and the note is whole without it.
+
+No note is there while an interview is still to come, or for an offer, and while mail that may be their reply waits, a line asks you to log or dismiss it first. `pyrite note <id>` prints the note from the command line, and `--facts` has Claude pick facts for a first one.
 
 ## When a posting you applied to comes down
 

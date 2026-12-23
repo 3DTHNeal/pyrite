@@ -246,10 +246,10 @@ function interviewingBrief(ctx, job, detail) {
 function interviewingPrepButton(job, again) {
   const why = inDemo() ? DEMO_NO_RUNS
     : !job.app_folder ? "This job has no application folder with a resume, so there's nothing to prepare from." : null;
-  const keeps = again ? " The brief you have now stays unless the new one passes." : "";
+  const kept = again ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
   const button = stageAct(job, again ? "Write it again" : "Write the brief", { action: "interview_prep" }, {
     cls: again ? "btn" : "btn primary",
-    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}${spendSaid("prep")}${sendsSaid("prep")}`,
+    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`,
     done: `Claude is writing the brief for ${job.company}. It shows here when it's done.`,
     focus: `.interviewing-writing[data-writing="${job.id}"]`,
     title: why,
