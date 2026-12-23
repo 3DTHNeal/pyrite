@@ -600,7 +600,7 @@ class OneEntryPerLine(BlockedPanel):
             page.wait_for_timeout(200)
             return [page.locator("#drawer .verdict button").nth(i).bounding_box() for i in range(page.locator("#drawer .verdict button").count())], self.red(page)
         boxes, red = self.panel(look)
-        self.assertEqual(len(boxes), 2, red)
+        self.assertEqual(len(boxes), 3, red)  # Add 2 lines, Check again and Approve Kubernetes; ISO is under Unsupported.
         for box in boxes:
             self.assertLessEqual(box["y"] + box["height"], 800)
         self.assertLessEqual(len(red.split()), 110, red)

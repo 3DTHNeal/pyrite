@@ -36,7 +36,7 @@ Nearly every move goes through `store.set_status()`; the exception is a board ch
 
 | Who | What they can set |
 |---|---|
-| You, on the dashboard | applied, passed, ghosted, withdrawn (`server.USER_STATUSES`); **Got a reply**, **Interview**, **Offer**, **Rejected** on a job you sent (`server.HEARD_BACK`); **Accept this offer**, **Reopen**, **Undo pass**, **Back a stage**, **Tailor this one first** |
+| You, on the dashboard | applied, passed, ghosted, withdrawn (`server.USER_STATUSES`); **Got a reply**, **Interview**, **Offer**, **Rejected** on a job you sent (`server.HEARD_BACK`), or **Rejected, but encouraged**, the same status with a sign logged on the company (`companies.encourage()`); **Accept this offer**, **Reopen**, **Undo pass**, **Back a stage**, **Tailor this one first** |
 | You, at a terminal | `pyrite status`, any status but the assay's two (`cli.SETTABLE`) |
 | The assay | `ready` and `needs_fix`, through `pipeline.finish_job()`. These are `store.CHECKER_ONLY`, so Ready always means the draft on disk passed |
 | A triage verdict | `new` to `shortlisted`, or `passed` for a skip, in `pipeline.apply_triage()`, which refuses any job ever sent |

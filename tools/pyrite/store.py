@@ -425,7 +425,8 @@ NUMBERS = {
     "run": ("triage_per_day", "tailor_per_day", "min_score", "tailor_min_score", "follow_up_days", "quiet_days",
             "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
     "freshness": ("new_days", "older_points", "repost_penalty", "redate_penalty", "max_penalty", "redate_tolerance_days",
-                  "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted"),
+                  "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted",
+                  "interest_points"),
     "promote": ("city_points", "industry_points", "mentions_needed"),
     "relocation": ("current_pay", "housing_share"),
 }
@@ -805,13 +806,43 @@ def _add_columns(conn) -> None:
     )
 
 
+# Companies (companies.py), each by outcomes.company_key: whether you said you're interested, 1 or 0, or null for no word
+# of yours; and each sign one gave of being interested in you, on the day it came. A sign logged with a rejection has that
+# timeline line's id, so Undo takes both back. One taken off keeps its row, with the time, so it can be put back.
+COMPANIES = """
+CREATE TABLE IF NOT EXISTS companies (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    you INTEGER,
+    you_at TEXT
+);
+CREATE TABLE IF NOT EXISTS company_signs (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL REFERENCES companies (key),
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    job_id INTEGER REFERENCES jobs (id),
+    event_id INTEGER,
+    created_at TEXT NOT NULL,
+    removed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS company_signs_key ON company_signs (key);
+"""
+
+
+def _add_companies(conn) -> None:
+    for statement in _statements(COMPANIES):
+        conn.execute(statement)
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
-MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions),)
+MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions), (2, _add_companies))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 1
+DB_VERSION = 2
 
 
 def version(conn) -> int:
@@ -1385,7 +1416,9 @@ NEW_JOB_ID = (f"(SELECT MAX(COALESCE(MAX(id), 0), COALESCE((SELECT CAST(value AS
 
 
 def forget_job(conn, job_id: int) -> None:
-    """Delete a job's row, and keep its number from going to the next one added."""
+    """Delete a job's row, and keep its number from going to the next one added. A sign of an employer's interest that was
+    logged on it stays, since that's about the employer."""
+    conn.execute("UPDATE company_signs SET job_id = NULL WHERE job_id = ?", (job_id,))
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
     if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
         set_meta(conn, REMOVED_HIGH, str(job_id))
@@ -1635,6 +1668,11 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
 
         data["score_reasons"] = [score.said_now(reason) if isinstance(reason, str) else reason for reason in data["score_reasons"]]
     data["check_result"] = json.loads(data["check_result"]) if data.get("check_result") else None
+    if data["check_result"]:
+        from . import allowed  # Here, since it reads this module.
+
+        # What you allowed is listed apart from what's worth a look, wherever the draft is shown or counted.
+        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"))
     if "offer_terms" in data:
         try:
             terms = json.loads(data["offer_terms"]) if data["offer_terms"] else None

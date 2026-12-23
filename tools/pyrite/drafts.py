@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
+from . import allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, sent_copies, shorten
@@ -86,6 +86,20 @@ def _claim(line: str, values: set[str], quotes: list[str] | None = None) -> str:
     return " ".join(held) if 0 < len(held) < len(sentences) else text
 
 
+def _raised(result: dict[str, Any]) -> list[str]:
+    """Every finding of a check, without the way to Edit. What you allowed is among them: it still says what your record
+    holds, so it goes on keeping its line from being offered as a fact."""
+    raised = [*(result.get("warnings") or []), *(row["finding"] for row in result.get("allowed") or []), *(result.get("errors") or [])]
+    return [finding.replace(checks.ELSEWHERE, "") for finding in raised]
+
+
+def terms_asked(result: dict[str, Any] | None) -> list[str]:
+    """The terms a draft's findings ask about that you could approve from its panel. One only on lines your record goes
+    against, such as the ISO of a claim under Unsupported, isn't: the line is to change, whatever the term (#603)."""
+    findings = _raised(result or {})
+    return [term for term, lines in blocked.asked(result).items() if not lines or any(not _contradicted(line, findings) for line in lines)]
+
+
 def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
     """The lines of a blocked draft that hold a number or a term your sources don't, each once and in order, as {"file",
     "line", "text", "section": the section of your fact bank it fits, "facts": the facts there about the same thing with
@@ -95,7 +109,7 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
         return []
     bank = nearfact.facts(facts)
     result = job["check_result"] or {}
-    findings = [finding.replace(checks.ELSEWHERE, "") for finding in [*(result.get("warnings") or []), *(result.get("errors") or [])]]
+    findings = _raised(result)
     found: dict[tuple[str, int], dict[str, Any]] = {}
     for at in job["check_where"]["errors"]:
         for value in at["values"] if at else ():
@@ -526,7 +540,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
         lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where, titles_at)]
-        result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
+        result[kind] = {"errors": here(errors), "warnings": allowed.sort_out({"warnings": warnings}, job_id)["warnings"], "lines": lines}
     return result
 
 

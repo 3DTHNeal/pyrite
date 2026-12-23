@@ -31,12 +31,14 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
+    allowed,
     answers,
     backup,
     blocked,
     calllimit,
     checks,
     claude_code,
+    companies,
     confirm,
     confirmed,
     culture,
@@ -164,6 +166,7 @@ STATIC_FILES = {
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")
        for path in sorted((STATIC / "profile").glob("*.js"))},
+    "/static/companies.js": ("companies.js", "text/javascript; charset=utf-8"),
     "/static/stages.js": ("stages.js", "text/javascript; charset=utf-8"),
     # Each Pipeline stage's page is a script and a stylesheet of its own, and page() loads every one of them.
     **{f"/static/stages/{path.name}": (f"stages/{path.name}", STAGE_TYPES[path.suffix])
@@ -290,6 +293,11 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["verdict"] = "" if job["frozen"] else _verdict_key(job["check_result"], job["confirmed_in_draft"])
     if job["frozen"]:
         job["check_result"] = checks.as_sent(job["check_result"])
+    # The terms its findings ask about, each of which approving clears, and which warnings quote their whole line, so that
+    # allowing one holds for that line in every draft (allowed.py).
+    result = job["check_result"] or {}
+    job["terms_asked"] = [] if job["frozen"] else drafts.terms_asked(result)
+    job["warns_of_line"] = [allowed.quotes_line(finding) for finding in result.get("warnings") or []]
     # Which drafter built the documents is worth a word only when it's an older one.
     job["older_drafter"] = checks.older_drafters(job["check_result"])
     # Being tailored lists a blocked draft's findings, so each number and term one lists is on its line there too (#531).
@@ -362,11 +370,13 @@ def _applied_by_company(conn) -> dict[str, list[dict[str, Any]]]:
     return history
 
 
-def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int) -> None:
-    """How many times you've applied to this employer, and whether one of them was this same job under another listing."""
+def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, keen: frozenset[str] = frozenset()) -> None:
+    """How many times you've applied to this employer, whether that's over your limit, and whether one of them was this
+    same job under another listing. An employer in `keen` has shown it's interested in you, so no number is too many."""
     sent = [a for a in history.get(outcomes.company_key(job["company"]), []) if a["id"] != job["id"]]
     job["applied_here"] = len(sent)
     job["company_limit"] = limit
+    job["over_limit"] = len(sent) >= limit and outcomes.company_key(job["company"]) not in keen
     same = None
     if not job["applied_at"]:
         title = _title_key(job["title"])
@@ -421,7 +431,7 @@ def _history_text(job: dict[str, Any]) -> str:
     if same:
         sent = local_day(same["applied_at"])
         return f"You applied for {same['title']} here on {sent:%b} {sent.day}: this may be another listing of it."
-    if job.get("applied_here", 0) >= job.get("company_limit", DEFAULT_MAX_PER_COMPANY):
+    if job.get("over_limit"):
         return f"You've already applied here {job['applied_here']} times."
     return ""
 
@@ -955,13 +965,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     rework = gaps.rework(conn, jobs, ROOT)
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
+    encouraged = companies.encouraged(conn)
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         job["note_run"] = noted.get(job["id"])
-        _attach_history(job, history, limit)
+        _attach_history(job, history, limit, context.keen)
+        job["encouraged"] = job["id"] in encouraged
         job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
         job["rework"] = rework.get(job["id"])
@@ -1106,8 +1118,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
     # Of those, how many have warnings under Worth a look, which the header's tooltip says (#582).
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
+    for job in jobs:
+        # The company it's listed under on Companies, and whether that has lately shown it's interested.
+        job["company_key"] = outcomes.company_key(job["company"])
+        job["they_want"] = job["company_key"] in context.keen
     return {
         "jobs": jobs,
+        # Every employer with a job here or an interest logged, with what's new and what's been done (companies.py).
+        "companies": companies.view(conn, jobs, source_rows, cfg.get("manual_check", [])),
+        "company_signs": companies.SIGNS,
         "stats": stats,
         "funnel": funnel,
         "closed": closed,
@@ -1253,7 +1272,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
     _attach_runs(job, possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
-    _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY))
+    _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
+                    companies.keen(conn, date.today()))
+    job["encouraged"] = job_id in companies.encouraged(conn)
+    # Its employer: each other's interest, and how much has been done there (companies.py).
+    job["employer"] = companies.of_job(conn, get_job(conn, job_id))
     job["seen"] = bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job_id, SEEN)).fetchone())
     # Why it ranks here, as the page's own list has it (#548, #554): Score against Fit, and for a draft that can go,
     # what put it at its place in the order To do's Send items keep.
@@ -1470,8 +1493,15 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
+        encouraged = body.get("encouraged", False)
+        if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
+            raise ValueError("Only a rejection can come with encouragement to apply again.")
         if job["status"] != HEARD_BACK[kind]:
             set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+        if encouraged:
+            # Tied to the rejection, whichever tab logged it, so Undo takes both.
+            said_no = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'rejected'", (job_id,)).fetchone()[0]
+            companies.encourage(conn, job_id, note, said_no)
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":
@@ -2137,6 +2167,11 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            if path == "/api/company":
+                # What you say about a company: that you're interested, or a sign that it is.
+                answer = companies.act(conn, body)
+                conn.commit()
+                return self._json(answer)
             if path == "/api/jobs/bulk":
                 done = bulk_action(conn, body, cfg)
                 conn.commit()
@@ -2769,15 +2804,97 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest{where} and it went "
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
-        check = None
-        # A draft being written is checked by that run when it's done, as Check again says.
-        if job["status"] in RECHECKABLE:
-            # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
-            # daily run's tries, which Check again's do.
-            with suppress(drafthold.Held), drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refresh.rewriting(conn, job_id)):
-                report = finish_job(conn, cfg, job_id, count_try=False)
-                check = {"ok": report["ok"], "errors": report["errors"]}
+        check = _checked_after(conn, cfg, job_id, job["status"])
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
+
+
+def _found_job(conn, job_id) -> dict[str, Any]:
+    """A job as the panel shows it, for a request about its findings. Refuses one that isn't there or was sent, since
+    what was sent is a record."""
+    if not isinstance(job_id, int) or isinstance(job_id, bool) or not 0 < job_id < 2**63:
+        raise ValueError("Say which job.")
+    try:
+        job = job_dict(get_job(conn, job_id))
+    except store.JobNotFound as err:
+        raise ValueError(str(err)) from None
+    if job["applied_at"]:
+        raise ValueError("This draft was sent, so what the assay found in it is a record and can't be changed.")
+    return job
+
+
+def _allow_finding(body: dict[str, Any]) -> dict[str, Any]:
+    """Allow a finding under Worth a look, with your reason: it's listed under Allowed by you instead, here and, when it
+    quotes its line, in every draft with that line (allowed.py). Only a warning the draft has now can be. It lets
+    nothing past a block, so it asks for no code."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so nothing can be allowed. In your own workspace, this keeps your reason and stops asking.")
+    finding = body.get("finding")
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        result = job["check_result"] or {}
+        if finding in (result.get("errors") or []):
+            raise ValueError("That finding blocks this draft, so it can't be allowed: confirm the line, add the fact, approve the term or change the draft.")
+        if not isinstance(finding, str) or finding not in [*(result.get("warnings") or []), *(row["finding"] for row in result.get("allowed") or [])]:
+            raise ValueError("The assay doesn't ask about that in this draft now. Reload the job to see where it stands.")
+        row = allowed.allow(job["id"], finding, body.get("reason"))
+        holds = "every draft with this line" if row["everywhere"] else "this draft"
+        log_event(conn, job["id"], allowed.EVENT, f"You allowed this in {holds}: {finding} Your reason: {row['reason']}")
+        conn.commit()
+    return {"ok": True, "everywhere": row["everywhere"]}
+
+
+def _stop_allowing(body: dict[str, Any]) -> dict[str, Any]:
+    """Ask about a finding you allowed again, wherever it held."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so nothing can be allowed or stopped.")
+    finding = body.get("finding")
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        if not isinstance(finding, str) or not allowed.stop(job["id"], finding):
+            raise ValueError("That finding isn't allowed now. Reload the job to see where it stands.")
+        log_event(conn, job["id"], allowed.STOPPED, f"You stopped allowing this: {finding}")
+        conn.commit()
+    return {"ok": True}
+
+
+def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
+    """Approve one term a draft's findings ask about, from its panel, with your reason: both go into approved-terms.txt,
+    the reason as a note the assay leaves out. It holds for every draft, so it needs a code, as approving one on Blocked
+    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so no term can be approved. In your own workspace, this adds it to your approved terms.")
+    term, terms_file = body.get("term"), checks.ROOT / profile.FILES["terms"]
+    cfg = load_config()
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        if not isinstance(term, str) or term not in drafts.terms_asked(job["check_result"]):
+            raise ValueError("The assay doesn't ask about that term in this draft now. Reload the job to see where it stands.")
+        reason = allowed.why(body.get("reason"))
+        current = profile.read("terms")
+        based_on = {"terms": profile.version(current)}
+        note = f"Approved from a draft on {date.today().isoformat()}: {reason}"
+        updated = blocked.approve_noted(current, term, note)
+        confirm.require({"terms": updated}, {"terms": current}, based_on, body.get("request_id"), body.get("code"))
+        before = terms_file.read_bytes() if terms_file.exists() else None
+        profile.write({"terms": updated}, based_on, f"Approved {term} from the {job['company']} draft: {reason}")
+        log_event(conn, job["id"], blocked.APPROVED, f"You approved {term} for every draft. Your reason: {reason}")
+        conn.commit()
+        check = _checked_after(conn, cfg, job["id"], job["status"])
+        rechecked = None
+        with suppress(Exception):  # As recheck_ready: one that can't finish leaves the drafts marked changed.
+            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"])
+    return {"ok": True, "check": check, "rechecked": rechecked}
+
+
+def _checked_after(conn, cfg: dict[str, Any], job_id: int, status: str) -> dict[str, Any] | None:
+    """What checking a draft again found, once a line in it was confirmed or a term approved, or None for one being
+    written, which that run checks when it's done, as Check again says. That's no try at the draft, so one still blocked
+    uses none of the daily run's tries, which Check again's do."""
+    if status in RECHECKABLE:
+        with suppress(drafthold.Held), drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refresh.rewriting(conn, job_id)):
+            report = finish_job(conn, cfg, job_id, count_try=False)
+            return {"ok": report["ok"], "errors": report["errors"]}
+    return None
 
 
 def _facts_bytes() -> bytes | None:
@@ -2850,6 +2967,9 @@ PROFILE_WRITES = {
     "/api/gaps": _gap_question,
     "/api/offlimits/review": _offlimits_review,
     "/api/blocked-terms": _blocked_term,
+    "/api/blocked-terms/approve": _approve_term,
+    "/api/findings/allow": _allow_finding,
+    "/api/findings/stop": _stop_allowing,
     "/api/profile/suggest-facts": _suggest_facts,
     "/api/work-search/rule": worksearch.save_rule,
 }

@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
+from . import __version__, allowed, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -229,7 +229,7 @@ def cmd_finish(args, conn):
     try:  # A verdict now would be of text that's about to change (#616).
         with drafthold.holding(conn, args.id, drafthold.CHECK,
                                lambda: refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)):
-            report = pipeline.finish_job(conn, cfg, args.id, say_building=True)
+            report = allowed.sort_out(pipeline.finish_job(conn, cfg, args.id, say_building=True), args.id)
     except drafthold.Held as err:
         sys.exit(str(err))
     if _as_json(args):
@@ -902,6 +902,7 @@ def cmd_check(args):
     lean = generic.folder_leans_to_ai(folder) if not posting else None
     report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean,
                                       sent=bool(job["applied_at"]) if job else None)
+    report = allowed.sort_out(report, job["id"] if job else None)
     _check_said(args, report, folder)
 
 

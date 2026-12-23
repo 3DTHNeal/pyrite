@@ -41,10 +41,13 @@ function typingIn(root) {
   return Boolean(el && root.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.type !== "checkbox");
 }
 
+let stageDrawn = "";  // The page last drawn, so a box left open on it doesn't hold the next one.
 function renderStage(force = false) {
   const root = $("stage-page");
   if (!stageAt || !state || !root || $("view-stage").hidden) return;
-  if (!force && typingIn(root)) return;
+  // A reason half typed, or its code, waits too, wherever focus is.
+  if (!force && stageDrawn === stageAt && (typingIn(root) || root.querySelector(".reason-form"))) return;
+  stageDrawn = stageAt;
   const column = stageColumn(stageAt);
   const def = stagePages[stageAt];
   const memo = stageMemos[stageAt] || (stageMemos[stageAt] = {});
@@ -115,19 +118,21 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 // says afterwards, and `ask` a question to confirm first. While the request is out, the button is disabled.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
 // said to a screen reader as well as shown.
-function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "" } = {}) {
+function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", undo = false, askNote = "" } = {}) {
   const button = h("button", { class: cls, type: "button", title, onclick: async () => {
     if (ask && !window.confirm(ask)) return;
+    const note = askNote ? window.prompt(askNote, "") : "";
+    if (note === null) return;
     button.disabled = true;
     try {
-      await jobAction(job.id, body);
+      await jobAction(job.id, askNote ? { ...body, note: note.trim() } : body);
     } catch (err) {
       button.disabled = false;
       toast(`${job.company}: ${err.message}`);
       if (err.status === 409) await refresh();
       return;
     }
-    if (done) toast(done);
+    if (done) toast(done, undo ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : undefined);
     await refresh();
     if (focus) {
       if (done) announce(done);

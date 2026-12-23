@@ -126,6 +126,9 @@ elsewhere_penalty = 30
 # much for each such rejection, counting two at most. Triage also hears what gaps those applications' notes named.
 turned_down_penalty = 10
 turned_down_days = 180
+# An employer you logged as interested in you adds this to its other openings' priority, and one you ticked as
+# interested in adds it too, so one that's both adds it twice. Only the order changes, never the score.
+interest_points = 10
 
 # Cities and industries to see first. These add to Priority only, so they take effect the
 # next time the dashboard refreshes, with no rescore. They can't rescue a posting the filters
