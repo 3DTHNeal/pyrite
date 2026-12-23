@@ -5565,7 +5565,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   fill($("drawer"),
     h("div", { class: "drawer-head" },
       stageIcon(STAGE_ICONS[job.status], 48, "drawer-stage"),
-      h("div", { class: "drawer-title" }, h("h2", {}, job.title), h("p", { class: "muted" }, job.company, " · ",
+      h("div", { class: "drawer-title" }, h("h2", {}, job.title), h("p", { class: "muted" }, companyLink(job), " · ",
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),

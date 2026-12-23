@@ -330,6 +330,10 @@ async function companySay(body, draft = "", saves = []) {
   return answer;
 }
 
+// The company's name atop a job's panel, as the way to everything there.
+const companyLink = (job) => (job.employer ? h("a", { href: `#${companyAddress(job.employer)}`,
+  title: job.employer.jobs > 1 ? `See all ${job.employer.jobs} jobs here, under Companies` : "See it under Companies" }, job.company) : job.company);
+
 // Your tick and their signs, as a job's panel and the Companies view both have them. `job` is the one the panel is for.
 function companyInterest(c, job = null) {
   // One the count ticked raises nothing in Priority until you say so yourself.
@@ -346,11 +350,11 @@ function companyInterest(c, job = null) {
   const theirs = c.signs.length ? [h("p", { class: "company-them" }, pill(c.lately ? "info" : "muted", "Interested in you"),
     c.lately ? null : h("span", { class: "muted" }, " Over a year ago, so it no longer changes Priority.")),
     h("ul", { class: "company-signs" }, c.signs.map((sign) => companySign(c, sign, job)))] : null;
-  // A panel has a lot to say, so there it takes two lines until there's more to it.
+  // A panel has a lot to say, so there it takes one line until there's more to it. The company's name atop the panel
+  // leads to its page.
   if (job) {
     return h("div", { class: "company-interest" },
-      h("div", { class: "company-line" }, h("h3", {}, "The company"),
-        h("a", { href: `#${companyAddress(c)}` }, c.jobs > 1 ? `See all ${c.jobs} jobs here` : "See it under Companies")),
+      h("h3", { class: "visually-hidden" }, "The company"),
       h("div", { class: "company-line" }, yours, theirs ? null : companySignForm(c, job)), why, theirs, theirs ? companySignForm(c, job) : null);
   }
   return h("div", { class: "company-interest" }, yours, why,

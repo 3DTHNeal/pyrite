@@ -402,7 +402,7 @@ A note says which was held back, the gap or whether it's worth the try. A quoted
 
 When Score and Fit fall far apart, a high Score with a stretch or a skip, or a Score under `tailor_min_score` with a strong fit, it says so first, with Claude's reason. A high Score here is one in the upper half of the scores a draft is written for, 78 or more with `tailor_min_score` at 55.
 
-- **The company**: your tick, **I'm interested in this company**, the signs you've logged that it's interested in you, and a link to everything there ([Companies](#companies)).
+- **The company**: your tick, **I'm interested in this company**, and the signs you've logged that it's interested in you. The company's name at the top of the panel leads to everything there ([Companies](#companies)).
 - **Next step**, a line and a date of your own: the date is what **Follow up** and **Act now** go by, and a rescore keeps a job that has one.
 - **Interviews** and **People**, once it's sent ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)).
 - **Reaching out**, with the first note, follow-up or thank-you the application is due, written and ready to copy ([After you apply](applying.md#after-you-apply)).

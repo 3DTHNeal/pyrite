@@ -1041,7 +1041,6 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .company-interest { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; overflow-wrap: anywhere; }
 .company-interest > details { justify-self: stretch; }
 .company-line { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; justify-self: stretch; }
-.drawer .company-line h3 { margin-bottom: 0; }
 .company-line .add-sign > summary { margin-top: 0; }
 .company-line .add-sign[open] { flex: 1 0 100%; }
 .company-tick { display: flex; gap: 8px; align-items: baseline; font-weight: 600; cursor: pointer; }
