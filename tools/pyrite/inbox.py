@@ -471,10 +471,14 @@ def _names_title(subject: str, title: str) -> bool:
 
 
 def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
-    """Whether the subject names a job at the same companies other than these, such as one you've heard back on."""
+    """Whether the subject names an application at the same companies other than these, such as one you've heard back on.
+    Prospects never sent are left out, so a subject naming one doesn't hide mail about an application you did send."""
     ids = {job["id"] for job in matched}
     companies = sorted({job["company"] for job in matched})
-    rows = conn.execute(f"SELECT id, title FROM jobs WHERE company IN ({', '.join('?' * len(companies))})", companies)
+    rows = conn.execute(
+        f"SELECT id, title FROM jobs WHERE applied_at IS NOT NULL AND company IN ({', '.join('?' * len(companies))})",
+        companies,
+    )
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 

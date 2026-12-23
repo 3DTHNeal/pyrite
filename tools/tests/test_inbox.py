@@ -252,6 +252,13 @@ class ReplyMatching(InboxBase):
         self.scan(mail("sam@contoso.com", "Hello"))
         self.assertEqual((len(self.replies(first)), len(self.replies(second))), (1, 1))
 
+    def test_a_subject_naming_an_unsent_prospect_does_not_drop_the_reply(self):
+        applied = self.applied(title="Senior Software Engineer II, Infrastructure")
+        prospect = self.add(company="Contoso", status="ready", title="Software Engineer", source_id="prospect")
+        self.scan(mail("Sam <sam@contoso.com>", "Interview for Software Engineer at Contoso"))
+        self.assertEqual(len(self.replies(applied)), 1)
+        self.assertEqual(self.replies(prospect), [])
+
     def test_mail_from_the_employers_shop_is_not_a_reply(self):
         job = self.applied()
         self.scan(
