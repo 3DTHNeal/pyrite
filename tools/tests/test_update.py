@@ -406,7 +406,7 @@ class Going(Base):
     def test_a_run_going_is_named_and_a_finished_one_isnt(self):
         self.assertIsNone(tasks.going(self.conn))
         task = tasks.begin(self.conn, tasks.SWEEP)
-        self.assertEqual(tasks.going(self.conn), "pan")
+        self.assertEqual(tasks.going(self.conn), "board check")
         tasks._finish(self.conn, task, True, "Done")
         self.assertIsNone(tasks.going(self.conn))
 

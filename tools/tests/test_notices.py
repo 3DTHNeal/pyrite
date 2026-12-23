@@ -51,7 +51,7 @@ class AfterARun(Sent):
         notices.after_task(self.conn, ON, tasks.SWEEP, ok=False)
         self.assertEqual(len(self.sent), 2)
         self.assertIn("didn't finish", self.sent[0][0])
-        self.assertIn("pan", self.sent[1][0])
+        self.assertIn("board check", self.sent[1][0])
 
     def test_a_pan_that_worked_sends_nothing_by_itself(self):
         notices.after_task(self.conn, ON, tasks.SWEEP, ok=True)

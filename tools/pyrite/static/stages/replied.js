@@ -302,7 +302,7 @@ function repliedPrep(ctx, job, detail) {
   const pay = (job.comp || "").trim();
   const short = shortPay(pay);
   const facts = [
-    job.fit ? repliedBlock("Fit", h("p", {}, pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`),
+    job.fit ? repliedBlock("Fit", h("p", {}, fitPill(job),
       job.fit_reason ? [" ", job.fit_reason] : null)) : null,
     repliedBlock("Pay", pay ? h("p", { class: "replied-pay" }, short) : h("p", { class: "muted" }, "The posting gives none. They may ask what you expect, so have a number ready."),
       pay && short !== pay ? h("p", { class: "muted" }, pay) : null),

@@ -128,7 +128,7 @@ class PutBack(Workspace):
         old = backup.make(self.root)
         with closing(store.connect()) as conn:
             tasks.begin(conn, tasks.SWEEP)
-        with self.assertRaisesRegex(ValueError, "pan"):
+        with self.assertRaisesRegex(ValueError, "board check"):
             backup.restore(self.root, old["name"])
 
     def test_a_run_that_starts_after_the_first_check_is_caught_by_the_second(self):

@@ -1116,7 +1116,7 @@ function freshnessPills(job, hints = true) {
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
-  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last pan didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
+  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
   if (job.may_be_repost && hints) pills.push(pill("muted", "May be a repost", "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. A hint only."));
   return [...pills, ...judgedPills(job, hints)];
 }
@@ -1139,6 +1139,9 @@ function judgedPills(job, hints = true) {
 }
 
 const FIT_TONE = { strong: "good", good: "good", stretch: "warn", skip: "bad" };
+// The fit Claude gave a job, whose hint says what it means and then `why`, where the page doesn't show the reason (#572).
+const fitPill = (job, why = "") => h("span", { class: `pill ${FIT_TONE[job.fit] || "muted"}`,
+  "data-means": [(state.means || {})[job.fit], why].filter(Boolean).join("\n\n") || null }, job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`);
 // How much of a fit reason a card's tooltip and the Closed table show. The job panel shows all of it.
 const CARD_REASON = 300;
 const TABLE_REASON = 160;
@@ -1153,7 +1156,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
-  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next pan passes on it. Undo the pass if it's still up.");
+  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
@@ -1283,7 +1286,7 @@ function cardMeta(job) {
   if (job.status === "ready" && job.send_place && Number.isFinite(job.rank) && job.rank !== job.score) {
     meta.push(h("span", { class: "score", title: priorityTitle(job) }, `Priority ${job.rank}`));
   }
-  if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
+  if (job.fit && !sent) meta.push(fitPill(job, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
@@ -1461,7 +1464,8 @@ function limitsSet(limits) {
 }
 
 function clearRadarLimits() {
-  RADAR_LIMITS.forEach((id) => { $(id).value = ""; });
+  const inFold = radarNarrow.matches ? RADAR_PICKS : [];
+  [...RADAR_LIMITS, ...inFold].forEach((id) => { $(id).value = ""; });
   radarOut = false;
   saveRadarFilters();
   renderRadar();
@@ -1482,6 +1486,28 @@ function saveRadarFilters() {
 
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
 const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-place", "location"], ["radar-show", "listing"]];
+
+// On a phone the filters are one fold beside Sort, with the filters by track, location and listing and the line on
+// Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
+// box keeps its value and what listens to it.
+const RADAR_PICKS = ["radar-track", "radar-place", "radar-show"];
+const radarNarrow = matchMedia("(max-width: 640px)");
+function placeRadarFilters() {
+  const narrow = radarNarrow.matches;
+  const bar = document.querySelector("#view-radar .filters");
+  const fold = $("radar-limits");
+  const note = document.querySelector("#view-radar .radar-note");
+  $("radar-picks").hidden = !narrow;
+  if (narrow) {
+    $("radar-picks").append(...RADAR_PICKS.map($));
+    bar.insertBefore(fold, $("radar-count"));
+    fold.append(note);
+  } else {
+    RADAR_PICKS.forEach((id) => bar.insertBefore($(id), $("radar-sort")));
+    bar.after(fold);
+    fold.after(note);
+  }
+}
 
 function showAllProspects() {
   RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
@@ -1527,8 +1553,10 @@ function renderRadar() {
   const narrowing = RADAR_NARROWING.filter(([id]) => $(id).value.trim());
   RADAR_NARROWING.forEach(([id]) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
   RADAR_LIMITS.forEach((id) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
-  $("radar-limits").classList.toggle("filtered", set.length > 0);
-  $("radar-limits-on").textContent = set.length ? `: ${set.join(", ")}` : "";
+  // Beside Sort on a phone there's room for how many are set. The line under it says what they hide.
+  const inFold = set.length + (radarNarrow.matches ? RADAR_PICKS.filter((id) => $(id).value).length : 0);
+  $("radar-limits").classList.toggle("filtered", inFold > 0);
+  $("radar-limits-on").textContent = !inFold ? "" : radarNarrow.matches ? ` (${inFold})` : `: ${set.join(", ")}`;
   const total = rows.length < prospects.length ? `${rows.length} of ${plural(prospects.length, "posting")}` : plural(rows.length, "posting");
   const count = rows.length > shown.length ? `Showing ${shown.length} of ${total}` : total;
   const by = narrowing.length ? `, filtered by ${listed(narrowing.map(([, name]) => name))}` : "";
@@ -2150,7 +2178,7 @@ function pausePanel() {
     };
     fill(box,
       paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
-        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
+        : h("p", { class: "muted" }, "Hold the scheduled board check and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
       h("div", { class: "row" },
         paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
         h("label", {}, paused ? "Or pause until " : "Pause until ", day),
@@ -2574,7 +2602,7 @@ function industryCard(industry, index, cards) {
       settingsField("Employers", companies, "One per line. These always count."),
       settingsField("Skills it wants", wants, "One per line, to compare with your fact bank.")),
     h("label", { class: "check" }, anywhere, h("span", {}, "Keep jobs outside your area",
-      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next pan finds them."))),
+      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next board check finds them."))),
     skills,
     h("div", { class: "part-actions" }, part.save, part.status, remove), part.error);
   cards.add(card);
@@ -3031,11 +3059,10 @@ function renderHealth() {
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
-// What the page says of the letter keys follows the setting (#581): Go to's help and the shortcuts named to a screen
-// reader. The buttons in a job's panel say theirs as it's drawn.
+// What the page says of the letter keys follows the setting (#581): the shortcuts named to a screen reader. The buttons
+// in a job's panel say theirs as it's drawn.
 function renderLetterKeys() {
   const on = letterKeys();
-  $("palette-help").textContent = `↑ and ↓ choose, Enter goes, Esc closes.${on ? " With no box open, J and K move through the list on show." : ""}`;
   if (on) $("help-keys").setAttribute("aria-keyshortcuts", "Shift+Slash");
   else $("help-keys").removeAttribute("aria-keyshortcuts");
   $("radar-search").title = on ? "Shortcut: /" : "";
@@ -4582,12 +4609,20 @@ function othersChecked(rechecked) {
 // A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result
 // itself is said in #said, never by a live region here (#597). Words given first run on from the heading, as one line.
 let verdictIds = 0;
+// The word "assay" in a verdict is a way to what it means, and says it in one line on hover and focus (#572).
+function assayLinked(text) {
+  const means = (state.means || {}).assay;
+  const at = means ? text.search(/\bassay\b/) : -1;
+  if (at < 0) return text;
+  return [text.slice(0, at), h("a", { class: "term", href: "#help/words/drafts-and-the-assay", "data-means": means, "aria-description": means }, "assay"), text.slice(at + 5)];
+}
+
 function verdictBox(kind, heading, ...rest) {
   const id = `verdict-${++verdictIds}`;
   const runsOn = typeof rest[0] === "string" ? rest.shift() : "";
   // Its first line is a heading too, so moving by headings finds the verdict (#591).
   return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" },
-    ((head) => (runsOn ? h("p", {}, head, runsOn) : head))(h("strong", { id, role: "heading", "aria-level": "3" }, heading)), ...rest);
+    ((head) => (runsOn ? h("p", {}, head, runsOn) : head))(h("strong", { id, role: "heading", "aria-level": "3" }, assayLinked(heading))), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
@@ -6494,21 +6529,29 @@ function helpAbout(about) {
 function drawHelpPages() {
   const pages = helpIndex ? helpIndex.pages : [];
   // On a narrow window the pages are one box, as Profile's sections are, so the page itself isn't below them all (#658).
-  const box = h("select", { class: "help-pages-box", "aria-label": "Page" },
-    pages.map((p) => h("option", { value: p.name, selected: Boolean(helpOnShow && helpOnShow.name === p.name) }, p.title)));
-  box.addEventListener("change", () => showTab(`help/${box.value}`));
-  fill($("help-pages"), !pages.length ? null : box, pages.map((p) => h("a", { href: `#help/${p.name}`,
+  // The box is made once and kept, since an arrow key in it changes the page, and the next one goes on from there (#683).
+  let box = document.querySelector(".help-pages-box");
+  if (!box) {
+    box = h("select", { class: "help-pages-box", "aria-label": "Page" }, pages.map((p) => h("option", { value: p.name }, p.title)));
+    box.addEventListener("change", () => showTab(`help/${box.value}`));
+  }
+  if (helpOnShow) box.value = helpOnShow.name;
+  document.querySelectorAll("#help-pages a").forEach((a) => a.remove());
+  if (!pages.length) fill($("help-pages"));
+  else if (!box.isConnected) fill($("help-pages"), box);
+  $("help-pages").append(...pages.map((p) => h("a", { href: `#help/${p.name}`,
     ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
   fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
 }
 
 // The page chosen starts at its top, or at the heading asked for, with focus there if you chose it on Help itself: not
-// from the rail, whose button keeps it, and not as the dashboard loads.
+// from the rail, whose button keeps it, not from the box of pages right above it, and not as the dashboard loads.
 function helpScroll(heading) {
   const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
   if (target) target.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
   const title = target || $("help-page").querySelector("h1");
+  if (document.activeElement && document.activeElement.matches(".help-pages-box")) return;
   if (title && focusPlace && (focusLost() || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 
@@ -6704,6 +6747,8 @@ $("radar-search").addEventListener("input", renderRadar);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
 $("radar-limits-clear").addEventListener("click", clearRadarLimits);
+placeRadarFilters();
+radarNarrow.addEventListener("change", () => { placeRadarFilters(); if (state) renderRadar(); });
 // Fitted again when its frame changes width: the window resized, or the view shown after being hidden. A change of
 // height alone, such as a fold making rows taller, needs nothing.
 let radarFrameWidth = 0;
@@ -7084,7 +7129,16 @@ $("setup-later").addEventListener("click", () => {
 });
 // Escape doesn't close it while the workspace is being made, since the page still has to follow the restart.
 $("setup-dialog").addEventListener("cancel", (e) => { if (setupGoing) e.preventDefault(); });
-$("setup-form").addEventListener("submit", async (e) => {
+// A folder that's a workspace already, such as one copied from another computer, is offered as it is (#306), until the
+// folder in the box is another.
+let setupUse = "";
+function offerToUse(folder) {
+  setupUse = folder;
+  $("setup-use").hidden = !folder;
+}
+$("setup-folder").addEventListener("input", () => offerToUse(""));
+$("setup-use").addEventListener("click", () => setUp({ folder: setupUse, use: true }));
+$("setup-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const start = document.querySelector("input[name='setup-start']:checked");
   const body = {
@@ -7095,23 +7149,29 @@ $("setup-form").addEventListener("submit", async (e) => {
     // Asked once, here: either answer is written into the new workspace's settings (#566).
     updates: (document.querySelector("input[name='setup-updates']:checked") || {}).value !== "off",
   };
-  setupGoing = true;
-  $("setup-go").disabled = true;
-  $("setup-later").disabled = true;
+  setUp(body);
+});
+
+async function setUp(body) {
+  const going = (on) => {
+    setupGoing = on;
+    for (const id of ["setup-go", "setup-later", "setup-use"]) $(id).disabled = on;
+  };
+  going(true);
   $("setup-error").textContent = "";
-  $("setup-note").textContent = "Making your workspace…";
+  $("setup-note").textContent = body.use ? "Opening your workspace…" : "Making your workspace…";
   let done;
   try {
     done = await api("/api/setup", body);
   } catch (err) {
-    setupGoing = false;
-    $("setup-go").disabled = false;
-    $("setup-later").disabled = false;
+    going(false);
     $("setup-note").textContent = "";
     $("setup-error").textContent = err.message;
+    offerToUse((err.data && err.data.workspace) || "");
+    if (setupUse) $("setup-use").focus();
     return;
   }
-  const said = `Made your workspace at ${done.folder}.`;
+  const said = done.used ? `Using your workspace at ${done.folder}.` : `Made your workspace at ${done.folder}.`;
   // The copy kept from the old workspace isn't this one's, so the new one's first load waits for its own.
   try { localStorage.removeItem(LAST_STATE); } catch (err) { /* Then it shows until the new state comes. */ }
   if (!done.restarting) {
@@ -7119,15 +7179,15 @@ $("setup-form").addEventListener("submit", async (e) => {
     return;
   }
   $("setup-note").textContent = `${said} Opening it…`;
-  try { sessionStorage.setItem(SETUP_DONE, `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
+  try { sessionStorage.setItem(SETUP_DONE, done.used ? said : `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
   try {
-    // The Profile tab is where setup goes on: it lists what's left, most important first.
-    await waitForRestart(done.server, "Your workspace was made", "#profile");
+    // The Profile tab is where setup goes on: it lists what's left, most important first. One used as it is opens on To do.
+    await waitForRestart(done.server, done.used ? "Pyrite uses your workspace now" : "Your workspace was made", done.used ? "#todo" : "#profile");
   } catch (err) {
     setupGoing = false;
     $("setup-error").textContent = err.message;
   }
-});
+}
 
 $("update-open").addEventListener("click", openUpdate);
 $("update-recheck").addEventListener("click", openUpdate);

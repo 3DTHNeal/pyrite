@@ -53,7 +53,7 @@ DISK_WARN = 1024 * 2**20
 DISK_FAIL = 256 * 2**20
 UNCHECKED = "unchecked"
 # For an alert: what's wrong, in a few words a lock screen can show.
-SAID = {"pan": {"overdue": "the pan is overdue", "failed": "the pan failed", "died": "the pan failed"},
+SAID = {"pan": {"overdue": "the board check is overdue", "failed": "the board check failed", "died": "the board check failed"},
         "run": {"overdue": "the daily run is overdue", "failed": "the daily run failed", "died": "the daily run failed"},
         "claude": "calls to Claude keep failing", "boards": "no job board can be read", "disk": "disk space is low",
         "database": "the database check failed", "mail": "mail isn't being read", "backup": "backups are behind"}
@@ -101,7 +101,7 @@ def _found(check_id: str, label: str, state: str, detail: str, cause: str = "", 
 
 # ---- the checks ----
 
-RUN_LABELS = {"pan": "Pan", "run": "Daily run"}
+RUN_LABELS = {"pan": "Board check", "run": "Daily run"}
 RUN_KINDS = {"pan": tasks.SWEEP, "run": tasks.CLAUDE}
 
 
@@ -161,7 +161,7 @@ def _pause_ended(conn) -> datetime | None:
 
 def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused: dict[str, Any] | None) -> dict[str, Any]:
     label = RUN_LABELS[check_id]
-    name = "pan" if check_id == "pan" else "daily run"
+    name = "board check" if check_id == "pan" else "daily run"
     kind = RUN_KINDS[check_id]
     if paused is not None:
         until = f"until {paused['until']}" if paused.get("until") else "until you start them again"

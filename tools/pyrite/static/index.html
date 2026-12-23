@@ -122,6 +122,8 @@
          hide, each with why. Kept in this browser, as the filters above are. -->
     <details id="radar-limits" class="radar-limits">
       <summary>Filters<span id="radar-limits-on" class="muted"></span></summary>
+      <!-- On a phone, app.js moves the filters by track, location and listing here, so one fold holds every filter. -->
+      <div id="radar-picks" class="limits-row" hidden></div>
       <div class="limits-row">
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Priority at least <input id="radar-min-priority" type="number" step="1" inputmode="numeric" placeholder="Any"></label>
@@ -133,7 +135,7 @@
       <p class="muted limits-help">Pay compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept. Hide places takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept. Within so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find; set home under Where you'll work on the Profile tab.</p>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost. Repost counts begin with the first pan.</p>
+    <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
   </section>
@@ -215,6 +217,9 @@
      what the panel makes inert. -->
 <div id="said" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
+<!-- What a mark or a word with data-means means, by mouse or by keyboard. hint.js draws it. -->
+<div id="hint" class="hint" role="tooltip" hidden></div>
+
 <!-- ? lists the keys, from the guide's own table of them. -->
 <dialog id="keys-dialog" class="dialog" aria-labelledby="keys-title">
   <h2 id="keys-title">Keys</h2>
@@ -228,7 +233,7 @@
     <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
       aria-label="Go to" placeholder="A job, a setting or a page of the guide" autocomplete="off" spellcheck="false" maxlength="200">
     <ul id="palette-list" class="palette-list" role="listbox" aria-label="Matches"></ul>
-    <p id="palette-help" class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes. With no box open, J and K move through the list on show.</p>
+    <p class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes.</p>
   </div>
 </dialog>
 
@@ -303,6 +308,7 @@
   <p id="setup-error" class="error" role="alert"></p>
   <div class="row end">
     <button id="setup-later" class="btn" type="button">Look around the demo first</button>
+    <button id="setup-use" class="btn" type="button" hidden>Use that workspace</button>
     <button id="setup-go" class="btn primary" type="submit">Make my workspace</button>
   </div>
   </form>
@@ -316,6 +322,7 @@
 <!-- profile sections -->
 <script src="/static/stages.js"></script>
 <!-- stage pages -->
+<script src="/static/hint.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

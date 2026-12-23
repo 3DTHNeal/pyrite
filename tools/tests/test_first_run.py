@@ -670,6 +670,39 @@ class FirstRun(unittest.TestCase):
         self.assertEqual((asked, offered), ([], False))
         self.assertEqual(said, "The demo doesn't ask GitHub for a newer Pyrite.")
 
+    def test_a_folder_that_is_a_workspace_already_is_offered_as_it_is(self):
+        # #306: the form said to run `pyrite init … --use`, and had no way to use the folder.
+        sent = []
+
+        def answer(route):
+            sent.append(route.request.post_data_json)
+            used = sent[-1].get("use")
+            route.fulfill(status=200 if used else 400, json={"folder": "/work/mine", "used": True, "restarting": False, "server": "x"} if used
+                          else {"error": "/work/mine already holds a workspace, so nothing was made.", "workspace": "/work/mine"})
+
+        def look(page, base):
+            page.route("**/api/setup", answer)
+            page.goto(f"{base}/")
+            page.wait_for_selector("#setup-dialog[open]")
+            before = page.is_visible("#setup-use")
+            page.fill("#setup-name", "Sam Doe")
+            page.fill("#setup-folder", "../mine")
+            page.click("#setup-go")
+            page.wait_for_selector("#setup-use:visible")
+            focused = page.evaluate("() => document.activeElement.id")
+            page.fill("#setup-folder", "../other")
+            other = page.is_visible("#setup-use")
+            page.click("#setup-go")
+            page.wait_for_selector("#setup-use:visible")
+            page.click("#setup-use")
+            page.wait_for_function("() => $('setup-note').textContent.startsWith('Using')")
+            return before, focused, other, page.inner_text("#setup-error")
+
+        with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True):
+            self.assertEqual(self.browse(look), (False, "setup-use", False, ""))
+        self.assertEqual(sent[-1], {"folder": "/work/mine", "use": True})
+
     def import_resume(self, page, base, text, name="cv.txt"):
         """Pick a resume on Profile, as with Pick a resume…, and wait for what it read."""
         page.goto(f"{base}/#profile")

@@ -2101,7 +2101,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                        "tab's History so Put back can restore it")
     p.set_defaults(func=cmd_import_resume)
     p = command("health", "check that Pyrite's own runs, boards, backups and disk are working",
-                description="Check Pyrite itself: whether the scheduled pan and daily run are running, whether calls to "
+                description="Check Pyrite itself: whether the scheduled board check and daily run are running, whether calls to "
                             "Claude and the job boards work, and whether backups, disk space and the database are sound. "
                             "Exits 0 when all is well, 1 for a warning, 2 for a failure and 3 when it couldn't check.",
                 epilog="See \"Pyrite's own health\" in docs/upkeep.md.")

@@ -5,14 +5,14 @@
 ## The schedule
 
 ```text
-05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost,
+05:15  Board check       reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost,
                          except a mail check through Gmail, which is a Claude Code run)
 07:00  Daily Claude run  judges new postings, tailors resumes, leaves a field report
 any    You               read each draft, apply on the company's site, log what comes back
 ```
 
-- **The pan** is `pyrite sweep`, which is `pyrite discover` followed by `pyrite inbox`.
-- **The daily run** is `pyrite run`, for after the pan. It needs Claude Code installed and signed in. While a pan or a tailoring batch is going, it waits for it to finish, for up to two hours, so it judges this morning's postings and never writes drafts beside the batch. When today's pan looks due and hasn't started, as when both catch up after the computer was asleep, it waits up to 15 minutes for it. While it waits, the dashboard's status line says the Claude run is waiting, and its details say what for. A run that can't start, because it waited too long or Pyrite isn't ready for it, shows on the dashboard as failed, with why.
+- **The board check** is `pyrite sweep`, which is `pyrite discover` followed by `pyrite inbox`.
+- **The daily run** is `pyrite run`, for after the board check. It needs Claude Code installed and signed in. While a board check or a tailoring batch is going, it waits for it to finish, for up to two hours, so it judges this morning's postings and never writes drafts beside the batch. When today's board check looks due and hasn't started, as when both catch up after the computer was asleep, it waits up to 15 minutes for it. While it waits, the dashboard's status line says the Claude run is waiting, and its details say what for. A run that can't start, because it waited too long or Pyrite isn't ready for it, shows on the dashboard as failed, with why.
 
 ### Setting them up
 
@@ -38,7 +38,7 @@ Open **Settings › Daily run** on the dashboard. **When it runs** shows each on
 - *Whether launchd has loaded it couldn't be confirmed*: launchd didn't say, as over SSH. Run doctor again in Terminal on the Mac itself.
 - *Pyrite can't confirm that this Mac shows them*: macOS takes a notification whether or not it's allowed to show, and tells no one. If none pops up, allow them for **Script Editor**, which macOS shows them as, under **System Settings › Notifications**. `pyrite code` shows a confirmation code without one.
 
-**By hand instead.** On Windows, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder. On Linux, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the pan at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and add Claude Code's folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Anywhere, `cron` can start the same two commands from the Pyrite folder, such as `15 5 * * * cd ~/pyrite && .venv/bin/python tools/pyrite.py sweep`.
+**By hand instead.** On Windows, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder. On Linux, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the board check at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and add Claude Code's folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Anywhere, `cron` can start the same two commands from the Pyrite folder, such as `15 5 * * * cd ~/pyrite && .venv/bin/python tools/pyrite.py sweep`.
 
 How much the run does, and which model does it, are set under **Settings** on the dashboard, in **Daily run** and **Claude**, or in `search.toml`: `triage_per_day` and `tailor_per_day` under `[run]`, and `model` and `effort` under `[claude]`. Without a `[claude]` line, Claude Code uses its own default for it.
 
@@ -50,11 +50,11 @@ effort = "high"  # low, medium, high, xhigh or max
 
 ## Pausing the daily runs
 
-**Pause** under Settings › Daily run holds the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't read the boards or use your Claude plan. Give the day to start again, or leave it empty to pause until you press **Start them again**. While they're paused, `pyrite sweep`, `pyrite run`, `pyrite discover` and `pyrite inbox` say so and do nothing, which is what a scheduled task, timer or cron job runs into, so nothing about the schedule itself changes. A held pan still makes a backup once a week, so a long pause doesn't leave you without a recent copy or push out the ones from before it. `--anyway` runs one once from a terminal, and the dashboard's own run buttons still work. The status line at the top says the runs are paused, and till when, and on the day a pause runs out **Runs back on** on To do says they start again. The Offer page offers it once you've taken an offer.
+**Pause** under Settings › Daily run holds the board check and the daily run, such as once you've taken an offer or over a holiday, so they don't read the boards or use your Claude plan. Give the day to start again, or leave it empty to pause until you press **Start them again**. While they're paused, `pyrite sweep`, `pyrite run`, `pyrite discover` and `pyrite inbox` say so and do nothing, which is what a scheduled task, timer or cron job runs into, so nothing about the schedule itself changes. A held board check still makes a backup once a week, so a long pause doesn't leave you without a recent copy or push out the ones from before it. `--anyway` runs one once from a terminal, and the dashboard's own run buttons still work. The status line at the top says the runs are paused, and till when, and on the day a pause runs out **Runs back on** on To do says they start again. The Offer page offers it once you've taken an offer.
 
 ## What the daily run judges and tailors
 
-Two scores under `[run]` in `search.toml` bound what Claude sees. A posting the pan scores under `min_score` isn't stored at all, so it never reaches Prospects. A judged posting is tailored only if it scores `tailor_min_score` or more, unless you picked it. Neither is on the Settings tab, since both change what's kept.
+Two scores under `[run]` in `search.toml` bound what Claude sees. A posting the board check scores under `min_score` isn't stored at all, so it never reaches Prospects. A judged posting is tailored only if it scores `tailor_min_score` or more, unless you picked it. Neither is on the Settings tab, since both change what's kept.
 
 Both limits count on points for skills. A title that matches a role type is worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local, and the skills under `keywords` in `[scoring]` up to 40. A blank workspace has no skill points yet, so its two limits start at 25: raise them once you've added yours under **Advanced** in Roles you want. `pyrite doctor` and **Needs you** on the Profile tab say when a limit is out of reach of every posting with your settings as they are, and when a plain match falls under `min_score` because nothing else adds points.
 
@@ -77,7 +77,7 @@ Your own picks come first, then postings whose deadline is within `decide_days`,
 
 A failed run's field report opens with one marked line, such as "The run failed at 7:00 AM: Claude was overloaded. Nothing was lost.", and a next step that fits the cause: run it again later when Claude was overloaded, sign in when Claude Code isn't signed in, or wait until your plan's limit lifts, with when if Claude said. What the run did, and what Claude said, is folded under it. **Judge** on To do and the status line give the cause and the step only. A draft Claude had begun to change when it failed goes back as it was. A run that finds Claude Code signed out stops there, and its report counts what it did before.
 
-**Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A pan stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run started with `nohup` still goes on after its terminal closes. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, even if another program has since been given the same process number, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
+**Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A board check stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run started with `nohup` still goes on after its terminal closes. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, even if another program has since been given the same process number, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
 
 ## Locking down the daily run
 

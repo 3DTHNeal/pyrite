@@ -1314,6 +1314,7 @@ function renderProfileStep(root, step) {
   const heading = h("h2", { tabindex: "-1" }, step.label);
   // A section without its own editor already says how to change it by hand, so only the others add that here.
   const byHand = def && step.meanwhile ? h("p", { class: "muted" }, withCode(step.meanwhile)) : null;
+  const inBox = Boolean(document.activeElement && document.activeElement.matches(".profile-rail-select"));
   fill(root, h("div", { class: "profile-step" },
     profileRail(step),
     h("div", { class: "profile-stage" },
@@ -1326,9 +1327,11 @@ function renderProfileStep(root, step) {
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));
-  // A new section's heading takes focus, so a screen reader announces where you are.
+  // The box of sections keeps focus as an arrow key in it changes the section, so the next one goes on from there (#683).
+  if (inBox) root.querySelector(".profile-rail-select").focus({ preventScroll: true });
+  // Any other way to a new section gives its heading focus, so a screen reader announces where you are.
   // One with a single thing left to fill in starts there instead.
-  if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) {
+  else if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) {
     if (drawn.focus) drawn.focus.focus();
     else heading.focus({ preventScroll: true });
   }

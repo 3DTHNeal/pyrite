@@ -8,7 +8,7 @@ from pathlib import Path
 import support
 
 import test_announce
-from pyrite import interviews, prep, store
+from pyrite import guide, interviews, prep, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -379,16 +379,44 @@ class Help(test_announce.InTheBrowser):
             links = page.locator("#help-pages a:visible").count()
             top = page.locator("#help-page h1").bounding_box()["y"]
             options = box.locator("option").count(), page.locator("#help-pages a").count()
+            # An arrow changes a closed box at once, so focus stays on it: the next one goes on from there (#683).
             box.focus()
-            box.select_option("mail")
-            on = self.there(page, "#help/mail")
-            return links, top, options, on, box.input_value(), page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
-        links, top, options, on, chosen, fits = self.help(steps, 390)
+            seen = []
+            for _press in range(3):
+                page.keyboard.press("ArrowDown")
+                at = page.evaluate("() => `#help/${document.querySelector('.help-pages-box').value}`")
+                page.wait_for_function("(at) => location.hash === at && helpOnShow && `#help/${helpOnShow.name}` === at", arg=at)
+                page.wait_for_timeout(150)
+                seen.append(page.evaluate("() => [document.activeElement.className, location.hash.slice(6), document.activeElement.value]"))
+            page.keyboard.press("Tab")
+            inside = page.evaluate("() => document.querySelector('#help-page').contains(document.activeElement)")
+            return links, top, options, seen, inside, page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+        links, top, options, seen, inside, fits = self.help(steps, 390)
         self.assertEqual(links, 0)
         self.assertLess(top, 420)
         self.assertEqual(options[0], options[1])
-        self.assertEqual((on[0], on[2], chosen), ("H1", True, "mail"))
+        names = [page["name"] for page in guide.pages()][1:4]
+        self.assertEqual(seen, [["help-pages-box", name, name] for name in names])
+        self.assertTrue(inside)
         self.assertTrue(fits)
+
+    def test_profiles_section_box_keeps_focus_too(self):
+        def look(page):
+            page.set_default_timeout(8000)
+            box = page.get_by_role("combobox", name="Section", exact=True)
+            box.focus()
+            seen = []
+            for _press in range(2):
+                before = page.evaluate("() => location.hash")
+                page.keyboard.press("ArrowDown")
+                page.wait_for_function("(before) => location.hash !== before", arg=before)
+                page.wait_for_timeout(300)
+                seen.append(page.evaluate("() => [document.activeElement.className, `#profile/${document.activeElement.value}` === location.hash]"))
+            # A section chosen any other way still puts focus on its heading.
+            page.evaluate("() => { document.activeElement.blur(); location.hash = '#profile/history'; }")
+            page.wait_for_function("() => document.activeElement.tagName === 'H2'")
+            return seen
+        self.assertEqual(self.browse(look, "#profile/basics", width=390, height=844), [["profile-rail-select", True]] * 2)
 
     def test_a_wide_window_keeps_the_list(self):
         self.assertEqual(self.help(lambda page: (page.locator("#help-pages select").is_visible(), page.locator("#help-pages a").first.is_visible())),

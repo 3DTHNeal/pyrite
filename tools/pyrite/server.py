@@ -156,6 +156,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/focus.js": ("focus.js", "text/javascript; charset=utf-8"),
+    "/static/hint.js": ("hint.js", "text/javascript; charset=utf-8"),
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.
@@ -1118,6 +1119,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search_on": worksearch.on(cfg),
         # Whether J, K, T, P, / and ? are keys, under Settings › Dashboard (#581). Off for a screen reader's own letters.
         "letter_keys": cfg.get("dashboard", {}).get("letter_keys", True) is not False,
+        # What each fit and the assay mean, from the guide's page of words, for their hints (#572).
+        "means": guide.means(),
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,
@@ -1980,9 +1983,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 folder, told = make_workspace(body)
             except ValueError as err:
-                return self._json({"error": str(err)}, 400)
+                # A folder that's a workspace already is named, so the form can offer to use it (#306).
+                there = getattr(err, "workspace", None)
+                return self._json({"error": getattr(err, "page", str(err)), **({"workspace": str(there)} if there else {})}, 400)
             restart = getattr(self.server, "restart_soon", None)
-            self._json({"told": told, "folder": str(folder), "restarting": restart is not None, "server": SERVER_ID})
+            self._json({"told": told, "folder": str(folder), "used": body.get("use") is True, "restarting": restart is not None, "server": SERVER_ID})
             if restart:
                 restart(folder)
             return None
@@ -2192,12 +2197,18 @@ def setup_info() -> dict[str, Any] | None:
 def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     """Setup's Make your workspace: the folder made, and what `pyrite init` would have said, a line at a time. Only while
     nothing names a workspace, so a page can never make a second one or move Pyrite off the one in use. A relative
-    folder is read from the code folder, as docs/setup.md writes them, such as ../my-job-search."""
+    folder is read from the code folder, as docs/setup.md writes them, such as ../my-job-search. With `use`, the
+    folder is a workspace already, such as one copied from another computer, and is pointed at as it is (#306)."""
     if not store.NEEDS_SETUP:
         raise ValueError("Pyrite already has a workspace, so setup can't make another. `pyrite init` in a terminal can.")
     folder_text, name = body.get("folder"), body.get("name")
     if not isinstance(folder_text, str) or not folder_text.strip():
         raise ValueError("Say which folder to make your workspace in.")
+    if body.get("use") is True:
+        if any(ord(char) < 32 for char in folder_text):
+            raise ValueError("The folder can't hold line breaks or control characters. Nothing was changed.")
+        folder = (store.CODE_ROOT / Path(folder_text.strip()).expanduser()).resolve()
+        return folder, [line.strip() for line in workspace.create(str(folder), "", use=True) if line.strip()]
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Give your name as it goes on your documents. Nothing was made.")
     if body.get("start") not in ("blank", "example") or not isinstance(body.get("git", False), bool):
@@ -2208,11 +2219,7 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     if any(ord(char) < 32 for char in folder_text + name):
         raise ValueError("The folder and name can't hold line breaks or control characters. Nothing was made.")
     folder = (store.CODE_ROOT / Path(folder_text.strip()).expanduser()).resolve()
-    try:
-        told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")),
-                                check_updates=updates)
-    except workspace.Refused as err:
-        raise ValueError(str(err)) from None
+    told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")), check_updates=updates)
     return folder, [line.strip() for line in told if line.strip()]
 
 

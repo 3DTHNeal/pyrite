@@ -19,7 +19,7 @@ PARTS = """() => { const row = document.querySelector("#radar tbody tr[data-id]"
     page: document.documentElement.scrollWidth - innerWidth }; }"""
 
 
-class Narrow(test_announce.InTheBrowser):
+class Seeded(test_announce.InTheBrowser):
     LONG = "Principal Embedded Firmware Engineer, Motor Control and Functional Safety for Collaborative Robots"
 
     def setUp(self):
@@ -30,6 +30,8 @@ class Narrow(test_announce.InTheBrowser):
                      location="Madison, WI", score=80 - n, flags=json.dumps(["No visa sponsorship", "Clearance or citizenship"] if not n else []))
         self.conn.commit()
 
+
+class Narrow(Seeded):
     def parts(self, width: int, title: str = "Firmware Engineer") -> dict:
         def look(page):
             page.set_default_timeout(8000)
@@ -73,3 +75,66 @@ class Narrow(test_announce.InTheBrowser):
         at = self.parts(1280)
         self.assertIsNotNone(at["score"])
         self.assertLess(abs(at["title"][1] - at["pass"][1]), 20)
+
+
+# Where the first job starts, which boxes show, and what the fold says.
+FILTERS = """() => { const seen = (id) => Boolean(document.getElementById(id).getClientRects().length && document.getElementById(id).checkVisibility());
+  const top = (el) => Math.round(el.getBoundingClientRect().top);
+  return { first: top(document.querySelector("#radar tbody tr[data-id]")), fold: document.querySelector("#radar-limits summary").innerText.trim(),
+    line: Math.abs(top(document.querySelector("#radar-sort")) - top(document.querySelector("#radar-limits summary"))) < 6,
+    shown: ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
+    note: document.querySelector(".radar-note").checkVisibility(), order: [...document.querySelectorAll("#view-radar :is(input, select, summary)")]
+      .filter((el) => el.checkVisibility() && !el.closest("table")).map((el) => el.id || el.tagName),
+    page: document.documentElement.scrollWidth - innerWidth }; }"""
+
+
+class Filters(Seeded):
+    """On a phone the first job is near the top: Search, then Sort beside one fold that holds every filter (#691)."""
+
+    def filters(self, steps, width: int = 390):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.wait_for_timeout(150)
+            return steps(page)
+        return self.browse(look, "#radar", width=width, height=844)
+
+    def test_the_first_job_starts_near_the_top(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                at = self.filters(lambda page: page.evaluate(FILTERS), width)
+                self.assertLessEqual(at["first"], 370)
+                self.assertEqual((at["shown"], at["fold"], at["line"], at["note"], at["page"]), (["radar-search", "radar-sort"], "Filters", True, False, 0))
+
+    def test_the_fold_holds_the_rest_and_counts_what_is_set(self):
+        def steps(page):
+            page.click("#radar-limits summary")
+            opened = page.evaluate(FILTERS)
+            page.select_option("#radar-show", "clean")
+            page.fill("#radar-min-score", "10")
+            two = page.evaluate(FILTERS)
+            page.click("#radar-limits-clear")
+            return opened, two, page.evaluate(FILTERS), page.input_value("#radar-show")
+        opened, two, cleared, listing = self.filters(steps)
+        self.assertEqual(opened["order"][:6], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-place", "radar-show"])
+        self.assertTrue(opened["line"])  # Opening it leaves Sort and the fold's own line where they were.
+        self.assertEqual((opened["note"], opened["page"]), (True, 0))
+        self.assertEqual((two["fold"], cleared["fold"], listing), ("Filters (2)", "Filters", ""))
+
+    def test_a_wide_window_is_as_it_was_and_so_is_one_made_wide_again(self):
+        def steps(page):
+            page.fill("#radar-search", "alder")
+            page.click("#radar-limits summary")
+            page.fill("#radar-min-score", "10")
+            wide = page.evaluate(FILTERS)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(200)
+            narrow = page.evaluate(FILTERS)
+            page.set_viewport_size({"width": 1280, "height": 844})
+            page.wait_for_timeout(200)
+            return wide, narrow, page.evaluate(FILTERS)
+        wide, narrow, again = self.filters(steps, 1280)
+        self.assertEqual(wide["order"][:6], ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "SUMMARY"])
+        self.assertEqual((wide["fold"], wide["note"]), ("Filters: score 10+", True))
+        self.assertEqual(narrow["fold"], "Filters (1)")
+        self.assertEqual(again, wide)

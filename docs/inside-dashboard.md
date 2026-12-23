@@ -138,7 +138,7 @@ Say Alex Rivera's draft for Globex Automation's Staff Firmware Engineer role was
 
 ## Notifications
 
-Besides codes, [`notices.py`](../tools/pyrite/notices.py) tells you what the pan and the daily run found while the dashboard was closed: a run that finished or failed, mail that looks like a reply or a scam, and jobs you're working on that close within two days. Each is off unless you set `notify_run`, `notify_mail` or `notify_closing` under `[dashboard]`. Each says how many and never which employer or why, so nothing about your search shows on a lock screen, and each is wrapped in `_quietly()`, so a failed notification never fails the run it reports on.
+Besides codes, [`notices.py`](../tools/pyrite/notices.py) tells you what the board check and the daily run found while the dashboard was closed: a run that finished or failed, mail that looks like a reply or a scam, and jobs you're working on that close within two days. Each is off unless you set `notify_run`, `notify_mail` or `notify_closing` under `[dashboard]`. Each says how many and never which employer or why, so nothing about your search shows on a lock screen, and each is wrapped in `_quietly()`, so a failed notification never fails the run it reports on.
 
 ## Help
 
@@ -148,7 +148,7 @@ Help serves this guide from the code folder the dashboard runs from, so it match
 
 [`update.py`](../tools/pyrite/update.py) treats GitHub's `main`, as `origin/main` after a fetch, as the latest, and fetches at most once an hour (`CHECK_EVERY`). `why_not()` turns each reason an update can't be done safely, such as edits of your own to tracked files, into a sentence with the git commands to run instead. `why_cant()` refuses a copy with no git, a downloaded copy, or one whose remote is `http://` or `git://`, since anyone on the network could hand over code of their own and the update would run it.
 
-`apply()` only moves forward, with `git merge --ff-only`, and runs `pip install -r` if `tools/requirements.txt` changed. `POST /api/update` refuses while a pan, Claude run or tailoring batch is going, since they run the code being replaced. Then `restart_soon()` stops the server from another thread, `serve()` starts a new dashboard on the new code, and the page polls `/api/alive` until the server id changes, then reloads. With `auto_update = true`, `_auto_updates()` does the same on its own when the button could; `check_updates = false` turns all of it off. [Updating Pyrite](dashboard.md#updating-pyrite) has the rest.
+`apply()` only moves forward, with `git merge --ff-only`, and runs `pip install -r` if `tools/requirements.txt` changed. `POST /api/update` refuses while a board check, Claude run or tailoring batch is going, since they run the code being replaced. Then `restart_soon()` stops the server from another thread, `serve()` starts a new dashboard on the new code, and the page polls `/api/alive` until the server id changes, then reloads. With `auto_update = true`, `_auto_updates()` does the same on its own when the button could; `check_updates = false` turns all of it off. [Updating Pyrite](dashboard.md#updating-pyrite) has the rest.
 
 ## Colours and icons
 

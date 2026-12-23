@@ -265,7 +265,11 @@ def open_dashboard(port: int, browse: Callable[[str], object] = webbrowser.open)
                                  "Try again in a minute, or run `pyrite serve` to see what it says.")
             time.sleep(1)
     # The key goes to the browser once, and the page keeps it. It isn't printed: `pyrite key` shows it when it's wanted.
-    browse(dashkey.link(address))
+    # webbrowser.open says False where there's no browser to open, as over SSH, so "Pyrite is open" wouldn't be true (#306).
+    if browse(dashkey.link(address)) is False:
+        print(f"Pyrite is running at {address}, but no browser could be opened here. `pyrite key` prints the link that "
+              "opens it. It keeps running after this window closes.")
+        return
     print(f"Pyrite is open at {address}. It keeps running after this window closes.")
 
 

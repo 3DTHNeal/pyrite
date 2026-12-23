@@ -72,7 +72,7 @@ It has limits that I don't paper over. It works from patterns, so it can't catch
 
 ```mermaid
 flowchart LR
-    boards[Job boards] --> sweep["Pan and rank<br/>(plain code)"]
+    boards[Job boards] --> sweep["Board check and rank<br/>(plain code)"]
     sweep --> triage["Triage and tailor<br/>(Claude)"]
     facts[(Fact bank)] --> triage
     triage --> check{"Assay<br/>(plain code)"}
@@ -85,7 +85,7 @@ flowchart LR
 
 | When | What | Uses AI? |
 |---|---|---|
-| Early morning | The morning pan reads the boards, filters and ranks postings, then checks for replies | No |
+| Early morning | The morning board check reads the boards, filters and ranks postings, then checks for replies | No |
 | After that | The [daily run](tools/pyrite/daily.py) judges new postings, tailors documents and leaves a field report | Yes |
 | Whenever | You read each draft, apply on the company's site and log what comes back | No |
 
@@ -132,7 +132,7 @@ This project runs on my real job search, and it has to be public without showing
 | What | For | Where to get it |
 |---|---|---|
 | Python 3.11 or newer | Everything | [python.org](https://www.python.org/downloads/) |
-| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume | [git-scm.com](https://git-scm.com/downloads) |
+| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume; elsewhere it's `brew install poppler` or `sudo apt install poppler-utils` | [git-scm.com](https://git-scm.com/downloads) |
 | Claude Code, signed in | Judging postings and writing the drafts. Without it, finding, scoring and the fact check still work | [Claude Code](https://code.claude.com/docs/en/setup) |
 | Word or LibreOffice | Building each resume and letter as a `.docx` and the PDF you send | [LibreOffice](https://www.libreoffice.org/download/) is free |
 

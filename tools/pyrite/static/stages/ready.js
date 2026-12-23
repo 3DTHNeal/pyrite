@@ -60,7 +60,7 @@ function readyHolds(job) {
   const add = (tone, label, text, kind = "", extra = null) => holds.push({ tone, label, text, kind, extra });
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next pan passes on it. Check it's still up before you send.`, "deadline");
+    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
@@ -81,7 +81,7 @@ function readyHolds(job) {
     add("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year.`);
   }
   if (job.unconfirmed) {
-    add("warn", "Not rechecked", "The last pan didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
+    add("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
   }
   if (job.turned_down) add("warn", "Turned you down before", `This employer turned you down ${job.turned_down_reason}. It has already said no to this resume once.`);
   if (job.rework) {
@@ -179,7 +179,7 @@ function readyHead(job) {
       job.applied_here && job.applied_here < job.company_limit
         ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
     h("div", { class: "signals" }, deadlinePill(job),
-      job.fit ? pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, "Claude's read of the fit, when it judged the posting") : null),
+      job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }
 
@@ -321,7 +321,7 @@ function readyDownDesk(job) {
   const href = safeHref(job.url);
   return readyCard(job, h("div", { class: "callout bad ready-held" },
     h("strong", {}, "The posting came down"),
-    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next pan puts the draft back in line. Pass moves it to Closed.`),
+    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Pass moves it to Closed.`),
     h("div", { class: "row" },
       href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
       stageTriage(job, "pass", "Pass"))));

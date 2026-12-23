@@ -613,7 +613,7 @@ def busy(err: BaseException) -> bool:
 def busy_said(path: Path | None = None) -> str:
     """What to say when another write held the database past the wait."""
     return (f"The database, {path or DB_PATH}, was busy with another write for over {BUSY_SECONDS} seconds, as with "
-            "a long pan or another program that has it open, so this stopped. Try again in a few minutes.")
+            "a long board check or another program that has it open, so this stopped. Try again in a few minutes.")
 
 
 def disk_full(err: BaseException, path: Path | None = None) -> bool:

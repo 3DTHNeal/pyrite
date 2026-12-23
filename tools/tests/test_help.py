@@ -4,6 +4,7 @@ The pages here are written for each test, so the docs can change without a test 
 """
 import contextlib
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -135,6 +136,50 @@ class About(Folder):
     def test_a_changelog_with_only_unreleased_has_no_latest(self):
         (self.docs.parent / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n- Soon.\n", encoding="utf-8")
         self.assertIsNone(guide.about()["latest"])
+
+
+class ShortParagraphs(unittest.TestCase):
+    """The pages you follow while doing something stay short enough to follow (#541)."""
+    PAGES = ("setup", "dashboard")
+    WORDS = 120
+
+    def test_no_paragraph_is_a_wall(self):
+        for name in self.PAGES:
+            text = re.sub(r"(?ms)^```.*?^```", "", (GUIDE / f"{name}.md").read_text(encoding="utf-8"))
+            long = [(len(line.split()), line[:60]) for line in text.splitlines() if len(line.split()) > self.WORDS]
+            self.assertEqual(long, [], f"docs/{name}.md: split it, or make it a list")
+
+    def test_the_pages_a_newcomer_opens_say_what_a_short_command_means(self):
+        # #306: the docs and Pyrite's own output say `pyrite doctor`, and nothing said that's no command of its own.
+        for name in ("README", "setup", "commands", "dashboard", "upkeep"):
+            self.assertIn("is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.",
+                          (GUIDE / f"{name}.md").read_text(encoding="utf-8"), name)
+
+    def test_every_link_between_pages_goes_to_a_heading_there(self):
+        slug = lambda heading: re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.replace("`", "").lower()))
+        pages = {path.name: path.read_text(encoding="utf-8") for path in GUIDE.glob("*.md")}
+        heads = {name: {slug(m) for m in re.findall(r"(?m)^#+ (.+?)\s*$", text)} for name, text in pages.items()}
+        lost = [f"{name}: {file or name}#{at}" for name, text in pages.items()
+                for file, at in re.findall(r"\]\(([a-z0-9-]*(?:\.md)?)#([^)]+)\)", text) if at not in heads.get(file or name, ())]
+        self.assertEqual(lost, [])
+
+
+class ScreenReader(unittest.TestCase):
+    """The guide says how to use Pyrite with a screen reader (#592), in words the page still bears out."""
+
+    def test_the_section_is_there_listed_and_true_of_the_page(self):
+        text = (GUIDE / "dashboard.md").read_text(encoding="utf-8")
+        self.assertIn("## Using Pyrite with a screen reader\n", text)
+        part = text.split("## Using Pyrite with a screen reader\n")[1].split("\n## ")[0]
+        self.assertLess(len(part.split()), 260)
+        self.assertIn("(dashboard.md#using-pyrite-with-a-screen-reader)", (GUIDE / "README.md").read_text(encoding="utf-8"))
+        page = "\n".join((server.STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "app.js"))
+        # What it names, and where the page has it, so a change to either shows here.
+        for said, there in (("**Views**", '<nav class="rail" aria-label="Views">'), ("**Skip to main content**", ">Skip to main content</button>"),
+                            ("**Go to**", '<dialog id="palette" class="dialog palette" aria-label="Go to">'),
+                            ("dialog", 'id="drawer" class="drawer" hidden role="dialog"'), ("read out", 'id="said" class="visually-hidden" role="status"')):
+            self.assertIn(said, part)
+            self.assertIn(there, page)
 
 
 class Served(Folder):

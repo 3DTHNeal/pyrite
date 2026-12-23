@@ -529,7 +529,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
     if result["error"]:
         return result
     if time.monotonic() > deadline:
-        result["error"] = "Not reached before the pan's time limit."
+        result["error"] = "Not reached before the board check's time limit."
         return result
     try:
         if kind == "workday":

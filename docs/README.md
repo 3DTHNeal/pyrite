@@ -1,15 +1,16 @@
 # The guide
 
-How to set Pyrite up and use it day to day, and how each part of it works inside. The [project README](../README.md) says what Pyrite is and why it's built the way it is. The first three parts are about using it. [How it works](#how-it-works) explains the machinery: what happens at each step, where things are kept, and why. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+How to set Pyrite up and use it day to day, and how each part of it works inside. The [project README](../README.md) says what Pyrite is and why it's built the way it is. The first three parts are about using it. [How it works](#how-it-works) explains the machinery: what happens at each step, where things are kept, and why. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ## Getting started
 
 | Page | What's in it |
 |---|---|
+| [Words Pyrite uses](words.md) | What each word on the dashboard means, in a sentence: a board check, the assay, a fit, a Score, a Priority and each stage |
 | [Setting up](setup.md) | The guided way from `Pyrite.cmd` or its Mac and Linux launchers, making your workspace from the dashboard or with `init`, its files, `doctor`, and the pre-push check for a public fork |
 | [Writing the documents](documents.md) | The form a master resume and letter are written in, importing the resume you have, building an application by hand, and a generic resume for no posting |
 | [Your first week](first-week.md) | From the first board check to the first application you send: Prospects, Run Claude now, reading a draft and I applied |
-| [The dashboard](dashboard.md) | Starting it, what its parts are called, the stage icons, what each colour means, the to-do list, the job panel, keyboard keys, the buttons that start a run, Help, Settings and updating Pyrite |
+| [The dashboard](dashboard.md) | Starting it, what its parts are called, the stage icons, what each colour means, the to-do list, the job panel, keyboard keys, [using it with a screen reader](dashboard.md#using-pyrite-with-a-screen-reader), the buttons that start a run, Help, Settings and updating Pyrite |
 | [What leaves this computer](privacy.md) | What stays in your workspace, what each feature sends and to whom, what every Claude run sends to Anthropic, and how to remove everything |
 
 ## Day to day
@@ -28,7 +29,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 
 | Page | What's in it |
 |---|---|
-| [Scheduling and Claude runs](schedule.md) | The morning pan and the daily run, what the run judges and tailors and in what order, how it's locked down, a run stopped by a change to your profile, and what Claude usage counts |
+| [Scheduling and Claude runs](schedule.md) | The morning board check and the daily run, what the run judges and tailors and in what order, how it's locked down, a run stopped by a change to your profile, and what Claude usage counts |
 | [Reply detection](mail.md) | Reading Gmail through the connector, or any mailbox over IMAP, what counts as a reply, and scam warnings |
 | [Looking after Pyrite](upkeep.md) | Stopping the dashboard, starting it at sign-in, backups and **Put back**, moving to another computer, taking your data out, uninstalling, and what to do when a run didn't happen or the dashboard won't open |
 | [Common commands](commands.md) | `sweep`, `run`, `discover`, `sources`, `rescore`, `queue`, `gaps`, `status` and `refresh`, their JSON output, and where every other command is covered |
