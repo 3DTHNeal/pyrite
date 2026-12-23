@@ -491,14 +491,14 @@ class Hub(Profile):
             return found["status"], found["summary"]
         pan, run = {"time": "05:15", "disabled": False}, {"time": "07:00", "disabled": False}
         self.assertEqual(card({"pan": None, "run": None}), ("not_set", "Nothing starts by itself yet, reply detection not set up"))
-        self.assertEqual(card({"pan": pan, "run": None}, True), ("not_set", "Pan 05:15, no daily run yet, replies from mail (IMAP)"))
-        self.assertEqual(card({"pan": None, "run": run}), ("not_set", "Daily run 07:00, no pan yet, reply detection not set up"))
-        self.assertEqual(card({"pan": pan, "run": run}, True), ("set", "Pan 05:15, daily run 07:00, replies from mail (IMAP)"))
+        self.assertEqual(card({"pan": pan, "run": None}, True), ("not_set", "Board check 05:15, no daily run yet, replies from mail (IMAP)"))
+        self.assertEqual(card({"pan": None, "run": run}), ("not_set", "Daily run 07:00, no board check yet, reply detection not set up"))
+        self.assertEqual(card({"pan": pan, "run": run}, True), ("set", "Board check 05:15, daily run 07:00, replies from mail (IMAP)"))
         # Reply detection is optional, so it's named and never counted: both runs make the section set without it.
-        self.assertEqual(card({"pan": pan, "run": run}), ("set", "Pan 05:15, daily run 07:00, reply detection not set up"))
+        self.assertEqual(card({"pan": pan, "run": run}), ("set", "Board check 05:15, daily run 07:00, reply detection not set up"))
         # A run that's turned off doesn't start, and one whose time can't be read is still there.
         self.assertEqual(card({"pan": pan, "run": {"time": None, "disabled": True}}, False),
-                         ("not_set", "Pan 05:15, daily run scheduled (turned off), reply detection's last check failed"))
+                         ("not_set", "Board check 05:15, daily run scheduled (turned off), reply detection's last check failed"))
         # With no Task Scheduler to ask, it says where the schedule is and doesn't call it set.
         with mock.patch.object(profile.schedule, "WINDOWS", False):
             self.assertEqual(card(None), ("not_set", "Scheduling is done outside Pyrite here, reply detection not set up"))
@@ -506,7 +506,7 @@ class Hub(Profile):
             self.assertEqual(card(None), ("not_set", "Settings › Daily run has the schedule, reply detection not set up"))
         config = tomledit.set_value(profile.read("config"), "inbox", "source", "gmail")
         (self.root / "profile" / "search.toml").write_bytes(config.encode())
-        self.assertEqual(card({"pan": pan, "run": run}, True)[1], "Pan 05:15, daily run 07:00, replies from Gmail")
+        self.assertEqual(card({"pan": pan, "run": run}, True)[1], "Board check 05:15, daily run 07:00, replies from Gmail")
         with mock.patch.object(store, "IS_EXAMPLE", True):
             self.assertEqual(card(None), ("set", "The demo starts no runs by itself"))
 

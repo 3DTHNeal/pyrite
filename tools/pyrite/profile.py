@@ -491,7 +491,7 @@ def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
         # No Task Scheduler to ask, or it didn't answer. Other systems start the runs themselves, where Pyrite can't look.
         where = "Scheduling is done outside Pyrite here" if not schedule.WINDOWS else "Settings › Daily run has the schedule"
         return False, f"{where}, {replies}"
-    named = {"pan": "pan", "run": "daily run"}
+    named = {"pan": "board check", "run": "daily run"}
     going = [f"{named[run]} {task['time'] or 'scheduled'}{' (turned off)' if task['disabled'] else ''}"
              for run, task in tasks.items() if task]
     missing = [named[run] for run, task in tasks.items() if not task]
@@ -519,7 +519,7 @@ def _workspace_summary() -> tuple[bool, str]:
         return True, "The demo's fictional example"
     failed = backup.daily_failed(store.ROOT)
     if failed:
-        return False, f"The pan's daily backup failed: {failed.split('. ')[0].rstrip('.')}."
+        return False, f"The daily backup failed: {failed.split('. ')[0].rstrip('.')}."
     made = backup.latest(store.ROOT)
     if made is None:
         return False, "No backup here yet"
@@ -556,7 +556,7 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
     found: list[dict[str, Any]] = []
     if unusable:
         found.append({"severity": "bad", "title": unusable,
-                      "detail": "Pyrite reads every setting from it, so pans and the daily run stop until it's fixed. "
+                      "detail": "Pyrite reads every setting from it, so board checks and the daily run stop until it's fixed. "
                                 "Fix it in a text editor, then come back here.", "step": None})
     if not store.IS_EXAMPLE:  # The demo is the example on purpose, so it has nothing left to set up.
         # Settings that can't be read would only add findings about settings that look missing.
