@@ -307,6 +307,8 @@ def panel_fix(job) -> str | None:
 STEPS = {"resume": "Refresh resume", "letter": "Refresh cover letter", "edit": "Edit {lines}", "confirm": "Confirm or change {lines}",
          "recheck": "Fix this, then Check again", None: "Tailor this one first"}
 NOT_IN = "aren't in your facts"
+# What a finding about a title, an employer or its dates says, which is a line your facts don't back too.
+YOUR_RECORD = "your record"
 # As much of a finding as To do gives, since its line is cut short on a phone and the panel has it whole.
 STEP_WHY = 120
 
@@ -363,6 +365,12 @@ def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str
     says = {(at["file"], line["line"]): value["fact"]["says"] for at in view["check_where"]["errors"] if at
             for value in at["values"] if value.get("fact") for line in value["lines"]}
     box = blocked_box(view)
+    if fix == "edit" and len(box["lines"]) > 1:
+        # Said once: "Edit 2 lines: 2 lines are blocked" says nothing twice (#705).
+        unbacked = all(line["values"] or line["claims"] or any(YOUR_RECORD in note for note in line["notes"]) for line in box["lines"])
+        others = f" {_count(len(box['other']), 'other problem')}." if box["other"] else ""
+        whose = "your facts don't back" if unbacked else "the assay blocked"
+        return f"{STEPS[fix].format(lines=_count(len(box['lines']), 'line'))} {whose}.{others}"
     lines = _count(len(box["lines"]), "line") if box["lines"] else "the draft"
     why = _box_why(box, says)
     return f"{STEPS[fix].format(lines=lines)}{f': {why}' if why else '.'}"

@@ -339,6 +339,17 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
     return checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources"))
 
 
+def changed_said(changed: list[str]) -> str:
+    """What changed_since_check() found, in a sentence, for To do, the panel and the Ready to send page: the checker's own
+    update is no change to a file of yours, so it's said as what it is (#705)."""
+    files = [name for name in changed if name != checks.CHECKER_KEY]
+    named = " and ".join(part for part in (", ".join(files[:-1]), *files[-1:]) if part)
+    if len(files) == len(changed):
+        return f"{named} changed after the assay passed it." if files else ""
+    updated = "The assay was updated since it passed this."
+    return f"{updated} {named} changed after that pass." if files else updated
+
+
 def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Every draft that can go now, in send_order(): ready, never sent, its posting still up, and its pass still
     covering its files. What the run wrote today and what earlier runs left waiting alike."""

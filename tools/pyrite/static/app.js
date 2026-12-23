@@ -1291,7 +1291,7 @@ function cardMeta(job) {
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
   if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
-  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
+  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", job.changed_said));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
   if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
@@ -3624,7 +3624,7 @@ function changedBlock(job) {
   if (!changed.length) return null;
   return h("div", { class: "callout bad" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${changed.join(", ")} changed after this draft passed, so the pass no longer covers what's on file. Check it again before you send it.`),
+    h("p", {}, `${job.changed_said} Check it again before you send it.`),
     recheckButton(job));
 }
 

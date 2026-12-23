@@ -124,6 +124,28 @@ class SendOrder(Base):
         self.assertIn("profile/facts.md changed after the assay passed it", item["detail"])
         self.assertNotIn("files", server.INBOX_CAUSES["Check again"])
 
+    def test_check_again_says_when_its_the_assay_that_moved_on(self):
+        # Everyone with a ready draft sees this on the first day after an update that raises the checker's version (#705).
+        assay = "The assay was updated since it passed this."
+        ask = "Check it again before you send it."
+        for changed, said in ((["the assay"], f"{assay} {ask}"),
+                              (["resume.md"], f"resume.md changed after the assay passed it. {ask}"),
+                              (["resume.md", "profile/facts.md"], f"resume.md and profile/facts.md changed after the assay passed it. {ask}"),
+                              (["a.md", "b.md", "c.md"], f"a.md, b.md and c.md changed after the assay passed it. {ask}"),
+                              (["profile/facts.md", "the assay"], f"{assay} profile/facts.md changed after that pass. {ask}")):
+            with self.subTest(changed=changed):
+                self.conn.execute("DELETE FROM jobs")
+                job = self.ready("Halcyon", "strong", 90)
+                with mock.patch.object(server, "_changed_since_check", return_value=changed):
+                    state = server.build_state(self.conn, CFG)
+                item = next(o for o in state["orders"] if o["job_id"] == job)
+                self.assertEqual((item["kind"], item["detail"]), ("Check again", said))
+                self.assertEqual(f"{next(j for j in state['jobs'] if j['id'] == job)['changed_said']} {ask}", said)
+
+    def test_a_draft_that_hasnt_changed_has_nothing_to_say(self):
+        self.ready("Halcyon", "strong", 90)
+        self.assertEqual(server.build_state(self.conn, CFG)["jobs"][0]["changed_said"], "")
+
     def test_documents_says_a_changed_draft_needs_checking_where_the_verdict_goes(self):
         # Documents is where the verdict is (#306): a draft whose pass no longer covers it says so there too, rather
         # than showing no verdict at all.

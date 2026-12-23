@@ -496,6 +496,19 @@ class BlockedJob(ClaudeRun):
         self.assertTrue(job["hand_edited"])
         self.assertEqual(job["blocked_fix"], "edit")
         self.assertEqual(self.todo()["detail"], "Edit 1 line: 5, PhD and MSc aren't in your facts. The daily run leaves your edit alone.")
+        # Several lines are said once, whatever each is blocked for (#705).
+        leaves = "The daily run leaves your edit alone."
+        for added, said in ((["- Ran 77 rigs.", "- Ran 88 rigs."], "Edit 2 lines your facts don't back."),
+                            (["- Deputy head of the pump software group.", "- Acting Director of Firmware for the warehouse program."],
+                             "Edit 2 lines your facts don't back."),
+                            (["- Deputy head of the pump software group.", "- Ran 77 rigs.", "- Ran 88 rigs."],
+                             "Edit 3 lines your facts don't back."),
+                            # A link is no fact, so the facts aren't what's wrong with that line.
+                            (["- See example.org/portfolio for the bench rig work.", "- Ran 77 rigs."], "Edit 2 lines the assay blocked.")):
+            with self.subTest(added=added):
+                drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + "\n" + "\n".join(added) + "\n"})
+                self.assertEqual(self.todo()["detail"], f"{said} {leaves}")
+        drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{MENTORED}\n"})
         # A Claude run that wrote nothing that was kept, as one that failed, or a refresh whose every try the assay
         # blocked, which puts the edited files back, leaves the edit as it was (round 3's adversarial review, 2).
         self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'tailor', 0)",

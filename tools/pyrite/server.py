@@ -95,6 +95,7 @@ from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
 from .pipeline import (
     build_trouble,
+    changed_said,
     changed_since_check,
     edited_by_hand,
     finish_job,
@@ -272,6 +273,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["quiet"] = job["status"] == "applied" and (job["days_since_applied"] or 0) >= run["quiet_days"]
     job["url"] = safe_url(job["url"])
     job["changed_since_check"] = _changed_since_check(job, cfg)
+    job["changed_said"] = changed_said(job["changed_since_check"])
     # A draft that still opens with your name from before you changed it can't pass Check again, which doesn't change
     # drafts, so the Ready desk says what to do instead (#364).
     job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
@@ -569,8 +571,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 continue
             orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
-                           "detail": joined(_deadline_text(job), f"{', '.join(job['changed_since_check'])} changed after the assay passed it, "
-                                                         "so check it again before you send.", first)})
+                           "detail": joined(_deadline_text(job), job["changed_said"], "Check it again before you send it.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
