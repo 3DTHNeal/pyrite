@@ -556,6 +556,20 @@ def write_review(items: list[tuple[str, str]], cfg: dict[str, Any], evidence_dig
     return f"{FOLDER}/{REVIEW}"
 
 
+def reseal(cfg: dict[str, Any], review_digest: str, evidence_digest: str) -> None:
+    """Seal the review there is again, against the evidence and the rules every line of it has just passed. Only
+    aiusage_review.check_again() calls this. It writes seal.json alone, and refuses a review that isn't the one checked."""
+    from .checks import CHECKER_VERSION
+
+    found = read_seal()
+    recorded = found.get("review") or {}
+    if recorded.get(REVIEW) != review_digest or _digest(_folder() / REVIEW) != review_digest:
+        raise ValueError("The review changed while it was being checked, so nothing was sealed. Check it again.")
+    found["review"] = {**recorded, EVIDENCE: evidence_digest, "rules": rules_digest(cfg), "checker": CHECKER_VERSION,
+                       "checked": store.now()}
+    _write_seal(found)
+
+
 def hidden_ids(root: Path | None = None) -> set[str]:
     try:
         found = json.loads((_folder(root) / HIDDEN).read_text(encoding="utf-8"))
@@ -568,14 +582,16 @@ def hidden_ids(root: Path | None = None) -> set[str]:
 def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[str, Any]:
     """The review as it stands: "none" with no review, "broken" when review.md was changed after Pyrite wrote it,
     "stale" when the evidence or the rules it was checked against have changed since, and "sealed" when it holds. Only a
-    sealed review counts as a source. Each line comes with whether you've hidden it."""
+    sealed review counts as a source. Each line comes with whether you've hidden it. "checkable" says whether a stale one
+    can be checked again as it is (aiusage_review.check_again())."""
     from .checks import CHECKER_VERSION
 
     cfg = store.load_config() if cfg is None else cfg
     folder = _folder(root)
     path = folder / REVIEW
     evidence = evidence_problem(root)
-    found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "over": 0, "lines": [],
+    found: dict[str, Any] = {"status": "none", "why": "", "written": "", "checked": "", "checkable": False, "dropped": 0, "over": 0,
+                             "lines": [],
                              "evidence": {"problem": evidence, "missing": not (folder / EVIDENCE).is_file(), "path": f"{FOLDER}/{EVIDENCE}",
                                           "gathered": (read_seal(root).get("evidence") or {}).get("gathered", ""),
                                           "sources": evidence_sources(root)},
@@ -590,7 +606,7 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     found["lines"] = [{**line, "hidden": line["id"] in hidden} for line in parse_review(text)]
     recorded = read_seal(root).get("review") or {}
     found["written"], found["dropped"] = recorded.get("written", ""), recorded.get("dropped", 0)
-    found["over"] = recorded.get("over", 0)
+    found["over"], found["checked"] = recorded.get("over", 0), recorded.get("checked", "")
     if recorded.get(REVIEW) != _digest(path):
         found["status"] = "broken"
         found["why"] = (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used as a "
@@ -609,8 +625,9 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
         changed.append("Pyrite's fact checker is a newer version")
     if changed:
         found["status"] = "stale"
+        found["checkable"] = evidence is None and bool(found["lines"])
         found["why"] = (f"The review was checked before {' and '.join(changed)}, so it isn't used as a source until it's "
-                        "run again.")
+                        + ("checked again or run again." if found["checkable"] else "run again."))
         return found
     found["status"] = "sealed"
     return found
@@ -943,6 +960,10 @@ RUN_AGAIN = ("Run `pyrite ai-usage review`, or Run again on the Profile tab. To 
              "rather than editing the file.")
 
 
+CHECK_AGAIN = ("Run `pyrite ai-usage check`, or press Check again on the Profile tab. It uses no Claude, and seals the "
+               "review again if every line still passes. If one doesn't, run the review again.")
+
+
 def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Notes for `pyrite doctor` when the evidence or the review was changed by hand, or the review is out of date. Only
     notes: the review is optional, and nothing else waits on it."""
@@ -965,10 +986,11 @@ def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                       "detail": "It came with the example's profile, and its figures aren't yours. Gather your own evidence "
                                 "and run the review on the Profile tab."})
     elif now["status"] == "stale":
-        found.append({"what": now["why"], "fix": RUN_AGAIN,
+        found.append({"what": now["why"], "fix": CHECK_AGAIN if now["checkable"] else RUN_AGAIN,
                       "title": "Your AI usage review is out of date, so it isn't used.",
                       "detail": "Something it was checked against has changed since: the evidence, your rules for what drafts "
-                                "may say, or Pyrite's fact checker. Run it again on the Profile tab."})
+                                "may say, or Pyrite's fact checker. "
+                                + ("Check it again" if now["checkable"] else "Run it again") + " on the Profile tab."})
     return [{**todo, "severity": "info", "step": "ai_usage"} for todo in found]
 
 
@@ -996,7 +1018,10 @@ def described(now: dict[str, Any]) -> str:
         return now["evidence"]["problem"] or "Evidence gathered, no review yet. `pyrite ai-usage review` writes one."
     said = {"sealed": "The review is sealed, and its fact lines are used where a job asks for AI skills.",
             "broken": now["why"], "stale": now["why"]}[now["status"]]
-    out = [said, f"Written {now['written'][:10]}." if now["written"] else ""]
+    checked = f", checked again {now['checked'][:10]}" if now["checked"] else ""
+    out = [said, f"Written {now['written'][:10]}{checked}." if now["written"] else ""]
+    if now["checkable"]:
+        out.append("`pyrite ai-usage check` checks its lines again, with no Claude.")
     section = None
     for line in now["lines"]:
         if line["section"] != section:

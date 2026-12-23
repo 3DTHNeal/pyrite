@@ -2026,6 +2026,13 @@ class Handler(BaseHTTPRequestHandler):
 
                 said = aiusage.gathered_said(aiusage.gather(cfg, conn))
                 return self._json({"said": said, **_ai_usage_page(conn, cfg)})
+            if path == "/api/ai-usage/check":
+                # Check an out of date review's lines again. Only code reads them, and only the seal can change.
+                from . import aiusage_review
+
+                checked = aiusage_review.check_again(conn, cfg)
+                return self._json({"said": checked["said"] if checked["sealed"] else "", "checked_again": checked,
+                                   **_ai_usage_page(conn, cfg)})
             if path == "/api/ai-usage/line":
                 # Hide or show one line of the review. Only its id is read: no text from the page reaches the review.
                 from . import aiusage

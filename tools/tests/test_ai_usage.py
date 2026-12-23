@@ -1720,5 +1720,168 @@ class LineEndings497(Reviewed):
         self.assertIn("example/profile/ai-usage/** -text", rules)
 
 
+# ---------- #498: checking a stale review again, with no Claude ----------
+
+class Stale498(Reviewed):
+    """A sealed review whose evidence has been gathered again since, with one repository more, so it's out of date."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+        self.folder = self.root / aiusage.FOLDER
+        aiusage.hide(self.line(GOOD["Working style"][0])["id"])
+        aiusage.gather(self.settings, self.conn)  # Pyrite's record now has the review's own run.
+        self.fake()  # Any Claude run from here fails the test.
+
+    def line(self, text):
+        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+
+    def theirs(self):
+        """The two files a check must never touch, byte for byte."""
+        return [(self.folder / name).read_bytes() for name in (aiusage.REVIEW, aiusage.HIDDEN)]
+
+    def stricter(self):
+        return {**self.settings, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], "Copilot"]}}
+
+
+class CheckAgain498(Stale498):
+    def check(self, cfg=None):
+        return aiusage_review.check_again(self.conn, cfg or self.settings)
+
+    def test_a_review_whose_lines_all_still_pass_is_sealed_again_with_no_claude(self):
+        before, stale = self.theirs(), aiusage.state(self.settings)
+        self.assertEqual(stale["status"], "stale")
+        self.assertTrue(stale["checkable"])
+        found = self.check()
+        self.assertEqual((found["sealed"], found["failed"]), (True, []))
+        self.assertIn("All 6 lines still pass", found["said"])
+        now = aiusage.state(self.settings)
+        self.assertEqual((now["status"], now["why"], now["checkable"]), ("sealed", "", False))
+        self.assertEqual(self.theirs(), before)
+        self.assertEqual(aiusage.fact_lines(self.settings), USED)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(now["written"], stale["written"])  # Written when it was, and checked now.
+        self.assertTrue(now["checked"])
+
+    def test_a_newer_checker_is_a_reason_of_its_own(self):
+        self.check()
+        with mock.patch.object(checks, "CHECKER_VERSION", "a newer one"):
+            self.assertEqual(aiusage.state(self.settings)["status"], "stale")
+            self.assertTrue(self.check()["sealed"])
+            self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+
+    def test_a_line_that_fails_is_named_and_the_review_stays_out_of_date(self):
+        before, sealed = self.theirs(), (self.folder / aiusage.SEAL).read_bytes()
+        found = self.check(self.stricter())
+        self.assertFalse(found["sealed"])
+        self.assertEqual({line["text"] for line in found["failed"]},
+                         {GOOD["Strengths"][0], aiusage.plain_line(GOOD["Fact lines"][1])})
+        for line in found["failed"]:
+            self.assertTrue(line["errors"])
+            self.assertIn(line["id"], {item["id"] for item in aiusage.state(self.settings)["lines"]})
+        self.assertIn("2 of 6 lines no longer pass", found["said"])
+        self.assertEqual((self.theirs(), (self.folder / aiusage.SEAL).read_bytes()), (before, sealed))
+        self.assertEqual(aiusage.state(self.stricter())["status"], "stale")
+
+    def test_a_figure_the_new_evidence_changed_fails_its_fact_line(self):
+        git(self.records / "rig", "commit", "-q", "--allow-empty", "-m", "More\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+            when="2026-07-01T12:00:00+00:00")
+        aiusage.gather(self.settings, self.conn)
+        found = self.check()
+        self.assertEqual([line["text"] for line in found["failed"]], [USED[1]])
+
+    def test_a_hidden_line_is_checked_too_since_showing_it_asks_nothing(self):
+        aiusage.hide(self.line(GOOD["Strengths"][0])["id"])
+        aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
+        self.assertEqual(len(self.check(self.stricter())["failed"]), 2)
+
+    def test_what_it_refuses(self):
+        def broken():
+            path = self.folder / aiusage.REVIEW
+            path.write_text(path.read_text(encoding="utf-8").replace("Made 1 commit", "Made 2 commits"), encoding="utf-8")
+
+        def evidence():
+            path = self.folder / aiusage.EVIDENCE
+            path.write_text(path.read_text(encoding="utf-8").replace("5 prompts", "50 prompts"), encoding="utf-8")
+
+        cases = ((broken, "changed after Pyrite wrote it"), (evidence, "changed by hand"),
+                 (lambda: (self.folder / aiusage.EVIDENCE).unlink(), "No evidence"),
+                 (lambda: (self.folder / aiusage.REVIEW).unlink(), "no review"),
+                 (lambda: shutil.copy(store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE, self.folder), "fictional example"))
+        kept = {path.name: path.read_bytes() for path in self.folder.iterdir()}
+        for change, said in cases:
+            with self.subTest(said=said):
+                change()
+                seal = (self.folder / aiusage.SEAL).read_bytes()
+                self.assertFalse(aiusage.state(self.settings)["checkable"])
+                with self.assertRaisesRegex(ValueError, said):
+                    self.check()
+                self.assertEqual((self.folder / aiusage.SEAL).read_bytes(), seal)
+                for name, data in kept.items():
+                    (self.folder / name).write_bytes(data)
+        with mock.patch.object(aiusage.store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
+            self.check()
+
+    def test_a_sealed_review_has_nothing_to_check(self):
+        self.check()
+        sealed = (self.folder / aiusage.SEAL).read_bytes()
+        self.assertIn("nothing to check", self.check()["said"])
+        self.assertEqual((self.folder / aiusage.SEAL).read_bytes(), sealed)
+
+    def test_it_waits_for_a_review_being_written(self):
+        with mock.patch.object(tasks, "latest", return_value={tasks.AI_USAGE: {"state": "running"}}), \
+                self.assertRaisesRegex(ValueError, "being written"):
+            self.check()
+
+    def test_doctor_and_the_section_say_theres_a_way_back_without_claude(self):
+        self.assertIn("checked again", aiusage.state(self.settings)["why"])
+        todo = next(todo for todo in support.WORKSPACE_TODOS(self.root, self.settings) if todo.get("step") == "ai_usage")
+        self.assertIn("pyrite ai-usage check", todo["fix"])
+
+
+class CommandLine498(Stale498):
+    def command(self, *argv, cfg=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(cli, "load_config", return_value=cfg or self.settings), \
+                mock.patch.object(cli, "_as_json", return_value=False):
+            cli.main(list(argv))
+        return out.getvalue()
+
+    def test_check_seals_it_again(self):
+        self.assertIn("sealed again", self.command("ai-usage", "check"))
+        self.assertIn("The review is sealed", self.command("ai-usage"))
+
+    def test_check_names_the_lines_that_fail_and_ends_as_a_failure(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.command("ai-usage", "check", cfg=self.stricter())
+        self.assertIn(GOOD["Strengths"][0], str(stopped.exception))
+        self.assertIn("Copilot", str(stopped.exception))
+
+
+class Page498(Stale498, support.OnThePage):
+    def test_check_again_is_offered_and_seals_it(self):
+        def look(page, dialogs):
+            page.locator("#profile button, main button", has_text="Check again").click()
+            page.locator(".pill", has_text="Sealed").wait_for()
+            return page.locator("#profile button, main button", has_text="Check again").count(), page.locator(".toast").all_inner_texts()
+        left, toasts = self.on_page(look, "#profile/ai_usage", cfg=self.settings)
+        self.assertEqual(left, 0)
+        self.assertIn("All 6 lines still pass", " ".join(toasts))
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+
+    def test_a_line_that_fails_is_named_beside_the_button_with_why(self):
+        cfg = self.stricter()
+
+        def look(page, dialogs):
+            page.locator("#profile button, main button", has_text="Check again").click()
+            page.locator(".ai-usage-failed").wait_for()
+            return page.locator(".ai-usage-failed").inner_text(), page.locator("[aria-label='The review'] .pill").inner_text()
+        said, pill = self.on_page(look, "#profile/ai_usage", cfg=cfg)
+        self.assertIn(GOOD["Strengths"][0], said)
+        self.assertIn("Copilot", said)
+        self.assertIn("Out of date", pill)
+
+
 if __name__ == "__main__":
     unittest.main()

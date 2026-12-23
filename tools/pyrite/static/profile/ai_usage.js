@@ -3,8 +3,9 @@
 // AI's, not yours, so this section only shows it: there's no box to edit it in. What you can edit is what the evidence
 // is counted from, the transcripts, repos and authors lists under [ai_usage] in search.toml, drafted and saved like any
 // other section; the server's drafter changes those three lists and nothing else. Gather evidence counts the evidence
-// again from what's saved there, Run again starts the review as a run of its own, and each line has Hide or Show, which
-// the server keeps apart from the sealed text. Nothing here sends anything anywhere.
+// again from what's saved there, Run again starts the review as a run of its own, Check again holds an out of date one's
+// lines to what there is now with no Claude, and each line has Hide or Show, which the server keeps apart from the
+// sealed text. Nothing here sends anything anywhere.
 
 const AI_USAGE_STATES = {
   sealed: ["good", "Sealed, used where a job asks for AI skills"],
@@ -84,7 +85,7 @@ profileStep("ai_usage", {
     const runPanel = (data) => {
       const running = data.run && data.run.state === "running";
       const why = (data.evidence && data.evidence.missing ? "Gather the evidence first." : data.not_ready) || (running ? "The review is being written now." : data.refusal || "");
-      const go = h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
+      const go = h("button", { class: data.checkable ? "btn" : "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
         data.status === "none" ? "Write the review" : "Run again");
       go.addEventListener("click", async () => {
         go.disabled = true;
@@ -98,17 +99,26 @@ profileStep("ai_usage", {
           go.disabled = false;
         }
       });
+      // An out of date review can be checked as it stands, for free, so that comes before running it again.
+      const check = data.checkable ? h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || running,
+        onclick: () => send("/api/ai-usage/check", {}, check) }, "Check again") : null;
+      const failed = data.checked_again && !data.checked_again.sealed ? data.checked_again : null;
       const [tone, said] = AI_USAGE_STATES[data.status] || ["", data.status];
       return h("section", { class: "panel stack", "aria-label": "The review" },
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "The review"), h("span", { class: "spacer" }), pill(tone, said)),
-        h("p", {}, "Claude's judgment of the evidence, with no tools and nothing else to read. Every line was checked against "
-          + "the evidence by the assay, and a line that never passed was dropped."),
+        h("p", {}, "Claude's judgment of the evidence, with nothing else to read. The assay checked every line, and dropped any "
+          + "that never passed."),
         data.why ? h("p", { class: data.status === "broken" ? "error" : "muted" }, data.why) : null,
         data.written ? h("small", { class: "muted" }, `Written ${data.written.slice(0, 10)}`
+          + (data.checked ? `, checked again ${data.checked.slice(0, 10)}` : "")
           + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing` : "")
           + (data.over ? `${data.dropped ? " and" : ", with"} ${profileCount(data.over, "line")} over a section's limit left out` : "")
           + ".") : null,
-        h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("ai_usage")}`, " ", sendsLine("ai_usage")])),
+        h("div", { class: "part-actions" }, check, go, h("span", { class: "muted" }, check ? "Check again uses no Claude. " : null,
+          why || [`${check ? "Run again uses" : "Uses"} your Claude plan. ${spendShort("ai_usage")}`, " ", sendsLine("ai_usage")])),
+        failed ? h("div", { class: "callout bad ai-usage-failed", role: "alert" }, h("b", {}, failed.said),
+          h("ul", { class: "ai-usage-lines" }, failed.failed.map((line) => h("li", {}, h("div", {}, line.text),
+            line.errors.map((why) => h("div", { class: "muted" }, why)))))) : null,
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null);
     };
 

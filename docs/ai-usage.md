@@ -56,7 +56,9 @@ The review is worth something only while it stays what it is: an AI's reading of
 |---|---|---|
 | **Sealed** | `review.md` is as Pyrite wrote it, checked against the evidence and rules there are now | Where a job asks for AI skills |
 | **Changed by hand** | `review.md` was changed after Pyrite wrote it, so its seal is broken. The section, `pyrite doctor` and the fact check each say so | Nowhere, until it's run again |
-| **Out of date** | The evidence was gathered again, the `[guard]` rules or the names your fact bank forbids changed, or Pyrite's fact checker is newer | Nowhere, until it's run again |
+| **Out of date** | The evidence was gathered again, the `[guard]` rules or the names your fact bank forbids changed, or Pyrite's fact checker is newer | Nowhere, until it's checked again or run again |
+
+**Check again** shows on one that's out of date, and `pyrite ai-usage check` does the same. It holds every line, hidden ones too, to the evidence and rules there are now, as the run that wrote it did, with no Claude. If they all pass, the review is sealed again as it was. If any fails, it says which and why, and the review stays out of date: no line is dropped or reworded, since they're the AI's. It isn't offered when the evidence was changed by hand or is missing. Gather it again first.
 
 **Run again** writes a fresh review over the old one. A seal is a hash, so it shows that a file changed, not who changed it: it keeps the review from being edited by accident or in passing, rather than proving anything to a stranger. The evidence is sealed the same way: changed by hand, it can't be reviewed until it's gathered again.
 

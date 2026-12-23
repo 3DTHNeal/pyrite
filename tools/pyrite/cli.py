@@ -810,6 +810,24 @@ def cmd_ai_usage(args):
         else:
             print(aiusage.gathered_said(found))
         return
+    if args.action == "check":
+        from . import aiusage_review
+
+        with closing(_open_db()) as conn:
+            try:
+                checked = aiusage_review.check_again(conn, load_config())
+            except ValueError as err:
+                sys.exit(str(err))
+        if _as_json(args):
+            _print_json(checked)
+            if not checked["sealed"]:
+                sys.exit(1)
+        elif checked["sealed"]:
+            print(checked["said"])
+        else:
+            sys.exit("\n".join([checked["said"], *(f"\n{line['section']}: {line['text']}\n" + "\n".join(
+                f"  - {error}" for error in line["errors"]) for line in checked["failed"])]))
+        return
     if args.action in ("hide", "show"):
         if not args.line:
             sys.exit(f"Say which line to {args.action}, by the id `pyrite ai-usage` lists it with.")
@@ -1846,9 +1864,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
                             "the evidence supports, in profile/ai-usage/review.md.",
                 epilog="See docs/profile.md under AI usage review.")
-    p.add_argument("action", nargs="?", choices=("gather", "review", "hide", "show"),
-                   help="gather the evidence, run the review, or hide or show one of its lines. Left out, shows the "
-                        "review, each line with its id, and whether it's sealed")
+    p.add_argument("action", nargs="?", choices=("gather", "review", "check", "hide", "show"),
+                   help="gather the evidence, run the review, check an out of date one again with no Claude, or hide or "
+                        "show one of its lines. Left out, shows the review, each line with its id, and whether it's sealed")
     p.add_argument("line", nargs="?", help="hide and show: the line's id, as `pyrite ai-usage` lists it")
     _json_flag(p)
     p.set_defaults(func=cmd_ai_usage)
