@@ -5341,6 +5341,8 @@ MEASURE_REACH = 160
 NUMBER_LABEL = re.compile(r"\b(?:phases?|versions?|levels?|steps?|tiers?|grades?|class|rounds?|parts?|sections?|chapters?|sprints?|"
                           r"gen|generation|numbers?|no\.|types?|quarters?|days?|weeks?|stages?|top|python|v)\s*$", re.I)
 _MEASURE_WORD = re.compile(r"[A-Za-z][\w'’-]*")
+# An amount beside the one that's read says nothing of what either measures: "from 42 seconds to 9 seconds".
+_MEASURE_AMOUNT = re.compile(rf"\d[\d,.]*{units.UNIT.pattern}")
 
 
 def _measure_stems(words: Iterable[str], source: bool = False) -> frozenset[str]:
@@ -5363,7 +5365,7 @@ def _measure_stems(words: Iterable[str], source: bool = False) -> frozenset[str]
 def _measured(sentence: str, start: int, end: int) -> tuple[frozenset[str], str, bool]:
     """What the number at sentence[start:end] is plainly said to measure, as (the stems of its words, the words, whether
     they stand before the number), or nothing where the line doesn't say so in its own clause."""
-    behind = sentence[max(0, start - MEASURE_REACH):start]
+    behind = _MEASURE_AMOUNT.sub(lambda m: " " * len(m.group(0)), sentence[max(0, start - MEASURE_REACH):start])
     ahead = sentence[end:end + MEASURE_REACH]
     cuts = list(MEASURE_BREAK.finditer(behind))
     behind = behind[cuts[-1].end():] if cuts else behind
@@ -5468,12 +5470,13 @@ class _Elsewhere:
         self.said: set[tuple[str, tuple[str, ...]]] = set()
 
     def _shared(self, kind: str, value: str, held: tuple[tuple[str, frozenset[str]], ...]) -> bool:
-        """Whether the sentence as a whole shares a word with a source line that gives the number, or names nothing."""
+        """Whether the sentence as a whole shares a word with a source line that gives the number. One that names nothing,
+        in a row that doesn't either, is let be for a bare number, but not for an amount, as "Saved 42 days" (#718)."""
         if self.whole is None:
-            self.whole = (_measure_stems(_MEASURE_WORD.findall(MEASURED_AT.sub(" ", self.sentence)))
-                          or _measure_stems(_MEASURE_WORD.findall(self.row)))
+            self.whole = (_measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", MEASURED_AT.sub(" ", self.sentence))))
+                          or _measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", self.row))))
         if (kind, value) not in self.judged:
-            self.judged[kind, value] = not self.whole or _shares(self.whole, held)
+            self.judged[kind, value] = _shares(self.whole, held) if self.whole else kind != "amount"
         return self.judged[kind, value]
 
     def warning(self, kind: str, value: str, written: str, start: int, end: int,
@@ -5505,19 +5508,20 @@ def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...])
 
 
 @functools.lru_cache(maxsize=16)
-def _source_units(sources: str) -> tuple[dict[str, tuple[tuple[units.Amount, str], ...]], tuple[units.Amount, ...]]:
-    """What the sources give with a unit, as (for each number, its amounts with the sentence of each, every amount)."""
+def _source_units(sources: str) -> tuple[dict[str, tuple[tuple[units.Amount, str], ...]], tuple[tuple[units.Amount, str], ...]]:
+    """What the sources give with a unit, each amount with its sentence, as (those of each number, every one)."""
     found: dict[str, list[tuple[units.Amount, str]]] = {}
-    held: list[units.Amount] = []
+    held: list[tuple[units.Amount, str]] = []
     for row in sources.splitlines():
         for sentence in _sentences(row):
             quantities = number_quantities(sentence)
             amounts = units.read(sentence, quantities)
-            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip() if amounts else ""
+            every = [*amounts.values(), *units.in_words(sentence)]
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip() if every else ""
             for q in quantities:
                 if q.kind == "number" and q.start in amounts:
                     found.setdefault(q.value, []).append((amounts[q.start], said))
-            held += [*amounts.values(), *units.in_words(sentence)]
+            held += [(amount, said) for amount in every]
     return {value: tuple(given) for value, given in found.items()}, tuple(dict.fromkeys(held))
 
 
@@ -5528,7 +5532,7 @@ def _other_units(amount: units.Amount, value: str, sources: str) -> list[tuple[u
     given, held = _source_units(sources)
     # "3 shifts a week" is no other unit for "3 years": how often a thing happened is held only to how often one did.
     against = [entry for entry in given.get(value, ()) if amount.named and entry[0].named or units.same_kind(amount, entry[0])]
-    if any(units.same(amount, other) for other in held):
+    if any(units.same(amount, other) for other, _said in held):
         return None
     return [entry for entry in against if units.same_kind(amount, entry[0])] or against
 
@@ -5536,6 +5540,37 @@ def _other_units(amount: units.Amount, value: str, sources: str) -> list[tuple[u
 def _given_as(amount: units.Amount, value: str, sources: str) -> list[units.Amount]:
     """This amount as the sources give it with this number, whether or not the unit is spelled the same way."""
     return [other for other, _said in _source_units(sources)[0].get(value, ()) if units.same(amount, other)]
+
+
+def _amount_told(amount: units.Amount, sources: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """The source sentences that give this amount, in any unit, as (the sentence, the stems of its words)."""
+    return _told_of(amount._replace(text="", end=0), sources)  # Wherever it stands, so it's looked up once.
+
+
+@functools.lru_cache(maxsize=256)
+def _told_of(amount: units.Amount, sources: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    said = dict.fromkeys(said for other, said in _source_units(sources)[1] if units.same(amount, other))
+    return tuple((sentence, _measure_stems(_MEASURE_WORD.findall(sentence), source=True)) for sentence in said)
+
+
+# "By 42 s" says how much a thing changed, and "from 42 s to 9 s" what it was before and after.
+CHANGED_BY = re.compile(r"\bby\s+(?:(?:about|around|almost|nearly|roughly|over|some|just)\s+)?$", re.I)
+BEFORE_OR_AFTER = re.compile(r"\b(?:from|to|below|under)\s+(?:(?:about|around|almost|nearly|roughly|over|just|only)\s+)?$", re.I)
+
+
+@functools.lru_cache(maxsize=256)
+def _never_the_change(amount: units.Amount, sentences: tuple[str, ...]) -> bool:
+    """Whether every source sentence that gives this amount gives it as what a thing was before or after it changed, and
+    never as the difference: a cut from 12 weeks to 6 is one of 6."""
+    for sentence in sentences:
+        given = units.read(sentence, number_quantities(sentence))
+        if any(units.same(amount, other) and not BEFORE_OR_AFTER.search(sentence, max(0, start - 24), start)
+               for start, other in given.items()) or units.in_words(sentence):
+            return False
+        numbers = [other._replace(number=abs(one.number - other.number)) for one, other in itertools.pairwise(given.values())]
+        if any(units.same(amount, other) for other in numbers):
+            return False
+    return True
 
 
 def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]], sentence: str, label: str) -> list[str]:
@@ -5610,11 +5645,17 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 # unit, 0.5 s for 500 ms, is no more the 0.5 they give for something else.
                 same_amount = amount is not None and others is None
                 given = _given_as(amount, q.value, sources) if amount and same_amount else []
-                if same_amount and not given:
+                if amount and same_amount and not given:
+                    # It's held to what they give that amount for, as one in their own unit is (#718).
+                    if found := measured.warning("amount", amount.text, amount.text, q.start, amount.end, _amount_told(amount, sources)):
+                        warnings.append(found)
                     continue
                 # Nor is a rate its sources give by name, the 60 fps of "60 frames per second".
-                its_unit = same_amount and (noun in units.SYMBOLS or noun.lower() in units.WORDS
+                its_unit = same_amount and (amount and amount.named and not noun or noun in units.SYMBOLS or noun.lower() in units.WORDS
                                             or bool(amount and not amount.named and any(other.named for other in given)))
+                often = re.match(r"\s+([a-z]+)", sentence[end:end + 12], re.I) if amount and others == [] and not noun else None
+                if often and often.group(1).lower() in units.OFTEN:
+                    noun = often.group(1)  # "Hired 4 daily" counts the days, where they never say how often (#718).
                 if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
                     said = ", ".join(repr(quote) for quote in _distinct_quotes(
                         [_quoted_at(line, q.value) for line, _stems, _shared in holding])[:3])
@@ -5632,6 +5673,19 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
                         f"was shared: {_quoted_at(holding[0][0], q.value)!r}. Say what your part was, as they do.")
+                elif amount and its_unit:
+                    # "42 seconds" is held to what it measures as "42 s" is, and so is "a 42-second wait" (#718).
+                    held = _amount_told(amount, sources)
+                    if (CHANGED_BY.search(sentence, max(0, q.start - 24), q.start)
+                            and any(MEASURE_CHANGED.fullmatch(m.group(0)) for m in _MEASURE_WORD.finditer(sentence, max(0, q.start - MEASURE_REACH), q.start))
+                            and _never_the_change(amount._replace(text="", end=0), tuple(said for said, _stems in held))):
+                        quotes = ", ".join(repr(quote) for quote in _distinct_quotes([_quoted_at(said, q.value) for said, _stems in held])[:3])
+                        warnings.append(
+                            f"{label} gives {amount.text} as how much something changed in {re.sub(r'^(?:[-*+]|[0-9]+[.]) +', '', quoted)!r}, "
+                            f"but your sources give it only as what it was before or after: {quotes}. If the line is true, add it to "
+                            "your fact bank; if not, change the line.")
+                    elif found := measured.warning("amount", q.value, amount.text, q.start, amount.end, held):
+                        warnings.append(found)
                 elif not noun and not (sentence[end:end + 1] in tuple(")]/:-–x×") or q.start < opening
                                        or re.search(r"[\w/:#+–-]$|[(\[]$", sentence[max(0, q.start - 1):q.start])
                                        or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start)):
@@ -5678,25 +5732,34 @@ _FIELD_SIZE = (r"(?:(?:the|over|about|nearly|some|more\s+than)\s+)*(?:\d[\d,]*\+
 WON_THEN = re.compile(
     r"(?:[,;:—–]|\b(?:and|but|then|before|after)\b)\s*(?:(?:and|but|also|then|later|eventually|finally|I|we|mine|ours|(?:my|our)(?:\s+[\w-]+){1,3}?)\s+)*"
     r"(?:took|taking|received|receiving|won|winning|earned|earning|landed|secured|claimed|got|captured|clinched|collected|"
-    r"(?:picked\s+up|walked\s+away\s+with|came\s+away\s+with)|(?:was|were)\s+(?:awarded|given|named|selected|chosen|voted))\b", re.I)
+    r"(?:picked\s+up|walked\s+away\s+with|came\s+away\s+with)|(?:was|were)\s+(?:awarded|given|named|selected|chosen|voted))\b|\bbehind\b", re.I)
 # What says, before an honour, that it was only sought, was someone else's to win, or was missed.
 NOT_WON = re.compile(
     r"\b(?:up|considered|eligible|appl(?:y|ied|ying)|entered|submitted|compet(?:e|ed|ing)|contend(?:er|ers|ed|ing)?|vied|vying|"
     r"ran|running|candidates?|recommended|put\s+forward|nominat\w+|short-?list\w*|long-?list\w*)\b[^.;]{0,40}\bfor\b[^.;]{0,30}$|"
-    r"\b(?:judg(?:ed|ing)|chair(?:ed|ing)?|on\s+the\s+(?:jury|panel|committee)|sponsor(?:ed|ing)?|cit(?:ed|ing)|reproduc(?:ed|ing)|extend(?:ed|ing)|"
+    r"\b(?:judg(?:ed|ing)|chair(?:ed|ing)?|on\s+the\s+(?:jury|panel|committee)|sponsor(?:ed|ing)?|reproduc(?:ed|ing)|extend(?:ed|ing)|"
+    r"cit(?:ed|ing)(?![^.;]{0,60}\bfor\s+(?:[\w'’-]+\s+){0,6}$)|"
     r"announc(?:ed|ing)|organi[sz](?:ed|ing)|present(?:ed|ing)\s+the|nearly|almost|narrowly|miss(?:ed|ing)?|lost|"
-    rf"(?<!from\s)among(?!\s+{_FIELD_SIZE})|one\s+of(?!\s+{_FIELD_SIZE})|"
+    # "Recognised among peers with the ... Award" and "among my awards: ..." say it was given.
+    rf"(?:(?<!from\s)among|one\s+of)(?!\s+(?:my|our)\b)(?!\s+{_FIELD_SIZE})(?![^.;]{{0,60}}\bwith\s+(?:[\w'’-]+\s+){{0,6}}$)|"
     r"(?:close|short|shy)\s+(?:to|of)|built\s+on|based\s+on)\b[^.;]{0,60}$|"
     r"(?:\bnot|\bnever|\bno|\bwithout|n't|n’t)\W+(?:[\w'’-]+\W+){0,3}$", re.I)
 NOT_WON_REACH = 120
-# A placing below first, which claims no win: "took second place", "won 3rd prize".
-LOWER_PLACE = re.compile(r"\b(?:second|third|fourth|2nd|3rd|4th)[ -](?:place|prize)\b|\b(?:silver|bronze)\s+medal|"
-                         r"\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
 # A contest taken is a contest won, as in "took the 2022 Madison robotics hackathon".
-TOOK_CONTEST = re.compile(
-    r"\b(?:took|taken|taking|claimed|captured|clinched|swept)\s+(?:(?!(?:to|in|at|for|from|on|part|place|with|over)\b)"
-    r"[\w'’-]+\s+){0,7}?(?:hackathon|competition|contest|challenge|tournament|championship|olympiad|cup|league|title|trophy)\b"
-    r"(?!\s+(?!(?:in|at|for|with|and|by|twice|outright)\b)[a-z])", re.I)
+_CONTEST = (r"(?:(?!(?:to|in|at|for|from|on|part|place|with|over)\b)[\w'’-]+\s+){0,7}?"
+            r"(?:hackathon|competition|contest|challenge|tournament|championship|olympiad|cup|league|title|trophy)\b"
+            r"(?!\s+(?!(?:in|at|for|with|and|by|twice|outright)\b)[a-z])")
+TOOK_CONTEST = re.compile(rf"\b(?:took|taken|taking|claimed|captured|clinched|swept)\s+{_CONTEST}", re.I)
+# A placing below first, with the verb it's the object of: "took second place", "won the 2022 hackathon's 3rd prize". It
+# claims no win, so it's set aside, and what's said beside it is still read (#719): "took second place in 2021 and won the
+# 2022 hackathon". One verb can have both: "won second place in 2021 and the 2022 hackathon" (`both`).
+_LOWER_PRIZE = (r"\b(?:(?:second|third|fourth|2nd|3rd|4th)[ -](?:place|prize)(?:[ -](?:awards?|prizes?|medals?|trophy|finish|winners?))?\b|"
+                r"(?:silver|bronze)\s+medal\w*)")
+LOWER_PLACE = re.compile(
+    rf"\b(?:won|wins?|winning|awarded|took|taken|taking|claimed|received|earned|captured|secured|landed|got|given)\s+"
+    rf"(?:(?!(?:{'|'.join(sorted(COUNT_STOP - {'a', 'an', 'the', 'my', 'our', 'his', 'her', 'their'}))}|\w+ing)\b)[\w'’-]+\s+){{0,7}}?{_LOWER_PRIZE}"
+    rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&)\s+(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
+    rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -5814,8 +5877,8 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
     any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
     a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
     sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
-    claims a win shares as many. A sentence that says the lesser honour itself, a placing below first, or denies the
-    win, isn't warned about. It never blocks."""
+    claims a win shares as many. A sentence that says the lesser honour itself or denies the win isn't warned
+    about, and a placing below first claims none. It never blocks."""
     lesser, wins = _honours(sources)
     if not lesser:
         return []
@@ -5824,8 +5887,9 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
         if row.lstrip().startswith(("#", "= ", "@ ")):
             continue
         for sentence in _sentences(row):
-            if LESSER.search(sentence) or LOWER_PLACE.search(sentence):
+            if LESSER.search(sentence):
                 continue  # It says the lesser honour, as the record does, or names both.
+            whole, sentence = sentence, LOWER_PLACE.sub(lambda m: f" took {m['both']} " if m["both"] else " ", sentence)
             wins_said = list(WIN.finditer(sentence))
             undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
             if wins_said and not undenied:
@@ -5850,7 +5914,7 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
             if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
                                    for won in wins):
                 continue
-            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
+            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
             warnings.append(f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what "
                             "the record says.")
     return list(dict.fromkeys(warnings))
@@ -6037,7 +6101,7 @@ def _lone_title(rows: list[str], i: int) -> bool:
 
 def _rows_under(rows: list[str], plain: list[str], i: int) -> list[str]:
     """What's written under a line that names a term: rows further in than it, or, under a heading or a line in bold, the
-    rows up to the next one. Up to GAP_ROWS of them."""
+    rows up to the next one, and the paragraph after it where that says the term is held. Up to GAP_ROWS of them."""
     title = rows[i].startswith("#") or _lone_title(rows, i)
     depth = len(rows[i]) - len(rows[i].lstrip())
     under: list[str] = []
@@ -6046,6 +6110,8 @@ def _rows_under(rows: list[str], plain: list[str], i: int) -> list[str]:
         if not row.strip():
             continue
         if len(under) == GAP_ROWS or row.startswith("#") or _lone_title(rows, k) or not title and len(row) - len(row.lstrip()) <= depth:
+            if not rows[k - 1].strip() and not re.match(r"\s*(?:[-*+•#]|\d+[.)])\s", row) and NO_GAP_AFTER_ALL.search(plain[k][:claims.DENIAL_WINDOW]):
+                under.append(plain[k])  # A paragraph after the list that takes its last line back: "You know it well" (#718).
             break
         under.append(plain[k])
     return under

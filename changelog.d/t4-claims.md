@@ -4,5 +4,5 @@
 
 ### Fixed
 
-- "42 seconds" is no longer warned about as something your sources never counted when they say "42 s" (#261).
+- "42 seconds" is no longer warned about as something your sources never counted when they say "42 s" (#261). It's held to what it measures instead: "Cut customer wait from 42 s to 9 s" now has a warning when your fact bank says that of boot time, however either spells the unit (#718).
 - A profile file whose line endings a program on Windows doubled reads on the dashboard as it does in a run. Profile and Settings used to say "Found invalid character '\r'" of a line with nothing wrong to see, and no change could be saved.

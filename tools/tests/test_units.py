@@ -148,7 +148,7 @@ class AnotherUnit(unittest.TestCase):
     def test_a_unit_spelled_another_way_is_no_other_thing(self):
         """"42 seconds" was warned about as a thing the facts, saying 42 s, never counted."""
         for line in ("- Cut motion-controller boot time from 42 seconds to 9 seconds.", "- Fit the image in 512 kilobytes of flash.",
-                     "- Robots carry 40 kilograms over 5 kilometres.", "- Reads 0.5 seconds ahead of the robot.",
+                     "- Robots carry 40 kilograms over 5 kilometres.", "- Trimmed planner latency to 0.5 seconds.",
                      "- Ran the camera at 60 frames per second."):
             with self.subTest(line):
                 self.assertEqual(checks.count_warnings(line, FACTS, "Resume"), [])
@@ -232,7 +232,7 @@ class AnotherUnit(unittest.TestCase):
         self.assertTrue([error for error in errors if "numbers not in the fact bank: 0.5" in error], errors)
 
     def test_a_long_line_takes_linear_time(self):
-        for piece in ("2 TB of logs ", "2 TB of a ", "42 s down ", "42 down to ", "42 ms ", "42 to ", "42-", "9 a ", "42 requests planner served per ", "42 ms to 9 ms and ", "9/"):
+        for piece in ("2 TB of logs ", "2 TB of a ", "42 s down ", "cut 42 seconds ", "cut by 42 seconds ", "42 down to ", "42 ms ", "42 to ", "42-", "9 a ", "42 requests planner served per ", "42 ms to 9 ms and ", "9/"):
             with self.subTest(piece):
                 timed = []
                 for size in (4000, 16000):
@@ -241,6 +241,70 @@ class AnotherUnit(unittest.TestCase):
                     checks.count_warnings(line, FACTS, "Resume")
                     timed.append(time.perf_counter() - start)
                 self.assertLess(timed[1], max(12 * timed[0], 0.5))
+
+
+class TheRightAmountOfAnotherThing(unittest.TestCase):
+    """#718: an amount the facts give, unit and all, is held to what it measures however either spells the unit."""
+
+    # (the unit as the facts spell it, as the draft does)
+    SPELLED = (("s", "s"), ("s", "seconds"), ("s", "secs"), ("seconds", "s"), ("seconds", "seconds"))
+    FACT = "- Cut planner boot time from 42 {0} to 9 {0}"
+    WRONG = ("Cut customer wait from 42 {0} to 9 {0}.", "Cut customer wait from 42 to 9 {0}.", "Cut customer wait 42–9 {0}.",
+             "Cut a 42-{1} customer wait.", "Customer wait fell to 9 {0}.", "Took 42 {0} off the customer wait.",
+             "Answered each customer in 9 {0}.", "Won back 9 {0} per customer.", "Saved 42 {0}.",
+             # What it was before or after isn't how much it changed by.
+             "Cut planner boot time by 42 {0}.", "Cut planner boot time by about 9 {0}.", "Reduced boot by 42 {0}.")
+    TRUE = ("Cut planner boot time from 42 {0} to 9 {0}.", "Cut boot time from 42 to 9 {0}.", "Took planner boot from 42 {0} to 9 {0}.",
+            "The planner now boots in 9 {0}.", "Brought boot time down to 9 {0}.", "Cut a 42-{1} planner boot.",
+            "Boot went from 42 {0} to 9 {0}.", "Reduced planner boot to 9 {0} by loading maps late.")
+
+    def found(self, line, facts):
+        return checks.count_warnings(checks.matchable(f"- {line}"), checks.matchable(facts), "Resume")
+
+    def test_however_each_is_spelled(self):
+        for held, given in self.SPELLED:
+            for lines, warned in ((self.WRONG, True), (self.TRUE, False)):
+                for line in lines:
+                    line = line.format(given, given.removesuffix("s") if given != "s" else "s")
+                    with self.subTest(line, held=held):
+                        self.assertEqual(bool(self.found(line, self.FACT.format(held))), warned)
+
+    # (the fact, true lines, untrue ones)
+    OTHERS = (
+        ("- Robots carry 40 kg over 5 km", ("Built robots that carry 40 kilograms over 5 kilometers.", "Robots carry 40 kilograms each."),
+         ("Lost 40 kilograms.", "Cycled 5 kilometers to the office.")),
+        ("- Fit the image in 512 KB of flash", ("Fit the image in 512 kilobytes.", "Kept the flash image to 512 KB."), ("Cut the invoice export to 512 kilobytes.", "Cut the invoice export to 512 KB.")),
+        ("- Ran the camera at 60 fps", ("Ran the camera at 60 frames per second.",), ("Drew the payroll charts at 60 frames per second.",)),
+        # In another unit, where the facts give the same number of something else besides.
+        ("- Latency of 500 ms on the arm bus\n- Kept a tolerance of 0.5 mm on the gripper",
+         ("Held arm bus latency to 0.5 seconds.", "Kept a tolerance of 500 microns on the gripper."), ("Cut queueing by 0.5 seconds.", "Cut queueing by 0.5 s.", "Read 0.5 seconds ahead of the robot.")),
+        # A change that's also one of the two amounts, and one the facts give as a change.
+        ("- Cut release time from 12 weeks to 6 weeks", ("Cut release time by 6 weeks.",), ("Cut release time by 12 weeks.", "Saved 12 weeks.")),
+        ("- Cut planner boot time by 42 s", ("Cut planner boot time by 42 seconds.",), ("Cut customer wait by 42 seconds.",)),
+        # How often, with nothing counted.
+        ("- Hired 4 engineers; 2 promoted", ("Hired 4 engineers.",), ("Hired 4 daily.", "Hired 4 weekly; 2 promoted.")),
+        ("- Closed 300 tickets a day", ("Closed 300 daily.", "Closed 300 tickets daily."), ("Closed 300 weekly.",)),
+    )
+
+    def test_other_units_and_how_often(self):
+        for facts, true, wrong in self.OTHERS:
+            for lines, warned in ((wrong, True), (true, False)):
+                for line in lines:
+                    with self.subTest(line):
+                        self.assertEqual(bool(self.found(line, facts)), warned)
+
+    def test_what_it_says(self):
+        fact = self.FACT.format("s")
+        self.assertEqual(self.found("Cut customer wait from 42 seconds to 9 seconds.", fact), [
+            "Resume gives 42 seconds for 'customer wait' in 'Cut customer wait from 42 seconds to 9 seconds.', but your sources give "
+            "42 seconds only for something else: 'Cut planner boot time from 42 s to 9 s'. If 42 seconds is true of customer wait, "
+            "add it to your fact bank; if not, change the line."])
+        self.assertEqual(self.found("Cut planner boot time by 42 seconds.", fact), [
+            "Resume gives 42 seconds as how much something changed in 'Cut planner boot time by 42 seconds.', but your sources give it "
+            "only as what it was before or after: 'Cut planner boot time from 42 s to 9 s'. If the line is true, add it to your fact "
+            "bank; if not, change the line."])
+        self.assertIn("your sources give 0.5 seconds only for something else: 'Latency of 500 ms on the arm bus'",
+                      self.found("Cut queueing by 0.5 seconds.", self.OTHERS[3][0])[0])
 
 
 class Table(unittest.TestCase):

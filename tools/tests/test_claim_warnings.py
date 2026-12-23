@@ -186,6 +186,28 @@ class WinsOverALesserHonour(unittest.TestCase):
         ("- Judged the 2023 demos, and was given Best Paper at ICRA 2024.", "finalist"),
         ("- Applied for and received the Osprey Fellowship.", "finalist"),
         ("- Entered twice for Engineer of the Year, Kestrel Institute, then earned Engineer of the Year in 2023.", "shortlisted"),
+        # A lower placing said beside a win takes nothing from it (#719).
+        ("- Won the ICRA 2024 Best Paper Award and a bronze medal at the 2023 fair.", "finalist"),
+        ("- Won a bronze medal at the 2023 fair and the ICRA 2024 Best Paper Award.", "finalist"),
+        ("- Won a bronze medal and Best Paper at ICRA 2024.", "finalist"),
+        ("- Won Best Paper at ICRA 2024; ranked third in my graduating class.", "finalist"),
+        ("- Took second place in 2021 and won the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Won the 2022 Madison robotics hackathon, after we came third in 2021.", "runner-up"),
+        ("- Won first place in the 2022 Madison robotics hackathon and 3rd place in 2023.", "runner-up"),
+        ("- Won the 2022 Madison robotics hackathon, ahead of the second-place team by 40 points.", "runner-up"),
+        ("- Won the 2022 Madison robotics hackathon over the second place team.", "runner-up"),
+        ("- Won second place in 2021 and the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Won second place, third place and the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Won silver medals in 2020 and the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Placed second in 2021 and first place in the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Third place in 2021, champion of the 2022 Madison robotics hackathon.", "runner-up"),
+        # "Among" those who didn't is still a win when it's what you were given.
+        ("- Recognised among peers with the Lakeshore Engineering Excellence Award.", "nominated"),
+        ("- Recognized among peers with the ICRA 2024 Best Paper Award.", "finalist"),
+        ("- Among my awards: the ICRA 2024 Best Paper Award.", "finalist"),
+        ("- Organized the team behind the ICRA 2024 Best Paper Award.", "finalist"),
+        ("- Cited in the press for the ICRA 2024 Best Paper Award.", "finalist"),
+        ("- Honored among 40 engineers with the Lakeshore Engineering Excellence Award.", "nominated"),
     )
     TRUE = (
         "- Best Paper finalist, ICRA 2024.",
@@ -207,6 +229,17 @@ class WinsOverALesserHonour(unittest.TestCase):
         "- Took a team to the 2022 Madison robotics hackathon.",
         "- Took second place at the 2022 Madison robotics hackathon.",
         "- Won second place at the 2022 Madison robotics hackathon.",
+        "- Second place, 2022 Madison robotics hackathon.",
+        "- Second-place winner, 2022 Madison robotics hackathon.",
+        "- Won the second-place award at the 2022 Madison robotics hackathon.",
+        "- Won the 2022 Madison robotics hackathon's second prize.",
+        "- Won a silver medal at the 2022 Madison robotics hackathon.",
+        "- Won second prize and a travel grant at the 2022 Madison robotics hackathon.",
+        "- Took home 2nd place in the 2022 Madison robotics hackathon with a 3-person team.",
+        "- Our team was awarded second place at the 2022 Madison robotics hackathon.",
+        "- Cited the ICRA 2024 Best Paper Award paper in my thesis.",
+        "- Organized the ICRA 2024 Best Paper Award ceremony.",
+        "- Among peers with a paper up for Best Paper at ICRA 2024.",
         "- Built a line-following robot at the 2022 Madison robotics hackathon.",
         "- Judged Best Paper at ICRA 2024.",
         "- Served on the ICRA Best Paper committee.",
@@ -244,6 +277,10 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.assertEqual(len(warnings), 1, warnings)
                 self.assertIn("claims a win in", warnings[0])
                 self.assertIn(f"your sources say {called}: ", warnings[0])
+
+    def test_the_warning_quotes_the_whole_line_with_the_placing_in_it(self):
+        line = "Took second place in 2021 and won the 2022 Madison robotics hackathon."
+        self.assertIn(repr(line), self.found(f"- {line}")[0])
 
     def test_a_line_that_says_what_the_record_does_has_no_warning(self):
         for line in self.TRUE:
@@ -287,7 +324,8 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.assertEqual(len([warning for warning in warnings if "claims a win" in warning]), 1, warnings)
 
     def test_a_long_line_takes_linear_time(self):
-        for piece in ("Took Best Paper at ICRA 2024, ", "best ", "Best Paper ", "took the ", "Engineer of the ", "first Lakeshore "):
+        for piece in ("Took Best Paper at ICRA 2024, ", "best ", "Best Paper ", "took the ", "Engineer of the ", "first Lakeshore ",
+                      "won second place in ", "won a silver medal and ", "won the second "):
             with self.subTest(piece):
                 times = []
                 for size in (30_000, 120_000):
