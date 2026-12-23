@@ -188,7 +188,7 @@ Where Claude can't run yet, it says why after **Finish setup**, with no button. 
 
 Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it.
 
-A group of more than three starts folded, except **Send**, which lists every draft ready to send and starts open with up to five of them, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
+A group of more than three starts folded, except **Send**, which lists every draft ready to send and starts open with up to five of them, and one you fold or open stays that way in this browser. A group of **Check again** items has a button beside its heading that checks them all, such as **Check all 3 again**.
 
 The tag colours follow the table above.
 
@@ -208,7 +208,9 @@ The heading has the stage's icon, its count, a line on what it holds and any but
 
 On a narrow screen a strip of the stages runs under the heading. The page is drawn again each time the dashboard refreshes, keeping where you'd scrolled, and a box you're typing in waits for the next refresh rather than losing its text.
 
-On the Pipeline board, each card under **Being tailored** says what happens to it next, and the column counts them:
+### The Pipeline board
+
+Each card under **Being tailored** says what happens to it next, and the column counts them:
 
 | On the card | What happens next |
 |---|---|
@@ -222,7 +224,9 @@ On the Pipeline board, each card under **Being tailored** says what happens to i
 | **Being rewritten** | A refresh is running |
 | **Deadline passed** | The next check of the boards passes on it, unless you pick it |
 
-**Being tailored** lists what Claude writes next.
+### Being tailored
+
+It lists what Claude writes next.
 
 **In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority.
 
@@ -238,7 +242,9 @@ One whose every finding is on a line you could confirm as honest says so first, 
 
 A posting that may close before its turn is named at the top, and its pill says **Closes before its turn**; one whose date is only a floor to come, such as a priority date, says **Date passes before its turn** instead, since the posting may stay open after it, and each job has **Tailor this one first** and **Pass** beside it.
 
-**Ready to send** is a desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
+### Ready to send
+
+A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
 **In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by priority, then by score.
 
@@ -254,7 +260,9 @@ Above its steps, **Before you apply** gathers what should stop or slow it, such 
 
 A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 
-**Waiting to hear** lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step.
+### Waiting to hear
+
+It lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step.
 
 **I followed up**, **I reached out** and **I sent a last note** log a note sent today, as **Reached out** in the job's panel does, which moves the follow-up reminder on.
 
@@ -262,19 +270,25 @@ The rest wait below, oldest first. Each row has a bar from the day you applied t
 
 **Update status** on any row opens **Got a reply**, **Interview**, **Rejected**, **Ghosted** and **Withdraw**, and **Check mail and boards** at the top looks for replies and postings that came down now.
 
-**Replied** holds each application an employer answered with something other than a no, until an interview is set. It lists **Due now** first, next steps whose day has come, then **No next step**, replies with no dated step to remind you of, then **Coming up** by date.
+### Replied
+
+It holds each application an employer answered with something other than a no, until an interview is set. It lists **Due now** first, next steps whose day has come, then **No next step**, replies with no dated step to remind you of, then **Coming up** by date.
 
 Each reply shows when they got back to you and how long after you applied, the exchange so far from its timeline, and any mail that came after, with its text and **Dismiss**. The next step is set or changed in place, **Log outreach** records what you sent, and **Interview**, **Offer**, **Rejected** and **Withdraw** move the job on.
 
 **Before you answer** unfolds the gaps to prepare for and claims to word carefully from `notes.md`, the fit, the pay, the documents you sent, interview prep and the short version of the employer research.
 
-**Interviewing** lists your conversations by the date on each one's **Next step**, soonest first, under **Today**, **Next 7 days** and **Later**. A step whose date has passed comes first under **Act now**, with its next step and the outcome buttons, **Offer**, **Rejected** and **Withdraw**, ready to log what came of it. A job with no date comes last under **No date set**, asking for one.
+### Interviewing
+
+It lists your conversations by the date on each one's **Next step**, soonest first, under **Today**, **Next 7 days** and **Later**. A step whose date has passed comes first under **Act now**, with its next step and the outcome buttons, **Offer**, **Rejected** and **Withdraw**, ready to log what came of it. A job with no date comes last under **No date set**, asking for one.
 
 Each card shows whether its interview prep brief is written and how many gaps its notes list, and the soonest opens into what to read before it: the brief, shown on the page with **Read the brief** or written with **Write the brief**, the notes' **Gaps to prepare for** and **Claims to word carefully**, the posting and what you sent, the process so far with the days between each step, and the employer research. **Show prep** opens any other card the same way.
 
 Each outcome asks first, since none can be moved back to Interviewing from the dashboard.
 
-**Offer** is a page for deciding. One offer gets a card with its **Next step** date, the offer's **Terms**, **Your notes**, the posting's pay with **Moving for it** cut to the break-even and what the range is worth at home, its fit, the employer research, and how long it took from applying to the offer.
+### Offer
+
+A page for deciding. One offer gets a card with its **Next step** date, the offer's **Terms**, **Your notes**, the posting's pay with **Moving for it** cut to the break-even and what the range is worth at home, its fit, the employer research, and how long it took from applying to the offer.
 
 **Terms** holds what the employer offered, which the posting can't say: the base pay, a year or an hour, the bonus, equity, start date and the day they need your answer by, which becomes the next step. **Your notes** keeps anything else they said, and the card edits both as the panel does.
 
@@ -377,6 +391,7 @@ For a draft blocked for a title or a role, each line that's the cause has **This
 
 Once a brief is written, **Interview prep** holds it, folded under a line that says when it was written, with what the assay asks you to look at and **Open the file**; one you asked for here shows unfolded, where the run's note was.
 
+- **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)).
 - **The draft** holds the text of `resume.md` and `cover-letter.md`, to read against the posting without opening the PDF.
 
 **Edit**, or the main button's **Edit the draft**, opens both in text boxes, in view with the cursor in the first, where the fact check runs as you type and each line it blocks is listed with a **Line** button that selects it in the box. A screen reader hears the verdict on the whole draft, each document by name, once each time it changes.
@@ -403,6 +418,7 @@ A line your record goes against isn't offered: a win your sources call a finalis
 
 Tags such as **New** or **Reposted**, then:
 
+- **Flagged**, each [flag](prospects.md#flags) with the words in the posting that raised it.
 - **What Pyrite read into it**: pay against similar roles, rarity and asks nobody could meet ([Pay, rarity and asks nobody could meet](prospects.md#pay-rarity-and-asks-nobody-could-meet)).
 - **Moving for it**, for a job outside your area ([Moving for a job](#moving-for-a-job)).
 - **Employer**, the research on how the employer works ([How the employer works](applying.md#how-the-employer-works)).
