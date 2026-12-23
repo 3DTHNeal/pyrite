@@ -6258,21 +6258,29 @@ function helpAbout(about) {
 function drawHelpPages() {
   const pages = helpIndex ? helpIndex.pages : [];
   // On a narrow window the pages are one box, as Profile's sections are, so the page itself isn't below them all (#658).
-  const box = h("select", { class: "help-pages-box", "aria-label": "Page" },
-    pages.map((p) => h("option", { value: p.name, selected: Boolean(helpOnShow && helpOnShow.name === p.name) }, p.title)));
-  box.addEventListener("change", () => showTab(`help/${box.value}`));
-  fill($("help-pages"), !pages.length ? null : box, pages.map((p) => h("a", { href: `#help/${p.name}`,
+  // The box is made once and kept, since an arrow key in it changes the page, and the next one goes on from there (#683).
+  let box = document.querySelector(".help-pages-box");
+  if (!box) {
+    box = h("select", { class: "help-pages-box", "aria-label": "Page" }, pages.map((p) => h("option", { value: p.name }, p.title)));
+    box.addEventListener("change", () => showTab(`help/${box.value}`));
+  }
+  if (helpOnShow) box.value = helpOnShow.name;
+  document.querySelectorAll("#help-pages a").forEach((a) => a.remove());
+  if (!pages.length) fill($("help-pages"));
+  else if (!box.isConnected) fill($("help-pages"), box);
+  $("help-pages").append(...pages.map((p) => h("a", { href: `#help/${p.name}`,
     ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
   fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
 }
 
 // The page chosen starts at its top, or at the heading asked for, with focus there if you chose it on Help itself: not
-// from the rail, whose button keeps it, and not as the dashboard loads.
+// from the rail, whose button keeps it, not from the box of pages right above it, and not as the dashboard loads.
 function helpScroll(heading) {
   const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
   if (target) target.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
   const title = target || $("help-page").querySelector("h1");
+  if (document.activeElement && document.activeElement.matches(".help-pages-box")) return;
   if (title && focusPlace && (focusLost() || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 

@@ -9,3 +9,4 @@
 ### Fixed
 
 - Help's tables no longer split a word in two on a narrow window (#572).
+- An arrow key in Help's Page box, or in Profile's Section box, on a narrow window changes the page and stays in the box, so the next press goes on from there (#683).
