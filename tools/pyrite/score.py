@@ -791,6 +791,15 @@ def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", lin
             for item in preferred_cities(read_place(location or "", description, link, cfg), cfg, sure=True)]
 
 
+def has_area(cfg: dict[str, Any]) -> bool:
+    """Whether search.toml says anywhere you'd work: a place, a pattern or a home of your own, or a preferred city."""
+    loc_cfg = _table(cfg.get("location"))
+    return bool(any(loc_cfg.get(key) for key in ("places", "local", "local_exact"))
+                or (loc_cfg.get("home") and nearby.radius(loc_cfg) is not None)
+                or any(nearby.city(str(item.get("name") or "")) or item.get("match")
+                       for item in _tables(_table(cfg.get("promote")).get("cities"))))
+
+
 def moving_score(cfg: dict[str, Any]) -> float:
     """The least a posting kept only for its preferred city must score: relocate_min_score under [run], or a little over
     min_score."""

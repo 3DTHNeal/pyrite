@@ -506,6 +506,11 @@ def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str
     return False
 
 
+def _near(place: str, cfg: dict[str, Any]) -> bool:
+    """Whether a place is in your area, or in a preferred city's."""
+    return scoring.classify_location(place, "", cfg) == "local" or bool(scoring.kept_for_city(place, cfg))
+
+
 def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:
     """Ask Workday about each tracked posting its search left out. Returns the paths that are gone, and those still up.
 
@@ -548,6 +553,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
             searches = cfg.get("workday") or {}
             hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
+            # The searches read only their first pages, so the jobs near you are read by place too, whatever their titles.
+            if scoring.has_area(cfg):
+                hits = {**sources.workday_near(spec, lambda place: _near(place, cfg)), **hits}
             result["seen"] = list(hits)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}

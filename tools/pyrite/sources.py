@@ -16,7 +16,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -614,6 +614,53 @@ def workday_search(spec: dict[str, Any], queries: list[str], max_pages: int) -> 
                     found[job["externalPath"]] = job
             if len(jobs) < 20:
                 break
+    return found
+
+
+# How many pages of the jobs in your area are read from one Workday site, at 20 postings a page.
+WORKDAY_NEAR_PAGES = 20
+
+
+def _workday_places(facets: Any) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The lists of places a Workday site filters by, each as the name it's filtered under and its (place, id) pairs. They
+    come nested in a group with the countries and regions, or by themselves, and the plain list of places comes first."""
+    found: list[tuple[str, list[tuple[str, str]]]] = []
+    for facet in facets if isinstance(facets, list) else []:
+        values = facet.get("values") if isinstance(facet, dict) else None
+        if not isinstance(values, list):
+            continue
+        found += _workday_places(values)
+        name = facet.get("facetParameter")
+        places = [(value["descriptor"], value["id"]) for value in values if isinstance(value, dict)
+                  and isinstance(value.get("descriptor"), str) and isinstance(value.get("id"), str)]
+        if isinstance(name, str) and "location" in name.lower() and places:
+            found.append((name, places))
+    return sorted(found, key=lambda each: each[0] != "locations")
+
+
+def workday_near(spec: dict[str, Any], wanted: Callable[[str], bool], max_pages: int = WORKDAY_NEAR_PAGES) -> dict[str, dict[str, Any]]:
+    """Every posting at the places `wanted` takes, by the site's own list of places, as workday_search gives them. A site
+    that lists no such place costs one request. One that won't filter by place gives nothing, and its searches still count."""
+    api, _ = workday_base(spec)
+
+    def ask(offset: int, applied: dict[str, list[str]]) -> dict[str, Any]:
+        return cast(dict[str, Any], _request(f"{api}/jobs", {"limit": 20, "offset": offset, "searchText": "", "appliedFacets": applied}))
+    applied = next(({name: ids} for name, places in _workday_places(ask(0, {}).get("facets"))
+                    if (ids := [ident for place, ident in places if wanted(place)])), None)
+    found: dict[str, dict[str, Any]] = {}
+    if not applied:
+        return found
+    for page in range(max_pages):
+        try:
+            jobs = ask(page * 20, applied).get("jobPostings") or []
+        except urllib.error.HTTPError as err:
+            if err.code not in (400, 422):
+                raise
+            err.close()
+            break
+        found.update({job["externalPath"]: job for job in jobs if job.get("externalPath")})
+        if len(jobs) < 20:
+            break
     return found
 
 
