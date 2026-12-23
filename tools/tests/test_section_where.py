@@ -154,16 +154,59 @@ class Where(unittest.TestCase):
     # ---- A promoted city that isn't one of your places ----
 
     def test_a_promoted_city_outside_your_places_is_named(self):
-        # The example promotes three made-up cities, none of them local.
-        result = self.where(places=["Sunnydale"])
-        self.assertEqual(result["preview"]["promoted_out"], ["Eagleton", "Hill Valley"])
+        # The example promotes three made-up cities, none of them local. Hill Valley has a pattern that says which it is.
+        result = self.where(places=["Verona"])
+        self.assertEqual(result["preview"]["promoted_out"], ["Sunnydale", "Eagleton"])
         note = next(note for note in result["notes"] if "promoted" in note)
-        self.assertIn("Eagleton and Hill Valley are promoted under Settings › Cities and industries", note)
-        self.assertNotIn("Sunnydale", note)
-        result = self.where(places=["Sunnydale", "Eagleton"])
-        self.assertIn("Hill Valley is promoted under Settings › Cities and industries, but isn't one of your places",
-                      " ".join(result["notes"]))
-        self.assertEqual(self.where(places=["Sunnydale", "Eagleton", "Hill Valley"])["preview"]["promoted_out"], [])
+        self.assertIn("Sunnydale and Eagleton are promoted under Settings › Cities and industries with no state", note)
+        self.assertNotIn("Hill Valley", note)
+        result = self.where(places=["Sunnydale"])
+        self.assertIn("Eagleton is promoted under Settings › Cities and industries with no state", " ".join(result["notes"]))
+        self.assertEqual(self.where(places=["Sunnydale", "Eagleton"])["preview"]["promoted_out"], [])
+
+    def test_a_promoted_city_with_its_state_is_kept_outside_your_area(self):
+        config = profile.read("config").replace('{ name = "Eagleton", points = 5 }', '{ name = "Milwaukee, WI", points = 5 }')
+        for taken in ("'wisconsin', ", r"', WI\b', "):  # The example takes all of Wisconsin.
+            self.assertIn(taken, config)
+            config = config.replace(taken, "", 1)
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
+        self.load()
+        tested = self.where(test="Milwaukee, WI")["preview"]["test"]
+        self.assertEqual(tested["after"], "elsewhere")
+        self.assertIn("“Milwaukee, WI”, a city you'd move to", tested["why"])
+        self.assertIn("scores at least 50", tested["why"])
+
+    # ---- A city's area ----
+
+    def test_a_city_s_area_is_shown_set_and_explained(self):
+        self.census_list()
+        self.assertEqual((self.view["where"]["area_miles"], self.view["where"]["nearby_any_level"]), (20, True))
+        result = self.where(places=["Rockford, IL"], test="Loves Park, IL")
+        self.assertEqual(result["preview"]["test"]["after"], "local")
+        self.assertRegex(result["preview"]["test"]["why"], r"It's [\d.]+ miles? from “Rockford, IL”, one of your places, so it's in its area")
+        self.assertNotIn("area_miles", tomllib.loads(lf(result, "config"))["location"])
+        result = self.where(places=["Rockford, IL"], area_miles=0, nearby_any_level=False, test="Loves Park, IL")
+        location = tomllib.loads(lf(result, "config"))["location"]
+        self.assertEqual((location["area_miles"], location["nearby_any_level"], result["count"]), (0, False, 3))
+        self.assertEqual(result["preview"]["test"]["after"], "out")
+        self.save(result)
+        self.assertEqual((self.view["where"]["area_miles"], self.view["where"]["nearby_any_level"]), (0, False))
+        for bad in (-1, 101, "20", True, float("nan")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "0 to 100"):
+                self.where(area_miles=bad)
+        with self.assertRaises(ValueError):
+            self.where(nearby_any_level="yes")
+
+    def test_a_new_place_downloads_the_list_that_measures_its_area(self):
+        config = profile.read("config").replace('home = "Madison, WI"', "", 1)
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
+        self.load()
+        with mock.patch.object(where_section.nearby, "ensure", side_effect=where_section.nearby.Unavailable("It was down")) as ensure:
+            self.where(places=["Illinois"])
+            ensure.assert_not_called()
+            result = self.where(places=["Rockford, IL"])
+            ensure.assert_called()
+        self.assertTrue(any("judged by name alone" in note for note in result["notes"]), result["notes"])
 
     def test_a_promoted_city_is_named_only_when_the_filters_change_and_drop_it(self):
         # With relocation, an onsite posting anywhere is kept, so its promotion counts.
@@ -175,7 +218,7 @@ class Where(unittest.TestCase):
             self.assertEqual(result["preview"]["promoted_out"], [], changes)
             self.assertFalse(any("promoted" in note for note in result["notes"]), result["notes"])
         local = [p for p in self.view["where"]["local"] if p != "verona"]
-        self.assertEqual(self.where(local=local)["preview"]["promoted_out"], ["Sunnydale", "Eagleton", "Hill Valley"])
+        self.assertEqual(self.where(local=local)["preview"]["promoted_out"], ["Sunnydale", "Eagleton"])
 
     # ---- Home and the miles from it ----
 

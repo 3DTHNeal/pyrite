@@ -67,7 +67,9 @@ def skills(promote: dict[str, Any]) -> dict[str, Any]:
 
 def view() -> dict[str, Any]:
     promote = tomllib.loads(_read()).get("promote") or {}
-    return {"version": _version(promote), "promote": promote, "skills": skills(promote)}
+    return {"version": _version(promote), "promote": promote, "skills": skills(promote),
+            # So the page can tell a city with its state from one that could be any of that name.
+            "states": score.US_STATES}
 
 
 def _name(value, what: str) -> str:
@@ -218,7 +220,8 @@ def render(promote: dict[str, Any]) -> str:
         (f"mentions_needed = {promote['mentions_needed']}    # Times an industry's terms must appear in a description. "
          "At 2, degree lists and passing mentions count."),
         "# Matched against the posting's location. The name is matched as a whole word, and `match`",
-        "# replaces that with a pattern. Add `points` to any line to override city_points.",
+        "# replaces that with a pattern. Add `points` to any line to override city_points. One with its state",
+        "# counts with the towns around it, and keeps its onsite postings as ones you'd move for.",
         "cities = [", *_inline_list(promote["cities"]), "]",
     ]
     if promote["industry"]:

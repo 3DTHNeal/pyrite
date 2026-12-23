@@ -8,6 +8,8 @@ from typing import Any
 from .. import demo, discover, store, tomledit
 from ..steps import Draft, _and, _config, _list, _one_line, drafter, view_part
 
+# The boards that need the site from their careers page's address as well as a key.
+SITED = {"workday": "A Workday site", "oracle": "An Oracle careers site"}
 MANUAL_FIELDS = ("name", "url", "why")
 # What's left in search.toml when the last company to check by hand is taken off: the form of one, so adding one by
 # hand later is easy.
@@ -27,9 +29,9 @@ def _watching(cfg: dict[str, Any]) -> dict[tuple[str, str], Any]:
 
 
 def _board_form(kind: str, key: str, spec) -> dict[str, Any]:
-    """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, a Lever board on
-    Lever's EU site a table of name and eu, and every other board its company's name."""
-    if kind == "workday":
+    """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, an Oracle one of name
+    and site, a Lever board on Lever's EU site a table of name and eu, and every other board its company's name."""
+    if kind in SITED:
         table = spec if isinstance(spec, dict) else {"name": spec}
         name, wd, site = (table.get(part) for part in ("name", "wd", "site"))
     elif isinstance(spec, dict):
@@ -150,7 +152,7 @@ def _boards(config: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[str]
             raise ValueError(discover.board_problem(str(kind), ""))
         form: dict[str, Any] = {"kind": kind, "key": _one_line(raw.get("key"), "A board"), "name": _one_line(raw.get("name"), "A company's name"),
                 "wd": _one_line(raw.get("wd"), "A Workday server") if kind == "workday" else "",
-                "site": _one_line(raw.get("site"), "A Workday site") if kind == "workday" else "",
+                "site": _one_line(raw.get("site"), SITED[kind]) if kind in SITED else "",
                 "eu": _companies_eu(raw, kind, current.get(old_id) if old_id else None)}
         if old_id is None and not any(form[part] for part in ("key", "name", "wd", "site")):
             continue  # A row just added and not yet typed in.
@@ -170,6 +172,8 @@ def _boards(config: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[str]
         if kind == "workday":
             # Anything else its table holds stays as it was.
             spec = {**(old if isinstance(old, dict) else {}), "name": form["name"], "wd": form["wd"], "site": form["site"]}
+        elif kind == "oracle":
+            spec = {**(old if isinstance(old, dict) else {}), "name": form["name"], "site": form["site"]}
         elif kind == "lever":
             spec = _companies_lever(form["name"], form["eu"])
         wanted[ident] = (spec, old_id, True)
@@ -393,7 +397,7 @@ def _companies(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
                          "company as a table of its own, so nothing was changed. Change it in the file itself.")
     if config != texts["config"] and any(kind == "workday" for kind, _ in watched) and not queries:
         notes.append("Workday sites are searched for each of the Workday searches, so with none, Pyrite finds "
-                     "nothing on them.")
+                     "only their jobs in your area and your preferred cities.")
     out["config"] = config
     preview: dict[str, Any] = {"watched": len(watched)}
     paste = edits.get("paste")

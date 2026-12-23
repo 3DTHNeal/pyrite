@@ -5,9 +5,9 @@ import unittest.mock as mock
 import urllib.error
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from test_areas import WithPlaces, config
 
 from pyrite import discover, sources
+from test_areas import WithPlaces, config
 
 SPEC = {"name": "Contoso", "tenant": "contoso", "wd": "wd1", "site": "Ext"}
 

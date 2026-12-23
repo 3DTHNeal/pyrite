@@ -49,6 +49,8 @@ TITLE_GROUPS: tuple[dict[str, Any], ...] = (
 # The two score limits under [run]: under the first a posting isn't stored, and under the second its draft is written
 # after the rest.
 SCORE_LIMITS = {"min_score": "The least a board check keeps", "tailor_min_score": "Drafts go last under"}
+# The limit for a job kept only for a preferred city, which may be left out (score.moving_score).
+MOVE_LIMIT = "The least for a job you'd move for"
 TITLE_LISTS = {"level_top": "Top-level words", "level_mid": "Senior words", "exclude_titles": "Never these titles"}
 MAX_POINTS = 100
 # How many prospects the preview names under each heading. Its counts cover every one.
@@ -288,6 +290,8 @@ def _track_body(body: str, old: dict[str, Any] | None, new: dict[str, Any]) -> s
             body = tomledit.set_value(body, (), key, want, literal)
     if old is None or new["needs_level"] != bool(was.get("needs_level", False)):
         body = tomledit.set_value(body, (), "needs_level", new["needs_level"])
+    if new["local_only"] != bool(was.get("local_only", False)):
+        body = tomledit.set_value(body, (), "local_only", True) if new["local_only"] else tomledit.delete_value(body, (), "local_only")
     return body
 
 
@@ -332,6 +336,7 @@ def _track_form(raws, old_tracks: list[Any], industries: list[str]) -> list[dict
             "titles": _ordered(_strings(old.get("titles")), titles), "title": _ordered(before, patterns),
             "industries": _ordered(had, limited),
             "needs_level": bool(raw.get("needs_level", old.get("needs_level", False))),
+            "local_only": bool(raw.get("local_only", old.get("local_only", False))),
             "emphasis": None if emphasis is None else _one_line(emphasis, f"What {name} drafts lead with"),
         })
     # Taking off the last one would drop every posting. A new workspace starts with none, which is no change of yours.
@@ -352,7 +357,7 @@ def _write_tracks(text: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[
         if w["index"] is None:
             continue
         old = old_tracks[w["index"]]
-        count += (w["name"] != old.get("name")) + (w["needs_level"] != bool(old.get("needs_level", False)))
+        count += (w["name"] != old.get("name")) + sum(w[key] != bool(old.get(key, False)) for key in ("needs_level", "local_only"))
         count += sum(len(set(w[key]) ^ set(_strings(old.get(key)))) for key in ("titles", "title", "industries"))
     if not count:
         return text, 0, wanted, removed
@@ -380,6 +385,10 @@ def _write_tracks(text: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[
                     track.pop(key, None)
         if old is None or w["needs_level"] != bool(track.get("needs_level", False)):
             track["needs_level"] = w["needs_level"]
+        if w["local_only"] != bool(track.get("local_only", False)):
+            track.pop("local_only", None)
+            if w["local_only"]:
+                track["local_only"] = True
         expected.append(track)
         previous = index
     return tomledit.replace_table(text, "track", "".join(pieces), expected), count, wanted, removed
@@ -408,6 +417,8 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
     excluded = next((p for p in _strings(cfg["scoring"]["exclude_titles"]) if re.search(rf"\b(?:{p})\b", title, re.I)), None)
     seniority = score.level(title, cfg)
     matched = score.match_track(title, cfg, {"company": "", "description": ""})
+    near = score.match_track(title, cfg, {"company": "", "description": ""}, place=score.NEAR)
+    any_level = _table(cfg, "location").get("nearby_any_level", True) is not False
     tracks = []
     for track in _tracks(cfg):
         if not isinstance(track, dict):
@@ -416,11 +427,15 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
         pattern = None if plain else next((p for p in _strings(track.get("title")) if re.search(p, title, re.I)), None)
         if plain is None and pattern is None:
             continue
-        why = ("it has no senior word, which this role type needs" if track.get("needs_level") and not seniority
+        why = ("only for postings in your area" if track.get("local_only")
+               else f"it has no senior word, which this role type needs{' outside your area' if any_level else ''}"
+               if track.get("needs_level") and not seniority
                else f"only for postings in {', '.join(map(str, track['industries']))}" if track.get("industries") else "")
         tracks.append({"name": str(track.get("name", "")), "plain": plain, "pattern": pattern, "why": why})
     return {"title": title, "excluded": excluded, "level": seniority, "tracks": tracks,
-            "track": matched[0] if matched and not excluded else None}
+            "track": matched[0] if matched and not excluded else None,
+            # What takes it in your area, where a title needn't say it's senior.
+            "near": near[0] if near and not excluded else None}
 
 
 def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> dict[str, Any]:
@@ -451,8 +466,11 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
                 if reason:
                     held = discover.acted_on(conn, row)
                     found["held"] += held
-                    why = f"it would score {verdict.score}, under min_score {min_score}" if reason == "score" \
-                        else DROPPED.get(reason, reason.replace("_", " "))
+                    why = DROPPED.get(reason, reason.replace("_", " "))
+                    if reason == "score":
+                        why = f"it would score {verdict.score}, under " + (
+                            f"min_score {min_score}" if verdict.score < min_score
+                            else f"the {score.moving_score(new):g} a job you'd move for needs")
                     found["dropped"].append({**named, "why": why, "held": held, "already": bool(was_reason)})
                     continue
                 found["kept"] += 1
@@ -482,6 +500,7 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
             name = str(track.get("name", ""))
             tracks.append({"index": index, "name": name, "titles": _strings(track.get("titles")),
                            "patterns": _strings(track.get("title")), "needs_level": bool(track.get("needs_level")),
+                           "local_only": bool(track.get("local_only")),
                            "industries": _strings(track.get("industries")),
                            "emphasis": emphasis[name][1] if name in emphasis else ""})
     return {
@@ -497,6 +516,8 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
         "flags": [list(row) for row in scoring.get("flags", []) if isinstance(row, list)],
         "min_score": (cfg.get("run") or {}).get("min_score", 0),
         "tailor_min_score": (cfg.get("run") or {}).get("tailor_min_score", 0),
+        "relocate_min_score": (cfg.get("run") or {}).get("relocate_min_score"),
+        "moving_margin": score.MOVING_MARGIN,
         "emphasis_found": found["line"] is not None,
         "industry_names": _track_industry_names(cfg),
         "roles_so_far": _roles_so_far(texts["run_notes"]),
@@ -618,6 +639,11 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             if limit != run.get(key):
                 config = tomledit.set_value(config, "run", key, limit)
                 count += 1
+    if "relocate_min_score" in edits and edits["relocate_min_score"] != run.get("relocate_min_score"):
+        # Left empty, it's worked out from min_score again.
+        config = (tomledit.delete_value(config, "run", "relocate_min_score") if edits["relocate_min_score"] is None
+                  else tomledit.set_value(config, "run", "relocate_min_score", _limit(edits["relocate_min_score"], MOVE_LIMIT)))
+        count += 1
     out["config"] = config
     changed = config != texts["config"]
     new_cfg = _config(config) if changed else cfg
@@ -634,7 +660,7 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             blocked = next((p for p in (excludes if new else added) if re.search(rf"\b(?:{p})\b", title, re.I)), None)
             if not new and not blocked:
                 continue
-            earlier = next((e["name"] for e in wanted[:at] if (not e["needs_level"] or w["needs_level"])
+            earlier = next((e["name"] for e in wanted[:at] if (not e["needs_level"] or w["needs_level"]) and (not e["local_only"] or w["local_only"])
                             and any(re.search(p, title, re.I) for p in score.title_patterns(e))), None)
             if blocked:
                 # The page shows these beside a button that takes the pattern off, rather than as a note.

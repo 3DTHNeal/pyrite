@@ -2685,6 +2685,8 @@ def _test_board(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(problem)
     name = board.get("name") or key
     spec: Any = {"name": name, "wd": board["wd"], "site": board["site"]} if kind == "workday" else name
+    if kind == "oracle":
+        spec = {"name": name, "site": board["site"]}
     if kind == "lever" and board.get("eu") is True:
         spec = {"name": name, "eu": True}
     found = discover.check_source(kind, key, spec)

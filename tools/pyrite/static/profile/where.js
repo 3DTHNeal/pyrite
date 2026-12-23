@@ -15,13 +15,14 @@ profileStep("where", {
         remote_home: [...(data.remote_home || [])], remote_elsewhere: [...(data.remote_elsewhere || [])],
         accept_remote: data.accept_remote, accept_relocation: data.accept_relocation,
         market: { ...data.market }, test: "", home: data.home || "", radius_miles: data.radius_miles ?? "",
+        area_miles: data.area_miles, nearby_any_level: data.nearby_any_level,
       };
     }
     const form = memo.form;
     const off = !ctx.editable;
     const KINDS = {
       local: ["good", "local"], remote: ["good", "remote"], unknown: ["", "kept, place unknown"],
-      elsewhere: ["", "kept, industry anywhere"], out: ["bad", "dropped"],
+      elsewhere: ["", "kept, outside your area"], out: ["bad", "dropped"],
     };
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
     const review = h("div", { class: "profile-review" }, profileReview(null));
@@ -50,6 +51,7 @@ profileStep("where", {
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,
       accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test,
       home: form.home, radius_miles: form.radius_miles === "" ? null : Number(form.radius_miles),
+      area_miles: form.area_miles === "" ? null : Number(form.area_miles), nearby_any_level: form.nearby_any_level,
     }, now);
 
     const chip = (text, attrs, onRemove, label) => h("span", attrs, h("span", {}, text),
@@ -156,6 +158,9 @@ profileStep("where", {
     const milesInput = h("input", { type: "number", min: "1", max: "250", step: "1", inputmode: "numeric", value: form.radius_miles,
       placeholder: "25", disabled: off, "aria-label": "Miles from home" });
     milesInput.addEventListener("input", () => { form.radius_miles = milesInput.value.trim(); changed(); });
+    const areaInput = h("input", { type: "number", min: "0", max: "100", step: "1", inputmode: "numeric", value: form.area_miles,
+      disabled: off, "aria-label": "Miles around a city" });
+    areaInput.addEventListener("input", () => { form.area_miles = areaInput.value.trim(); changed(); });
     // The town in Name and contact, offered while an onsite job there wouldn't count as local, so the jobs nearest you
     // aren't the ones dropped. It's taken as a place, or as home with the miles around it.
     const townOffer = h("div", { "aria-live": data.ask ? null : "polite" });
@@ -286,17 +291,22 @@ profileStep("where", {
         around),
       h("section", { class: "panel stack", "aria-label": "Your places" },
         h("h3", { class: "profile-sub" }, "Places that count as local too"),
-        h("small", { class: "muted" }, "Write each as you would: a town, a city and state, or a whole state. Each word is matched whole in any case, so “Springfield, IL” also matches “springfield il” and “Springfield, Illinois”, but not Springfield, Missouri."),
+        h("small", { class: "muted" }, "Write each as you would: a town, a city and state, or a whole state. Each word is matched whole in any case, so “Springfield, IL” also matches “springfield il” and “Springfield, Illinois”, but not Springfield, Missouri. One with its state counts with the towns around it."),
         placesBox,
         adder("A place, such as Springfield, IL", "Add place", form.places),
+        profileField("Miles around a city", areaInput, "How far past the city's edge its area reaches, for these and for your preferred cities. 0 is the city alone."),
         data.local.length || data.local_exact.length ? h("small", { class: "muted" },
           `Your search also has ${profileCount(data.local.length + data.local_exact.length, "pattern")} written by hand, under Advanced below.`) : null),
+      h("section", { class: "panel stack", "aria-label": "Titles near home" },
+        h("h3", { class: "profile-sub" }, "Titles near home"),
+        toggle("nearby_any_level", "Take titles with no senior word in my area and my preferred cities"),
+        h("small", { class: "muted" }, "Fewer jobs come up there, and one worth a look may not say its level. Everywhere else, a role type that needs a senior title still does.")),
       h("section", { class: "panel stack", "aria-label": "Remote and relocation" },
         h("h3", { class: "profile-sub" }, "Anywhere else"),
         h("div", { class: "row" },
           toggle("accept_remote", "Remote roles count"),
           toggle("accept_relocation", "I'll relocate for an onsite role")),
-        h("small", { class: "muted" }, "Remote roles open only to another state or country are dropped either way. Without relocation, an onsite role outside your places is dropped before you see it.")),
+        h("small", { class: "muted" }, "Remote roles open only to another state or country are dropped either way. Without relocation, an onsite role outside your places is dropped before you see it, except in your preferred cities: one there is kept when it scores well, and ranks low until it's judged a strong fit.")),
       h("section", { class: "panel stack", "aria-label": "Test a location" },
         h("h3", { class: "profile-sub" }, "Test a location"), location,
         h("div", { class: "row" }, examples.map((text) => h("button", { class: "btn small", type: "button", onclick: () => {

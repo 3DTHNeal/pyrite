@@ -2476,10 +2476,22 @@ function pointsPanel() {
 // ---- City lookup ----
 // The places your own postings name, so a city is typed the way the job boards write it.
 
-const cityOf = (place) => {
-  const pieces = place.split(",").map((piece) => piece.trim()).filter(Boolean);
-  return /^(us|usa|united states)$/i.test(pieces[0] || "") && pieces.length > 1 ? pieces[pieces.length - 1] : pieces[0] || "";
-};
+// A place as its city and its state's code, or "" for the state when it names none: "Madison, Wisconsin", "US-WI-Madison".
+function cityParts(place) {
+  const coded = /^(?:us|usa)\s*-\s*([a-z]{2})\s*-\s*(.+)$/i.exec(place);
+  if (coded && settings.states[coded[1].toUpperCase()]) return { city: coded[2].trim(), state: coded[1].toUpperCase() };
+  const pieces = place.replace(/\s*\([^)]*\)\s*$/, "").split(",").map((piece) => piece.trim())
+    .filter((piece, at, all) => piece && !(all.length > 1 && /^(us|usa|united states)$/i.test(piece)));
+  const stateOf = (piece) => (settings.states[piece.toUpperCase()] ? piece.toUpperCase()
+    : Object.keys(settings.states).find((code) => settings.states[code].toLowerCase() === piece.toLowerCase()) || "");
+  const code = pieces.slice(1).map(stateOf).find(Boolean) || "";
+  return { city: pieces[0] || "", state: code };
+}
+
+function cityNamed(place) {
+  const { city, state: code } = cityParts(place);
+  return code ? `${city}, ${code}` : city;
+}
 
 function knownPlaces() {
   const counts = new Map();
@@ -2496,7 +2508,7 @@ function knownPlaces() {
 function placeOptions() {
   const byCity = new Map();
   for (const [place, count] of knownPlaces()) {
-    const city = cityOf(place);
+    const city = cityNamed(place);
     if (!city) continue;
     const entry = byCity.get(city) || { count: 0, places: [] };
     entry.count += count;
@@ -2507,21 +2519,25 @@ function placeOptions() {
     .map(([city, entry]) => h("option", { value: city, label: `${entry.places[0]} · ${plural(entry.count, "posting")}` }));
 }
 
-// What a city name would match right now, by the same whole-word rule the ranking uses, and the points it adds.
+// What a city name would match right now, by the same whole-word rule the ranking uses, and the points it adds. One with
+// its state matches however a board writes the two, and its area counts too, which only the server can measure.
 function cityFeedback(name, pattern, points) {
   if (!name) return "";
   if (pattern) return `Adds ${points} to ${plural(onRadar(name), "prospect")} with your pattern, as last saved`;
+  const { city, state: code } = cityParts(name);
   let whole;
   try {
-    whole = new RegExp(`(?<!\\w)${escapeRegExp(name)}(?!\\w)`, "i");
+    whole = new RegExp(`(?<!\\w)${escapeRegExp(city)}(?!\\w)`, "i");
   } catch (err) {
     return "";
   }
-  const prospects = state ? state.jobs.filter((j) => j.status === "new" && whole.test(j.location || "")).length : 0;
-  const places = knownPlaces().filter(([place]) => whole.test(place)).map(([place]) => place);
-  if (!places.length) return "No posting names this place yet";
+  const named = (place) => whole.test(place) && (!code || cityParts(place).state === code);
+  const prospects = state ? state.jobs.filter((j) => j.status === "new" && (j.location || "").split(/\s*[|;]\s*/).some(named)).length : 0;
+  const places = knownPlaces().map(([place]) => place).filter(named);
+  const area = code ? " The towns around it count too." : " Add its state, as in Madison, WI, to count its suburbs and keep its onsite jobs.";
+  if (!places.length) return `No posting names this place yet.${area}`;
   const seen = places.length > 1 ? ` Seen as ${places.slice(0, 3).join(" · ")}${places.length > 3 ? " and more" : ""}.` : "";
-  return `Adds ${points} to ${plural(prospects, "prospect")}.${seen}`;
+  return `Adds ${points} to ${plural(prospects, "prospect")}.${seen}${area}`;
 }
 
 function citiesPanel() {
@@ -2556,7 +2572,7 @@ function citiesPanel() {
   };
   settingsRedraw.push(() => rows.forEach((row) => row.show()));
   root.append(h("h2", {}, "Cities"),
-    h("p", { class: "muted hint" }, "Postings in these cities rank higher. Type a few letters to pick from the places your postings name."),
+    h("p", { class: "muted hint" }, "Postings in these cities and the towns around them rank higher. An onsite job in one outside your area is kept as one you'd move for, when it scores well. Write each with its state, as Madison, WI, or type a few letters to pick from the places your postings name."),
     h("datalist", { id: "place-options" }, placeOptions()),
     h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {}, ["City", "Points", "Pattern", "Matches now", ""].map((c) => h("th", {}, c)))), body)),

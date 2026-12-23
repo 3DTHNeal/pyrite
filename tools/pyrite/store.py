@@ -422,7 +422,7 @@ class ConfigError(ValueError):
 # The settings that must be numbers, by table. Written as text, such as min_score = "forty", each would otherwise fail
 # far from here, as a TypeError in the middle of a pan or a rescore.
 NUMBERS = {
-    "run": ("triage_per_day", "tailor_per_day", "min_score", "tailor_min_score", "follow_up_days", "quiet_days",
+    "run": ("triage_per_day", "tailor_per_day", "min_score", "tailor_min_score", "relocate_min_score", "follow_up_days", "quiet_days",
             "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
     "freshness": ("new_days", "older_points", "repost_penalty", "redate_penalty", "max_penalty", "redate_tolerance_days",
                   "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted",

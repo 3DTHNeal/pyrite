@@ -7,8 +7,6 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-import support  # Points Pyrite at a throwaway workspace before it loads.
-
 from pyrite import discover, nearby, score, signals, store
 
 # The Census Bureau's own points and land areas, rounded. Chicago's 228 square miles put its edge about 8.5 miles out.

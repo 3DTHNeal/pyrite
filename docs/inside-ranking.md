@@ -30,18 +30,19 @@ Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.
 
 ## Matching the title
 
-`match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. A track with `needs_level` skips a title with no senior word. A track with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a track as matching for now, so the description is fetched and the industry judged from it.
+`match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. A track with `needs_level` skips a title with no senior word, except in your area or a preferred city's, where one is taken when no track takes the title as it is (`nearby_any_level` turns that off). A track with `local_only` takes only postings in your area. A track with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a track as matching for now, so the description is fetched and the industry judged from it.
 
 A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no track for this title +0**, and gets the track **Added by you**.
 
 ## The place, in brief
 
-`classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, or within `radius_miles` of home), **remote**, **unknown** (no place, or "3 locations") or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Two exceptions keep an "out" posting:
+`classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, the area of one of those places, or within `radius_miles` of home), **remote**, **unknown** (no place, or "3 locations") or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Three exceptions keep an "out" posting:
 
 - **An industry kept anywhere.** `kept_anywhere()` keeps a job elsewhere in your country when an industry marked `anywhere = true` lists its employer, or a term is in the employer's name or the title. Description mentions don't count: moving is a lot to ask of a passing mention, and a listing has no description until it's judged worth fetching. A job abroad stays dropped.
+- **A preferred city.** `kept_for_city()` keeps one in a `[promote]` city's area, when the city is written with its state or a pattern, and `evaluate()` holds it to `moving_score()`: `relocate_min_score`, or `min_score` and 10 more.
 - **A posting you added.** It says **outside your area +0**.
 
-Both get the location kind `elsewhere`, the flag **Outside your area** and no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
+All three get the location kind `elsewhere`, the flag **Outside your area** and no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
 
 ## The filter score
 
@@ -77,7 +78,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 **Reposts.** Each repost costs `repost_penalty` and each re-date `redate_penalty`, together at most `max_penalty`. What counts as a repost is decided by the board check once every board is read: see [One job, however many listings](inside-discovery.md#one-job-however-many-listings).
 
-**Preferred cities and industries.** `promotion()` adds `city_points` for a city under `[promote]` in the location and `industry_points` for an industry the posting is in. Each list counts once, at its best match, "so a posting naming five preferred cities doesn't outrank one naming the right one". Postings have no industry field, so `_in_industry()` looks for the employer under `companies`, a term in the employer's name or the title, or the terms at least `mentions_needed` times (3 unless set) in the description. One mention isn't enough: "customers in automotive and aerospace" doesn't make an automotive job. Promotion never raises the score, so it can't rescue a dropped posting or lift one over `tailor_min_score`.
+**Preferred cities and industries.** `promotion()` adds `city_points` for a city under `[promote]` in the location and `industry_points` for an industry the posting is in. Each list counts once, at its best match, "so a posting naming five preferred cities doesn't outrank one naming the right one". Postings have no industry field, so `_in_industry()` looks for the employer under `companies`, a term in the employer's name or the title, or the terms at least `mentions_needed` times (3 unless set) in the description. One mention isn't enough: "customers in automotive and aerospace" doesn't make an automotive job. Promotion never raises the score, so it can't lift one over `tailor_min_score`.
 
 `signals.apply()` then adds the points below and their reasons, which the **Priority** line under **Why it ranks here** shows.
 
@@ -116,7 +117,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 ## Rarity, distance and past rejections
 
 - **Rare near you** (`signals.rarity()`): a local posting in a track with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
-- **Outside your area** (`signals.elsewhere()`): a job kept for an industry you'd move for loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
+- **Outside your area** (`signals.elsewhere()`): a job kept for a city or industry you'd move for loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
 - **Turned down here before** ([`outcomes.py`](../tools/pyrite/outcomes.py) `employer()`): an employer that turned you down before any interview in `turned_down_days` (180) costs its other openings `turned_down_penalty` (10) per rejection, two at most, since "a third says little the second didn't". A rejection after an interview means the resume worked, so it doesn't count, and nor does a ghosted application. Nor does one that a sign of the employer's interest came with or after (`companies.unanswered()`).
 - **Interest** ([`companies.py`](../tools/pyrite/companies.py)): a sign that the employer is interested in you, logged for a day in the last year (`SIGN_LASTS`), and your own tick for it, each add `interest_points` (10) to its unsent jobs. Having applied there often lists it under **You're interested in** but adds nothing, or priority would feed on itself. Only the order changes.
 

@@ -2,7 +2,8 @@
 
 Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor and Workable
 publish these listings for the public. Workday has no published API, so its reader calls
-the same JSON endpoint its public careers pages use.
+the same JSON endpoint its public careers pages use, and Oracle Recruiting's reader the
+one its careers pages do.
 
 Written for a slow connection: everything is compressed, and where a board offers a
 light listing, full descriptions are fetched only for postings that pass the filters.
@@ -869,7 +870,73 @@ def fetch_workable(slug: str, company: str) -> list[Posting]:
     return postings
 
 
+# How many pages of 100 are read from an Oracle board. Its employers are large, so it's more than MAX_PAGES.
+ORACLE_PAGES = 50
+
+
+def _oracle_address(host: str, site: str) -> tuple[str, str]:
+    """Where an Oracle board's listing is read, and what its jobs' own addresses start with."""
+    base = f"https://{host}.oraclecloud.com"
+    return f"{base}/hcmRestApi/resources/latest", f"{base}/hcmUI/CandidateExperience/en/sites/{_segment(site)}/job/"
+
+
+def _oracle_item(answer: Any, what: str) -> dict[str, Any]:
+    """The one thing an Oracle answer holds. It answers 200 with nothing in it for a posting that's gone."""
+    items = answer.get("items") if isinstance(answer, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        raise ValueError(f"Oracle's answer had no {what} in it")
+    return items[0]
+
+
+def _oracle_posting(host: str, company: str, site: str, job: dict[str, Any], posted: Any, description: str = "") -> Posting:
+    others = [place.get("Name") for place in job.get("secondaryLocations") or [] if isinstance(place, dict)]
+    kind = f"{job.get('WorkplaceTypeCode') or ''} {job.get('WorkplaceType') or ''}".lower()
+    ident, title = str(job["Id"]), _text(job.get("Title"))
+    return Posting(
+        f"oracle:{host}", ident, company, title, " | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others])))),
+        next((said for said in ("remote", "hybrid") if said in kind), ""), _oracle_address(host, site)[1] + _segment(ident),
+        description, find_comp(description, title), posted,
+    )
+
+
+def fetch_oracle(host: str, company: str, site: str) -> Listing:
+    """The light listing of an Oracle Recruiting careers site, newest first, a page of 100 at a time. `host` is the part of
+    its address before .oraclecloud.com. Descriptions come from oracle_detail, for candidates only."""
+    api, _ = _oracle_address(host, site)
+    postings: dict[str, Posting] = {}
+    offset = 0
+    for _ in range(ORACLE_PAGES):
+        found = _oracle_item(_request(
+            f"{api}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
+            f"siteNumber={_segment(site)},facetsList=NONE,limit=100,offset={offset},sortBy=POSTING_DATES_DESC"), "listing")
+        jobs, total = found.get("requisitionList"), found.get("TotalJobsCount")
+        if not isinstance(total, int) or (jobs is None and total > offset):
+            raise ValueError("Oracle's answer had no list of jobs in it")
+        for job in jobs or []:
+            if isinstance(job, dict) and job.get("Id"):
+                posting = _oracle_posting(host, company, site, job, job.get("PostedDate"))
+                postings.setdefault(posting.source_id, posting)
+        offset += len(jobs or [])
+        if offset >= total:
+            return Listing(postings.values())
+        if not jobs:
+            # An empty page short of the total: the rest weren't read, so they aren't taken as closed.
+            break
+    return Listing(postings.values(), complete=False)
+
+
+def oracle_detail(host: str, company: str, job_id: str, site: str) -> Posting:
+    api, _ = _oracle_address(host, site)
+    job = _oracle_item(_request(
+        f"{api}/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;"
+        f"Id=%22{_segment(job_id)}%22,siteNumber={_segment(site)}", retries=1), "posting")
+    description = "\n\n".join(filter(None, (html_to_text(_text(job.get(part))) for part in (
+        "ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr", "CorporateDescriptionStr"))))
+    return _oracle_posting(host, company, site, {**job, "Id": job_id}, job.get("ExternalPostedStartDate"), description)
+
+
 FEEDS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch_ashby, "smartrecruiters": fetch_smartrecruiters,
-         "recruitee": fetch_recruitee, "personio": fetch_personio, "teamtailor": fetch_teamtailor, "workable": fetch_workable}
+         "recruitee": fetch_recruitee, "personio": fetch_personio, "teamtailor": fetch_teamtailor, "workable": fetch_workable,
+         "oracle": fetch_oracle}
 # The boards whose listing is light, each with the name of the call that reads one posting's description.
-DETAILS = {"greenhouse": "greenhouse_detail", "smartrecruiters": "smartrecruiters_detail"}
+DETAILS = {"greenhouse": "greenhouse_detail", "smartrecruiters": "smartrecruiters_detail", "oracle": "oracle_detail"}

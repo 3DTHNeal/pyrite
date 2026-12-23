@@ -11,7 +11,7 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   Remote roles are never rare by this measure: they compete with the whole country, not your area. It waits until
   Pyrite has been watching long enough to know, and it only knows the boards you watch and the postings your filters
   kept, so it's a nudge to priority, not a verdict.
-- Outside your area: a job kept only because its industry is one you'd move for ranks below local and remote ones of
+- Outside your area: a job kept only because its city or industry is one you'd move for ranks below local and remote ones of
   the same kind, by `elsewhere_penalty` under [freshness], until triage calls it a strong fit. Moving is a lot to ask,
   so only a near-perfect role is worth seeing beside the ones near home.
 - Turned down here before (outcomes.py): an employer that turned you down before an interview lately already said no
@@ -116,7 +116,7 @@ def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, 
 
 
 def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    """What being outside your area costs a job kept for its industry. Nothing once triage has called it a strong fit,
+    """What being outside your area costs a job kept for its city or industry. Nothing once triage has called it a strong fit,
     and nothing for one you added yourself, since you chose it."""
     if job.get("location_kind") != score.ELSEWHERE or job.get("source_key") == "manual":
         return {"elsewhere_points": 0, "elsewhere_reason": ""}
@@ -191,7 +191,7 @@ def markings(job: dict[str, Any]) -> list[str]:
     if job.get("rare"):
         lines.append(f"- Rare near the candidate: {job['rare_reason']}")
     if job.get("location_kind") == score.ELSEWHERE and job.get("source_key") != "manual":
-        lines.append("- Outside the candidate's area: kept only because its industry is one the candidate would move for")
+        lines.append("- Outside the candidate's area: kept only because its city or industry is one the candidate would move for")
     if job.get("turned_down"):
         lines.append(f"- This employer turned the candidate down {job['turned_down_reason']}")
     return lines

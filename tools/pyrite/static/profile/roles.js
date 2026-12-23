@@ -11,18 +11,18 @@ profileStep("roles", {
     const data = ctx.data.roles;
     const memo = ctx.memo;
     const off = !ctx.editable;
-    const newTrack = () => ({ index: null, name: "", titles: [], patterns: [], needs_level: false, industries: [], emphasis: "", removed: false });
+    const newTrack = () => ({ index: null, name: "", titles: [], patterns: [], needs_level: false, local_only: false, industries: [], emphasis: "", removed: false });
     // Nothing filled in yet, so it isn't sent, and leaving it is no change.
-    const blank = (t) => t.index === null && !t.name.trim() && !t.titles.length && !t.patterns.length && !t.needs_level
+    const blank = (t) => t.index === null && !t.name.trim() && !t.titles.length && !t.patterns.length && !t.needs_level && !t.local_only
       && !t.industries.length && !t.emphasis.trim();
     if (!memo.form) {
       memo.form = {
         tracks: data.tracks.map((t) => ({ index: t.index, name: t.name, titles: [...t.titles], patterns: [...t.patterns],
-          needs_level: t.needs_level, industries: [...t.industries], emphasis: t.emphasis, removed: false })),
+          needs_level: t.needs_level, local_only: t.local_only, industries: [...t.industries], emphasis: t.emphasis, removed: false })),
         roles_so_far: data.roles_so_far.text,
         level_top: [...data.level_top], level_mid: [...data.level_mid], exclude_titles: [...data.exclude_titles],
         keywords: data.keywords.map((row) => [...row]), flags: data.flags.map((row) => [...row]),
-        min_score: data.min_score, tailor_min_score: data.tailor_min_score,
+        min_score: data.min_score, tailor_min_score: data.tailor_min_score, relocate_min_score: data.relocate_min_score,
         skills: [], test: "",
       };
     }
@@ -77,11 +77,11 @@ profileStep("roles", {
     };
     const draft = (now) => send({
       tracks: form.tracks.filter((t) => !t.removed && !blank(t)).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
-        patterns: t.patterns, needs_level: t.needs_level, industries: t.industries, emphasis: t.emphasis })),
+        patterns: t.patterns, needs_level: t.needs_level, local_only: t.local_only, industries: t.industries, emphasis: t.emphasis })),
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
       keywords: form.keywords, flags: form.flags, skills: form.skills, test: form.test,
-      min_score: form.min_score, tailor_min_score: form.tailor_min_score,
+      min_score: form.min_score, tailor_min_score: form.tailor_min_score, relocate_min_score: form.relocate_min_score,
     }, now);
 
     // A list of words or patterns as chips: what's there, what you've added, and what you've taken off, which can be
@@ -155,6 +155,8 @@ profileStep("roles", {
         } }, "✕");
       const level = h("input", { type: "checkbox", checked: track.needs_level, disabled: off });
       level.addEventListener("change", () => { track.needs_level = level.checked; changed(true); });
+      const near = h("input", { type: "checkbox", checked: track.local_only, disabled: off });
+      near.addEventListener("change", () => { track.local_only = near.checked; changed(true); });
       const hasPatterns = track.patterns.length || was.patterns.length;
       // Picked from the industries under Settings › Cities and industries, the only names the scorer can match.
       const industries = () => {
@@ -207,6 +209,8 @@ profileStep("roles", {
             changed(true);
           }, { whole: () => false })),
         h("label", { class: "profile-choice" }, level, "Needs a senior title"),
+        h("label", { class: "profile-choice", title: "Takes only postings in the area Where you'll work sets, not remote ones or ones you'd move for" },
+          near, "Only in my area"),
         industries());
       card.addEventListener("focusout", (e) => {
         // A title left in its box is on its way in, and sends the draft itself.
@@ -379,8 +383,8 @@ profileStep("roles", {
     }
 
     // ---- Score limits: min_score and tailor_min_score under [run] ----
-    const limit = (key, label) => {
-      const input = h("input", { type: "number", min: "0", max: "100", step: "1", value: String(form[key]), disabled: off, "aria-label": label });
+    const limit = (key, label, attrs = {}) => {
+      const input = h("input", { type: "number", min: "0", max: "100", step: "1", value: form[key] === null ? "" : String(form[key]), ...attrs, disabled: off, "aria-label": label });
       input.addEventListener("input", () => {
         // Sent as typed, so a value that isn't a whole number from 0 to 100 is refused by the draft, saying so.
         const value = input.value.trim() === "" ? null : Number(input.value);
@@ -404,6 +408,7 @@ profileStep("roles", {
         t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
+          : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area, and dropped elsewhere.`)
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
           h("li", {}, `It reads as ${level}.`),
@@ -433,7 +438,7 @@ profileStep("roles", {
         h("div", { class: "profile-parts" }, h("div", { class: "profile-pair" },
           h("section", { class: "stack", "aria-label": "Senior titles" },
             h("b", {}, "Senior titles"),
-            h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words. Top-level words add 10 points, senior ones 5."),
+            h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words, except in your area and your preferred cities (Titles near home in Where you'll work). Top-level words add 10 points, senior ones 5."),
             listField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
             listField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
           h("section", { class: "stack", "aria-label": "Words to drop" },
@@ -442,10 +447,12 @@ profileStep("roles", {
             editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None.", redraw: excludeDraws, onChange: () => drawGroups() }))),
         h("section", { class: "stack", "aria-label": "Score limits" },
           h("b", {}, "Score limits"),
-          h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second its draft is written after the rest. Saved as min_score and tailor_min_score under [run] in search.toml."),
+          h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second its draft is written after the rest. The third is for a job kept only because it's in a preferred city outside your area. Saved as min_score, tailor_min_score and relocate_min_score under [run] in search.toml."),
           h("div", { class: "profile-pair" },
             profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
-            profileField("Drafts go last under", limit("tailor_min_score", "Drafts go last under")))),
+            profileField("Drafts go last under", limit("tailor_min_score", "Drafts go last under")),
+            profileField("The least for a job you'd move for", limit("relocate_min_score", "The least for a job you'd move for",
+              { placeholder: `${data.moving_margin} over the first` })))),
         h("section", { class: "stack", "aria-label": "Notes for the daily run" },
           h("b", {}, "What drafts lead with"),
           h("small", { class: "muted" }, "Saved under Emphasis by track in run-notes.md, which the daily run reads."),

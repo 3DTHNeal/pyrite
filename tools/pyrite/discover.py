@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -121,6 +122,11 @@ def watch_problem(kind: str, ident: str, spec) -> str:
             return ""
         return (f"[watch.workday] {ident} in profile/search.toml needs a name, wd and site, written as "
                 f'{ident} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
+    if kind == "oracle":
+        if isinstance(spec, dict) and all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("name", "site")):
+            return board_problem(kind, ident, site=spec["site"])
+        return (f"[watch.oracle] {ident} in profile/search.toml needs a name and site, written as "
+                f'"{ident}" = {{ name = "Company", site = "CX_1" }}, with the site from its careers page address.')
     if isinstance(spec, str) and spec.strip():
         return ""
     if kind == "lever":
@@ -139,9 +145,18 @@ def lever_eu(spec) -> bool:
 
 def _read_feed(kind: str, ident: str, spec, company: str) -> list[sources.Posting]:
     """One board's listing, other than Workday's, from the feed its entry names."""
+    read = cast(Callable[..., list[sources.Posting]], sources.FEEDS[kind])
     if kind == "lever" and lever_eu(spec):
-        return sources.FEEDS[kind](ident, company, eu=True)  # type: ignore[call-arg]
-    return sources.FEEDS[kind](ident, company)
+        return read(ident, company, eu=True)
+    if kind == "oracle":
+        return read(ident, company, spec["site"])
+    return read(ident, company)
+
+
+def _read_detail(kind: str, ident: str, spec, company: str, source_id: str) -> sources.Posting:
+    """One posting in full, from a board whose listing is light."""
+    read = getattr(sources, sources.DETAILS[kind])
+    return cast(sources.Posting, read(ident, company, source_id, spec["site"]) if kind == "oracle" else read(ident, company, source_id))
 
 
 def watch_problems(cfg: dict[str, Any]) -> list[str]:
@@ -153,12 +168,12 @@ def watch_problems(cfg: dict[str, Any]) -> list[str]:
 # listing look new, so a pan checks it for re-dates (Workday's comes from its search). Lever and Personio report the day
 # a listing was created, which never moves, and Greenhouse falls back to the day it was last edited, which moves with
 # every edit.
-REDATED_BOARDS = ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable")
+REDATED_BOARDS = ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable", "oracle")
 
 # The boards Pyrite reads, as the Profile tab names them.
 BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters",
                "recruitee": "Recruitee", "personio": "Personio", "teamtailor": "Teamtailor", "workable": "Workable",
-               "workday": "Workday"}
+               "oracle": "Oracle", "workday": "Workday"}
 # The boards whose key is the first label of their careers site's host, as acme in acme.recruitee.com. Their feed is on
 # that host too, so the key is a host label and no more: no dot, so it can't name some other host.
 # The boards added in December 2026, whose keys are checked at every run as the Profile tab checks them. The older
@@ -188,6 +203,10 @@ WORKDAY_HOST = re.compile(r"([a-z0-9-]+)\.(wd\d{1,3})\.myworkdayjobs\.com")
 # Workday's other careers host, <tenant>.<wdN>.myworkdaysite.com/recruiting/<tenant>/<site>, often without the tenant
 # in front. It names the same tenant, server and site, so the board is read from its myworkdayjobs.com feed as any other.
 WORKDAY_SITE_HOST = re.compile(r"(?:([a-z0-9-]+)\.)?(wd\d{1,3})\.myworkdaysite\.com")
+# An Oracle Recruiting board's host is <company>.fa.<data centre>.oraclecloud.com, and its key is the part before
+# .oraclecloud.com, so it's those three labels and no more. Its site is the part of the address after /sites/.
+ORACLE_KEY = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.fa\.[a-z0-9]{2,12}")
+ORACLE_HOST = re.compile(rf"({ORACLE_KEY.pattern})\.oraclecloud\.com")
 # Each board's careers page and feed hosts, and how many path parts come before the board's key on each.
 BOARD_HOSTS = {
     "boards.greenhouse.io": ("greenhouse", 0), "job-boards.greenhouse.io": ("greenhouse", 0),
@@ -234,6 +253,14 @@ def board_problem(kind: str, key: str, wd: str = "", site: str = "") -> str:
             return (f"“{site}” isn't a Workday site. It's the part after the address's last slash, as External in "
                     "acme.wd1.myworkdayjobs.com/External.")
         return ""
+    if kind == "oracle":
+        if not ORACLE_KEY.fullmatch(key):
+            return (f"“{key}” isn't an Oracle board. It's the careers page address up to .oraclecloud.com, as acme.fa.us2 in "
+                    "acme.fa.us2.oraclecloud.com.")
+        if not WORKDAY_SITE.fullmatch(site):
+            return (f"“{site}” isn't an Oracle careers site. It's the part of the address after /sites/, as CX_1 in "
+                    f"{_example_address(kind)}.")
+        return ""
     if kind in SUBDOMAIN_KINDS:
         if not WORKDAY_TENANT.fullmatch(key):
             return (f"“{key}” isn't a {BOARD_KINDS[kind]} board. It's the first part of the careers page address, as acme "
@@ -249,6 +276,7 @@ def _example_address(kind: str) -> str:
     return {"greenhouse": "boards.greenhouse.io/acme", "lever": "jobs.lever.co/acme", "ashby": "jobs.ashbyhq.com/acme",
             "smartrecruiters": "careers.smartrecruiters.com/acme", "recruitee": "acme.recruitee.com",
             "personio": "acme.jobs.personio.de", "teamtailor": "acme.teamtailor.com", "workable": "apply.workable.com/acme",
+            "oracle": "acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
             "workday": "acme.wd1.myworkdayjobs.com/External"}[kind]
 
 
@@ -417,6 +445,12 @@ def board_from_url(text: str) -> dict[str, Any]:
             raise ValueError(f"That address has no Workday site after the slash. Open a job on it and paste that, or add the "
                              f"site's name, as {host}/External.")
         found = {"kind": "workday", "key": tenant, "wd": wd, "site": site}
+    elif oracle := ORACLE_HOST.fullmatch(host):
+        at = next((i for i, part in enumerate(parts) if part == "sites"), len(parts))
+        if at + 1 >= len(parts):
+            raise ValueError(f"That address has no Oracle careers site in it. It looks like {_example_address('oracle')}: open a job "
+                             "on it and paste that.")
+        found = {"kind": "oracle", "key": oracle.group(1), "site": parts[at + 1]}
     elif host in BOARD_PATHS and parts[:len(BOARD_PATHS[host][1])] == BOARD_PATHS[host][1]:
         kind, _, skip = BOARD_PATHS[host]
         key = parts[skip] if len(parts) > skip else ""
@@ -448,7 +482,7 @@ def board_from_url(text: str) -> dict[str, Any]:
     problem = board_problem(found["kind"], found["key"], found.get("wd", ""), found.get("site", ""))
     if problem:
         raise ValueError(problem)
-    return {**found, "name": _name_from(found["key"])}
+    return {**found, "name": _name_from(found["key"].split(".")[0] if found["kind"] == "oracle" else found["key"])}
 
 
 def check_source(kind: str, ident: str, spec) -> dict[str, Any]:
@@ -586,11 +620,12 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 continue
             # A board with no description to fetch apart from its listing sent all it has, so a candidate with none
             # is judged on its title and place.
-            if posting.description or kind not in sources.DETAILS or not _is_candidate(posting.title, posting.location, cfg, company=company):
+            if (posting.description or kind not in sources.DETAILS
+                    or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
                 result["postings"].append(posting)
             elif time.monotonic() < deadline:
                 try:
-                    result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
+                    result["postings"].append(_read_detail(kind, ident, spec, company, posting.source_id))
                 except Exception:
                     pass  # Retried on the next sweep.
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.

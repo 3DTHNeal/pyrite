@@ -15,6 +15,11 @@ MARKET_KEYS = ("state", "metro", "country")
 WHERE_REMOTE_LISTS = ("remote_home", "remote_elsewhere")
 
 
+def _whole(number: float) -> float | int:
+    """A number as anyone would write it: 25, not 25.0."""
+    return int(number) if float(number).is_integer() else number
+
+
 def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """[location] and [market] as Where you'll work edits them. accept_remote and accept_relocation are as the filters
     read them when they're left out: remote taken, relocation not."""
@@ -29,6 +34,7 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
         "remote_elsewhere": patterns("remote_elsewhere") if loc.get("remote_elsewhere") is not None else None,
         "market": {key: str(chosen.get(key) or "") for key in MARKET_KEYS},
         "home": str(loc.get("home") or ""), "radius_miles": nearby.radius(loc),
+        "area_miles": _whole(nearby.area_miles(loc)), "nearby_any_level": loc.get("nearby_any_level", True) is not False,
         "nearby": _nearby_view(loc),
     }
 
@@ -85,9 +91,10 @@ def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
 def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
                 description: str = "", link: str = "") -> str:
     """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
-    area because it's in an industry kept anywhere."""
+    area because it's in a preferred city or an industry kept anywhere."""
     kind = score.classify_location(location, workplace, cfg, description, link)
-    if kind == "out" and company and score.kept_anywhere(company, title, location, cfg, description, link):
+    if kind == "out" and (score.kept_for_city(location, cfg, description, link)
+                          or (company and score.kept_anywhere(company, title, location, cfg, description, link))):
         return score.ELSEWHERE
     return kind
 
@@ -105,6 +112,9 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
                     return f"It matches the pattern {pattern!r} under {key}."
             except re.error:
                 continue
+    near = nearby.area(location, score._plain(loc.get("places")), loc)
+    if near:
+        return f"It's {_miles(near[1])} from “{near[0]}”, one of your places, so it's in its area."
     far, reach = nearby.distance(location, loc), nearby.radius(loc)
     unmeasured = nearby.unmeasured(loc)
     if far is None and nearby.at_home(location, loc):
@@ -112,10 +122,14 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
                 + (" The Census Bureau's list of places isn't downloaded yet." if unmeasured else ""))
     if far is not None and reach is not None and far <= reach:
         return f"It's {_miles(far)} from home, within your {_miles(reach)}."
+    kind = score.classify_location(location, "", cfg)
+    cities = score.kept_for_city(location, cfg) if kind == "out" else []
+    if cities:
+        return (f"It's in or near {_and([f'“{name}”' for name in cities])}, a city you'd move to under Settings › Cities and "
+                f"industries, so a job there is kept when it scores at least {score.moving_score(cfg):g}.")
     if far is not None and reach is not None and not score.REMOTE.search(location):
         beyond = f"It's {_miles(far)} from home, past your {_miles(reach)}, and isn't one of your places"
         return f"{beyond}, but you'll relocate, so it's kept." if loc.get("accept_relocation") else f"{beyond}."
-    kind = score.classify_location(location, "", cfg)
     remote = bool(score.REMOTE.search(location))
     if remote and loc.get("accept_remote", True):
         mine = _where_remote_why(location, loc)
@@ -176,19 +190,19 @@ def _where_remote_notes(where: dict[str, Any]) -> list[str]:
 
 
 def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
-    """The cities under [promote] that [location] drops an onsite posting from, judged by each one's name as the
-    filters judge a posting's place."""
+    """The cities under [promote] that an onsite posting is dropped from: the ones outside your area written with no state,
+    which could be any city of that name (score.kept_for_city)."""
     cities = (cfg.get("promote") or {}).get("cities") or []
     names = [str(city.get("name") or "").strip() for city in cities if isinstance(city, dict)]
-    return [name for name in dict.fromkeys(names) if name and score.classify_location(name, "", cfg) == "out"]
+    return [name for name in dict.fromkeys(names) if name and _place_kind(name, "", cfg) == "out"]
 
 
 def _where_promoted_note(names: list[str]) -> str:
     if len(names) == 1:
-        return (f"{names[0]} is promoted under Settings › Cities and industries, but isn't one of your places, so its "
-                "onsite postings are dropped before promotion counts. Add it as a place, or change it there.")
-    return (f"{_and(names)} are promoted under Settings › Cities and industries, but aren't among your places, so "
-            "their onsite postings are dropped before promotion counts. Add them as places, or change them there.")
+        return (f"{names[0]} is promoted under Settings › Cities and industries with no state, so it could be any city of "
+                "that name, and its onsite postings are dropped. Write it with its state there, as “Madison, WI”.")
+    return (f"{_and(names)} are promoted under Settings › Cities and industries with no state, so each could be any city of "
+            "that name, and their onsite postings are dropped. Write each with its state there, as “Madison, WI”.")
 
 
 def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any] | None:
@@ -285,7 +299,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                                             add=[p for p in wanted if p not in before], literal=True)
             count += len(set(wanted) ^ set(before))
 
-    for key in ("accept_remote", "accept_relocation"):
+    for key in ("accept_remote", "accept_relocation", "nearby_any_level"):
         if key not in edits:
             continue
         value = edits[key]
@@ -311,12 +325,20 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         elif isinstance(reach, bool) or not isinstance(reach, int | float) or not 1 <= reach <= nearby.MAX_RADIUS:
             raise ValueError(f"Miles from home must be a number from 1 to {nearby.MAX_RADIUS}.")
         elif float(reach).is_integer():
-            reach = int(reach)  # Written as 25, not 25.0, as anyone would.
+            reach = _whole(reach)
         if reach != shown["radius_miles"]:
             config = (tomledit.set_value(config, "location", "radius_miles", reach) if reach is not None
                       else tomledit.delete_value(config, "location", "radius_miles"))
             count += 1
             distance_changed = True
+
+    if "area_miles" in edits:
+        wide = edits["area_miles"]
+        if isinstance(wide, bool) or not isinstance(wide, int | float) or not 0 <= wide <= nearby.MAX_AREA:
+            raise ValueError(f"Miles around a city must be a number from 0 to {nearby.MAX_AREA}.")
+        if wide != shown["area_miles"]:
+            config = tomledit.set_value(config, "location", "area_miles", _whole(wide))
+            count += 1
 
     chosen = dict(shown["market"])
     if "market" in edits:
@@ -339,8 +361,9 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     new_cfg = _config(config)
     new_cfg["location"] = new_cfg.get("location") or {}
     old_cfg = {**cfg, "location": loc}
-    # The Census list that distances are measured with, downloaded the first time you set both home and a radius.
-    unmeasured = nearby.ensure_for(new_cfg) if distance_changed else None
+    # The Census list that distances are measured with, downloaded the first time you set both home and a radius, or name a
+    # city with its state.
+    unmeasured = nearby.ensure_for(new_cfg) if distance_changed or (nearby.waiting(new_cfg) and not nearby.waiting(old_cfg)) else None
     if unmeasured:
         notes.append(f"{unmeasured} Places are judged by name alone until it's downloaded, which the next check of the "
                      "boards tries again.")
@@ -356,7 +379,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             and not after["accept_relocation"] and not (after["home"] and after["radius_miles"]):
         notes.append("With no places, no remote roles and no relocation, every posting that names a place is dropped.")
     filters_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_remote",
-                                                               "accept_relocation", "home", "radius_miles", *WHERE_REMOTE_LISTS))
+                                                               "accept_relocation", "home", "radius_miles", "area_miles", "nearby_any_level",
+                                                               *WHERE_REMOTE_LISTS))
     prospects = _place_prospects(old_cfg, new_cfg)
     if filters_changed and prospects and prospects["moved"]:
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
@@ -369,7 +393,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         notes += score.code_notes(after["places"])
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
-                                                              "radius_miles"))
+                                                              "radius_miles", "area_miles"))
     promoted_out = _where_promoted_out(new_cfg) if onsite_changed else []
     if promoted_out:
         notes.append(_where_promoted_note(promoted_out))
