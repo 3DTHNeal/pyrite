@@ -15,9 +15,11 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   the same kind, by `elsewhere_penalty` under [freshness], until triage calls it a strong fit. Moving is a lot to ask,
   so only a near-perfect role is worth seeing beside the ones near home.
 - Turned down here before (outcomes.py): an employer that turned you down before an interview lately already said no
-  to the resume once.
+  to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
+- Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
+  `interest_points` under [freshness], so what's new at one isn't lost among the rest.
 
-Pay, rarity, place and past rejections add to a job's priority, beside its age and your [promote] cities and
+Pay, rarity, place, past rejections and interest add to a job's priority, beside its age and your [promote] cities and
 industries. None of it changes the filter score, which still decides what's kept and tailored.
 """
 import copy
@@ -28,7 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import deadline, outcomes, pay, score, skillage
+from . import companies, deadline, outcomes, pay, score, skillage
 from .sources import find_comp
 
 # The dashboard reads every job's pay twice on each refresh, from text that rarely changes. Cached here rather than on
@@ -54,6 +56,9 @@ class Context:
     counted: bool = False
     # The days each employer turned you down before an interview lately, by outcomes.company_key.
     turned_down: dict[str, list[date]] = field(default_factory=dict)
+    # The employers that lately showed they're interested in you, and those you said you're interested in, by the same key.
+    keen: frozenset[str] = frozenset()
+    ticked: frozenset[str] = frozenset()
 
 
 def decide_days(cfg: dict[str, Any]) -> int:
@@ -71,9 +76,9 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     local = Counter(row["track"] for row in rows if row["location_kind"] == "local" and row["track"] and _recent(row["first_seen"], today))
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
-    turned_down = outcomes.turned_down(conn, today, outcomes.settings(cfg)[1])
+    turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
     return Context(today, pay.peers(rows, pay.settings(cfg)["currency"]), local, watched, decide_days(cfg), counted=True,
-                   turned_down=turned_down)
+                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn))
 
 
 def alone(cfg: dict[str, Any], today: date) -> Context:
@@ -121,6 +126,16 @@ def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return {"elsewhere_points": -penalty, "elsewhere_reason": f"Outside your area -{penalty}" if penalty else ""}
 
 
+def interest(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:
+    """The priority an interest between you and the job's employer earns it, and why. Only for a job not yet sent: for
+    one already sent, the order no longer matters."""
+    points, key = companies.interest_points(cfg), outcomes.company_key(job.get("company") or "")
+    reasons = [said for said, there in (("Interested in you", key in ctx.keen), ("You're interested in them", key in ctx.ticked)) if there]
+    if not points or job.get("applied_at"):
+        reasons = []
+    return {"interest_points": points * len(reasons), "interest_reasons": [f"{said} {points:+d}" for said in reasons]}
+
+
 def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | None) -> dict[str, Any]:
     """Everything this module knows about one job, and the priority points and reasons it adds."""
     description = job.get("description") or ""
@@ -137,6 +152,7 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     rare = rarity(job, cfg, ctx)
     far = elsewhere(job, cfg)
     refused = outcomes.employer(job, cfg, ctx.turned_down, ctx.today)
+    wanted = interest(job, cfg, ctx)
     reasons = list(money["pay_reasons"])
     if rare["rare"]:
         reasons.append(f"Rare near you, {rare['rare_reason']} {rare['rare_points']:+d}")
@@ -144,8 +160,10 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
         reasons.append(far["elsewhere_reason"])
     if refused["turned_down"]:
         reasons.append(f"Turned down here before, {refused['turned_down_reason']} {refused['turned_down_points']:+d}")
-    points = money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
-    return {**found, **skills, **money, **rare, **far, **refused, "comp": comp, "signal_points": points,
+    reasons += wanted["interest_reasons"]
+    points = (money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
+              + wanted["interest_points"])
+    return {**found, **skills, **money, **rare, **far, **refused, **wanted, "comp": comp, "signal_points": points,
             "signal_reasons": reasons}
 
 

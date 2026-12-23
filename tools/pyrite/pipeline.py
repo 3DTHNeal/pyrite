@@ -191,6 +191,8 @@ _POINT_SAID = (
     (re.compile(r"Reposted "), "{name} has been reposted or re-dated", None),
     (re.compile(r"Rare near you"), "{name} is a kind of job that's rare near you", None),
     (re.compile(r"Outside your area"), "{name} is outside your area", None),
+    (re.compile(r"Interested in you"), "{name} has shown it's interested in you", None),
+    (re.compile(r"You're interested in them"), "{name} is a company you said you're interested in", None),
     (re.compile(r"Turned down here before"), "{name} turned you down before", None),
     (re.compile(r"Pay .*-\d+$"), "{name} pays under the going rate", None),
 )

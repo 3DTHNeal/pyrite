@@ -217,6 +217,9 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
             line = f"{label}: {shorten(was, 80) or 'none'} → {shorten(now_, 80) or 'none'}"
         log_event(conn, job_id, "edited", line)
         lines.append(line)
+    if "company" in changes:
+        from . import companies  # Here, since companies reads its days through this module.
+        companies.renamed(conn, job_id, job["company"], changes["company"])
     return lines
 
 
@@ -305,6 +308,8 @@ def undo(conn, job_id: int) -> str:
                  (*fields.values(), job_id))
     marks = ",".join("?" * len(UNDONE_KINDS))
     conn.execute(f"DELETE FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (job_id, kept["event"], *UNDONE_KINDS))
+    # The encouragement logged with a rejection goes with it. A sign logged by itself since stays.
+    conn.execute("DELETE FROM company_signs WHERE job_id = ? AND event_id > ?", (job_id, kept["event"]))
     was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
     log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
     copies = kept.get("sent")

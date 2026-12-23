@@ -1061,6 +1061,10 @@ function renderRail() {
   setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
   if (todo.setup) railNamed(setupMark.closest("button"), `${todo.now ? `${todo.now.toLocaleString()}, and ` : ""}${setupSaid}`);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
+  // Only what's new where one of you is interested, since Prospects counts the rest.
+  const calling = (state.companies || []).filter((c) => c.unseen && (c.they_want || c.you_want));
+  const callingNew = calling.reduce((sum, c) => sum + c.unseen, 0);
+  count("count-companies", callingNew, "", callingNew ? `${plural(callingNew, "posting")} you haven't looked at, at ${plural(calling.length, "company", "companies")} one of you is interested in` : null);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
   // This week's work search against the rule, once a rule and the start of your claim are set.
@@ -1146,6 +1150,7 @@ const COLUMNS = [
 // `hints` adds the weakest signal, the Workday "-1" link, which only the Prospects table and the job panel have room for.
 function freshnessPills(job, hints = true) {
   const pills = [];
+  if (job.they_want && !job.applied_at) pills.push(pill("info", "Interested in you", `You logged that ${job.company} is interested in you. It raises priority, not the score.`));
   if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
   if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)} and never reposted`));
   if (!job.applied_at) for (const name of job.promoted) pills.push(pill("info", name, "A city or industry you asked to rank higher. It raises priority, not the score."));
@@ -1204,6 +1209,9 @@ function deadlinePill(job) {
     `The posting gives ${dayName(job.deadline)} as its deadline${job.decide_soon ? ". Decide now: tailor it or pass." : ""}`);
 }
 
+// Your limit on applications at one company, which doesn't count where they asked for more.
+const sentLimit = (job) => (job.they_want ? "They're interested in you, so your limit doesn't count here." : `Your limit is ${job.company_limit} at a time.`);
+
 // What you've already sent this employer, so a second listing of the same job or one application too many is caught before it goes out.
 function historyPills(job) {
   if (job.applied_at) return [];
@@ -1211,8 +1219,8 @@ function historyPills(job) {
   const same = job.same_title_applied;
   if (same) pills.push(pill("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of it.`));
   if (job.applied_here) {
-    pills.push(pill(job.applied_here >= job.company_limit ? "warn" : "muted", `${job.applied_here} sent here`,
-      `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.`));
+    pills.push(pill(job.over_limit ? "warn" : "muted", `${job.applied_here} sent here`,
+      `Applications already sent to ${job.company}. ${sentLimit(job)}`));
   }
   return pills;
 }
@@ -1649,7 +1657,7 @@ function renderRadar() {
   fill($("radar"),
     h("thead", {}, h("tr", {},
       h("th", { class: "tick" }, h("label", {}, tickAll, h("span", {}, "Select all"))),
-      h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
+      h("th", { class: "num", title: "Score plus points for a recent posting, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
       h("th", { class: "col-track" }, "Track"),
@@ -1791,7 +1799,7 @@ function renderArchive() {
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
   const rows = all.filter((j) => (!outcome || j.status === outcome)
-    && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)}`).includes(query)))
+    && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
   $("archive-count").textContent = rows.length < all.length ? `${rows.length} of ${plural(all.length, "job")}.` : `${plural(all.length, "job")}.`;
@@ -1800,7 +1808,7 @@ function renderArchive() {
     h("tbody", {}, rows.length ? rows.map((j) => {
       const note = closingNote(j);
       return h("tr", { "data-id": j.id, onclick: () => openJob(j.id, ids) },
-        h("td", { class: "nowrap" }, CLOSED_LABELS[j.status]), h("td", {}, clamped(j.company)),
+        h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
         h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
         h("td", { class: "nowrap" }, shortDate(j.closed_out_at || j.status_changed_at)),
@@ -3290,6 +3298,7 @@ function render() {
   renderBoard();
   renderStage();
   renderRadar();
+  renderCompanies();
   renderArchive();
   renderSources();
   sayWhatEnded(focusWas);
@@ -3300,7 +3309,8 @@ function render() {
 const APP_NAME = document.title;
 function renderTitle() {
   const tab = tabs.find((t) => t.hasAttribute("aria-current")) || tabs[0];
-  const view = stageOnShow() ? stageColumn(stageAt).title : tab.querySelector(".rail-label").textContent;
+  const company = !$("view-companies").hidden && companyNamed(companyAt);
+  const view = stageOnShow() ? stageColumn(stageAt).title : company ? company.name : tab.querySelector(".rail-label").textContent;
   const todo = state ? todoCounts().now : 0;
   document.title = `${!todo ? view : tab === tabs[0] ? `${view} (${todo})` : `(${todo}) ${view}`} · ${APP_NAME}`;
 }
@@ -3830,6 +3840,8 @@ function actionButtons(job, noteEl) {
   };
   // For an application sent another way, such as through a referral or with a resume of your own.
   const appliedAnyway = h("button", { class: "btn", type: "button", onclick: () => showAppliedForm(job, noteEl) }, "I applied without a draft");
+  const encouraged = button(ENCOURAGED_LABEL, { ...heard("rejected"), encouraged: true });
+  encouraged.title = ENCOURAGED_MEANS;
   switch (job.status) {
     case "new":
       return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
@@ -3849,12 +3861,12 @@ function actionButtons(job, noteEl) {
       return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
     case "applied":
       return [button("Got a reply", heard("reply"), "btn primary"), button("Interview", heard("interview")),
-        button("Rejected", heard("rejected")), button("Ghosted", status("ghosted")), button("Withdraw", status("withdrawn"))];
+        button("Rejected", heard("rejected")), encouraged, button("Ghosted", status("ghosted")), button("Withdraw", status("withdrawn"))];
     case "responded":
       return [button("Interview", heard("interview"), "btn primary"), button("Offer", heard("offer")),
-        button("Rejected", heard("rejected")), button("Withdraw", status("withdrawn"))];
+        button("Rejected", heard("rejected")), encouraged, button("Withdraw", status("withdrawn"))];
     case "interviewing":
-      return [button("Offer", heard("offer"), "btn primary"), button("Rejected", heard("rejected")), button("Withdraw", status("withdrawn"))];
+      return [button("Offer", heard("offer"), "btn primary"), button("Rejected", heard("rejected")), encouraged, button("Withdraw", status("withdrawn"))];
     case "offer":
       // While an offer you took stands, another can't be taken, as the Offer page has it: reopen that one first.
       return [state.taken && state.taken !== job.id ? null
@@ -3877,7 +3889,9 @@ async function moveWithUndo(job, body) {
   }
   const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
   if (!now) return;
-  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+  const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
+    : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+  toast(said, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
 }
 
 // After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
@@ -4183,7 +4197,7 @@ function beforeApplyBlock(job) {
   }
   const same = job.same_title_applied;
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
-  if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
+  if (job.over_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
   // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
   const flags = job.flag_warns || [];
@@ -4454,10 +4468,11 @@ function replyBlock(job) {
   if (!reply) return null;
   const more = reply.count > 1 ? ` This is the latest of ${reply.count} messages: the timeline has the rest.` : "";
   const looks = REPLY_LOOKS[reply.kind];
-  const log = (label, kind) => h("button", { class: "btn primary", type: "button",
-    onclick: () => tryAct(job.id, { action: "heard_back", kind }, undefined, ["update"]) }, label);
+  const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
+    onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other.
-  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) ? log("Log the rejection", "rejected")
+  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) 
+    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn")]
     : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
@@ -5601,7 +5616,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
-  } }, "Blocked by the fact check") : statusName(job.status);
+  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : statusName(job.status);
   const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
@@ -5634,6 +5649,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
       stretchBlock(job),
       rankBlock(job),
+      job.employer ? companyInterest(job.employer, job) : null,
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
@@ -5684,7 +5700,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   fill($("drawer"),
     h("div", { class: "drawer-head" },
       stageIcon(STAGE_ICONS[job.status], 48, "drawer-stage"),
-      h("div", { class: "drawer-title" }, h("h2", {}, job.title), h("p", { class: "muted" }, job.company, " · ",
+      h("div", { class: "drawer-title" }, h("h2", {}, job.title), h("p", { class: "muted" }, companyLink(job), " · ",
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
@@ -5889,7 +5905,7 @@ let drawerTab = "overview";
 function markOpenJob() {
   document.querySelectorAll(".open-job").forEach((el) => el.classList.remove("open-job"));
   if (openJobId === null || $("drawer").hidden) return;
-  document.querySelectorAll(`#board .card[data-id="${openJobId}"], #radar tr[data-id="${openJobId}"], #archive tr[data-id="${openJobId}"]`)
+  document.querySelectorAll(`#board .card[data-id="${openJobId}"], #radar tr[data-id="${openJobId}"], #archive tr[data-id="${openJobId}"], #company-page li[data-id="${openJobId}"]`)
     .forEach((el) => el.classList.add("open-job"));
 }
 
@@ -5957,7 +5973,11 @@ function markSeen(id) {
   const job = state.jobs.find((j) => j.id === id);
   if (job) {
     job.seen = true;
+    const company = companyNamed(job.company_key);
+    if (company && company.unseen && !job.applied_at && !job.posting_closed_at) company.unseen -= 1;
     renderRadar();
+    renderCompanies();
+    renderRail();
   }
 }
 
@@ -5993,6 +6013,7 @@ const LIST_ITEMS = {
   pipeline: "#board .card",
   stage: "#stage-page .stage-open",
   radar: "#view-radar tr[data-id] .linkish",
+  companies: "#company-list .company-row",
   archive: "#view-archive tr[data-id] .linkish",
 };
 
@@ -6046,7 +6067,7 @@ const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll(
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
 function paletteEntries() {
-  const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(tabTarget(tab)) }));
+  const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(decodeURIComponent(tabTarget(tab))) }));
   state.funnel.filter((f) => f.stage !== "Prospects").forEach((f, index) => entries.push({
     kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => showTab(`pipeline/${COLUMNS[index].slug}`) }));
   for (const p of state.places || []) {
@@ -6063,6 +6084,7 @@ function paletteEntries() {
   entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
+  (state.companies || []).forEach((c) => entries.push({ kind: "Company", label: c.name, where: `Companies, ${plural(c.jobs, "job")}`, go: () => companyGo(c.key) }));
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
     kind: "Job", label: `${job.company}: ${job.title}`, where: statusName(job.status), also: `${job.status} ${job.location || ""}`,
@@ -6076,7 +6098,7 @@ function paletteEntries() {
 function paletteMatch(entries, query) {
   const words = searchText(query).split(/\s+/).filter(Boolean);
   if (!words.length) return entries.filter((e) => e.kind === "View" || e.kind === "Action");
-  const order = { View: 0, Section: 1, Action: 2, Setting: 3, Guide: 4, Job: 5 };
+  const order = { View: 0, Section: 1, Action: 2, Company: 3, Setting: 4, Guide: 5, Job: 6 };
   const scored = [];
   entries.forEach((entry, index) => {
     const name = searchText(entry.label);
@@ -6133,7 +6155,7 @@ function paletteGo(index) {
   // A page, a section or the guide opens on its title, unless it put focus somewhere itself (#732), or you chose to stay
   // with what you're typing.
   const stayed = tabAddress() === at && (profilePending || profileTyping());
-  if (["View", "Section", "Guide"].includes(entry.kind) && document.activeElement === had && !stayed) focusOnTitle();
+  if (["View", "Section", "Guide", "Company"].includes(entry.kind) && document.activeElement === had && !stayed) focusOnTitle();
 }
 
 // What the job panel covers while it's open.
@@ -6927,7 +6949,8 @@ function showTab(name, focus = false) {
   const section = tab.dataset.tab === "profile" ? profileShow(rest.join("/"))
     : tab.dataset.tab === "settings" ? settingsShow(rest.join("/"))
       : tab.dataset.tab === "pipeline" ? stageShow(stage)
-        : tab.dataset.tab === "help" ? helpSection(rest.join("/")) : "";
+        : tab.dataset.tab === "companies" ? companiesShow(rest.join("/"), arriving)
+          : tab.dataset.tab === "help" ? helpSection(rest.join("/")) : "";
   const hash = tab === tabs[0] ? "" : `#${tab.dataset.tab}${section ? `/${section}` : ""}`;
   // While a job's panel is open the address is the job's, and the tab's waits for the panel to close.
   if (openJobId) hashBeforeJob = hash;
@@ -6941,7 +6964,8 @@ function showTab(name, focus = false) {
 
 // Coming back to the Profile or Settings tab returns to the section you left it on.
 const tabTarget = (tab) => {
-  const at = { profile: profileAt, settings: settingsAt, help: helpAt }[tab.dataset.tab];
+  const company = companyNamed(companyAt);
+  const at = { profile: profileAt, settings: settingsAt, help: helpAt, companies: company && encodeURIComponent(companyWord(company)) }[tab.dataset.tab];
   return at ? `${tab.dataset.tab}/${at}` : tab.dataset.tab;
 };
 
@@ -6951,7 +6975,7 @@ function tabAddress() {
   const tab = tabs.find((t) => t.getAttribute("aria-current") === "page") || tabs[0];
   return tab === tabs[0] ? "" : `#${tabTarget(tab)}`;
 }
-tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tabTarget(tab))));
+tabs.forEach((tab) => tab.addEventListener("click", () => showTab(decodeURIComponent(tabTarget(tab)))));
 // The arrow keys move up and down the rail, or along it where a narrow screen lays it across the top.
 document.querySelector(".rail-nav").addEventListener("keydown", (e) => {
   // A view switched off, such as Work search, is hidden and skipped.
@@ -7002,6 +7026,9 @@ async function followAddress() {
 window.addEventListener("hashchange", followAddress);
 window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
+["company-search", "company-sent"].forEach((id) => $(id).addEventListener("input", companiesNarrowed));
+$("company-sort").addEventListener("input", renderCompanies);
+$("company-add").addEventListener("click", companyAddForm);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
 $("radar-limits-clear").addEventListener("click", clearRadarLimits);
