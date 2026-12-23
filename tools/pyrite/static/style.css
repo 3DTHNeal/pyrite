@@ -365,6 +365,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 /* Tailor and Pass stay in view at the right edge when a narrow window scrolls the table sideways. */
 #radar .row-actions, #radar thead th:last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -1px 0 0 var(--line); }
 #radar tbody tr[data-id]:hover .row-actions { background: var(--surface-2); }
+/* Its words, for where the box has no column of ticks under it. */
+#radar thead .tick span { display: none; }
 #radar thead th:last-child { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
 /* A table too wide for its frame would run its last columns under the pinned buttons, so fitRadar in app.js folds
    them in under each title instead, one at a time until it fits: Track, then Signals, then Posted, when Pay may wrap
@@ -387,6 +389,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   #radar th, #radar td { display: block; padding: 0; border: 0; background: none; }
   #radar thead th:not(.tick), #radar td:nth-child(3), #radar .col-track, #radar .col-posted, #radar .col-signals, #radar .fold-track, #radar .fold-posted { display: none; }
   #radar .tick { position: absolute; left: 12px; top: 10px; }
+  #radar thead .tick { width: auto; top: 7px; }
+  #radar thead .tick label { display: flex; align-items: center; gap: 12px; }
+  #radar thead .tick span { display: inline; }
   /* The title and the marks take a line each, so they're placed as if they were the row's own. */
   #radar td:nth-child(5) { display: contents; }
   #radar td:nth-child(5) .linkish { order: 1; flex: 0 0 100%; font-weight: 600; font-size: 14px; color: var(--ink); }

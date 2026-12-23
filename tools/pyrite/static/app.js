@@ -1581,7 +1581,7 @@ function renderRadar() {
   const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), flagPills(j), freshnessPills(j));
   // Ticks outlive a redraw, but only for postings still in the list on show.
   [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
-  const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });
+  const tickAll = h("input", { type: "checkbox", "aria-label": "Select all postings on show" });
   tickAll.checked = ids.length > 0 && ids.every((id) => radarTicked.has(id));
   tickAll.indeterminate = !tickAll.checked && ids.some((id) => radarTicked.has(id));
   tickAll.addEventListener("change", () => {
@@ -1606,7 +1606,7 @@ function renderRadar() {
   renderRadarBulk();
   fill($("radar"),
     h("thead", {}, h("tr", {},
-      h("th", { class: "tick" }, tickAll),
+      h("th", { class: "tick" }, h("label", {}, tickAll, h("span", {}, "Select all"))),
       h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
@@ -5285,7 +5285,7 @@ function noteBlock(job) {
     note.text ? text : null,
     note.said ? h("p", { class: "muted" }, note.said) : null,
     // What was said there is yours to add, so it's read before Copy, which doesn't take your notes (#646, #685).
-    note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
+    note.text && note.talked ? h("p", { class: "note-add" }, "After you paste it, add one thing you talked about.") : null,
     note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
     // What holds it back is a line in place of the note (#660).
     note.blocked ? h("p", { class: "muted" }, note.blocked) : null,

@@ -249,7 +249,7 @@ profileStep("companies", {
           pasteField, pasted),
         h("section", { class: "panel stack", "aria-label": "Watched boards" },
           heading,
-          h("small", { class: "muted" }, "Read every morning. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site."),
+          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site."),
           list),
         h("section", { class: "panel stack", "aria-label": "Check by hand" },
           h("h3", { class: "profile-sub" }, "Check by hand"),
