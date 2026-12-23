@@ -27,6 +27,16 @@ class Busy(PermissionError):
     """The file couldn't be replaced because something else has it open, as Windows refuses while a reader has it."""
 
 
+def read_edited(path: Path) -> str:
+    """The text of a file you edit, with its own line endings, so a save doesn't rewrite every line. A byte-order mark,
+    which Windows PowerShell 5.1 writes, is skipped, since TOML can't read one. Each line is ended once: a program that
+    reads \\r\\n and writes it back as text on Windows leaves \\r\\r\\n, which every editor shows as an ordinary line and
+    TOML refuses. The stray \\r reads as part of that line's end, and goes with the next save."""
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        text = handle.read()
+    return re.sub(r"\r+\n|\r", lambda end: "\r\n" if "\n" in end.group() else "\n", text) if "\r" in text else text
+
+
 def _mode_for(path: Path) -> int:
     """The permissions a rewritten file keeps, or for a new one what an ordinary write would give it."""
     try:

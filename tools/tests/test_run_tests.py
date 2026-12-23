@@ -39,7 +39,7 @@ class Runner(unittest.TestCase):
 
     def ran(self, *args: str, split: dict[str, int] | None = None) -> tuple[int, str]:
         """The runner's exit code on the suite in `folder`, and all it printed."""
-        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="\n", write_through=True)  # On Windows too.
         with (mock.patch.object(run_tests, "TESTS", self.folder), mock.patch.object(run_tests, "SPLIT", split or {}),
               contextlib.redirect_stdout(out)):
             code = run_tests.main(["-j", "2", *args])

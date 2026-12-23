@@ -61,7 +61,7 @@ class Narrow(test_announce.InTheBrowser):
                 self.assertLessEqual(at["marks"][2], width)
                 self.assertLessEqual(at["marks"][3], at["pass"][1] + 1)
                 self.assertLessEqual(at["row"][3] - at["row"][1], 200)
-        self.assertLess(abs(at["company"][1] - at["place"][1]), 60)
+                self.assertLess(abs(at["company"][1] - at["place"][1]), 60)
 
     def test_a_very_long_title_with_no_pay_or_marks(self):
         at = self.parts(390, self.LONG)

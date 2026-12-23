@@ -207,13 +207,14 @@ class FirstRun(unittest.TestCase):
             shutil.copy(example / name, self.root / "profile" / name)
         config = tomledit.set_value(profile.read("config"), "dashboard", "allowed_hosts",
                                     ["workstation", "workstation.example-tailnet.ts.net"])
-        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
         check()
         said = " ".join(need["title"] for need in left())
         for what in ("Workday answers", "before Pyrite", "allowed_hosts"):
             self.assertIn(what, said)
         (self.root / "profile" / "seed.toml").write_text("not toml [", encoding="utf-8")
-        (self.root / "profile" / "search.toml").write_text(config.replace("allowed_hosts = [", "allowed_hosts = 'x' # ["), encoding="utf-8")
+        (self.root / "profile" / "search.toml").write_text(config.replace("allowed_hosts = [", "allowed_hosts = 'x' # ["), encoding="utf-8",
+                                                               newline="")
         check()
         (self.root / "profile" / "seed.toml").write_text('[[application]]\ncompany = "Acme"\ntitle = "x"\nfolder = "applications/gone"\n', encoding="utf-8")
         check()

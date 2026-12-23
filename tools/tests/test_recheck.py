@@ -48,8 +48,10 @@ class Ready(Base):
         return WORKSPACE / store.get_job(self.conn, job)["app_folder"]
 
     def edit(self, old: str, new: str, minutes_ago: float = 5) -> None:
-        """facts.md changed in a text editor, that long ago."""
+        """facts.md changed in a text editor, that long ago, with the line endings it had."""
         text = self.facts.read_bytes().decode()
+        eol = "\r\n" if "\r\n" in text else "\n"
+        old, new = (part.replace("\n", eol) for part in (old, new))
         self.assertIn(old, text)
         self.facts.write_bytes(text.replace(old, new, 1).encode())
         self.saved(minutes_ago)

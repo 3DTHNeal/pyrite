@@ -33,10 +33,7 @@ class Conflict(ValueError):
 
 
 def _read() -> str:
-    # newline="" keeps the file's own line endings, so a save doesn't rewrite every line. utf-8-sig skips the byte-order
-    # mark Windows PowerShell 5.1 writes, which TOML can't read; the file is saved without one.
-    with open(store.CONFIG_PATH, encoding="utf-8-sig", newline="") as handle:
-        return handle.read()
+    return util.read_edited(store.CONFIG_PATH)
 
 
 def _version(promote: dict[str, Any] | None) -> str:
