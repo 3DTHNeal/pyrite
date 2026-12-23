@@ -6,6 +6,8 @@
 
 The **Profile** tab brings together everything Pyrite knows about you and your search. Two of its sections, What comes first and Schedule and mail, are set on the Settings tab, and open it there.
 
+![The Profile tab in demo mode: Needs you, then a card for each section with what it holds and whether it's set, then History](screenshots/profile.png)
+
 - **Setting up** shows while a new workspace is being set up: how many required sections are set, and a button to the next. Until they are, the required sections come first and the others fold under **Optional, any time**, which also has a way to turn on [Work search](work-search.md) if you're claiming unemployment. Each section then has **Save and continue**, **Skip for now** for an optional one, and a way back, and the rail beside it shows the progress. [The guided way](setup.md#the-guided-way) covers it. It ends for good once every required section is set, on the page or in the files, with **Setup done** shown the next time you open Profile until you hide it, for two weeks at most.
 - **Needs you** is the workspace's health check: what setup still needs, the same findings as `pyrite doctor`, each with a button to the section that fixes it. It's made again each time the tab opens. Its count is the same as To do's **Finish setup**, so a note that asks for nothing is listed and not counted. While the card above it says the next step with your resume, **Needs you** leaves that one to it. A finding about Cities and industries opens that part of the Settings tab. If `search.toml` can't be read, or holds a setting of the wrong kind, that comes first, naming the line, and the rest of the tab still opens.
 - Each section shows what it holds now and when the Profile tab last changed it. **Where this goes** names the files and settings it writes, and how to make the same change by hand.
@@ -22,19 +24,27 @@ The sections under **About you** say who you are and what drafts may claim. Each
 
 This section sets your name, each part of the contact line and the paper size. A change goes everywhere the name or contact line appears: `[candidate]` and `[documents]` in `search.toml`, Contact in `facts.md`, the `# Name` and `@` lines of `profile/resume.md` and `profile/cover-letter.md`, and the name the letter signs with, on its own line under any closing, such as "Sincerely,", "Many thanks," or "Looking forward to hearing from you,". If the assay reads the contact line from a file outside `profile/`, the section names it, since you change that one yourself. A draft you haven't sent keeps the name it was written with, and the assay holds it to the new one, so saving a new name lists the jobs whose drafts still open with the old one or sign off with it. **Check again** rebuilds the documents but never changes a draft, so change the `# Name` line of each, and a letter's signature, with **Edit** on the job, or **Draft again**; until then the Ready desk and **To do** say which, and offer the job's panel rather than **Check again**, which would only fail and use one of its tries. A new contact line works the same way: saving it lists the jobs whose drafts still have the old `@` line, the assay blocks such a draft once, quoting the line it has and the one it needs, rather than again for the links and numbers in it, and the Ready desk and **To do** offer the job's panel rather than **Check again**. A letter signed with a name other than yours is blocked, after any closing, after a last sentence with no closing, as in "Thank you for your consideration." with the name on its own line under it, and however the name is written: "Sincerely, Dana Lee.", "-- Dana Lee", "dana lee", or after a dash on the closing's line, "Warm regards — Dana Lee", also when that ends the last paragraph, as in "… about the role. Thank you — Dana Lee". Your title after your name and a comma or a dash, as in "Alex Rivera, Principal Firmware Engineer" or "Alex Rivera — Principal Firmware Engineer", is read as a title, held to your record as any is, and your name isn't taken for its employer. Your name with words left out from its first, as "Alex Rivera" for Alex Jordan Rivera, an initial for a word, as "A. Rivera", the start of your first name, as "Alex" for Alexandra, and a suffix such as "Jr." or letters after a comma all count as yours; a word your name doesn't have, such as "Quenby" for Quenby-Hart, doesn't.
 
+![Name and contact, with a field for each part of the contact line and the top of every document beside them](screenshots/profile-basics.png)
+
 ### Work history
 
 This section edits employers, roles, titles, places and dates, and lines such as Education. Each change is made to its own line of the Timeline in `facts.md`, so notes after the dates and the way you wrote things stay. The same change is made to the matching `###` and `####` headings in `profile/resume.md`, and an employer's dates follow its roles when they matched them before. A role is refused if `facts.md` wouldn't read it back as typed, such as a title with a comma that isn't in your master resume. **On every resume** sets `expected_on_resume`.
 
+![Work history, with an employer's roles, places and dates as fields and the headings drafts must use beside them](screenshots/profile-history.png)
+
 ### Import facts
 
 Claude drafts fact lines from a resume or cover letter you already have. Paste it, or pick it as a .docx, PDF or .txt file, which is read to text on this computer as [Start with your resume](#your-profile) reads one. Claude gets only that text, fenced as data, and the names of your fact sections. It runs with no tools at all, from an empty folder outside your workspace, so it can't read or change a file. It must hand back one JSON object in a fixed shape, and an answer of any other shape is refused whole: nothing is shown, and the run counts as failed. Each line it proposes must quote, word for word, the words of your document it rests on, and may say no more than that quote: a number, name or specialist term the quote doesn't have, a quote of under three words, or a line sharing few of its words with its quote, and it's left out. So is a line whose quote isn't in your document, that can't be one line of `facts.md`, or that your facts already have, and the section says how many were.
+
+![Import facts, with a box to paste a resume or letter into and a button to pick a file](screenshots/profile-import-facts.png)
 
 Each suggestion shows its quote. **Keep** it as it is or edited into your own words, under the section you choose, or **Drop** it. The kept lines go through the usual save, with the diff first and History after, each with an id when your facts already use them (see [Binding numbers to facts](assay.md#binding-numbers-to-facts)), and a line that names something on Off limits is pointed out first. Nothing is written until you save, and the document isn't kept. Each run is counted under **Importing facts** on the [Claude usage](schedule.md#claude-usage) panel.
 
 ### Achievements
 
 This section edits the themed sections of `facts.md` a fact at a time, keeping any lines under a fact with it, and adds sections before "Do not use". The **achievement builder** turns what you did, the before and after, and where it was measured into one fact line, and points out filler words, a percentage with no setting, and "Led" or "Managed" on a role whose title doesn't support it. Where it was measured is saved under **Wording** in `run-notes.md`, so drafts keep it. A fact that names something on Off limits is pointed out before you save.
+
+![Achievements, with the achievement builder closed above a section of five facts, one to a line](screenshots/profile-achievements.png)
 
 Lines you confirmed as honest from a blocked draft are in `facts.md` under **Confirmed lines** ([The assay](assay.md)). They aren't facts, so this section doesn't list them: **Advanced** shows them with the rest of the file, where you can change one or take it off.
 
@@ -44,17 +54,25 @@ A fact's id, which a draft cites it by (see [Binding numbers to facts](assay.md#
 
 A short interview about one role from your Timeline, or one kind of work such as hiring: six questions on what you built, how big it was, the number that shows it worked, the tools you used yourself, what you led, and what colleagues came to you for. Answer what you can and skip the rest. Claude turns your answers into fact lines in your own words, under the same rules as Import facts: no tools, the fixed JSON shape, and a word-for-word quote from your answers for every line, or it's left out. You keep, edit or drop each, and nothing is saved until you save. Your answers aren't kept. Each run is counted under **Interview me** on the Claude usage panel.
 
+![Interview me, with the role it's about and the first three questions](screenshots/profile-interview.png)
+
 ### Off limits
 
 This section lists what drafts must never mention and what you haven't done. **Block it** adds a line to "Do not use" or "Unsupported" in `facts.md` and a pattern to `forbidden` or `unsupported` under `[guard]`, written to catch plurals, hyphens and spacing. A capitalized name under "Do not use" is blocked by name even with no pattern, and the section lists those. A name that your sources also state as fact can't be blocked that way, so it's named with a button to add a pattern. **Test a sentence** shows how the assay reads any sentence, including when a denial makes a claim acceptable. **Advanced** shows and edits the patterns themselves. Taking anything off asks for a code. **Not blocked by a pattern** lists the lines under "Unsupported" the assay can't catch: **Block as worded**, or stop asking about them with a reason.
+
+![Off limits, with what drafts must never mention beside what you haven't done, and a tested sentence that would be blocked](screenshots/profile-offlimits.png)
 
 ### Skills and terms
 
 This section shows `approved-terms.txt` a term at a time, under the comments that group them. Taking a term off saves straight away; approving one asks for a code.
 
+![Skills and terms, with six approved terms and a box to approve another](screenshots/profile-skills.png)
+
 ### Blocked words
 
 When the fact check blocks a resume for a word none of your sources has, each finish logs the words it blocked on that job's timeline, as **The assay blocked terms**, since the daily run's retries replace a draft's latest check result. Checking the same draft again logs nothing new. **Blocked words** gathers them across every draft, a row a word, the one blocked most often first, with the jobs it was blocked in.
+
+![Blocked words with nothing waiting, as in the demo, and what approving a word means beside it](screenshots/profile-blocked.png)
 
 - **It's true of me** adds the word to `approved-terms.txt` through the usual save, which asks for a code, as approving one under Skills and terms does. Only a word the list shows can be approved here.
 - **Leave it blocked** stops listing it and changes no file the assay reads, so drafts go on being blocked for it. **Left blocked** lists those, with **List it again**.
@@ -63,6 +81,8 @@ When the fact check blocks a resume for a word none of your sources has, each fi
 ### Gaps to answer
 
 You may have done something you never thought to put in `facts.md`, and then every draft for a job that asks for it says you haven't. Each tailored draft's `notes.md` lists its gaps, numbered, under **Gaps to prepare for**. **Gaps to answer** on the Profile tab reads those lists in every application's folder, groups the ones that name the same requirement, and asks about the ones that keep coming up, most often raised first. No AI is involved: gaps are grouped by their words, so each question shows what every application's notes said and you can see a group is one question before you answer it.
+
+![Gaps to answer, with two requirements that two applications each raised and the four answers under each](screenshots/profile-gaps.png)
 
 - **Yes, I've done this** asks for the fact in your own words and the section of `facts.md` it goes in, made if it isn't there. Write what you did, where, and a number if there is one, since a vague yes can't become a bullet. It's added as the Achievements section adds a fact, with an id when your facts already use them, and a fact that names something on Off limits is pointed out first.
 - **No, I haven't** adds a line under "Unsupported" in `facts.md`, in the gap's words or yours, so drafts stop guessing and say so plainly. That only tightens the check, so it needs no code. To have the assay block it as a claim too, add it on Off limits.
@@ -77,17 +97,25 @@ You may have done something you never thought to put in `facts.md`, and then eve
 
 For each kind of role under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each kind of role reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
 
+![Coverage by role, with the share backed and the thin terms for two kinds of role](screenshots/profile-coverage.png)
+
 ### Master resume and letter
 
 This section edits `profile/resume.md` and `profile/cover-letter.md`: the headline, the text under each heading, and the letter's body. The name, contact line and headings come from the sections above and can't be typed here. A master with no contact line fails every draft, so when one lacks it, the section opens with the line from Name and contact put under your name, ready to save, and says so; saving **Name and contact** does the same. Its fact check also fails a master that lacks what the assay needs before it reads a draft, such as that line. Each change runs the fact check on both, and lists what only the master says, such as a number not in `facts.md`. Drafts may use those, because the master is an approved source, so it's worth checking each is true. If `heading_source` names another file, the section says so. Work history writes the resume's headings, so the form can be whole with nothing under it. The section counts as set once the resume has something under its headings and the letter has a body, since every draft starts from them, and **Needs you** says which is missing until then. With `cover_letters = false` under `[run]`, the letter isn't needed.
+
+![Master resume and letter, with the headline, summary and skills as fields and both documents passing the fact check](screenshots/profile-masters.png)
 
 ### Generic resume
 
 A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a track from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
 
+![Generic resume, with a choice of what it leans towards and none made yet](screenshots/profile-generic.png)
+
 ### AI usage review
 
 An evidence-based review of how you use AI, for the jobs that ask about it. **Gather evidence**, or `pyrite ai-usage gather`, counts how you use AI tools from the Claude Code transcripts and git repositories you name under **What the evidence is counted from**, which sets `[ai_usage]` in `search.toml`, with no model involved and nothing copied but figures. Add or take off a transcripts folder (usually `~/.claude/projects`), a local git checkout, or the emails your commits are signed with, and the preview says which paths don't exist before you save. **Write the review**, or `pyrite ai-usage review`, has Claude judge that evidence, with no tools and nothing else to read, and Pyrite checks every line against it. The review is the AI's, so the section shows it read-only: you can **Hide** a line, and **Show** it again, but not edit one, and a change by hand breaks its seal so it stops counting. While it's sealed, its fact lines count as facts where a job asks for AI skills, or a generic resume leans towards AI, and nowhere else. [The AI usage review](ai-usage.md) covers all of it.
+
+![AI usage review, with the transcripts, repositories and emails its evidence is counted from](screenshots/profile-ai-usage.png)
 
 ## Your search
 
@@ -96,6 +124,8 @@ The sections under **Your search** decide which postings Pyrite keeps. Lists in 
 ### Roles you want
 
 This section edits the kinds of role Pyrite keeps: each `[[track]]` in `search.toml`, and the `[scoring]` lists that go with them.
+
+![Roles you want, with the first role type's job titles and patterns](screenshots/profile-roles.png)
 
 - A role type has a name, **Job titles** written plainly under `titles`, and **Needs a senior title** (`needs_level`). A plain title matches as whole words in any case, so "data engineer" takes "Senior Data Engineer, Platform" but not "Data Engineering Manager". Patterns written by hand under `title` are shown and kept, and can be taken off; **Add a pattern** adds one. **Only in these industries** (`industries`) limits a role type to postings in the industries you pick, from those under `[[promote.industry]]` that Settings › **Cities and industries** edits, judged as that section judges them. With none, it takes any industry. A name none of them has is refused, since names are matched exactly and the role type would take nothing for it; one written that way by hand is kept until you take it off, and the section and `pyrite doctor` both point it out.
 - A title goes to the first role type that takes it, so the arrows change the order.
@@ -111,9 +141,13 @@ This section edits the kinds of role Pyrite keeps: each `[[track]]` in `search.t
 
 **Where you'll work** sets which locations count. While a new workspace is set up, it asks whether you want onsite jobs in the town **Name and contact** gives, or in which town with none there, and setup waits for the answer: the towns within 25 miles too, only that town, or remote only. **Home and distance** comes first: where you live, as a town and its state or a ZIP code, and how many miles from it count as local, so every town that close counts without being listed ([Miles from home](prospects.md#miles-from-home)). It shows where it found home and the nearest towns within the miles, as a check that it's the home you meant, and refuses a home the Census Bureau's list doesn't have once that list is here. **Places** are plain names, such as "Springfield, IL" or a whole state, each matched as whole words in any case, and a place ending in a state also matches the state written out or first. They go under `places` in `[location]`. Patterns written by hand under `local` and `local_exact` stay as they are, and **Advanced** shows them and adds or removes one at a time. It does the same for `remote_home` and `remote_elsewhere`, which replace the built-in reading of a remote role's place, which assumes you're in the US: a remote role naming one of yours under `remote_home` is open to you, and one naming only those under `remote_elsewhere` isn't. Either one set replaces the built-in lists, so outside the US set both, and the section says when only one is set. Taking off a list's last pattern takes the list out, and the built-in reading is back. Two switches set whether remote roles count and whether you'll relocate for an onsite role elsewhere. A change to your places that leaves a city promoted under Settings › Cities and industries outside them names that city, since its onsite postings are dropped before promotion counts. The hub's card leads with the miles and home, then counts places and patterns apart. **Test a location** judges anything a board might write, such as "Remote - US", with the filters' own code and your settings as drafted, and says why. **Your prospects** counts the postings still new under Prospects, found on the boards, as local, remote, kept or dropped, now and after the change, and lists the ones that would move. They keep their place until a rescore, which [Rescore now](#rescore-now) runs from here. **Area for the Industries tab** sets `state`, `metro` and `country` under `[market]`, and names a state or metro area the BLS doesn't, once Pyrite has its list of them. The model that researches outlooks is on the Settings tab, under Claude.
 
+![Where you'll work, with home and the miles from it, places that count as local, and remote roles ticked](screenshots/profile-where.png)
+
 ### Companies to watch
 
 This section edits the job boards Pyrite reads at each board check, `[watch.greenhouse]`, `[watch.lever]`, `[watch.ashby]`, `[watch.smartrecruiters]`, `[watch.recruitee]`, `[watch.personio]`, `[watch.teamtailor]`, `[watch.workable]` and `[watch.workday]` in `search.toml`, with the companies you check by hand, what Workday sites are searched for and how many pages of each search are read.
+
+![Companies to watch, with a box for a job board's address and the watched boards under it](screenshots/profile-companies.png)
 
 - **Add a company** takes a careers page address and works out the board from it: `boards.greenhouse.io/<board>` (or `job-boards.greenhouse.io`), `jobs.lever.co/<board>` or Lever's EU site `jobs.eu.lever.co/<board>`, `jobs.ashbyhq.com/<board>`, `careers.smartrecruiters.com/<company>` (or `jobs.smartrecruiters.com`), `<company>.recruitee.com`, `<company>.jobs.personio.de` (or `.com`), `<company>.teamtailor.com`, `apply.workable.com/<company>` (or `<company>.workable.com`), or Workday's `<tenant>.<wdN>.myworkdayjobs.com/<site>` or `<wdN>.myworkdaysite.com/recruiting/<tenant>/<site>` (with or without `<tenant>.` in front). The address of one job on the board works too. An Ashby board's name may have spaces, as in `jobs.ashbyhq.com/Acme%20Labs`. Check the company's name it guesses, then **Add to the watchlist**. A Workable job's short link, `apply.workable.com/j/<code>`, doesn't say whose board it is, so it's refused: paste the company's Workable page instead. A Teamtailor careers site on the company's own domain can't be told from its address either; use its `<company>.teamtailor.com` address. A company's own careers page often sends its Apply links to one of these boards, so open a job there and paste where Apply goes. An address on any other site is offered for **Check by hand** instead.
 - A Workday careers site on a company's own domain is refused, saying so: its address doesn't say which Workday tenant and server are behind it, and Pyrite never opens a pasted address to find out. A job's Apply link there often goes to a `myworkdayjobs.com` address, which works.
@@ -134,6 +168,10 @@ Three sections show what they find and save nothing:
 - **Tools check** lists what Pyrite uses on this computer, the same programs `pyrite doctor` checks: python-docx and LibreOffice or Word, which every draft needs, `pdftotext`, Claude Code, reply detection, and whether this copy can update itself, which needs a git clone and git. Each says what it's for, what still works without it, and how to get it. Claude Code and reply detection are set up on the Settings tab, so theirs have a button there. **Check again** asks Claude Code again rather than using its answer from the last minute. A missing program every draft needs goes on **Needs you**.
 - **Workspace and backup** names the folder in use and whether `PYRITE_HOME` or `.pyrite-home` chose it. `data/pyrite.db` is the one file there that can't be made again, so **Back up now** copies it into `data/backups/`, whole even while a run is writing to it, and keeps the newest 10 you made. **Put back** beside each copy makes it the database again, after copying the database as it is first, and restarts the dashboard. The board check makes a copy once a day too. The section also says whether the folder is a git repository that keeps the database and when it was last committed, and has **Stop the dashboard** ([Looking after Pyrite](upkeep.md)). A copy on the same computer is lost with it, so name a folder on another drive under **A second folder**, and each backup is copied there too, with `profile/` and `applications/` in a zip ([A second folder](upkeep.md#a-second-folder)). **Your applications** there saves what you've sent as a spreadsheet ([Taking your data out](upkeep.md#taking-your-data-out)). The section shows as set while the newest copy is under two weeks old.
 - **What comes first** and **Schedule and mail** are set on the Settings tab, under **Cities and industries** and **Daily run**, and their cards open it there. Daily run also sets up the board check and the daily run, in Task Scheduler on Windows, launchd on a Mac and systemd on Linux. The Schedule and mail card says when each starts, such as *Board check 05:15, daily run 07:00*, or that nothing starts by itself yet, and shows as set once both are scheduled and turned on. It names where replies are read from too, or that reply detection isn't set up, which is optional and so isn't counted. It asks only about the two runs Daily run makes, so a task, timer or crontab line made by hand isn't seen here. Where Pyrite can't reach a scheduler, as on Linux with no systemd for your user, the card says scheduling is done outside Pyrite.
+
+![Tools check, with python-docx, LibreOffice and pdftotext found, and what each is for](screenshots/profile-tools.png)
+
+![Workspace and backup, with the copies on this computer and your applications as a spreadsheet](screenshots/profile-workspace.png)
 
 ## Your facts
 

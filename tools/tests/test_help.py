@@ -164,6 +164,20 @@ class ShortParagraphs(unittest.TestCase):
         self.assertEqual(lost, [])
 
 
+class Pictures(unittest.TestCase):
+    """Each picture in the guide is there and described, since Help and a screen reader give only the description (#257)."""
+
+    def test_every_picture_is_there_and_says_what_it_shows(self):
+        used = set()
+        for page in [*sorted(GUIDE.glob("*.md")), GUIDE.parent / "README.md"]:
+            for alt, target in re.findall(r"!\[([^\]\n]*)\]\(((?!https?:)[^)\s]+)\)", page.read_text(encoding="utf-8")):
+                with self.subTest(page=page.name, picture=target):
+                    self.assertTrue((page.parent / target).is_file())
+                    self.assertGreater(len(alt.split()), 4)
+                used.add((page.parent / target).resolve())
+        self.assertEqual({p.name for p in (GUIDE / "screenshots").iterdir() if p.resolve() not in used}, set())
+
+
 class ScreenReader(unittest.TestCase):
     """The guide says how to use Pyrite with a screen reader (#592), in words the page still bears out."""
 

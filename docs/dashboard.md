@@ -316,7 +316,7 @@ Clicking a job anywhere opens its panel at the side. On a screen 1,600 pixels wi
 
 The header has its stage icon and its number, which the `pyrite` commands take, and the address ends in `#job-` and that number while it's open.
 
-![A job's panel pinned beside the Pipeline board in demo mode, on its Overview tab](screenshots/job-panel.png)
+![A job's panel pinned beside the Pipeline board in demo mode, on its Overview tab with the next step and an interview](screenshots/job-panel.png)
 
 Under the header is the one button for the job's stage, such as **Tailor this one first**, **I applied**, **Got a reply**, **Offer**, **Accept** or **Reopen**, with an optional note to go with the change.
 
