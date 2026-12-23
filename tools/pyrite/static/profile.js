@@ -128,6 +128,8 @@ function profileShowRefusal() {
 
 // Draws a draft's review into `box`, keeping the file changes open if you had opened them.
 function profileShowReview(box, result, err) {
+  // Still nothing to save, so what's there stays, and a screen reader isn't told so again.
+  if (!err && !(result && result.count) && box.firstChild && box.textContent === profileReview(null).textContent) return;
   const was = box.querySelector(".profile-changes");
   fill(box, profileReview(result, err));
   const now = box.querySelector(".profile-changes");
@@ -266,6 +268,10 @@ function profileField(label, input, help) {
   return h("label", { class: "profile-field" }, h("span", {}, label), input, help ? h("small", { class: "muted" }, help) : null);
 }
 
+// Whether two lines are the same words, whatever their case, spacing and last full stop.
+const profileSameWords = (a, b) => a.trim().replace(/\s+/g, " ").replace(/\.$/, "").toLowerCase()
+  === b.trim().replace(/\s+/g, " ").replace(/\.$/, "").toLowerCase();
+
 // Fact lines Claude suggested, for Import facts and Interview me: each kept, edited or dropped on its own, with the
 // passage it quotes, and the section it goes in. `memo.suggested` holds them and `memo.kept` what's kept, keyed by
 // index, so drawing the section again keeps the choices. `send` previews the kept ones as a save would write them.
@@ -281,13 +287,13 @@ function profileSuggestions(ctx, memo, send, off) {
     if (!found) { fill(box); return; }
     const dropped = found.dropped ? h("small", { class: "muted" },
       `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: one that doesn't quote your text word for word, says more than its quote (a number, name or term it doesn't have), or that your fact bank has already isn't shown.`) : null;
-    if (!found.suggestions.length) {
-      fill(box, h("p", { class: "muted" }, "No lines to suggest from that."), dropped);
-      return;
-    }
-    fill(box, dropped, ...found.suggestions.map((s, i) => {
+    const many = found.suggestions.length;
+    const head = h("h3", { class: "profile-sub profile-suggested", tabindex: "-1" }, many ? `${profileCount(many, "line")} to look at` : "No lines to suggest from that");
+    fill(box, head, dropped, ...found.suggestions.map((s, i) => {
       const kept = memo.kept[i];
-      const quote = h("small", { class: "muted" }, `From: “${s.quote}”`);
+      // Said only where it differs from the line, which would otherwise read twice (#681).
+      const same = profileSameWords(s.quote, kept ? kept.text : s.text);
+      const quote = same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
       if (!kept) {
         return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
           h("div", { class: "part-actions" },
@@ -323,6 +329,11 @@ function profileSuggestions(ctx, memo, send, off) {
   return { box, draw, changed };
 }
 
+// The line under Import facts' and Interview me's button: what a run is doing, or why it failed. The focus is put on it,
+// so it's read then, and it isn't a live region too, which would say it twice.
+const profileFactStatus = (memo) => h("p", { class: memo.said ? "error profile-asked" : "muted profile-asked", tabindex: "-1" },
+  memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
+
 // What Import facts and Interview me hold between drawings, by section: the suggestions, which are kept, the text or
 // answers typed, a run going and its error. It outlives leaving the section, since each run costs, and lasts until
 // the page reloads. After a save or Discard nothing is pending: lines now in facts.md leave the list, and the rest go
@@ -343,10 +354,11 @@ function profileFactMemo(ctx) {
 // The section is drawn again with the answer, if it's still open, so the preview starts from no lines kept.
 async function profileAskForFacts(memo, body, buttons, status) {
   buttons.forEach((b) => { b.disabled = true; });
-  status.className = "muted";
-  status.textContent = "Claude is reading it. This takes a minute or two…";
   memo.asking = true;
   memo.said = "";
+  const waiting = profileFactStatus(memo);
+  status.replaceWith(waiting);
+  waiting.focus(); // The button it was on is greyed, which would drop it to the page (#681).
   let drafted = false;
   try {
     memo.suggested = await api("/api/profile/suggest-facts", body);
@@ -358,7 +370,20 @@ async function profileAskForFacts(memo, body, buttons, status) {
   } finally {
     memo.asking = false;
   }
-  if (profileMemo.step === memo.step) renderProfile();
+  // Where the run ended is where you go on: the lines, or why there are none. Left meanwhile, it's said where you are.
+  const many = drafted ? memo.suggested.suggestions.length : 0;
+  if (profileMemo.step === memo.step && profileAt === memo.step && !$("view-profile").hidden) {
+    renderProfile();
+    const land = $("profile-view").querySelector(drafted ? ".profile-suggested" : ".profile-asked");
+    if (land) {
+      land.focus({ preventScroll: true });
+      land.scrollIntoView({ block: "start" });
+    }
+  } else {
+    const label = (profileSection(memo.step) || {}).label;
+    toast(!drafted ? `${label} has no lines for you: open it to see why.`
+      : many ? `${label} has ${profileCount(many, "line")} to look at.` : `${label} found no lines to suggest.`);
+  }
   // Whether Claude's lines came back, so what waits on them, such as the import's offer, knows.
   return drafted;
 }

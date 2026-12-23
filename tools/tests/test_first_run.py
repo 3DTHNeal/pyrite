@@ -12,7 +12,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, score, server, steps, store, tomledit, update, workspace
+from pyrite import doctor, factsuggest, profile, score, server, steps, store, tomledit, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -836,6 +836,74 @@ class FirstRun(unittest.TestCase):
             return page.evaluate("location.hash"), page.input_value("[aria-label='Role type']")
 
         self.assertEqual(self.browse(look), ("#profile/roles", "Robotics"))
+
+    def drafted(self, section, press, answer, between=None):
+        """Run Draft facts in `section` with the server answering `answer`, and say where focus was while it ran and after,
+        what was announced, and what the page shows."""
+        going = threading.Event()
+
+        def suggest(body):
+            going.wait(20)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/{section}")
+            page.wait_for_selector(".profile-main textarea")
+            page.wait_for_load_state("networkidle")
+            page.fill(".profile-main textarea", "Built a state estimator for field robots.")
+            page.evaluate("""() => { window.heard = []; new MutationObserver((all) => all.forEach((m) => {
+                const live = (m.target.nodeType === 1 ? m.target : m.target.parentElement);
+                if (live && live.isConnected && live.closest("[aria-live], [role=status], [role=alert]") && live.textContent.trim()) heard.push(live.textContent); }))
+                .observe(document.body, { childList: true, characterData: true, subtree: true }); }""")
+            page.focus(f"button:has-text('{press}')")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(200)
+            during = page.evaluate("() => document.activeElement.textContent")
+            if between:
+                between(page)
+            going.set()
+            page.wait_for_selector("text=/lines? to look at|couldn't be read|No lines/")
+            page.wait_for_timeout(700)
+            return (during, page.evaluate("() => document.activeElement.textContent"),
+                    page.evaluate("() => document.activeElement.getBoundingClientRect().top > 50 && [...document.querySelectorAll('.profile-suggested ~ section')]"
+                                  ".every((s) => s.getBoundingClientRect().bottom < innerHeight - 60)"),
+                    page.evaluate("() => heard"), page.inner_text(".profile-main") if page.is_visible(".profile-main") else page.inner_text("#toast"))
+
+        with mock.patch.dict(server.PROFILE_WRITES, {"/api/profile/suggest-facts": suggest}):
+            return self.browse(look)
+
+    LINES = {"dropped": 0, "suggestions": [
+        {"text": "Built a state estimator for field robots", "quote": "Built a state estimator for field robots.", "section": "Achievements"},
+        {"text": "Built the estimator that field robots use", "quote": "Built a state estimator for field robots.", "section": "Achievements"}]}
+
+    def test_the_lines_claude_drafts_are_where_you_land(self):
+        # #681: focus fell to the page for the whole wait, then to the title above the box, and nothing said it had ended.
+        for section, press in (("import_facts", "Draft facts from this"), ("interview", "Draft facts from my answers")):
+            with self.subTest(section):
+                during, after, in_view, heard, shown = self.drafted(section, press, self.LINES)
+                self.assertIn("Claude is reading it", during)
+                self.assertEqual(after, "2 lines to look at")
+                self.assertTrue(in_view)
+                self.assertEqual([said for said in heard if "Claude is reading" not in said], [])  # The focus says it.
+                # A quote that's the line itself isn't read twice.
+                self.assertEqual(shown.count("From: “"), 1)
+
+    def test_a_draft_that_fails_says_what_to_do(self):
+        why = ValueError(factsuggest.REFUSED)
+        during, after, _in_view, _heard, shown = self.drafted("import_facts", "Draft facts from this", why)
+        self.assertIn("Claude is reading it", during)
+        self.assertEqual(after, "Claude's answer couldn't be read, so there's nothing to show. Try again, or write them by hand in Achievements.")
+        self.assertIn(after, shown)
+
+    def test_lines_that_come_once_youve_left_say_where_they_are(self):
+        def leave(page):
+            page.evaluate("() => { location.hash = '#settings'; }")
+            page.wait_for_function("() => !$('view-settings').hidden")
+
+        _during, _after, _in_view, _heard, shown = self.drafted("import_facts", "Draft facts from this", self.LINES, leave)
+        self.assertEqual(shown, "Import facts has 2 lines to look at.")
 
     def test_setup_done_names_what_makes_it_run_by_itself(self):
         def look(page, base):

@@ -144,7 +144,9 @@ class Runs(Base):
         with mock.patch.object(claude_code, "mark_failed") as marked, self.assertRaises(ValueError) as caught:
             factsuggest.suggest(self.conn, CFG, "import", {"text": RESUME}, claude="claude", ask=self.fake("no json here"))
         marked.assert_called_once()
-        self.assertIn("nothing from this run was shown", str(caught.exception))
+        # In plain words, and what to do: how the answer was wrong is no use to the reader (#681).
+        self.assertEqual(str(caught.exception), "Claude's answer couldn't be read, so there's nothing to show. Try again, or write "
+                                                "them by hand in Achievements.")
 
     def test_both_kinds_are_named_on_the_claude_usage_panel(self):
         for kind in factsuggest.KINDS.values():
