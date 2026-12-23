@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, emphasis, factsdoc, myroles, phrases, score, store, tomledit, workspace
+from .. import discover, factsdoc, myroles, phrases, runnotes, score, store, tomledit, workspace
 from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
 
 # The "**Roles so far:**" bullet in run-notes.md, prose about the kinds of role you've gone for.
@@ -110,16 +110,10 @@ def _points(raw, what: str, least: int = 0) -> int:
     return int(number)
 
 
-def _append(doc: factsdoc.Doc, lines: list[str]) -> None:
-    """Add lines at the end of run-notes.md, or above its My roles section, whose last role they'd read as part of."""
-    section = myroles.section(doc)
-    doc.insert(section.start if section else len(doc.lines), [*lines, ""] if section else lines)
-
-
 def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], removed: list[str]) -> tuple[str, int]:
     """run-notes.md with each track's line under Emphasis by track renamed, changed, added or taken out to match.
     `kept` is each track's old name (None for a new one), its name now, and its emphasis, or None to leave it as is."""
-    found = emphasis.read(text)
+    found = runnotes.emphasis(text)
     lines = found["tracks"]
     doc = factsdoc.Doc(text)
     plan = Plan()
@@ -138,7 +132,7 @@ def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], rem
             plan.delete(line, line + 1)
             count += 1
         elif new != old or want != was:
-            match = emphasis.LINE.fullmatch(doc.bare(line))
+            match = runnotes.LINE.fullmatch(doc.bare(line))
             assert match is not None  # It was found by this pattern.
             plan.set(line, f"{match['lead']}*{new}:* {want}")
             count += 1
@@ -152,7 +146,7 @@ def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], rem
     if adds and found["line"] is None:
         if not text.strip():
             return "# Run notes\n\n- **Emphasis by track:**\n" + "".join(f"  - {line}\n" for line in adds), count
-        _append(doc, ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
+        runnotes.append(doc, ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
     return doc.render(), count
 
 
@@ -187,12 +181,12 @@ def _roles_so_far_set(text: str, want: str) -> tuple[str, int]:
     elif not text.strip():
         return f"# Run notes\n\n- **Roles so far:** {want}\n", 1
     else:
-        line = emphasis.read(text)["line"]
-        heading = emphasis.BULLET.match(doc.bare(line)) if line is not None else None
+        line = runnotes.emphasis(text)["line"]
+        heading = runnotes.BULLET.match(doc.bare(line)) if line is not None else None
         if heading:
             doc.insert(line, [f"{heading['indent']}- **Roles so far:** {want}"])
         else:
-            _append(doc, [f"- **Roles so far:** {want}"])
+            runnotes.append(doc, [f"- **Roles so far:** {want}"])
     return doc.render(), 1
 
 
@@ -448,7 +442,7 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
 def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
     """The role types and [scoring] lists as the section edits them, with each track's emphasis and the Roles so far
     line from run-notes.md, and the industries a role type can be limited to."""
-    found = emphasis.read(texts["run_notes"])
+    found = runnotes.emphasis(texts["run_notes"])
     leads = found["tracks"]
     scoring = _table(cfg, "scoring")
     tracks = []
@@ -546,7 +540,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         old_names = {i: str(t.get("name", "")) for i, t in enumerate(_tracks(cfg)) if isinstance(t, dict)}
         moves = [(old_names.get(w["index"]) if w["index"] is not None else None, w["name"], w["emphasis"]) for w in wanted]
         out["run_notes"], said = _set_emphasis(texts["run_notes"], moves, removed)
-        out["run_notes"] = myroles.renamed(out["run_notes"], {old: new for old, new, _ in moves if old and old != new})
+        out["run_notes"], clash = myroles.renamed(out["run_notes"], {old: new for old, new, _ in moves if old and old != new})
+        notes += clash
         count += said
     if "roles_so_far" in edits:
         out["run_notes"], said = _roles_so_far_set(out["run_notes"], _one_line(edits["roles_so_far"], "Roles so far"))

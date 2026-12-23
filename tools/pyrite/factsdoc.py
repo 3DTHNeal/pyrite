@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from assay.binding import fact_ids
-from assay.factbank import EXCLUDED_SECTION, FACT_ID
+from assay.factbank import CONTACT_SECTION, EXCLUDED_SECTION, FACT_ID, split_sections, uncommented
 
 from . import confirmed
 
@@ -20,7 +20,6 @@ MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
 DATES = re.compile(rf"(?P<start>{MONTH} \d{{4}}|\d{{4}})(?P<sep>\s*(?:[–—-]|to)\s*)"
                    rf"(?P<end>{MONTH} \d{{4}}|\d{{4}}|[Pp]resent|[Nn]ow)")
 BOLD = re.compile(r"\*\*(?P<bold>.+?)\*\*")
-SUBHEADING = re.compile(r"#{3,}[ \t]+(?P<title>.+?)\s*$")
 COMMENT_LINE = re.compile(r"<!--.*?-->")
 # Words left out of an id made from a fact's wording, so "Managed a team of 7" is managed-team-7.
 ID_SKIP = frozenset(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "over", "the", "to", "with"])
@@ -57,9 +56,13 @@ def new_id(wording: str, taken: set[str]) -> str:
     return found
 
 
-def approves_nothing(title: str) -> bool:
-    """Whether what's under a heading of this title, at any level, is no fact a draft may claim."""
-    return bool(EXCLUDED_SECTION.match(title) or confirmed.SECTION.match(title.lower()))
+def approved(text: str) -> str:
+    """The fact bank without what a draft may not claim, as the assay reads it: its comments, and everything under Do not
+    use, Unsupported, Confirmed lines or Contact at any level of heading, with the headings below those."""
+    text = uncommented(text)
+    for title in (EXCLUDED_SECTION, confirmed.SECTION, CONTACT_SECTION):
+        text = split_sections(text, title)[0]
+    return text
 
 
 class FactsError(ValueError):
@@ -201,21 +204,6 @@ class Doc:
             found.append(Item(index, indent // 2, match["text"], end))
             index += 1
         return found
-
-    def fact_items(self, section: Section) -> list[Item]:
-        """The bullets of a section of facts, leaving out any under a deeper heading that approves nothing, such as a
-        "### Do not use" inside it, which the assay excludes at any level too."""
-        skipped: list[tuple[int, int]] = []
-        start = None
-        for index in range(section.start + 1, section.end):
-            heading = SUBHEADING.fullmatch(self.bare(index))
-            if heading:
-                if start is not None:
-                    skipped.append((start, index))
-                start = index if approves_nothing(heading["title"]) else None
-        if start is not None:
-            skipped.append((start, section.end))
-        return [item for item in self.items(section) if not any(a < item.line < b for a, b in skipped)]
 
     def contact(self) -> tuple[int, str] | None:
         """The contact line: the first line of text under ## Contact, past any <!-- comment --> saying what goes there."""

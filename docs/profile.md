@@ -102,13 +102,13 @@ For each kind of role under Roles you want, what its postings of the last 90 day
 
 ### My roles
 
-What drafts should prioritize from your background for each kind of role: a degree, a project, a whole section of your facts or a single one. Every role type under Roles you want has a card, and **+ Add a role** makes one of your own, such as product management. A role of your own takes a job by words in its title, so a product manager's job at an AI company counts as product management even though Pyrite filed it under AI. A job is one role: the first whose title words it has, or else the one named for its role type. The card says how many open jobs it takes.
+What drafts should prioritize from your background for each kind of role: a degree, a project, a whole section of your facts or a single one. Every role type under Roles you want has a card, and **+ Add a role** makes one of your own, such as product management. A role of your own takes a job by words in its title, so a product manager's job at an AI company counts as product management even though Pyrite filed it under AI. A job is one role: the one whose title words it has, the longest if it has two roles', or else the one named for its role type. The card says how many open jobs it takes.
 
 Search your background and press **Lead with** or **Also use**. A draft puts what it leads with first, in your order, wherever the posting has a use for it, and uses the rest where the posting gives a reason to. That goes for the daily run, **Tailor these now**, **Refresh resume**, **Refresh cover letter** and **Draft again**. A resume or letter already written stays as it is until one of those writes it again. A pick only points at a fact you've approved, so it adds no claim and the fact check is the same. One whose fact has since been reworded or taken out is marked, and drafts skip it.
 
 **Suggest picks** has Claude choose from the same list, going by the role and up to five of its recent postings. It answers with numbers from your list and a reason for each, so it can't add anything to your background. Nothing is kept until you take a suggestion and save.
 
-The picks are kept under **My roles** in `run-notes.md`, and renaming a role type under Roles you want renames its picks too. What you wrote under **Emphasis by track** still counts, and shows on the role's card.
+The picks are kept under **My roles** in `run-notes.md`. A line of your own under a role there is kept, and a draft for that role is told it. A run that doesn't write a draft isn't given the section. Renaming a role type under Roles you want renames its picks too, but a job already drafted keeps its old role type, so give the role title words if you want its picks there. What you wrote under **Emphasis by track** still counts, and shows on the role's card.
 
 ![My roles, with what a product management role leads with and what Claude suggests adding](screenshots/profile-my-roles.png)
 

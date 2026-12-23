@@ -410,7 +410,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "blocked": _blocked_summary(cfg),
         "gaps": (bool(found["applications"]), _questions(found)),
         "coverage": _coverage_summary(cfg, texts["facts"]),
-        "my_roles": _my_roles_summary(texts["run_notes"]),
+        "my_roles": _my_roles_summary(texts["run_notes"], texts["facts"]),
         "masters": (has_master, master),
         "generic": _generic_summary(),
         "ai_usage": _ai_usage_summary(cfg),
@@ -425,13 +425,17 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     }
 
 
-def _my_roles_summary(run_notes: str) -> tuple[bool, str]:
-    """The roles with something picked to lead with."""
+def _my_roles_summary(run_notes: str, facts: str) -> tuple[bool, str]:
+    """The roles with something picked to lead with, and how many picks have lost their fact."""
     from . import myroles
 
-    names = [one["name"] for one in myroles.read(run_notes) if one["lead"] or one["also"]]
-    return bool(names), (f"{util.plural(len(names), 'role')}: {' · '.join(names[:3])}{'…' if len(names) > 3 else ''}"
-                         if names else "Nothing picked yet")
+    roles = [one for one in myroles.read(run_notes) if one["lead"] or one["also"]]
+    if not roles:
+        return False, "Nothing picked yet"
+    among = myroles.options(facts)
+    gone = sum(myroles.find(pick, among) is None for one in roles for pick in (*one["lead"], *one["also"]))
+    names = " · ".join(one["name"] for one in roles[:3]) + ("…" if len(roles) > 3 else "")
+    return True, f"{util.plural(len(roles), 'role')}: {names}" + (f". {util.plural(gone, 'pick')} not in your fact bank" if gone else "")
 
 
 def _generic_summary() -> tuple[bool, str]:

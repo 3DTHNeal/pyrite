@@ -8,7 +8,9 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base, ClaudeRun, lf
 
-from pyrite import claude_code, daily, emphasis, factsdoc, generic, myroles, profile, refresh, server, store
+from assay.factbank import claimable
+from pyrite import claude_code, daily, generic, myroles, profile, refresh, runnotes, server, store
+from pyrite.sections.achievements import _add_wording
 
 FACTS = """# Fact bank
 
@@ -115,6 +117,36 @@ class Options(unittest.TestCase):
         found = myroles.find("Leadership › Managed a team of 7 {#managed-team-7}", myroles.options(changed))
         self.assertEqual(found["text"], "Managed a team of 7 across 2 sites")
 
+    def test_nothing_the_assay_wouldnt_approve_is_offered_whatever_the_headings(self):
+        for facts in ("## Lead\n- One\n### Do not use\n#### Internal names\n- Bluebird\n", "# Do not use\n- Bluebird\n## Names\n- Falconer\n",
+                      "## Lead\n- One\n ## Do not use\n- Bluebird\n", "## Timeline\n- **Education:** B.S.\n### Unsupported\n- **Certifications:** Bluebird\n",
+                      "## Lead\n- One\n### Contact\n- Phone: Bluebird\n", "## \U0001f4c7 Contact\n- Phone: Bluebird\n",
+                      "## Lead\n- One\n### Confirmed lines\n- Bluebird\n"):
+            with self.subTest(facts=facts):
+                said = " ".join(option["text"] for option in myroles.options(facts))
+                self.assertNotIn("Bluebird", said)
+                self.assertNotIn("Falconer", said)
+        approves = " ".join(claimable(FACTS).split())
+        for option in myroles.options(FACTS):
+            self.assertIn(option["text"].split(": ", 1)[-1], approves)
+
+    def test_a_pick_is_still_found_when_its_fact_is_given_an_id_or_loses_it(self):
+        plain = FACTS.replace(" {#managed-team-7}", "")
+        for pick, facts in (("Leadership › Managed a team of 7", FACTS), ("Leadership › Managed a team of 7 {#managed-team-7}", plain)):
+            with self.subTest(pick=pick):
+                self.assertEqual(myroles.find(pick, myroles.options(facts))["text"], "Managed a team of 7")
+
+    def test_every_degree_can_be_picked_however_the_timeline_lists_them(self):
+        two = myroles.options("## Timeline\n- **Education:** MBA, 2025\n- **Education:** B.S., 2012\n")
+        self.assertEqual([option["text"] for option in two], ["Education: MBA, 2025", "Education: B.S., 2012"])
+        self.assertEqual([myroles.find(option["ref"], two) for option in two], two)
+        nested = myroles.options("## Timeline\n- **Education:**\n  - MBA, 2025\n  - B.S., 2012\n")
+        self.assertEqual([(option["ref"], option["text"]) for option in nested], [("Timeline › Education", "Education: MBA, 2025; B.S., 2012")])
+
+    def test_a_fact_that_wraps_keeps_the_limit_on_its_second_line(self):
+        found = myroles.options("## Leadership\n- Managed a team of 7 (as manager,\n  not as principal)\n  - Hired 4\n")
+        self.assertEqual(found[1]["text"], "Managed a team of 7 (as manager, not as principal)")
+
     def test_a_pick_the_record_no_longer_has_is_not_found(self):
         for ref in ("Leadership › Hired 40", "Bootloaders", "", "Leadership › …"):
             with self.subTest(ref=ref):
@@ -169,6 +201,41 @@ class Notes(unittest.TestCase):
         self.assertEqual(myroles.write(out, myroles.read(out)), out)
 
 
+    def test_what_follows_under_a_top_heading_is_not_part_of_the_last_role(self):
+        text = NOTES.split("## Wording")[0] + "# Salary floor\n\nNever go under it.\n\nSecond.\n"
+        self.assertTrue(myroles.write(text, []).endswith("# Salary floor\n\nNever go under it.\n\nSecond.\n"))
+        self.assertEqual(myroles.read(text), myroles.read(NOTES))
+
+    def test_a_comment_is_kept_and_not_read(self):
+        hidden = "<!-- not now\n### Old\n- **Titles:** engineer\n\n- **Lead with:**\n  - Falconer\n-->\n"
+        text = NOTES.replace("### AI systems\n", hidden + "\n### AI systems\n")
+        self.assertEqual([one["name"] for one in myroles.read(text)], ["Product management", "AI systems"])
+        roles = myroles.read(text)
+        roles[0]["lead"] = ["Leadership"]
+        out = myroles.write(text, roles)
+        self.assertIn(hidden, out)
+        self.assertEqual(myroles.read(out), roles)
+        self.assertEqual(myroles.read("<!--\n" + NOTES + "-->\n"), [])
+
+    def test_lists_written_by_hand_are_read_and_a_note_never_turns_into_a_pick(self):
+        text = ("## My roles\n\n### Product\n  - never mention the merger\n- **Titles:**\n  - product manager\n  - product owner; PM\n"
+                "- **Lead with:**\n  - Leadership › Ran customer surveys\n    and the beta program\n  - Leadership\n")
+        product = myroles.read(text)[0]
+        self.assertEqual(product["titles"], ["product manager", "product owner", "PM"])
+        self.assertEqual(product["lead"], ["Leadership › Ran customer surveys and the beta program", "Leadership"])
+        self.assertEqual(product["extra"], ["  - never mention the merger"])
+        out = myroles.write(text, [{**product, "titles": ["product manager"]}])
+        self.assertEqual(myroles.read(out), [{**product, "titles": ["product manager"]}])
+
+    def test_an_opening_of_your_own_and_blank_lines_in_a_note_are_kept(self):
+        text = NOTES.replace("### AI systems\n", "First.\n\nSecond.\n\n### AI systems\n")
+        roles = myroles.read(text)
+        roles[1]["lead"] = []
+        roles[1]["titles"] = ["ai"]
+        self.assertIn("First.\n\nSecond.\n", myroles.write(text, roles))
+        self.assertIn("## My roles\n\nWhat drafts lead with.\n", myroles.write(text, []))
+
+
 class WhichRole(unittest.TestCase):
     """The role a job is, by the words of its title first, then the role type Pyrite filed it under."""
 
@@ -185,6 +252,13 @@ class WhichRole(unittest.TestCase):
             with self.subTest(title=title):
                 found = myroles.role_for(title, track, roles)
                 self.assertEqual(found["name"] if found else None, want)
+
+
+    def test_the_longest_title_words_win_whatever_the_order(self):
+        roles = [myroles.role("Product", ["product"], [], []), myroles.role("Owner", ["product owner"], [], [])]
+        for order in (roles, roles[::-1]):
+            self.assertEqual(myroles.role_for("Senior Product Owner", None, order)["name"], "Owner")
+            self.assertEqual(myroles.role_for("Product Designer", None, order)["name"], "Product")
 
 
 class Prompt(ClaudeRun):
@@ -223,6 +297,26 @@ class Prompt(ClaudeRun):
         said = self.section(daily.tailor_prompt(self.row("Product Manager"), self.rel, CFG))
         self.assertIn("Harbor Study", said)
         self.assertNotIn("customer surveys", said)
+
+    def test_the_rest_of_the_prompt_holds_no_other_roles_picks_nor_one_thats_gone(self):
+        (self.root / "profile" / "facts.md").write_text(FACTS.replace("- Ran customer surveys and the beta program\n", ""), encoding="utf-8")
+        row = self.row("Product Manager")
+        for text in (daily.tailor_prompt(row, self.rel, CFG), refresh.prompt(row, self.rel, which="resume", cfg=CFG), daily.triage_prompt(row)):
+            self.assertNotIn("Ran customer surveys", text)
+            self.assertNotIn("### AI systems", text)
+
+    def test_a_draft_is_told_whose_emphasis_line_is_its_own(self):
+        lines = "- **Emphasis by track:**\n  - *AI systems:* the agents lead.\n  - *Product management:* launches lead.\n\n"
+        for notes, title, want in ((lines, "Staff AI Engineer", "AI systems"), (lines + NOTES, "Product Manager", "Product management"),
+                                   (lines + NOTES, "Staff AI Engineer", "AI systems")):
+            (self.root / "profile" / "run-notes.md").write_text(notes, encoding="utf-8")
+            with self.subTest(title=title):
+                self.assertIn(f"the line for “{want}” is this job's", self.section(daily.tailor_prompt(self.row(title), self.rel, CFG)))
+        self.assertEqual(self.section(daily.tailor_prompt(self.row("Clerk", "Other"), self.rel, CFG)), "")
+
+    def test_your_own_note_on_the_role_goes_with_its_picks(self):
+        (self.root / "profile" / "run-notes.md").write_text(NOTES.replace("### AI systems\n", "One bullet at most.\n\n### AI systems\n"), encoding="utf-8")
+        self.assertIn("One bullet at most.", self.section(daily.tailor_prompt(self.row("Product Manager"), self.rel, CFG)))
 
     def test_a_workspace_with_no_run_notes_still_writes(self):
         (self.root / "profile" / "run-notes.md").unlink()
@@ -288,6 +382,35 @@ class Section(support.ProfileSection):
         result = self.draft("my_roles", {"roles": [role("Product", ["product manager"], ["Leadership", "Leadership"], ["Leadership"])]})
         self.assertEqual(lf(result, "run_notes").count("  - Leadership\n"), 1)
 
+    def test_a_reworded_fact_shows_as_it_is_now_and_is_picked_once(self):
+        old = "Leadership › Managed a team of 7 {#managed-team-7}"
+        self.save(self.draft("my_roles", {"roles": [role("Product", ["product manager"], [old])]}))
+        (self.root / "profile" / "facts.md").write_text(FACTS.replace("Managed a team of 7 {", "Led a group of 9 {"), encoding="utf-8")
+        self.load()
+        new = "Leadership › Led a group of 9 {#managed-team-7}"
+        shown = self.view["my_roles"]["roles"][0]
+        self.assertEqual((shown["lead"], shown["gone"]), ([new], []))
+        text = lf(self.draft("my_roles", {"roles": [role("Product", ["product manager"], [old], [new], was="Product")]}), "run_notes")
+        self.assertEqual((text.count("managed-team-7"), text.count("Also use:**")), (1, 0))
+
+    def test_a_role_with_only_a_name_is_kept_and_a_rename_is_one_change(self):
+        self.save(self.draft("my_roles", {"roles": [role("Product")]}))
+        self.assertEqual([one["name"] for one in self.view["my_roles"]["roles"]], ["Product"])
+        self.assertEqual(self.draft("my_roles", {"roles": [role("Products", was="Product")]})["count"], 1)
+        self.assertEqual(self.draft("my_roles", {})["changes"], {}, "edits that name no roles take none off")
+
+    def test_two_roles_with_one_name_written_by_hand_each_keep_their_own_note(self):
+        (self.root / "profile" / "run-notes.md").write_text("## My roles\n\n### A\nFirst.\n\n### A\nSecond.\n", encoding="utf-8")
+        self.load()
+        text = lf(self.draft("my_roles", {"roles": [role("A", ["a"], was="A"), role("B", ["b"], was="A")]}), "run_notes")
+        self.assertEqual([one["extra"] for one in myroles.read(text)], [["First."], ["Second."]])
+
+    def test_the_hub_says_when_a_pick_has_lost_its_fact(self):
+        self.save(self.draft("my_roles", {"roles": [role("Product", ["product manager"], ["Leadership", "Harbor Study (capstone)"])]}))
+        (self.root / "profile" / "facts.md").write_text(FACTS.replace("Harbor Study (capstone)", "Harbor Report"), encoding="utf-8")
+        self.load()
+        self.assertEqual(next(s for s in self.view["steps"] if s["id"] == "my_roles")["summary"], "1 role: Product. 1 pick not in your fact bank")
+
     def test_a_role_no_job_can_be_is_pointed_out(self):
         notes = self.draft("my_roles", {"roles": [role("Product", [], ["Leadership"])]})["notes"]
         self.assertTrue(any("no job title" in note for note in notes), notes)
@@ -301,7 +424,10 @@ class Section(support.ProfileSection):
         with mock.patch.object(myroles, "open_jobs", return_value=jobs):
             result = self.draft("my_roles", {"roles": [role("Product", ["product manager"], ["Leadership"]),
                                                        role("AI systems", [], ["Leadership"])]})
-        self.assertEqual({name: row["count"] for name, row in result["preview"]["jobs"].items()}, {"Product": 1, "AI systems": 1})
+            bare = self.draft("my_roles", {"roles": [role("Product", ["product manager"], ["Leadership"])]})
+        for each in (result, bare):  # A role type with nothing picked yet says so too.
+            counts = {name: row["count"] for name, row in each["preview"]["jobs"].items()}
+            self.assertEqual((counts["Product"], counts["AI systems"]), (1, 1))
 
 
 GOOD = {"lead": [{"n": 6, "why": "The posting asks for strategy."}], "also": [{"n": 1, "why": "It prefers an MBA."}]}
@@ -356,6 +482,10 @@ class Suggest(Base):
                               "also": [{"n": 6, "why": "e"}, {"n": 7, "why": "already in the section that leads"}]})
         self.assertEqual(([p["ref"] for p in found["lead"]], found["also"]), (["Harbor Study (capstone)"], []))
 
+    def test_a_fact_that_leads_stays_when_its_section_is_only_used_too(self):
+        found = self.suggest({"lead": [{"n": 7, "why": "a"}], "also": [{"n": 6, "why": "b"}]})
+        self.assertEqual((len(found["lead"]), [p["ref"] for p in found["also"]]), (1, ["Harbor Study (capstone)"]))
+
     def test_it_never_offers_more_than_a_draft_can_lead_with(self):
         facts = "## Leadership\n" + "".join(f"- Fact {n}\n" for n in range(40))
         many = {"lead": [{"n": n, "why": "x" * 900} for n in range(2, 30)], "also": []}
@@ -397,7 +527,7 @@ class EmphasisUnderAHeading(support.ProfileSection):
 
     def test_its_tracks_are_read_and_the_next_section_isnt(self):
         want = [("AI systems", "the agents lead."), ("Product management", "launches lead.")]
-        self.assertEqual(emphasis.tracks(HEADED), want)
+        self.assertEqual(runnotes.emphasis_tracks(HEADED), want)
         leans = [lean["label"] for lean in generic.leanings() if lean["source"] == "run-notes"]
         self.assertEqual(leans, ["AI systems", "Product management"])
 
@@ -436,18 +566,39 @@ class RolesYouWantBesideMyRoles(support.ProfileSection):
         text = lf(self.draft("roles", form), "run_notes")
         self.assertEqual([(one["name"], one["lead"]) for one in myroles.read(text)], [("Agents", ["Leadership"])])
 
-    def test_a_rename_onto_another_role_leaves_both_as_they_are(self):
+    def test_a_rename_onto_another_role_leaves_both_as_they_are_and_says_so(self):
         both = myroles.write("", [myroles.role("One", [], ["Leadership"], []), myroles.role("Two", ["two"], [], [])])
-        self.assertEqual(myroles.renamed(both, {"One": "two"}), both)
-        self.assertEqual([one["name"] for one in myroles.read(myroles.renamed(both, {"One": "Two", "Two": "One"}))], ["Two", "One"])
+        text, notes = myroles.renamed(both, {"One": "two"})
+        self.assertEqual((text, len(notes)), (both, 1))
+        self.assertIn("One", notes[0])
+        self.assertEqual([one["name"] for one in myroles.read(myroles.renamed(both, {"One": "Two", "Two": "One"})[0])], ["Two", "One"])
+        self.assertEqual([one["name"] for one in myroles.read(myroles.renamed(both, {"ONE": "Three"})[0])], ["Three", "Two"])
 
 
-class FactItems(unittest.TestCase):
-    def test_facts_under_a_heading_that_approves_nothing_are_left_out(self):
-        doc = factsdoc.Doc(FACTS)
-        study = doc.section("harbor")
-        self.assertEqual([item.text for item in doc.fact_items(study)],
-                         ["A strategy report on how a robotics firm should use its capital", "Published as a website"])
+class RunNotes(support.ProfileSection):
+    """What else reads and writes run-notes.md beside My roles, which is last in it."""
+
+    LAST = NOTES.split("## Wording")[0]
+
+    def test_a_wording_rule_added_later_goes_above_my_roles(self):
+        out = _add_wording(self.LAST, ["Keep “in a pilot” with it."])
+        self.assertEqual(myroles.read(out), myroles.read(NOTES))
+        self.assertIn("Keep “in a pilot” with it.", myroles.write(out, []))
+
+    def test_no_run_is_given_the_section_only_its_own_roles_picks(self):
+        given = runnotes.for_prompt(NOTES)
+        self.assertNotIn("Lead with", given)
+        for kept in ("**Who:** Alex Rivera", "## Wording\n\nPlain words.\n"):
+            self.assertIn(kept, given)
+        self.assertEqual(runnotes.for_prompt("# Run notes\r\n\r\n- x\r\n"), "# Run notes\r\n\r\n- x\r\n")
+
+    def test_a_wrapped_line_under_the_heading_stays_whole_when_one_is_added(self):
+        wrapped = HEADED.replace("- *Product management:* launches lead.\n", "- *Product management:* launches lead, then\n  the research.\n")
+        (self.root / "profile" / "run-notes.md").write_text(wrapped, encoding="utf-8")
+        self.load()
+        form = self.roles_form()
+        next(t for t in form["tracks"] if t["name"] == "Engineering leadership")["emphasis"] = "hiring leads."
+        self.assertIn("launches lead, then\n  the research.\n- *Engineering leadership:* hiring leads.\n", lf(self.draft("roles", form), "run_notes"))
 
 
 class OnThePageMyRoles(ClaudeRun, support.OnThePage):

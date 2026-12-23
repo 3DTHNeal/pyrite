@@ -6,3 +6,4 @@
 ### Fixed
 
 - **Emphasis by track** in `run-notes.md` is read when it's a heading of its own, not only a bullet, so Roles you want shows what you wrote there and a generic resume can lean towards it.
+- A draft is told which line under **Emphasis by track** is its job's, which it used to guess.

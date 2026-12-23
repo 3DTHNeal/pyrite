@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, emphasis, factsdoc, pipeline, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, pipeline, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 
@@ -65,7 +65,7 @@ def _key(prefix: str, label: str, taken: set[str]) -> str:
 
 def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
     """The facts under a section, without their ids."""
-    return [text for item in doc.fact_items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
+    return [text for item in doc.items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
 
 
 def leanings() -> list[dict[str, Any]]:
@@ -75,7 +75,7 @@ def leanings() -> list[dict[str, Any]]:
     their ids, or the track's guidance."""
     found: list[dict[str, Any]] = []
     taken: set[str] = set()
-    doc = factsdoc.Doc(COMMENTS.sub("", _read("profile/facts.md")))
+    doc = factsdoc.Doc(factsdoc.approved(_read("profile/facts.md")))
     for section in doc.sections():
         if section.kind != "facts":
             continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
@@ -83,7 +83,7 @@ def leanings() -> list[dict[str, Any]]:
         if lines:
             found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
                           "lines": lines})
-    for name, text in emphasis.tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
+    for name, text in runnotes.emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
     review = aiusage.fact_lines(root=store.ROOT)
     if review:

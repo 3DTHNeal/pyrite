@@ -4,9 +4,9 @@
 // own that takes a job by the words in its title. Suggest picks has Claude choose from the same list, with no tools:
 // what it suggests is only shown, until you take it and save.
 
-// Suggestions by role name, kept while you're elsewhere since each run costs, until the page reloads.
-const myRolesSuggested = new Map();
-let myRolesAsking = "";
+// What Suggest picks was asked and answered, kept while you're elsewhere since each run costs, until the page reloads.
+// Each is one role's: its name as the card has it now and as it was saved, whether it's running, and what came back.
+const myRolesAsked = [];
 let myRolesOpen = ""; // The role opened last, so a save, which draws the section again, leaves it open.
 
 profileStep("my_roles", {
@@ -16,7 +16,8 @@ profileStep("my_roles", {
     const off = !ctx.editable;
     const options = new Map(data.options.map((o) => [o.ref, o]));
     const FOUND = 8;
-    const fresh = (name, emphasis, was) => ({ was, name, titles: [], lead: [], also: [], emphasis, gone: [], open: false, removed: false });
+    const fresh = (name, emphasis, was) => ({ was, name, titles: [], lead: [], also: [], emphasis, gone: [], open: false, removed: false, asked: null });
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
     if (!memo.form) {
       memo.form = [
         ...data.roles.map((r) => ({ ...fresh(r.name, r.emphasis, r.name), titles: [...r.titles], lead: [...r.lead], also: [...r.also], gone: r.gone })),
@@ -24,11 +25,11 @@ profileStep("my_roles", {
       ];
       const first = memo.form.find((r) => r.name && r.name === myRolesOpen) || (memo.form.length === 1 ? memo.form[0] : null);
       if (first) first.open = true;
+      memo.form.forEach((r) => { r.asked = myRolesAsked.find((a) => same(a.name, r.name) || same(a.was, r.name)) || null; });
     }
     const form = memo.form;
     let jobs = data.jobs;
-    const isTrack = (role) => data.track_names.some((n) => n.toLowerCase() === role.name.trim().toLowerCase());
-    const key = (role) => role.name.trim().toLowerCase();
+    const isTrack = (role) => data.track_names.some((n) => same(n, role.name));
     const review = h("div", { class: "profile-review" }, profileReview(null));
     const cards = new Map();
     const send = profileDrafter(ctx, (result, err) => {
@@ -42,24 +43,22 @@ profileStep("my_roles", {
       .map((r) => ({ was: r.was, name: r.name, titles: r.titles, lead: r.lead, also: r.also })) }, now);
 
     const nameOf = (ref) => {
-      const option = options.get(ref) || optionLike(ref);
+      const option = options.get(ref);
       return !option ? ref : option.kind === "section" ? `All of ${option.text}` : option.text;
     };
-    // A long fact is named by its start, which may since have been given a longer one.
-    const optionLike = (ref) => data.options.find((o) => o.kind === "fact" && ref.endsWith("…") && o.ref.startsWith(ref.slice(0, -1)));
+    const cut = (text, most = 60) => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text);
 
-    // One pick in a list, with what moves it, moves it to the other list or takes it off.
-    const pickRow = (role, list, ref, redraw) => {
+    // One pick in a list, with what moves it, moves it to the other list or takes it off. Focus stays with the pick as it
+    // moves, or goes to the search box once it has left the list.
+    const pickRow = (role, list, ref, card) => {
       const picks = role[list];
       const at = picks.indexOf(ref);
       const other = list === "lead" ? "also" : "lead";
-      const short = nameOf(ref).slice(0, 60);
-      const gone = role.gone.includes(ref);
-      const act = (text, label, disabled, run) => h("button", { class: "btn small", type: "button", "aria-label": `${label}: ${short}`, title: label,
-        disabled: off || disabled, onclick: () => { run(); redraw(); changed(true); } }, text);
+      const act = (text, label, disabled, run) => h("button", { class: "btn small", type: "button", "aria-label": `${label}: ${cut(nameOf(ref))}`, title: label,
+        disabled: off || disabled, onclick: () => { run(); card.redraw(); card.focusPick(list, ref, text); changed(true); } }, text);
       return h("li", {},
         h("span", { class: "my-role-pick" }, nameOf(ref),
-          gone ? h("small", { class: "error" }, " Not in your fact bank any more, so drafts skip it. Take it off, or pick what replaced it.") : null),
+          role.gone.includes(ref) ? h("small", { class: "error" }, " Not in your fact bank any more, so drafts skip it. Take it off, or pick what replaced it.") : null),
         h("span", { class: "my-role-acts" },
           list === "lead" ? [
             act("↑", "Move up", at === 0, () => { picks.splice(at, 1); picks.splice(at - 1, 0, ref); }),
@@ -70,6 +69,7 @@ profileStep("my_roles", {
     };
 
     const roleCard = (role) => {
+      const card = {};
       const track = role.was === null && isTrack(role) && data.tracks.some((t) => t.name === role.name);
       const said = h("span", { class: "muted my-role-said" });
       const title = h("b", {}, role.name || "New role");
@@ -77,16 +77,17 @@ profileStep("my_roles", {
       const tell = () => {
         const picks = role.lead.length + role.also.length;
         title.textContent = role.name || "New role";
-        said.textContent = role.lead.length ? `Leads with ${nameOf(role.lead[0]).replace(/^All of /, "all of ")}${picks > 1 ? `, and ${picks - 1} more` : ""}`
+        said.textContent = role.lead.length ? `Leads with ${cut(nameOf(role.lead[0]).replace(/^All of /, "all of "))}${picks > 1 ? `, and ${picks - 1} more` : ""}`
           : picks ? `${profileCount(picks, "pick")}, none leading` : "Nothing picked";
         const found = jobs[role.name.trim()];
-        const words = !picks && !role.titles.length ? "" : !found || !found.count ? "No open job is one now."
+        // Unsaid until the server has counted a role with this name.
+        const words = !found ? "" : !found.count ? "No open job is one now."
           : `${profileCount(found.count, "open job")}: ${found.named.join(" · ")}${found.count > found.named.length ? " …" : ""}`;
         if (takes.textContent !== words) takes.textContent = words;
       };
 
       const name = h("input", { type: "text", value: role.name, disabled: off, "aria-label": "Role name", maxlength: 80, placeholder: "Such as Product management" });
-      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); tell(); hint(); changed(); });
+      name.addEventListener("input", () => { role.name = name.value; myRolesOpen = role.name.trim(); if (role.asked) role.asked.name = role.name; tell(); hint(); changed(); });
 
       const chips = h("div", { class: "profile-chips" });
       const drawTitles = () => fill(chips, role.titles.map((words) => h("span", { class: "profile-chip" }, h("span", {}, words),
@@ -102,7 +103,7 @@ profileStep("my_roles", {
 
       const picked = h("div", { class: "stack" });
       const list = (which, label, help) => h("div", { class: "profile-field" }, h("span", {}, label), h("small", { class: "muted" }, help),
-        role[which].length ? h(which === "lead" ? "ol" : "ul", { class: "my-role-picks" }, role[which].map((ref) => pickRow(role, which, ref, redraw)))
+        role[which].length ? h(which === "lead" ? "ol" : "ul", { class: "my-role-picks" }, role[which].map((ref) => pickRow(role, which, ref, card)))
           : h("small", { class: "muted" }, "Nothing yet."));
       const add = (ref, which) => {
         ["lead", "also"].forEach((each) => { role[each] = role[each].filter((r) => r !== ref); });
@@ -116,72 +117,73 @@ profileStep("my_roles", {
       const drawFound = () => {
         const words = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
         const taken = new Set([...role.lead, ...role.also]);
-        const all = data.options.filter((o) => !taken.has(o.ref) && (words.length
+        const match = data.options.filter((o) => (words.length
           ? words.every((w) => `${o.group} ${o.text}`.toLowerCase().includes(w)) : o.kind !== "fact"));
+        const all = match.filter((o) => !taken.has(o.ref));
         const shown = words.length ? all.slice(0, FOUND) : all;
         fill(results, shown.map((o) => h("li", {},
           h("span", { class: "my-role-pick" }, nameOf(o.ref), o.kind === "fact" ? h("small", { class: "muted" }, ` ${o.group}`) : null),
           h("span", { class: "my-role-acts" }, [["lead", "Lead with"], ["also", "Also use"]].map(([which, label]) =>
-            h("button", { class: "btn small", type: "button", disabled: off, title: `${label}: ${nameOf(o.ref).slice(0, 60)}`, onclick: () => {
+            h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `${label}: ${cut(nameOf(o.ref))}`, onclick: () => {
               add(o.ref, which);
               redraw();
               query.focus();
               changed(true);
             } }, label))))));
-        more.textContent = words.length && !all.length ? "Nothing in your fact bank has those words."
+        more.textContent = words.length && !match.length ? "Nothing in your fact bank has those words."
+          : words.length && !all.length ? "You've picked everything that has those words."
           : all.length > shown.length ? `${all.length - shown.length} more. Add a word to narrow it.` : "";
       };
       query.addEventListener("input", drawFound);
 
       const offered = h("div", { class: "my-role-suggested", tabindex: "-1" });
+      const heard = h("p", { class: "visually-hidden", "aria-live": "polite" });
       const drawOffered = () => {
-        const found = myRolesSuggested.get(key(role));
-        if (myRolesAsking === key(role)) {
+        const asked = role.asked;
+        if (!asked) { fill(offered); return; }
+        if (asked.running) {
           fill(offered, h("p", { class: "muted" }, "Claude is reading your background. This takes a minute or two…"));
           return;
         }
-        if (!found) { fill(offered); return; }
-        if (found.error) { fill(offered, h("p", { class: "error", role: "alert" }, found.error)); return; }
-        const rows = [...found.lead.map((p) => ["lead", p]), ...found.also.map((p) => ["also", p])]
+        if (asked.error) { fill(offered, h("p", { class: "error", role: "alert" }, asked.error)); return; }
+        const rows = [...asked.lead.map((p) => ["lead", p]), ...asked.also.map((p) => ["also", p])]
           .filter(([, p]) => !role.lead.includes(p.ref) && !role.also.includes(p.ref));
-        const take = (which, p) => add(p.ref, which);
-        fill(offered, h("b", {}, rows.length ? "Claude suggests" : "You have every pick Claude suggested."),
+        const button = (label, p, run) => h("button", { class: "btn small", type: "button", disabled: off,
+          "aria-label": `${label}: ${cut(nameOf(p.ref))}`, onclick: () => { run(); offered.focus(); } }, label);
+        fill(offered, h("b", {}, rows.length ? "Claude suggests" : asked.none ? "Claude found nothing to suggest for this role." : "No suggestions left."),
           rows.length ? h("ul", { class: "my-role-find" }, rows.map(([which, p]) => h("li", {},
             h("span", { class: "my-role-pick" }, nameOf(p.ref), h("small", { class: "muted my-role-why" }, p.why)),
             h("span", { class: "my-role-acts" },
-              h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `${which === "lead" ? "Lead with" : "Also use"}: ${nameOf(p.ref).slice(0, 60)}`,
-                onclick: () => { take(which, p); redraw(); offered.focus(); changed(true); } }, which === "lead" ? "Lead with" : "Also use"),
-              h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Dismiss: ${nameOf(p.ref).slice(0, 60)}`, onclick: () => {
-                found[which] = found[which].filter((each) => each !== p);
-                drawOffered();
-                offered.focus();
-              } }, "Dismiss"))))) : null,
+              button(which === "lead" ? "Lead with" : "Also use", p, () => { add(p.ref, which); redraw(); changed(true); }),
+              button("Dismiss", p, () => { asked[which] = asked[which].filter((each) => each !== p); drawOffered(); }))))) : null,
           rows.length > 1 ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", disabled: off, onclick: () => {
-            rows.forEach(([which, p]) => take(which, p));
+            rows.forEach(([which, p]) => add(p.ref, which));
             redraw();
             offered.focus();
             changed(true);
           } }, "Use all of these")) : null);
       };
-      const ask = h("button", { class: "btn", type: "button", disabled: off || Boolean(myRolesAsking), onclick: async () => {
-        const mine = key(role);
-        if (!mine) { name.focus(); return; }
-        const label = role.name.trim();
-        myRolesAsking = mine;
+      const ask = h("button", { class: "btn", type: "button", disabled: off || myRolesAsked.some((a) => a.running), onclick: async () => {
+        if (!role.name.trim()) { name.focus(); return; }
+        const asked = { name: role.name, was: role.was || role.name, running: true, error: "", lead: [], also: [], none: false };
+        if (role.asked) myRolesAsked.splice(myRolesAsked.indexOf(role.asked), 1);
+        myRolesAsked.push(asked);
+        role.asked = asked;
         cards.forEach((card) => { card.ask.disabled = true; });
         drawOffered();
         offered.focus();
         try {
-          myRolesSuggested.set(mine, await api("/api/profile/suggest-picks", { name: label, titles: role.titles }));
+          const found = await api("/api/profile/suggest-picks", { name: role.name.trim(), titles: role.titles });
+          Object.assign(asked, { lead: found.lead, also: found.also, none: !found.lead.length && !found.also.length });
         } catch (err) {
-          myRolesSuggested.set(mine, { error: err.message });
+          asked.error = err.message;
         } finally {
-          myRolesAsking = "";
+          asked.running = false;
         }
         // Drawn on whichever card is on the page now: a save meanwhile draws the section again.
         const box = document.querySelector(".my-roles");
-        if (box && box.isConnected && box.drawAsked) box.drawAsked(mine);
-        else toast(`My roles has an answer on ${label}.`);
+        if (box && box.drawAsked) box.drawAsked(asked);
+        if (!box || !box.getClientRects().length) toast(asked.error ? `My roles got no picks for ${asked.name.trim()}: ${asked.error}` : `My roles has Claude's picks for ${asked.name.trim()}.`);
       } }, "Suggest picks");
 
       const redraw = () => {
@@ -195,6 +197,7 @@ profileStep("my_roles", {
         if (role.was === null) form.splice(form.indexOf(role), 1);
         else role.removed = true;
         draw();
+        (role.removed ? role.keep : another).focus();
         changed(true);
       } }, "Take this role off");
       const box = h("details", { class: "panel my-role", open: role.open },
@@ -210,14 +213,24 @@ profileStep("my_roles", {
             }), how),
           takes, picked,
           h("div", { class: "row" }, ask, h("small", { class: "muted" }, `${spendShort("role_picks")} `, sendsLine("role_picks"))),
-          offered,
-          h("div", { class: "profile-field" }, h("span", {}, "Add from your background"), query, results, more),
+          offered, heard,
+          h("div", { class: "profile-field" }, h("span", {}, "Add from your background"),
+            data.options.length ? [query, results, more]
+              : h("small", { class: "muted" }, "Your fact bank has nothing to pick yet. ", h("a", { href: "#profile/achievements" }, "Add facts under Achievements"), ".")),
           track ? null : h("div", { class: "row" }, h("span", { class: "spacer" }), remove)));
       box.addEventListener("toggle", () => { role.open = box.open; if (box.open) myRolesOpen = role.name.trim(); });
+      // After a press on a pick: its own row again, or with the button now off, the one beside it.
+      const focusPick = (which, ref, text) => {
+        const at = role[which].indexOf(ref);
+        const row = at < 0 ? null : picked.querySelectorAll(which === "lead" ? "ol > li" : "ul > li")[at];
+        const buttons = row ? [...row.querySelectorAll("button:not(:disabled)")] : [];
+        (buttons.find((b) => b.textContent === text) || buttons[0] || query).focus();
+      };
+      Object.assign(card, { tell, ask, drawOffered, offered, heard, name, box, redraw, focusPick });
       drawTitles();
       hint();
       redraw();
-      cards.set(role, { tell, ask, drawOffered, offered, name, box });
+      cards.set(role, card);
       return box;
     };
 
@@ -226,14 +239,24 @@ profileStep("my_roles", {
       cards.clear();
       fill(holder, form.map((role) => (role.removed
         ? h("div", { class: "callout" }, h("span", {}, `${role.name || "This role"} will be taken off when you save. `),
-          h("button", { class: "btn small", type: "button", onclick: () => { role.removed = false; draw(); changed(true); } }, "Keep it"))
+          role.keep = h("button", { class: "btn small", type: "button", onclick: () => {
+            role.removed = false;
+            draw();
+            cards.get(role).box.querySelector("summary").focus();
+            changed(true);
+          } }, "Keep it"))
         : roleCard(role))));
     };
-    holder.drawAsked = (mine) => {
+    holder.drawAsked = (asked) => {
       cards.forEach((card, role) => {
         card.ask.disabled = off;
+        if (role.asked !== asked) return;
+        // Focus goes to the answer only from where the wait left it, never out of something being typed.
+        const waiting = document.activeElement === document.body || card.offered.contains(document.activeElement);
         card.drawOffered();
-        if (key(role) === mine && role.open) card.offered.focus({ preventScroll: true });
+        const many = asked.lead.length + asked.also.length;
+        if (!asked.error) card.heard.textContent = many ? `Claude suggests ${profileCount(many, "pick")}.` : "Claude found nothing to suggest.";
+        if (waiting && role.open) card.offered.focus({ preventScroll: true });
       });
     };
     draw();
@@ -250,7 +273,7 @@ profileStep("my_roles", {
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
         h("p", {}, "Pick what a hiring manager for that role should see first. A draft for one of its jobs leads with your picks where the posting has a use for them."),
         h("p", {}, "A picked section means all its facts. Pick single facts when only some of it matters."),
-        h("p", {}, "A job is one role: the first whose title words it has, or else its role type's."),
+        h("p", {}, "A job is one role: the one whose title words it has, the longest if two do, or else its role type's."),
         h("p", { class: "muted" }, "Picks only order what your fact bank already says. They approve nothing, and the fact check is the same.")),
     };
   },
