@@ -370,8 +370,8 @@ async function jobAction(id, body) {
   return answer;
 }
 
-// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and that Pyrite didn't make,
-// then sent again with the answer (#673). Not answered, nothing is recorded.
+// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
+// sent again with the answer (#673, #694). Not answered, nothing is recorded.
 async function sendAction(id, body) {
   const path = `/api/job/${id}/action`;
   try {
@@ -392,7 +392,7 @@ function askWhichSent(id, files) {
     const pick = (label, value, cls = "btn") => h("button", { class: cls, type: "button", onclick: () => { keep = value; box.close(); } }, label);
     const box = h("dialog", { class: "dialog which-sent", "aria-labelledby": "which-sent-title" },
       h("h2", { id: "which-sent-title" }, "Which did you send?"),
-      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and Pyrite can't tell who put it there."),
+      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and nothing on record says it was sent."),
       h("ul", {}, files.map((file) => h("li", {}, folder
         ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
       h("p", { class: "muted" }, "Your pick is kept as the record of what you sent. Nothing is deleted."),
@@ -1292,7 +1292,7 @@ function cardMeta(job) {
   if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
   if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
-  if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
+  if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
   if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
   if (job.quiet) meta.push(pill("warn", "Gone quiet"));
@@ -3628,6 +3628,11 @@ function changedBlock(job) {
     recheckButton(job));
 }
 
+// A draft whose sent/ holds a copy already, which nothing recorded: you may have applied before an older database was put
+// back (#694).
+const keptCopyBlock = (job) => (job.kept_copy ? h("div", { class: "callout kept-copy" },
+  h("strong", {}, "You may have sent this one"), h("p", {}, job.kept_copy)) : null);
+
 // A sent job whose sent/ isn't what was recorded, as after an older database is put back: what's off, and the one button
 // that settles it. It takes the place of the block that calls those copies what went out.
 function sentDriftBlock(job) {
@@ -3660,6 +3665,8 @@ function sentDocs(job) {
 }
 const sentLabel = (file) => (sentKind(file) ? `${sentKind(file)} (${(/\.\w+$/.exec(file) || [""])[0]})` : fileLabel(file));
 
+const noLongerMatch = (names) => `${names.join(", ")} no longer ${names.length === 1 ? "matches" : "match"}`;
+
 // What you sent, once you have: the two files a person would open, and the rest a fold away (#687). It shouts if the
 // folder has drifted from it.
 function frozenBlock(job) {
@@ -3681,11 +3688,11 @@ function frozenBlock(job) {
   return h("div", { class: `callout sent-box${changed.length ? " bad" : files.length ? " info" : ""}` },
     h("strong", { role: "heading", "aria-level": "3" }, title),
     h("p", {}, changed.length
-      ? `${changed.join(", ")} no longer match the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
+      ? `${noLongerMatch(changed)} the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
       : files.length ? "Kept as they were. Nothing changes them now."
         : !job.app_folder ? "It has no application folder, so Pyrite has no copy of what was sent."
           : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
-    known.length ? h("p", { class: "muted" }, `${known.join(", ")} changed after sending, and you said that's fine. The sent copies are still the record.`) : null,
+    known.length ? h("p", { class: "muted" }, `${known.length > 2 ? `${known.length} files` : known.join(" and ")} in the folder ${known.length === 1 ? "isn't" : "aren't"} the same as what you sent. The sent copies are the record.`) : null,
     gotIt ? h("div", { class: "row" }, gotIt) : null,
     shown.length ? h("div", { class: "row" }, shown.map((file) => fileLink(file, sentLabel(file)))) : null,
     files.length > shown.length ? keptFold(job.id, "files", { class: "more-files" }, `All files (${files.length})`,
@@ -5394,6 +5401,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       replyBlock(job),
       applyRow(job, href),
       changedBlock(job),
+      keptCopyBlock(job),
       stuckBlock(job),
       beforeSendBlock(job),
       offerTermsBlock(job),
@@ -5418,6 +5426,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     documents: [
       autofillBlock(job),
       sentDriftBlock(job) || frozenBlock(job),
+      keptCopyBlock(job),
       checkBlock(job),
       job.status === "ready" ? null : toolsRow(job),
       refreshBlock(job),

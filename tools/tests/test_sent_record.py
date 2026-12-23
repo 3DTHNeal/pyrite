@@ -374,11 +374,12 @@ class ACopyThatStops(Record):
             with self.assertRaises(Killed):
                 server.apply_action(page, self.job, APPLIED, CFG)
 
-    def test_after_the_copy_and_before_the_record_the_next_one_keeps_the_draft_as_it_is_then(self):
+    def test_after_the_copy_and_before_the_record_the_next_one_asks_which_went(self):
         self.stops(tracking, "keep_undo")
         self.assertIsNone(self.row()["applied_at"])
         self.passed(self.draft + "\n")
-        self.assertIsNone(self.press())
+        self.assertIn("Which did you send", self.press() or "")  # You may have sent the copy before it stopped (#694).
+        self.assertIsNone(self.press(keep="draft"))
         self.assertEqual((self.sent / "resume.md").read_bytes(), self.resume.read_bytes())
         self.assertEqual(store.sent_changes(self.row()), ([], False))
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".") and p.name != store.MADE], [])
@@ -387,7 +388,7 @@ class ACopyThatStops(Record):
         (self.folder / "cover-letter.md").write_text(support.LETTER, encoding="utf-8")
         self.stops(tracking, "keep_undo")
         (self.folder / "cover-letter.md").unlink()
-        self.assertIsNone(self.press())
+        self.assertIsNone(self.press(keep="draft"))
         self.assertEqual([p.name for p in self.sent.iterdir()], ["resume.md"])
 
     def test_a_copy_made_by_hand_is_still_kept(self):
@@ -424,7 +425,8 @@ class ACopyThatStops(Record):
         self.assertIn("resume.md couldn't be copied", said)
         self.assertIsNone(self.row()["applied_at"])
         self.passed(self.draft + "\n")
-        self.assertIsNone(self.press())
+        self.assertIn("Which did you send", self.press() or "")
+        self.assertIsNone(self.press(keep="draft"))
         self.assertEqual((self.sent / "resume.md").read_bytes(), self.resume.read_bytes())
 
     def test_a_locked_document_is_named_and_nothing_is_recorded(self):
@@ -434,13 +436,15 @@ class ACopyThatStops(Record):
         self.assertIn("nothing was recorded", said)
         self.assertNothingSent()
 
-    def test_after_an_older_database_is_put_back_the_draft_you_saw_is_kept_and_the_copy_set_aside(self):
-        # Sent and recorded, then a backup from before is put back: the job is ready again, for you to send (#673).
+    def test_after_an_older_database_is_put_back_youre_asked_and_the_draft_can_be_kept(self):
+        # Sent and recorded, then a backup from before is put back: the job is ready again, and only you know that the copy
+        # in sent/ went (#673, #694).
         self.assertIsNone(self.press())
         self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL WHERE id = ?", (self.job,))
         self.conn.commit()
         self.passed(self.draft + "\n")
-        self.assertIsNone(self.press())
+        self.assertIn("Which did you send", self.press() or "")
+        self.assertIsNone(self.press(keep="draft"))
         self.assertEqual((self.sent / "resume.md").read_text(encoding="utf-8"), self.draft + "\n")
         aside, = store.set_aside(self.folder)
         self.assertEqual((aside / "resume.md").read_text(encoding="utf-8"), self.draft)

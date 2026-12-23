@@ -482,6 +482,7 @@ textarea { width: 100%; resize: vertical; }
 .dialog input { width: 100%; }
 .dialog .row { margin-top: 12px; }
 .dialog label + small { display: block; margin-top: 3px; }
+.which-sent li { overflow-wrap: anywhere; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }

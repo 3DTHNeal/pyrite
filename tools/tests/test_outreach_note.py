@@ -6,6 +6,7 @@ import io
 import json
 import re
 import subprocess
+import time
 import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta
@@ -310,19 +311,30 @@ Wrote servo motor-control firmware in C++ on FreeRTOS for 3 conveyor drive famil
 Moved drive messaging to CAN, replacing a serial link on 2 lines|Set up static analysis in CI|Led a team of 7|led a team of 7|Mentored 3 junior engineers
 Designed and built the test rig|Worked on the arm firmware for 2 years|Served as the firmware lead on 2 launches|Reported to the CTO|Rolled out CI to 40 repositories
 Built in-house tooling for 3 plants|Automated the nightly tests|Shipped firmware to ~40 sites in .5 s|Hired 4 engineers; 2 promoted|Built a UI for M&A teams|Shipped firmware to 3 US plants
-Helped build the test rig|Ran on-call for 12 services|Built the read-only bootloader|Presented at 2 conferences|**Cut** boot time to `9 s`|I built the arm firmware"""
+Helped build the test rig|Ran on-call for 12 services|Built the read-only bootloader|Presented at 2 conferences|**Cut** boot time to `9 s`|I built the arm firmware
+Built an internal coding-agent workflow|Wrote the internal test tools for 3 plants|Trained a model to estimate battery life|Cut costs by an estimated 40%
+Wrote tests to verify the planner|Ran the pre-flight check on 30 robots|Built a tool to check drift before each launch|Built a check for stale maps|Cut check-in time by 40%
+Verified 12 boards against the spec|Drafted the safety case|Led the agenda for 3 design reviews|Wrote the loader, checked in CI"""
 # Lines that read wrong after "I": no verb, one said of someone else's doing, or one that leans on the line before.
 READ_WRONG = """\
 Motor-control firmware in C++ for 1,400 robots|Software lead on 3 launches|Simulation of drive slip|Embedded C firmware for 3 boards|Distributed systems for 2 plants
 LED driver firmware for 3 boards|Certified ScrumMaster|Promoted to principal in 2023|Promoted twice in 3 years|Awarded best demo of 2019|Hired in 2019 as the first engineer
 Asked to lead the launch|Built by Sam Lee|Led by Dana Okafor|Set of 3 test tools|Cut from 42 s to 9 s|Measured it in a pilot of 8 engineers|Shipped both in 2024|Built this from scratch
-Ran them for 2 years|Published author of 3 papers|Boot time: cut from 42 s to 9 s|Built: a test rig|Speed: 9 s|Worked on this for 2 years|Rolled out it to 3 plants|Fluent in C++|Lead a team of 7|Responsible for 3 plants|2 patents
+Ran them for 2 years|Published author of 3 papers|Boot time: cut from 42 s to 9 s|Built: a test rig|Speed: 9 s|Worked on this for 2 years|Rolled out it to 3 plants|Made redundant in 2023|Made senior engineer in 2021|Held responsible for the outage|Made and held to 9 s|Fluent in C++|Lead a team of 7|Responsible for 3 plants|2 patents
 Flew 3 drones. Grounded 2 in rain.|Built the rig,|Did not lead the launch|Built|Cut|-|Security clearance, expired 2019"""
 # Lines the fact bank qualifies, or that speak of someone else.
 QUALIFIED = """\
 Managed a team of 7 (as manager, not as principal)|Built the arm controller, never shipped|Built the rig [pilot only]|Led the launch, in name only|Wrote the loader, not alone
 Our team shipped the arm|Shipped the arm with our team|Built what they asked for|Cut your costs|Won the "Best Demo" prize|Won the “Best Demo” prize|Built the rig, done by Sam
 Built Sam Lee's part of the loader|Cut boot time to 9 s?|Cut boot time to 9 s, TBC|~~Built the rig~~ for 3 lines|Built the rig, wasn't used|Built the <b>rig</b>"""
+# Lines with a note to yourself in them (#697): that they're not to be told, or not finished.
+PRIVATE = """\
+Built the test rig for Project Kestrel, under NDA|Built the test rig, confidential until launch|Built the rig (NDA)|Built the rig - NDA'd|Built a rig for a confidential customer
+Built the rig, Confidentially funded|Built the rig under a non-disclosure agreement|Wrote the FALCON scheduler, internal name|Built the rig, internal|Built the rig, internal only
+Built the rig for internal use|Led the launch. Internal codename FALCON|Cut returns 40%, internal figures
+Built rig; estimate, check with finance|Cut costs 40%, my estimate|Cut costs 40%, rough estimates|Built the rig, draft number, verify|Cut costs 40%, draft figure
+Cut costs 40%; check with finance|Cut costs 40% - check|Cut costs 40%, please check|Cut costs 40%, to check|Cut costs 40%, to be checked|Cut costs 40%, double-check this|Cut costs 40% check with Sam
+Cut costs 40%, verify|Cut costs 40% verify|Cut costs 40%, to verify|Cut costs 40%, to be verified|Cut costs 40%, still to verify with Sam|Cut costs 40%, needs checking|Cut costs 40%, needs to be verified"""
 
 
 def bank(*lines: str, title: str = "Work") -> str:
@@ -353,9 +365,17 @@ class TheList(Sent):
                 self.assertEqual(self.told(bank(f"- {line}")), [])
 
     def test_one_the_fact_bank_qualifies_isnt_offered(self):
-        for line in cases(QUALIFIED):
+        for line in [*cases(QUALIFIED), *cases(PRIVATE)]:
             with self.subTest(line):
                 self.assertEqual(self.told(bank(f"- {line}")), [])
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("check ", ", to ", "to be ", "internal ", "needs to ", "double-", "estimate "):
+            with self.subTest(piece):
+                started = time.perf_counter()
+                outreach.QUALIFIED.search("Built " + piece * 40_000)
+                outreach.UNFINISHED.search("Built " + piece * 40_000)
+                self.assertLess(time.perf_counter() - started, 1)
 
     BUILT = "- Built the boot loader for the dosing pump"
 
@@ -369,15 +389,18 @@ class TheList(Sent):
                 "a flat bullet": f"- Sam Lee's part, not mine\n{self.BUILT}", "a flat label": f"- Pilot only:\n\n{self.BUILT}", "one below": f"{self.BUILT}\n- The one above was done by Sam",
                 "something under it": f"{self.BUILT}\n  - As a demo that never shipped", "a paragraph under it": f"{self.BUILT}\n\n  Sam wrote it.",
                 "numbered": f"1. Sam's:\n{self.BUILT}", "a comment": f"<!-- {self.BUILT} -->", "over several lines": f"<!--\n{self.BUILT}\n-->",
-                "a top heading": f"# Sam's work\n{self.BUILT}"}.items():
+                "a top heading": f"# Sam's work\n{self.BUILT}", "a flat bullet under NDA": f"- All of these are under NDA\n{self.BUILT}",
+                "one below to check": f"{self.BUILT}\n- Numbers above to be checked"}.items():
             with self.subTest(name):
                 self.assertNotIn("I built the boot loader for the dosing pump.", self.told(bank(text)))
-        for title in ("Done by the platform team", "Not my work", "Sam Lee's work", "Pilot only", "As deputy, never as manager", "Do not use", "Unsupported, so don't claim",
+        for title in ("Confidential", "Project Kestrel, under NDA", "Numbers to verify", "Done by the platform team", "Not my work", "Sam Lee's work", "Pilot only", "As deputy, never as manager", "Do not use", "Unsupported, so don't claim",
                       "Contact", "Timeline", "Confirmed lines"):
             with self.subTest(title):
                 self.assertEqual(self.told(bank(self.BUILT, title=title)), [])
 
     def test_its_neighbours_and_an_earlier_part_still_are(self):
+        # An ordinary word of a neighbour's isn't about the line beside it.
+        self.assertEqual(self.told(bank("- Internal tools lead for 3 plants", "- Budget estimates", "- Ran the lab")), ["I ran the lab."])
         self.assertEqual(self.told(bank("- Ran the lab", "", "- Managed a team of 7 (as manager)", "- Hired 4 engineers", "- Python tooling", "", "### Sam's", "- Built the arm")),
                          ["I ran the lab.", "I hired 4 engineers."])
 

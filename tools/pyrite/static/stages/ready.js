@@ -58,6 +58,7 @@ function readyDue(job) {
 function readyHolds(job) {
   const holds = [];
   const add = (tone, label, text, kind = "", extra = null) => holds.push({ tone, label, text, kind, extra });
+  if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
     add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Check it's still up before you send.`, "deadline");

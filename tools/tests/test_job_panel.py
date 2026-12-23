@@ -4,6 +4,7 @@ contradicts and says the way past it that fits whoever wrote the line (#584), Ad
 blocked line to the section it fits (#585) and isn't offered where the record says otherwise (#603), and confirming a
 line says what the assay found (#597) without quoting the line twice (#564). Nothing here changes a verdict."""
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -630,6 +631,30 @@ class OneEntryPerLine(BlockedPanel):
         said = " ".join([*box["other"], *(" ".join([*line["reasons"], *line["notes"]]) for line in box["lines"])])
         for word in ("unsupported claim", "77", "12", "Kubernetes", "78", support.CONFIDENTIAL, "TBD", "9x"):
             self.assertIn(word, said)
+
+    def test_a_contact_line_that_isnt_yours_says_so_under_it_in_whole_sentences(self):
+        # The line is above, and taking it out of the finding left "It reads : if that's your contact line" (#706).
+        contact = re.search(r"^@ .*$", RESUME, re.M).group(0)
+        old = contact.replace("@ ", "@ Portland, OR · ", 1)
+        letter = re.sub(r"^(?!#).*$", old, support.LETTER, count=1, flags=re.M) if "@ " not in support.LETTER else support.LETTER.replace(contact, old)
+        self.assertNotEqual(letter, support.LETTER)
+        for file, resume, written in (("resume.md", RESUME.replace(contact, old), support.LETTER), ("cover-letter.md", RESUME, letter)):
+            with self.subTest(file):
+                (self.folder / "cover-letter.md").write_text(written, encoding="utf-8")
+                self.assertFalse(self.draft(resume)["ok"])
+                line = next(line for line in self.detail()["blocked_box"]["lines"] if line["text"].endswith(old[2:]))
+                self.assertEqual((line["file"], line["notes"]), (file, [
+                    "It isn't the contact line you've approved. If it's from before you changed it, change it to "
+                    f"{contact!r} with Edit, or Draft again."]))
+                self.assertIn(line["notes"][0], " ".join(self.panel(lambda page, dialogs: self.red(page)).split()))
+
+    def test_a_finding_that_needs_what_it_quotes_keeps_it(self):
+        long = "Maximiliana Featherstonehaugh-Rivera of Madison"
+        for finding in (f"Cover letter signs off as {long!r}, but your name is Alex Rivera. Sign it with your name as it is now.",
+                        f"Resume prints {long!r} as written: a citation inside a note's brackets isn't read."):
+            with self.subTest(finding):
+                self.assertEqual(drafts._shorter(finding, long), ("", finding, long))
+        self.assertEqual(drafts._shorter(f"Resume has an unfilled placeholder: {long!r}", long), ("", "Resume has an unfilled placeholder", long))
 
     def test_a_line_that_moved_since_the_check_says_so_rather_than_guess(self):
         self.blocked(self.RAN)
