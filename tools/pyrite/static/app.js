@@ -3046,13 +3046,13 @@ function sayWhatEnded(focusWas) {
   });
 }
 
-// A note drafted, or not, said wherever you are. With its job's panel open, focus that was on "Drafting" or lost goes
+// Facts picked for a note, or not, said wherever you are. With its job's panel open, focus that was on "Picking" or lost goes
 // to the note once the panel is drawn with it, never from something you've gone on to.
 function noteEnded(job) {
   const run = job.note_run || {};
   if (!["done", "failed"].includes(run.state)) return;
   const name = `${job.company}: ${job.title}`;
-  announce(run.state === "failed" ? `The note for ${name} wasn't drafted: ${run.detail}` : `Note drafted for ${name}. It's on Overview, under Reaching out.`);
+  announce(run.state === "failed" ? `Picking facts for the note for ${name} stopped: ${run.detail}` : `The note for ${name}, on Overview under Reaching out: ${run.detail}`);
   const had = document.activeElement;
   if (openJobId === job.id && (focusLost() || had.matches("#reaching-out .note-going"))) {
     focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
@@ -5035,16 +5035,14 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-// #229, #644: the note this application is due. Pyrite writes it from the record, Claude adds a line or two about your
-// work that your fact bank holds, and you copy it and send it.
-const NOTE_KINDS = { reach_out: "a note to the hiring manager", follow_up: "a follow-up", thank_you: "a thank-you" };
-
+// #229, #685: the note this application is due. Pyrite writes it from the record, so it's there to copy at once. For a
+// first note Claude can pick up to two lines of your fact bank, which are copied in as you wrote them.
 async function startNote(job, error) {
-  if (!window.confirm(`Draft ${NOTE_KINDS[job.note.kind]}?${spendLead("note")}\n\nPyrite writes the note from what's on this job, and Claude adds what fits from your fact bank. You send it yourself.${spendSaid("note")}${sendsSaid("note")}`)) return;
-  if (!await actHere(job, { action: "draft_note" }, error)) return;
+  if (!window.confirm(`Have Claude pick facts for this note?${spendLead("note")}\n\nUp to two lines of your fact bank go in word for word. Claude writes nothing.${spendSaid("note")}${sendsSaid("note")}`)) return;
+  if (!await actHere(job, { action: "note_facts" }, error)) return;
   const going = $("drawer").querySelector("#reaching-out .note-going");
   if (going) going.focus();
-  announce("Drafting the note. This says when it's done.");
+  announce("Picking facts for the note. This says when it's done.");
 }
 
 function noteBlock(job) {
@@ -5064,20 +5062,20 @@ function noteBlock(job) {
   } }, "Copy");
   const run = note.run || {};
   const error = h("p", { class: "error", role: "alert" });
-  const label = noting(job) ? "Drafting…" : note.text ? "Draft it again" : `Draft ${NOTE_KINDS[note.kind]}`;
+  const label = noting(job) ? "Picking…" : note.picked ? "Pick again" : "Add facts that fit";
   return h("div", { class: "stack note-block" },
-    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Drafting it"),
-      h("p", {}, "This takes a minute or two. You can close this panel."))
-      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
+    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Picking facts"),
+      h("p", {}, "This takes a minute. You can close this panel."))
+      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Picking facts stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
     note.text ? text : null,
-    note.warnings.map((w) => h("p", { class: "muted" }, w)),
-    // What holds it back is a line, not a greyed button whose reason only a mouse could find (#660).
-    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
-    note.text || !note.blocked ? h("div", { class: "row" }, note.text ? copy : null, note.blocked ? null
-      : h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label)) : null,
-    // What was said there is yours to add: Claude never sees your notes, and Copy doesn't take them (#646).
+    note.said ? h("p", { class: "muted" }, note.said) : null,
+    // What was said there is yours to add, so it's read before Copy, which doesn't take your notes (#646, #685).
     note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
     note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
+    // What holds it back is a line in place of the note (#660).
+    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
+    note.text ? h("div", { class: "row" }, copy, note.can_pick
+      ? h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label) : null) : null,
     error);
 }
 
@@ -5093,8 +5091,8 @@ function outreachBlock(job) {
   keepDraft(job.id, "outreachNote", note, "");
   const said = job.reached_out
     ? "Logged in the timeline. Log each note you send."
-    : job.note && job.note.kind !== "reach_out" ? "Logging a note moves the follow-up reminder to a week after it."
-    : "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it.";
+    : job.note && job.note.kind === "reach_out" ? "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it."
+    : "Logging a note moves the follow-up reminder to a week after it.";
   return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), noteBlock(job),
     h("div", { class: "stack" }, to, note, h("div", { class: "row" }, day,
       h("button", { class: "btn", type: "button",

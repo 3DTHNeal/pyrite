@@ -47,6 +47,7 @@ class RunDied(ClaudeRun):
                 self.assertIn("The run stopped without finishing", kind.states(self.conn)[self.job]["detail"])
 
     def test_the_job_can_be_claimed_again_and_the_new_run_isnt_taken_for_the_dead_one(self):
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ?1, status_changed_at = ?1 WHERE id = ?2", (store.now(), self.job))
         process = self.worker()
         outreach.begin(self.conn, self.job)
         claude_code.note_process(self.conn, self.job, outreach.STARTED, process.pid)
