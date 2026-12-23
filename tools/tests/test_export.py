@@ -1,6 +1,7 @@
 """Your applications as a spreadsheet, for the days you choose (#254)."""
 import contextlib
 import csv
+import errno
 import io
 import threading
 import unittest
@@ -119,6 +120,47 @@ class CommandLine(Sent):
         self.assertIn("Søren & Müller", data.decode("utf-8-sig"))
         self.assertEqual(data.count(b"\r\n"), 3)
         self.assertNotIn(b"\r\r\n", data)
+
+    def test_a_file_thats_there_is_never_written_over(self):
+        there = Path(self.tmp.name) / "mine.csv"
+        there.write_bytes(b"my notes")
+        folder = Path(self.tmp.name) / "folder"
+        folder.mkdir()
+        for path, said in ((there, "is there already"), (folder, "is a folder")):
+            with self.subTest(path=path.name):
+                code, out, _ = self.command(str(path))
+                self.assertIn(str(path), str(code))
+                self.assertIn(said, str(code))
+                self.assertIn("another name", str(code))
+                self.assertEqual(out, "")
+        self.assertEqual(there.read_bytes(), b"my notes")
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_nothing_is_added_to_the_workspaces_own_folders(self):
+        seed = store.ROOT / "profile" / "search.toml"
+        text = seed.read_bytes()
+        for path in (seed, store.ROOT / "profile" / "seed.csv", store.ROOT / "data" / "x.csv", store.ROOT / "applications" / "a" / "x.csv",
+                     store.ROOT / "profile" / ".." / "data" / "x.csv"):
+            with self.subTest(path=path):
+                code, _, _ = self.command(str(path))
+                self.assertRegex(str(code), "is in your workspace's (profile|data|applications) folder|is there already")
+        self.assertEqual(seed.read_bytes(), text)
+        self.assertFalse((store.ROOT / "profile" / "seed.csv").exists() or (store.ROOT / "data" / "x.csv").exists())
+
+    def test_one_that_stops_partway_leaves_no_file_in_the_way_of_the_next_try(self):
+        path = Path(self.tmp.name) / "full.csv"
+
+        class Full(io.FileIO):
+            def write(self, data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def full(self, mode, encoding, newline):
+            # As a full disk does it: the writes are held, and closing the file is what fails.
+            return io.TextIOWrapper(io.BufferedWriter(Full(self, mode)), encoding=encoding, newline=newline)
+        with mock.patch.object(Path, "open", full):
+            self.assertIn("couldn't be written: No space left", str(self.command(str(path))[0]))
+        self.assertFalse(path.exists())
+        self.assertEqual(self.command(str(path))[0], 0)
 
     def test_what_it_refuses(self):
         inside = store.CODE_ROOT / "my-applications.csv"

@@ -1352,20 +1352,34 @@ def cmd_backup(args):
 
 
 def cmd_export(args, conn):
-    """Save your applications as a spreadsheet."""
+    """Save your applications as a spreadsheet, in a new file: one that's there may have your own notes in it."""
     from . import export
+    from .secondcopy import _holds
 
     path = Path(args.file).expanduser()
     if store.CODE_ROOT in path.resolve().parents:
         sys.exit(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
+    inside = next((name for name in ("profile", "data", "applications") if _holds(store.ROOT / name, path)), "")
+    if inside:
+        sys.exit(f"{path} is in your workspace's {inside} folder, which Pyrite reads. Give a path outside it.")
+    if path.is_dir():
+        sys.exit(f"{path} is a folder. Give another name, for a new file.")
     try:
         found = export.rows(conn, *export.days(args.first, args.last))
     except ValueError as err:
         sys.exit(str(err))
+    text, begun = export.as_csv(found), False
     try:
-        path.write_text(export.as_csv(found), encoding="utf-8-sig", newline="")
+        with path.open("x", encoding="utf-8-sig", newline="") as file:
+            begun = True
+            file.write(text)
+    except FileExistsError:
+        sys.exit(f"{path} is there already, and Pyrite won't write over it. Give another name.")
     except OSError as err:
-        sys.exit(f"{path} couldn't be written: {err.strerror or err}. If it's open in a spreadsheet, close it first.")
+        if begun:  # Half a file, which would refuse the next try.
+            with suppress(OSError):
+                path.unlink()
+        sys.exit(f"{path} couldn't be written: {err.strerror or err}.")
     print(f"Saved {util.plural(len(found), 'application')} to {path}.")
 
 
@@ -2033,7 +2047,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_restore)
 
     p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")
-    p.add_argument("file", help="where to save it, such as ~/applications.csv, outside Pyrite's own folder")
+    p.add_argument("file", help="the new file to save it in, such as ~/applications.csv. One that's there is never written over")
     p.add_argument("--from", dest="first", metavar="DAY", help="only those sent on this day or later, as YYYY-MM-DD")
     p.add_argument("--to", dest="last", metavar="DAY", help="only those sent on this day or earlier, as YYYY-MM-DD")
     p.set_defaults(func=_with_db(cmd_export))
