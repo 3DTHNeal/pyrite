@@ -133,7 +133,9 @@ profileStep("workspace", {
         h("div", { class: "profile-add" }, field, save),
         error,
         !second.folder ? null : h("div", { class: "part-actions" }, h("span", { class: "muted" }, copying ? "Copying there…"
-          : second.at ? `The newest copy there is from ${profileDay(second.at)}.` : "No copy there yet."), look),
+          : !second.at ? "No copy there yet." : `The newest copy there is from ${profileDay(second.at)}.`
+            + (second.whole === second.at ? "" : second.whole ? ` The last whole zip is from ${profileDay(second.whole)}.`
+              : " It has no whole zip yet.")), look),
         second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, "The last copy there went wrong. "), second.error) : null,
         list);
     };

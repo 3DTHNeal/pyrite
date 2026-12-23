@@ -46,6 +46,10 @@ FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 FILES = "-files.zip"
 KEEP_FILES = 3
 FOLDERS = ("profile", "applications")
+# The file a lost disk costs most, so the newest zip that has it is kept, however many without it come after (#693).
+FACT_BANK = "profile/facts.md"
+NO_FACT_BANK = (f"The zip has no fact bank, since {FACT_BANK} is missing or empty here. The last zip that has it, if there "
+                "is one, is kept. Put the file back, then back up again.")
 # Logins, which have no business on another drive, and what editors, Word and a save leave behind.
 LEFT_OUT = re.compile(r".*\.env|.*\.previous\..*|~\$.*|.*\.tmp|.*\.partial.*", re.I | re.S)
 REFUSED = {errno.EACCES, errno.EPERM, errno.EROFS}
@@ -201,38 +205,43 @@ def _begun(root: Path, folder: str, now: datetime) -> dict[str, Any]:
     state = _state(root)
     if state.get("folder") != folder or not state.get("id"):
         state = {"id": state.get("id") or uuid.uuid4().hex, "folder": folder, "since": now.isoformat(), "place": "",
-                 "name": "", "at": "", "error": ""}
+                 "name": "", "at": "", "whole": "", "whole_zip": "", "error": ""}
         with suppress(OSError):
             util.write_atomic(root / STATE, json.dumps(state, indent=1, ensure_ascii=False) + "\n")
     return state
 
 
 def about(root: Path, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """What the Workspace section shows of the second folder: which it is, when the newest copy there was made and why
-    the last try failed, if it did. Reads only what's kept here, never the folder, which may not answer."""
+    """What the Workspace section shows of the second folder: which it is, when the newest copy there was made, when the
+    newest with a whole zip was, and why the last try failed, if it did. Reads only what's kept here, never the folder, which may not answer."""
     folder = named(config() if cfg is None else cfg)
     state = _state(root) if folder else {}
     if state.get("folder") != folder:
         state = {}
-    return {"folder": folder, "at": str(state.get("at") or ""), "error": str(state.get("error") or "")}
+    return {"folder": folder, "at": str(state.get("at") or ""), "whole": str(state.get("whole") or ""),
+            "error": str(state.get("error") or "")}
 
 
 def behind(root: Path, cfg: dict[str, Any], now: datetime) -> str:
-    """What to say once no copy has reached the second folder for backup.FRESH_DAYS, or "" while there's nothing to:
-    a drive you plug in now and then isn't a fault each day it's away."""
+    """What to say once no copy, or none with a whole zip, has reached the second folder for backup.FRESH_DAYS, or ""
+    while there's nothing to: a drive you plug in now and then isn't a fault each day it's away."""
     folder = named(cfg)
     state = _state(root)
     if not folder or state.get("folder") != folder:
         return ""
     try:
-        last = datetime.fromisoformat(state.get("at") or state["since"])
+        last, whole = (datetime.fromisoformat(state.get(key) or state["since"]) for key in ("at", "whole"))
     except (KeyError, TypeError, ValueError):
         return ""
-    if now - last <= timedelta(days=backup.FRESH_DAYS):
-        return ""
     why = f" {state['error']}" if state.get("error") else ""
-    return (f"The newest backup in your second folder is from {last:%b} {last.day}.{why}" if state.get("at")
-            else f"No backup has reached your second folder.{why}")
+    limit = timedelta(days=backup.FRESH_DAYS)
+    if now - last > limit:
+        return (f"The newest backup in your second folder is from {last:%b} {last.day}.{why}" if state.get("at")
+                else f"No backup has reached your second folder.{why}")
+    if now - whole > limit:
+        return (f"The last whole zip of profile/ and applications/ in your second folder is from {whole:%b} {whole.day}.{why}"
+                if state.get("whole") else f"Your second folder has no whole zip of profile/ and applications/.{why}")
+    return ""
 
 
 # ---------- Copying there ----------
@@ -294,15 +303,35 @@ def _copy(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
-def _pack(root: Path, target: Path) -> list[str]:
-    """profile/ and applications/ in one zip, whole or not at all. Returns the files that couldn't be read, such as one
-    another program has locked. A link is passed over, since it may lead out of the workspace."""
+def _has_fact_bank(packed: zipfile.ZipFile) -> bool:
+    return any(info.filename == FACT_BANK and info.file_size for info in packed.infolist())
+
+
+def _keeps_fact_bank(path: Path) -> bool:
+    """Whether a zip there has the fact bank in it. One that isn't a whole zip doesn't."""
+    try:
+        with zipfile.ZipFile(path) as packed:
+            return _has_fact_bank(packed)
+    except (zipfile.BadZipFile, FileNotFoundError):
+        return False
+
+
+def _pack(root: Path, target: Path) -> str:
+    """profile/ and applications/ in one zip, or none at all. Returns what's missing from it, as a sentence, or "" when
+    it's whole: a file or folder that couldn't be read, such as one another program has locked, or the fact bank. One
+    without the fact bank never takes the place of one with it. A link is passed over, since it may lead out of the
+    workspace."""
     partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
-    unread = []
+    unread: list[str] = []
+
+    def shut(err: OSError) -> None:
+        if not isinstance(err, FileNotFoundError):  # No applications/ yet, or a folder gone since its parent was listed.
+            name = Path(err.filename).relative_to(root).as_posix() + "/" if err.filename else "part of a folder"
+            unread.append(name.encode(errors="replace").decode())
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as packed:
             for top in FOLDERS:
-                for folder, inner, names in os.walk(root / top):
+                for folder, inner, names in os.walk(root / top, onerror=shut):
                     inner[:] = sorted(name for name in inner if name != ".git")
                     for name in sorted(names):
                         path = Path(folder) / name
@@ -310,18 +339,39 @@ def _pack(root: Path, target: Path) -> list[str]:
                             continue
                         rel = path.relative_to(root).as_posix()
                         try:
+                            rel.encode()
                             info, data = zipfile.ZipInfo.from_file(path, rel, strict_timestamps=False), path.read_bytes()
                         except FileNotFoundError:
                             continue  # Gone since the folder was listed, as a run's own working files go.
-                        except OSError:
-                            unread.append(rel)
+                        except (OSError, UnicodeError):  # Or a name that isn't text, which a zip can't hold.
+                            unread.append(rel.encode(errors="replace").decode())
                             continue
                         packed.writestr(info, data, zipfile.ZIP_DEFLATED)
-        os.replace(partial, target)
+            has_fact_bank = _has_fact_bank(packed)
+        if has_fact_bank or not target.is_file() or not _keeps_fact_bank(target):
+            os.replace(partial, target)
     finally:
         with suppress(OSError):
             partial.unlink(missing_ok=True)
-    return unread
+    if unread:
+        more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
+        return (f"The zip there is missing {unread[0]}{more}, which couldn't be read. If it's open in another program, close "
+                "it, then back up again.")
+    return "" if has_fact_bank else NO_FACT_BANK
+
+
+def _clear_zips(place: Path, whole: str) -> None:
+    """Delete the zips beyond the newest few, but never the newest with the fact bank in it, nor `whole`, the last that
+    had everything. Nothing is deleted when one can't be read now, since it may be the only one that has it."""
+    zips = sorted(place.glob(f"pyrite-*{FILES}"), reverse=True)
+    if len(zips) <= KEEP_FILES:
+        return
+    with suppress(OSError):
+        spare = next((path for path in zips if _keeps_fact_bank(path)), None)
+        for old in zips[KEEP_FILES:]:
+            if old != spare and old.name != whole:
+                with suppress(OSError):
+                    old.unlink()
 
 
 def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[str, Any]:
@@ -341,15 +391,15 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
                 (place / old).unlink()
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
     _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
-    files, unread = target.with_name(target.stem + FILES), []
-    if not files.is_file() or state.get("error"):
-        unread = _pack(root, files)
-    for old_files in sorted(place.glob(f"pyrite-*{FILES}"), reverse=True)[KEEP_FILES:]:
-        with suppress(OSError):
-            old_files.unlink()
-    more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
-    return {**done, "error": f"The zip there is missing {unread[0]}{more}, which couldn't be read. If it's open in another "
-                             "program, close it, then back up again." if unread else ""}
+    files, missing = target.with_name(target.stem + FILES), ""
+    if not files.is_file() or state.get("whole_zip") != files.name:
+        try:
+            missing = _pack(root, files)
+        except OSError as err:
+            raise Failed(f"The zip wasn't made. {_plainly(err, state['folder'])}") from err
+    whole = {"whole": newest["at"], "whole_zip": files.name} if not missing else {}
+    _clear_zips(place, whole.get("whole_zip") or state.get("whole_zip") or "")
+    return {**done, **whole, "error": missing}
 
 
 def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None) -> dict[str, Any]:

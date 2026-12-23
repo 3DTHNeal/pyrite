@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import threading
 import tomllib
@@ -29,6 +30,8 @@ class Second(Workspace):
         self.config = self.root / "profile" / "search.toml"
         self.config.parent.mkdir()
         self.config.write_bytes((store.EXAMPLE_ROOT / "profile" / "search.toml").read_bytes())
+        self.facts = self.config.with_name("facts.md")  # As every workspace has: a zip without one isn't whole (#693).
+        self.facts.write_bytes("# Facts\n\nSøren's.\n".encode())
         patcher = mock.patch.object(store, "CONFIG_PATH", self.config)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -245,13 +248,16 @@ class Files(Second):
 
     def setUp(self):
         super().setUp()
-        (self.root / "profile" / "facts.md").write_bytes("# Facts\n\nSøren's.\n".encode())
         self.draft = self.root / "applications" / "2026-12-acme" / "resume.md"
         self.draft.parent.mkdir(parents=True)
         self.draft.write_text("# Alex\n", encoding="utf-8")
 
     def zips(self):
         return sorted(self.drive.rglob("*.zip"))
+
+    def inside(self, path):
+        with zipfile.ZipFile(path) as found:
+            return found.namelist()
 
     def test_both_folders_are_in_it_whole(self):
         made = backup.make(self.root)
@@ -309,6 +315,120 @@ class Files(Second):
         self.assertEqual(len(self.there()), 1)
         self.assertTrue(self.about()["at"])
         self.assertEqual((self.zips(), list(self.drive.rglob("*.partial*"))), ([], []))
+
+
+    def test_a_folder_that_cant_be_listed_is_named_as_a_file_is(self):
+        # Even root can list anything, so the refusal is put in, as Windows gives it.
+        real, shut = os.scandir, self.draft.parent
+
+        def scan(path="."):
+            if Path(path) == shut:
+                raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            return real(path)
+        backup.make(self.root)
+        with mock.patch.object(secondcopy.os, "scandir", scan):
+            found = self.send()
+        self.assertEqual(found["state"], "failed")
+        self.assertIn("missing applications/2026-12-acme/, which couldn't be read", found["said"])
+        self.assertEqual(self.about()["whole"], "")
+        self.assertEqual(self.send()["state"], "copied")  # Tried again, whole this time.
+        self.assertIn("applications/2026-12-acme/resume.md", self.inside(self.zips()[0]))
+        self.assertTrue(self.about()["whole"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Only Linux keeps a name that isn't text")
+    def test_a_name_that_isnt_text_costs_its_own_file_and_no_other(self):
+        with open(os.fsencode(self.draft.parent) + b"/caf\xe9.txt", "w", encoding="utf-8"):
+            pass
+        backup.make(self.root)
+        self.assertRegex(self.send()["said"], r"missing applications/2026-12-acme/caf.\.txt")
+        self.assertIn("applications/2026-12-acme/resume.md", self.inside(self.zips()[0]))
+        self.assertTrue(self.about()["error"])
+
+    def test_a_workspace_with_no_applications_yet_is_whole(self):
+        self.draft.unlink()
+        self.draft.parent.rmdir()
+        self.draft.parent.parent.rmdir()
+        backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+
+    def test_a_zip_with_no_fact_bank_is_said_and_never_pushes_out_the_last_that_has_it(self):
+        def gone():
+            self.facts.unlink()
+
+        def emptied():
+            self.facts.write_bytes(b"")
+
+        def folder_gone():
+            for path in self.facts.parent.iterdir():
+                path.unlink()
+            self.facts.parent.rmdir()
+        for lose in (gone, emptied, folder_gone):
+            with self.subTest(lose.__name__):
+                self.facts.write_bytes(b"# Facts\n")
+                backup.make(self.root)
+                self.assertEqual(self.send()["state"], "copied")
+                whole, day = self.zips()[-1], self.about()["whole"]
+                lose()
+                for _ in range(secondcopy.KEEP_FILES + 2):
+                    backup.make(self.root)
+                    found = self.send()
+                    self.assertEqual(found["state"], "failed")
+                    self.assertRegex(found["said"], r"no fact bank.*profile/facts\.md is missing or empty")
+                self.assertIn(whole, self.zips())
+                self.assertEqual(self.about()["whole"], day)
+                self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES + 1)
+                self.assertIn("applications/2026-12-acme/resume.md", self.inside(self.zips()[-1]))  # What there is still goes.
+        # Once it's back, the next is whole, and the old one can go.
+        self.facts.parent.mkdir()
+        self.facts.write_bytes(b"# Facts\n")
+        for _ in range(secondcopy.KEEP_FILES):
+            backup.make(self.root)
+            self.assertEqual(self.send()["state"], "copied")
+        self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES)
+        self.assertNotIn(whole, self.zips())
+
+    def test_the_last_whole_zip_is_kept_while_the_ones_after_it_miss_a_file(self):
+        backup.make(self.root)
+        self.send()
+        (whole,) = self.zips()
+        real = Path.read_bytes
+
+        def locked(path):
+            if path == self.draft:
+                raise PermissionError(errno.EACCES, "in use")
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", locked):
+            for _ in range(secondcopy.KEEP_FILES + 1):
+                backup.make(self.root)
+                self.assertEqual(self.send()["state"], "failed")
+        self.assertIn(whole, self.zips())
+
+    def test_the_same_backup_sent_again_without_a_fact_bank_leaves_its_whole_zip(self):
+        backup.make(self.root)
+        self.send()
+        self.facts.unlink()
+        self.name_it()  # Saving the folder again starts over there, so what was whole isn't known any more.
+        self.assertIn("no fact bank", self.send()["said"])
+        self.assertIn("profile/facts.md", self.inside(self.zips()[0]))
+
+    def test_a_zip_there_that_cant_be_opened_counts_for_nothing(self):
+        backup.make(self.root)
+        self.send()
+        (whole,) = self.zips()
+        self.facts.unlink()
+        for _ in range(secondcopy.KEEP_FILES + 1):
+            backup.make(self.root)
+            self.send()
+            self.zips()[-1].write_bytes(b"not a zip")
+        self.assertIn(whole, self.zips())
+
+    def test_the_zips_day_is_kept_apart_from_the_databases(self):
+        first = backup.make(self.root)
+        self.send()
+        second = backup.make(self.root)
+        with mock.patch.object(secondcopy.zipfile, "ZipFile", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertIn("The zip wasn't made.", self.send()["said"])
+        self.assertEqual((self.about()["at"], self.about()["whole"]), (second["at"], first["at"]))
 
 
 class Named(Second):
@@ -445,6 +565,37 @@ class Said(Second):
             self.assertEqual(health._backup(self.root, late, None, {})["state"], health.OK)
 
 
+    def test_health_says_its_the_zip_once_none_has_been_whole_for_two_weeks(self):
+        full = mock.patch.object(secondcopy.zipfile, "ZipFile", side_effect=OSError(errno.ENOSPC, "full"))
+        start = datetime.now(UTC)
+
+        def on(day):
+            """That day's backup, sent, and what health says of it."""
+            now = start + timedelta(days=day)
+
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return now.astimezone(tz) if tz else now.astimezone().replace(tzinfo=None)
+            with mock.patch.object(backup, "datetime", Clock):
+                backup.make(self.root, "daily")
+            self.send(now=now)
+            return health._backup(self.root, now, None, self.cfg())
+        for had_one in (False, True):
+            with self.subTest(had_one=had_one):
+                if had_one:
+                    start += timedelta(days=30)
+                    self.assertEqual(on(0)["state"], health.OK)
+                with full:
+                    for day in range(1 if had_one else 0, backup.FRESH_DAYS + 1):
+                        self.assertEqual(on(day)["state"], health.OK, day)
+                    found = on(backup.FRESH_DAYS + 1)
+                self.assertEqual((found["state"], found["cause"]), (health.WARN, "second"))
+                self.assertRegex(found["detail"], rf"whole zip of profile/ and applications/{f'.*is from {start:%b} {start.day}' if had_one else ''}")
+                self.assertIn("is full", found["detail"])
+        self.assertEqual(on(backup.FRESH_DAYS + 2)["state"], health.OK)
+
+
 class Page(Second, support.OnThePage):
     """The Workspace and backup section, in a browser."""
 
@@ -483,6 +634,21 @@ class Page(Second, support.OnThePage):
         text, copies = self.on_page(look, "#profile/workspace")
         self.assertEqual(copies, 1)
         self.assertEqual(text.count("isn't there"), 1)
+
+    def test_the_day_of_the_last_whole_zip_is_given_when_the_newest_copy_has_none(self):
+        self.name_it()
+
+        def look(page, dialogs):
+            with page.expect_response("**/api/profile/backup/second"):
+                page.locator("button", has_text="Back up now").click()
+            self.panel(page).get_by_text("The newest copy there is from").wait_for()  # Not while it's still copying.
+            return self.panel(page).inner_text()
+        full = mock.patch.object(secondcopy.zipfile, "ZipFile", side_effect=OSError(errno.ENOSPC, "full"))
+        with full:
+            self.assertIn("It has no whole zip yet.", self.on_page(look, "#profile/workspace"))
+        self.assertNotIn("whole zip", self.on_page(look, "#profile/workspace"))
+        with full:
+            self.assertIn("The last whole zip is from", self.on_page(look, "#profile/workspace"))
 
     def test_a_refusal_is_said_beside_the_box_and_what_was_typed_stays(self):
         def look(page, dialogs):
