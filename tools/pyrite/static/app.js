@@ -1424,7 +1424,8 @@ function limitsSet(limits) {
 }
 
 function clearRadarLimits() {
-  RADAR_LIMITS.forEach((id) => { $(id).value = ""; });
+  const inFold = radarNarrow.matches ? RADAR_PICKS : [];
+  [...RADAR_LIMITS, ...inFold].forEach((id) => { $(id).value = ""; });
   radarOut = false;
   saveRadarFilters();
   renderRadar();
@@ -1445,6 +1446,28 @@ function saveRadarFilters() {
 
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
 const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-place", "location"], ["radar-show", "listing"]];
+
+// On a phone the filters are one fold beside Sort, with the filters by track, location and listing and the line on
+// Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
+// box keeps its value and what listens to it.
+const RADAR_PICKS = ["radar-track", "radar-place", "radar-show"];
+const radarNarrow = matchMedia("(max-width: 640px)");
+function placeRadarFilters() {
+  const narrow = radarNarrow.matches;
+  const bar = document.querySelector("#view-radar .filters");
+  const fold = $("radar-limits");
+  const note = document.querySelector("#view-radar .radar-note");
+  $("radar-picks").hidden = !narrow;
+  if (narrow) {
+    $("radar-picks").append(...RADAR_PICKS.map($));
+    bar.insertBefore(fold, $("radar-count"));
+    fold.append(note);
+  } else {
+    RADAR_PICKS.forEach((id) => bar.insertBefore($(id), $("radar-sort")));
+    bar.after(fold);
+    fold.after(note);
+  }
+}
 
 function showAllProspects() {
   RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
@@ -1490,8 +1513,10 @@ function renderRadar() {
   const narrowing = RADAR_NARROWING.filter(([id]) => $(id).value.trim());
   RADAR_NARROWING.forEach(([id]) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
   RADAR_LIMITS.forEach((id) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
-  $("radar-limits").classList.toggle("filtered", set.length > 0);
-  $("radar-limits-on").textContent = set.length ? `: ${set.join(", ")}` : "";
+  // Beside Sort on a phone there's room for how many are set. The line under it says what they hide.
+  const inFold = set.length + (radarNarrow.matches ? RADAR_PICKS.filter((id) => $(id).value).length : 0);
+  $("radar-limits").classList.toggle("filtered", inFold > 0);
+  $("radar-limits-on").textContent = !inFold ? "" : radarNarrow.matches ? ` (${inFold})` : `: ${set.join(", ")}`;
   const total = rows.length < prospects.length ? `${rows.length} of ${plural(prospects.length, "posting")}` : plural(rows.length, "posting");
   const count = rows.length > shown.length ? `Showing ${shown.length} of ${total}` : total;
   const by = narrowing.length ? `, filtered by ${listed(narrowing.map(([, name]) => name))}` : "";
@@ -6474,6 +6499,8 @@ $("radar-search").addEventListener("input", renderRadar);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
 $("radar-limits-clear").addEventListener("click", clearRadarLimits);
+placeRadarFilters();
+radarNarrow.addEventListener("change", () => { placeRadarFilters(); if (state) renderRadar(); });
 // Fitted again when its frame changes width: the window resized, or the view shown after being hidden. A change of
 // height alone, such as a fold making rows taller, needs nothing.
 let radarFrameWidth = 0;

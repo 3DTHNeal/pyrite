@@ -122,6 +122,8 @@
          hide, each with why. Kept in this browser, as the filters above are. -->
     <details id="radar-limits" class="radar-limits">
       <summary>Filters<span id="radar-limits-on" class="muted"></span></summary>
+      <!-- On a phone, app.js moves the filters by track, location and listing here, so one fold holds every filter. -->
+      <div id="radar-picks" class="limits-row" hidden></div>
       <div class="limits-row">
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Priority at least <input id="radar-min-priority" type="number" step="1" inputmode="numeric" placeholder="Any"></label>

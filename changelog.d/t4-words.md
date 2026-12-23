@@ -5,6 +5,7 @@
 ### Changed
 
 - Reading the job boards is called a **board check** everywhere: `pyrite doctor`, Settings, Prospects, the status line, notifications and the guide said "pan" for the same thing (#557).
+- On a phone, Prospects starts with Search, then Sort beside one **Filters** fold that holds the rest and counts what's set, so the first job is near the top (#691).
 
 ### Fixed
 
