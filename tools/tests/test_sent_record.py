@@ -381,7 +381,7 @@ class ACopyThatStops(Record):
         self.assertIsNone(self.press())
         self.assertEqual((self.sent / "resume.md").read_bytes(), self.resume.read_bytes())
         self.assertEqual(store.sent_changes(self.row()), ([], False))
-        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".")], [])
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".") and p.name != store.MADE], [])
 
     def test_a_document_only_the_stopped_copy_had_goes(self):
         (self.folder / "cover-letter.md").write_text(support.LETTER, encoding="utf-8")
@@ -393,8 +393,9 @@ class ACopyThatStops(Record):
     def test_a_copy_made_by_hand_is_still_kept(self):
         self.sent.mkdir()
         (self.sent / "resume.md").write_text("As I sent it.", encoding="utf-8")
-        self.stops(tracking, "keep_undo")
-        self.assertIsNone(self.press())
+        with self.assertRaises(store.WhichSent):  # Only you know whether it's what went (#673).
+            self.stops(tracking, "keep_undo")
+        self.assertIsNone(self.press(keep="sent"))
         self.assertEqual((self.sent / "resume.md").read_text(encoding="utf-8"), "As I sent it.")
 
     def test_a_copy_changed_by_hand_after_it_stopped_is_kept(self):
@@ -402,7 +403,8 @@ class ACopyThatStops(Record):
         self.stops(tracking, "keep_undo")
         os.chmod(self.sent / "resume.md", 0o600)
         (self.sent / "resume.md").write_text("As I sent it.", encoding="utf-8")
-        self.assertIsNone(self.press())
+        self.assertIn("Which did you send", self.press() or "")
+        self.assertIsNone(self.press(keep="sent"))
         self.assertEqual((self.sent / "resume.md").read_text(encoding="utf-8"), "As I sent it.")
 
     def test_one_of_two_from_the_command_line_leaves_no_copy_to_pass_for_the_other(self):
@@ -432,21 +434,23 @@ class ACopyThatStops(Record):
         self.assertIn("nothing was recorded", said)
         self.assertNothingSent()
 
-    def test_an_older_database_put_back_leaves_the_record_as_it_was(self):
-        # Sent and recorded, then a backup from before is put back: sent/ is what went, not a leftover.
+    def test_after_an_older_database_is_put_back_the_draft_you_saw_is_kept_and_the_copy_set_aside(self):
+        # Sent and recorded, then a backup from before is put back: the job is ready again, for you to send (#673).
         self.assertIsNone(self.press())
         self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL WHERE id = ?", (self.job,))
         self.conn.commit()
         self.passed(self.draft + "\n")
         self.assertIsNone(self.press())
-        self.assertEqual((self.sent / "resume.md").read_text(encoding="utf-8"), self.draft)
+        self.assertEqual((self.sent / "resume.md").read_text(encoding="utf-8"), self.draft + "\n")
+        aside, = store.set_aside(self.folder)
+        self.assertEqual((aside / "resume.md").read_text(encoding="utf-8"), self.draft)
 
     def test_undo_takes_it_all_back(self):
         self.assertIsNone(self.press())
         tracking.undo(self.conn, self.job)
         self.conn.commit()
         self.assertNothingSent()
-        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".")], [])
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".") and p.name != store.MADE], [])
 
 
 class OnThePageItself(OnThePage, Record):

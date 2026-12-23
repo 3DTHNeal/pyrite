@@ -359,9 +359,42 @@ function movesTo(job, body) {
 async function jobAction(id, body) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
-  const answer = await api(`/api/job/${id}/action`, body);
+  const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
   return answer;
+}
+
+// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and that Pyrite didn't make,
+// then sent again with the answer (#673). Not answered, nothing is recorded.
+async function sendAction(id, body) {
+  const path = `/api/job/${id}/action`;
+  try {
+    return await api(path, body);
+  } catch (err) {
+    if (!err.data || !err.data.which_sent) throw err;
+    const keep = await askWhichSent(id, err.data.which_sent);
+    if (!keep) throw new Error("Nothing was recorded.");
+    return api(path, { ...body, keep });
+  }
+}
+
+// "draft", "sent" or "" for neither.
+function askWhichSent(id, files) {
+  const { app_folder: folder } = (state && state.jobs.find((j) => j.id === id)) || {};
+  return new Promise((done) => {
+    let keep = "";
+    const pick = (label, value, cls = "btn") => h("button", { class: cls, type: "button", onclick: () => { keep = value; box.close(); } }, label);
+    const box = h("dialog", { class: "dialog which-sent", "aria-labelledby": "which-sent-title" },
+      h("h2", { id: "which-sent-title" }, "Which did you send?"),
+      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and Pyrite can't tell who put it there."),
+      h("ul", {}, files.map((file) => h("li", {}, folder
+        ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
+      h("p", { class: "muted" }, "Your pick is kept as the record of what you sent. Nothing is deleted."),
+      h("div", { class: "row" }, pick("This draft", "draft"), pick("The copy in sent/", "sent"), pick("Cancel", "")));
+    box.addEventListener("close", () => { box.remove(); done(keep); });
+    document.body.append(box);
+    box.showModal();
+  });
 }
 
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
@@ -3511,6 +3544,24 @@ function changedBlock(job) {
     recheckButton(job));
 }
 
+// A sent job whose sent/ isn't what was recorded, as after an older database is put back: what's off, and the one button
+// that settles it. It takes the place of the block that calls those copies what went out.
+function sentDriftBlock(job) {
+  const drift = job.sent_drift;
+  if (!drift) return null;
+  const said = (names, one, many) => (names.length
+    ? `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} ${many}` : `${names[0]} ${one}`} ` : "");
+  const settle = (label, body) => h("button", { class: "btn", type: "button",
+    onclick: () => tryAct(job.id, { action: "keep_sent", ...body }, "Couldn't put that right") }, label);
+  return h("div", { class: "callout bad sent-drift" },
+    h("strong", {}, "The copy in sent/ isn't what was recorded"),
+    h("p", {}, said(drift.missing, "is gone from it. ", "are gone from it. "),
+      said(drift.differs, "isn't the file recorded when you applied. ", "aren't the files recorded when you applied. "),
+      drift.found ? "The files on record are still in the job's folder." : "The files on record aren't in the job's folder any more, so only you can say what you sent."),
+    drift.found ? h("div", { class: "row" }, settle("Put back the files on record", {}))
+      : drift.held.length ? h("div", { class: "row" }, settle("I sent what's in sent/ now", { keep: "sent" })) : null);
+}
+
 // After sending, the folder is a record. Say so, link the sent copies, and shout if the record has drifted.
 function frozenBlock(job) {
   if (!job.frozen) return null;
@@ -5258,7 +5309,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     // The draft, the check that covers it, and the runs that rewrite or prepare.
     documents: [
       autofillBlock(job),
-      frozenBlock(job),
+      sentDriftBlock(job) || frozenBlock(job),
       checkBlock(job),
       toolsRow(job),
       refreshBlock(job),

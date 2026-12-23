@@ -533,11 +533,13 @@ class ReaddedAsApplied315(Dated):
         try:
             (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
             (folder / store.SENT_FOLDER / "as-sent.pdf").write_bytes(b"%PDF-1.4")
-            with mock.patch.object(store, "IS_EXAMPLE", False):
-                server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
-                self.assertTrue((folder / store.SENT_FOLDER / "resume.md").exists())
-                server.apply_action(self.conn, job, {"action": "undo"}, CFG)
-            self.assertEqual(sorted(p.name for p in (folder / store.SENT_FOLDER).iterdir()), ["as-sent.pdf"])
+            # Whichever you say was sent, since the PDF isn't the draft's (#673).
+            for keep, kept in (("draft", "resume.md"), ("sent", "as-sent.pdf")):
+                with self.subTest(keep), mock.patch.object(store, "IS_EXAMPLE", False):
+                    server.apply_action(self.conn, job, {"action": "status", "status": "applied", "keep": keep}, CFG)
+                    self.assertEqual([p.name for p in (folder / store.SENT_FOLDER).iterdir()], [kept])
+                    server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+                    self.assertEqual([p.name for p in (folder / store.SENT_FOLDER).iterdir()], ["as-sent.pdf"])
         finally:
             import shutil
             store._remove_folder(folder / store.SENT_FOLDER)

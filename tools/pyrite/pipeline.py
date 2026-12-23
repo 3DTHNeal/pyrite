@@ -492,7 +492,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                      job["source_key"], job["source_id"], rebuilding=True)
+                                      job["source_key"], job["source_id"], rebuilding=True, sent=False)
     if report["ok"]:
         token = file_token(job["company"])
         prefix, author = file_prefix(cfg), cfg["candidate"]["name"]
@@ -524,7 +524,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                              job["source_key"], job["source_id"])
+                                              job["source_key"], job["source_id"], sent=False)
     if not _keep_verdict(conn, job_id, folder, report, count_try):
         return _frozen(get_job(conn, job_id))
     return report
@@ -650,7 +650,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict
                 or checks.sources_changed(cfg, recorded) != [checks.FACTS_FILE]:
             continue
         report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
-                                          row["source_key"], row["source_id"])
+                                          row["source_key"], row["source_id"], sent=False)
 
         # Only if the job is as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own.
         def as_read(now, row=row) -> bool:

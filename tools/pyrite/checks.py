@@ -8589,7 +8589,7 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
-                      rebuilding: bool = False, ai: bool | None = None) -> dict[str, Any]:
+                      rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -8604,8 +8604,12 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     `ai` says whether the drafts call for the AI usage review's fact lines. Left out, the job's title and posting decide,
     as review_called_for() reads them; a generic resume, which has neither, says by its lean. When they're called for, a
-    sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned."""
+    sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned.
+
+    `sent` says whether the folder is the record of an application, as the job's row has it. Left out, for a folder with
+    no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back."""
     errors, warnings = [], []
+    copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
     posting = description or saved_posting(folder)
     called = review_called_for(title, posting) if ai is None else ai
@@ -8661,7 +8665,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     # Finish names what it builds after the candidate and the company. A document under any other name, left from
     # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316). Once sent,
     # the folder is a record, and what it holds was named when it went.
-    stale = old_names(folder, cfg, company) if names and not sent_copies(folder) else []
+    stale = old_names(folder, cfg, company) if names and not copies else []
     # The built documents are hashed here, before their page counts are read, rather than after the verdict.
     for path in sorted(folder.iterdir()):
         if path in stale:
@@ -8695,8 +8699,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             documents["cover-letter.md" if is_letter else "resume.md"]["errors"].append(errors[-1])
 
     drafter = drafter_versions(folder)
-    sent = sent_copies(folder)
-    if not sent:
+    if not copies:
         warnings += _rebuild_advice(drafter)
 
     overlap = keyword_overlap(resume, description, cfg) if description else None
@@ -8716,7 +8719,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked
         report["checked_sources"] = checked_sources
-    if sent:
+    if copies:
         # What was sent is the record, so an older drafter is only a fact about it. Rebuilding would make the folder
         # differ from what the company has, which the dashboard then flags as changed after sending.
         report["sent_drafter"] = drafter_versions(folder / SENT_FOLDER)

@@ -1,0 +1,474 @@
+"""What's in sent/ and what the database says was sent, kept as one record however they come apart (#670, #673): a stop
+between the copy and the record, Undo, an older database put back, a second I applied, a check again, and the commands.
+
+The rule: the database says what was sent, by fingerprint, and sent/ holds those files. A copy the database doesn't have
+on record was never the record if Pyrite made it, and is yours if it didn't: then you say which was sent. What's kept is
+one draft whole, never a mix, and a copy that gives way is set aside, not deleted."""
+import hashlib
+import json
+import os
+import sqlite3
+import unittest
+import unittest.mock as mock
+from contextlib import closing
+from datetime import date
+
+import support
+from support import CFG, OnThePage
+
+from pyrite import checks, pipeline, server, store, tracking
+from pyrite.sections import basics
+from test_sent_record import APPLIED, Record
+
+
+class Killed(BaseException):
+    pass
+
+
+class Copies(Record):
+    def setUp(self):
+        super().setUp()
+        (self.folder / "cover-letter.md").write_text(support.LETTER, encoding="utf-8")
+        self.mark("v1")
+
+    def mark(self, name):
+        """Edit the draft so it can be told apart, and check it: it passes."""
+        self.resume.write_text(f"{self.draft}\n<!-- {name} -->\n", encoding="utf-8")
+        with mock.patch.object(checks, "check_application", side_effect=self.passes(checks.check_application)):
+            self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+
+    def passes(self, real):
+        return lambda *a, **kw: {**real(*a, **kw), "ok": True, "errors": []}
+
+    def which(self, folder=None):
+        """The draft a folder holds, by its mark, or None for no resume there."""
+        path = (folder or self.sent) / "resume.md"
+        if not path.exists():
+            return None
+        text = path.read_text(encoding="utf-8")
+        return text.rsplit("<!-- ", 1)[1].split(" ")[0] if "<!-- " in text else text
+
+    def aside(self):
+        return {path.name: self.which(path) for path in sorted(self.folder.iterdir()) if path.name.startswith("sent-set-aside-")}
+
+    def recorded(self):
+        return json.loads(self.row()["sent_files"] or "{}")
+
+    def assertRecordIs(self, name):
+        """The database and sent/ agree, and it's this draft."""
+        self.assertEqual(self.which(), name)
+        held = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in store.sent_copies(self.folder)}
+        self.assertEqual(self.recorded(), held)
+        self.assertIsNone(store.sent_drift(self.row()))
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".") and p.name != store.MADE], [])
+
+    def killed(self):
+        """I applied, stopped once the copy is made and before it's recorded."""
+        with mock.patch.object(tracking, "keep_undo", side_effect=Killed), closing(store.connect(self.db)) as page, self.assertRaises(Killed):
+            server.apply_action(page, self.job, APPLIED, CFG)
+
+    def undo(self):
+        with closing(store.connect(self.db)) as page:
+            server.apply_action(page, self.job, {"action": "undo"}, CFG)
+            page.commit()
+
+    def backup(self):
+        """The database as it is, to put back later: calling what this returns does."""
+        self.conn.commit()
+        kept = sqlite3.connect(":memory:")
+        self.addCleanup(kept.close)
+        self.conn.backup(kept)
+
+        def put_back():
+            self.conn.commit()
+            kept.backup(self.conn)
+        return put_back
+
+    def by_hand(self, name="hand", file="resume.md"):
+        self.sent.mkdir(exist_ok=True)
+        (self.sent / file).write_text(f"As I sent it. <!-- {name} -->", encoding="utf-8")
+
+    def timeline(self):
+        return [r["detail"] for r in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'sent_copy' ORDER BY id", (self.job,))]
+
+    def forget_ledger(self):
+        """As a copy an older Pyrite made, before it noted which were its own."""
+        (self.folder / store.MADE).unlink(missing_ok=True)
+
+
+class PyritesOwnCopyIsNeverTakenForYours(Copies):
+    """The draft you saw is kept, whichever of these left an earlier copy in sent/."""
+
+    def left_by_a_stop(self):
+        self.killed()
+
+    def left_by_a_stop_then_undo(self):
+        self.killed()
+        self.mark("v2")
+        self.assertIsNone(self.press())
+        self.undo()
+
+    def left_by_put_back(self):
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        put_back()
+
+    def left_by_put_back_and_a_stop(self):
+        self.left_by_put_back()
+        self.mark("v2")
+        self.killed()
+
+    def left_by_an_undo_that_stopped(self):
+        self.assertIsNone(self.press())
+        real = store.take_back_sent
+
+        def stops(*args):
+            real(*args)
+            raise Killed
+        with mock.patch.object(store, "take_back_sent", side_effect=stops), self.assertRaises(Killed):
+            self.undo()
+        self.assertEqual(self.which(), None)
+        self.undo()
+
+    def left_by_an_undo_of_another(self):
+        # The database put back is of the first I applied, and sent/ holds the second.
+        self.assertIsNone(self.press())
+        put_back = self.backup()
+        self.undo()
+        self.mark("v2")
+        self.assertIsNone(self.press())
+        put_back()
+        self.undo()
+
+    def test_the_next_i_applied_keeps_the_draft_as_it_is_then(self):
+        for how in (self.left_by_a_stop, self.left_by_a_stop_then_undo, self.left_by_put_back, self.left_by_put_back_and_a_stop,
+                    self.left_by_an_undo_that_stopped, self.left_by_an_undo_of_another):
+            with self.subTest(how.__name__):
+                how()
+                self.assertEqual((self.row()["applied_at"], self.recorded()), (None, {}))
+                before = self.which()
+                self.mark("v3")
+                self.assertIsNone(self.press())
+                self.assertRecordIs("v3")
+                # Nothing is deleted: the copy that was there is set aside, and the timeline says where.
+                self.assertIn(before, [None, *self.aside().values()])
+                if before:
+                    self.assertRegex(self.timeline()[-1], r"The copy that was there is in sent-set-aside-\d{4}-\d\d-\d\d(-\d)?/")
+                # And Undo leaves it as it was before.
+                self.undo()
+                self.assertEqual(self.which(), before)
+                self.start_again()
+
+    def start_again(self):
+        for path in sorted(self.folder.iterdir()):
+            if path.is_dir():
+                store._remove_folder(path)
+        self.forget_ledger()
+        self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL, undo = NULL WHERE id = ?", (self.job,))
+        self.conn.execute("DELETE FROM events WHERE job_id = ?", (self.job,))
+        self.mark("v1")
+
+    def test_the_same_draft_again_sets_nothing_aside(self):
+        self.left_by_put_back()
+        self.assertIsNone(self.press())
+        self.assertRecordIs("v1")
+        self.assertEqual(self.aside(), {})
+        self.assertNotIn("set-aside", self.timeline()[-1])
+
+    def test_two_in_a_day_each_keep_a_name_of_their_own(self):
+        for name in ("v2", "v3"):
+            self.left_by_put_back()
+            self.mark(name)
+        self.assertIsNone(self.press())
+        self.assertEqual(list(self.aside().values()), ["v1", "v2"])
+        day = date.today().isoformat()
+        self.assertEqual(list(self.aside()), [f"sent-set-aside-{day}", f"sent-set-aside-{day}-2"])
+
+    def test_the_commands_keep_to_the_same_rule(self):
+        self.left_by_put_back()
+        self.mark("v2")
+        said = self.command("status", self.job, "applied")
+        self.assertIn("The copy that was there is in sent-set-aside-", said)
+        self.assertRecordIs("v2")
+
+    def test_applied_without_the_draft_doesnt_show_the_old_copy_as_what_went(self):
+        self.left_by_put_back()
+        tracking.record_applied(self.conn, self.job, "", "")
+        self.conn.commit()
+        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["sent_files"], [])
+
+    def test_a_list_that_cant_be_read_asks_rather_than_guess(self):
+        self.left_by_put_back()
+        self.mark("v2")
+        for text in ("", "[]", '{"resume.md": 3}', "\x00"):
+            with self.subTest(text):
+                (self.folder / store.MADE).write_text(text, encoding="utf-8")
+                self.assertIn("Which did you send", self.press() or "")
+
+
+class WhichWasSent(Copies):
+    """A copy in sent/ that differs from the draft, and that Pyrite can't say it made: only you know which went."""
+
+    def test_i_applied_names_it_and_records_nothing_until_you_say(self):
+        for how in (self.by_hand, self.older_pyrite):
+            with self.subTest(how.__name__):
+                how()
+                was = self.which()
+                self.mark("v2")
+                with closing(store.connect(self.db)) as page, self.assertRaises(store.WhichSent) as asked:
+                    server.apply_action(page, self.job, APPLIED, CFG)
+                self.assertIn("resume.md", str(asked.exception))
+                self.assertIn("resume.md", asked.exception.files)
+                self.assertEqual((self.row()["applied_at"], self.which()), (None, was))
+                self.assertEqual(self.aside(), {})
+                self.conn.rollback()
+
+    def older_pyrite(self):
+        store._remove_folder(self.sent)
+        self.mark("v1")
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        put_back()
+        self.forget_ledger()
+
+    def test_the_draft_is_kept_and_the_copy_set_aside(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="draft"))
+        self.assertRecordIs("v1")
+        self.assertEqual(list(self.aside().values()), ["hand"])
+        self.undo()
+        self.assertEqual((self.which(), self.aside()), ("hand", {}))
+        self.assertIn("Which did you send", self.press())
+
+    def test_the_copy_is_kept_as_it_is_and_never_mixed_with_the_draft(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="sent"))
+        self.assertRecordIs("hand")
+        self.assertEqual([p.name for p in store.sent_copies(self.folder)], ["resume.md"], "the letter is the other draft's")
+        self.assertIn("already in sent/", self.timeline()[-1])
+        self.assertFalse(os.access(self.sent / "resume.md", os.W_OK) and os.geteuid() != 0 if hasattr(os, "geteuid") else False)
+        self.undo()
+        self.assertEqual(self.which(), "hand")
+        # Put back and applied again, it's still yours: nothing Pyrite did made it its own.
+        self.assertIn("Which did you send", self.press())
+
+    def test_a_copy_that_agrees_with_the_draft_isnt_asked_about(self):
+        self.sent.mkdir()
+        (self.sent / "resume.md").write_bytes(self.resume.read_bytes())
+        (self.sent / "screenshot.png").write_bytes(b"png")
+        self.assertIsNone(self.press())
+        self.assertEqual(sorted(self.recorded()), ["cover-letter.md", "resume.md"])
+        self.assertEqual(self.aside(), {})
+        self.assertTrue((self.sent / "screenshot.png").exists())
+        self.undo()
+        self.assertEqual(sorted(p.name for p in self.sent.iterdir()), ["resume.md", "screenshot.png"])
+
+    def test_a_document_of_your_own_is_asked_about_whatever_its_called(self):
+        self.by_hand(file="My resume, final.PDF")
+        said = self.press()
+        self.assertIn("My resume, final.PDF", said or "")
+        self.assertIsNone(self.press(keep="sent"))
+        self.assertEqual(list(self.recorded()), ["My resume, final.PDF"])
+
+    def test_the_command_says_how_to_say(self):
+        self.by_hand()
+        said = self.command("status", self.job, "applied")
+        self.assertIn("--keep draft", said)
+        self.assertIn("--keep sent", said)
+        self.assertIsNone(self.row()["applied_at"])
+        self.assertIn("applied", self.command("status", self.job, "applied", "--keep", "sent"))
+        self.assertRecordIs("hand")
+
+    def test_only_a_choice_there_is_can_be_sent(self):
+        self.assertIn("draft or sent", self.press(keep="both") or "")
+        self.assertIn("no copy in sent/", self.press(keep="sent") or "")
+        self.assertIsNone(self.row()["applied_at"])
+        self.assertIsNone(self.press(keep="draft"))
+        self.assertRecordIs("v1")
+
+
+class TheRecordWinsOverTheFolder(Copies):
+    """A job the database says was sent, whose sent/ isn't what it recorded."""
+
+    def drift(self):
+        return server.job_detail(self.conn, self.job, CFG)["sent_drift"]
+
+    def keeps(self, **more):
+        with closing(store.connect(self.db)) as page:
+            server.apply_action(page, self.job, {"action": "keep_sent", **more}, CFG)
+            page.commit()
+
+    def test_nothing_is_said_while_they_agree(self):
+        self.assertIsNone(self.drift())
+        self.assertIsNone(self.press())
+        self.assertIsNone(self.drift())
+        self.resume.write_text("Edited since.", encoding="utf-8")
+        self.assertIsNone(self.drift(), "that's the folder's change, which has its own warning")
+
+    def test_a_copy_gone_from_sent_is_put_back_from_the_folder(self):
+        # A database from after I applied put back over an Undo, or sent/ deleted by hand.
+        self.assertIsNone(self.press())
+        put_back = self.backup()
+        self.undo()
+        put_back()
+        self.assertEqual(self.drift(), {"missing": ["cover-letter.md", "resume.md"], "differs": [], "found": True, "held": []})
+        self.keeps()
+        self.assertRecordIs("v1")
+
+    def test_another_draft_in_sent_gives_way_to_the_one_recorded_if_its_still_anywhere(self):
+        put_back_unsent = self.backup()
+        self.assertIsNone(self.press())
+        put_back_v1 = self.backup()
+        put_back_unsent()
+        self.mark("v2")
+        self.assertIsNone(self.press())  # v1 is set aside.
+        put_back_v1()
+        self.assertEqual((self.drift()["differs"], self.drift()["found"]), (["resume.md"], True))
+        self.keeps()
+        self.assertRecordIs("v1")
+        self.assertIn("v2", self.aside().values())
+
+    def test_when_its_nowhere_only_you_can_say(self):
+        self.assertIsNone(self.press())
+        put_back = self.backup()
+        self.undo()
+        self.mark("v2")
+        self.assertIsNone(self.press())
+        put_back()
+        drift = self.drift()
+        self.assertEqual((drift["differs"], drift["found"]), (["resume.md"], False))
+        with self.assertRaisesRegex(ValueError, "resume.md"):
+            self.keeps()
+        self.assertIn("--keep sent", self.command("sent", self.job))
+        self.assertEqual(self.which(), "v2")
+        self.keeps(keep="sent")
+        self.assertRecordIs("v2")
+        self.assertIsNone(self.drift())
+
+    def test_undo_takes_away_only_the_files_it_recorded(self):
+        self.assertIsNone(self.press())
+        put_back = self.backup()
+        self.undo()
+        self.mark("v2")
+        self.assertIsNone(self.press())
+        put_back()
+        self.undo()
+        self.assertEqual(self.which(), "v2")
+
+    def test_the_command_never_records_a_changed_folder_as_what_was_sent(self):
+        self.assertIsNone(self.press())
+        store._remove_folder(self.sent)
+        self.resume.write_text("Edited since.", encoding="utf-8")
+        was = self.recorded()
+        said = self.command("sent", self.job)
+        self.assertIn("resume.md", said)
+        self.assertEqual(self.recorded(), was)
+        self.assertFalse(self.sent.exists())
+
+    def test_the_command_keeps_a_copy_already_there_for_one_sent_before(self):
+        tracking.record_applied(self.conn, self.job, "", "")
+        self.conn.commit()
+        self.by_hand()
+        self.assertIn("1 file on record", self.command("sent", self.job))
+        self.assertRecordIs("hand")
+
+    def test_the_command_with_a_folder_of_yours_asks_before_it_replaces_another(self):
+        tracking.record_applied(self.conn, self.job, "", "")
+        self.conn.commit()
+        self.by_hand()
+        mine = self.folder / "mine"
+        mine.mkdir()
+        (mine / "resume.md").write_text("<!-- mine -->", encoding="utf-8")
+        self.assertIn("--keep", self.command("sent", self.job, "--from", "mine"))
+        self.command("sent", self.job, "--from", "mine", "--keep", "draft")
+        self.assertRecordIs("mine")
+
+    def test_a_copy_that_cant_be_read_now_isnt_called_wrong(self):
+        self.assertIsNone(self.press())
+        real = store._fingerprint
+
+        def locked(path):
+            if path.parent.name == "sent":
+                raise PermissionError(13, "In use", str(path))
+            return real(path)
+        with mock.patch.object(store, "_fingerprint", side_effect=locked):
+            self.assertIsNone(self.drift())
+        self.undo()
+        self.by_hand()
+        with mock.patch.object(store, "_fingerprint", side_effect=locked):
+            said = self.press()
+        self.assertIn("resume.md couldn't be copied, so nothing was recorded", said or "")
+
+    def test_one_never_sent_has_nothing_to_settle(self):
+        with self.assertRaisesRegex(ValueError, "hasn't been applied to"):
+            self.keeps(keep="sent")
+
+
+class ACheckAgainReadsTheDraft(Copies):
+    """An old copy in sent/ doesn't make an unsent draft's folder a record."""
+
+    def setUp(self):
+        super().setUp()
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        put_back()
+
+    def test_its_checked_as_a_draft(self):
+        old = self.folder / "Alex_Rivera_Resume_Other.docx"
+        old.write_bytes(b"old")
+        with mock.patch.object(checks, "old_names", return_value=[old]):
+            found = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertNotIn("sent_drafter", found)
+        self.assertFalse(old.exists(), "left from before a change of name, so it's put aside")
+        self.assertNotIn("sent_drafter", self.command("check", self.job, "--json"))
+
+    def test_a_name_change_still_names_it(self):
+        with mock.patch.object(store, "DB_PATH", self.db):
+            self.assertIn(self.folder.name, [folder.name for folder, _rows in basics._unsent_drafts()])
+            self.assertIsNone(self.press())
+            self.assertNotIn(self.folder.name, [folder.name for folder, _rows in basics._unsent_drafts()])
+
+
+class OnThePageWhichWasSent(OnThePage, Copies):
+    def test_it_asks_and_keeps_the_one_you_pick(self):
+        for pick, kept in (("The copy in sent/", "hand"), ("This draft", "v1"), ("Cancel", "hand")):
+            with self.subTest(pick):
+                self.by_hand()
+
+                def look(page, dialogs, pick=pick):
+                    page.wait_for_selector("#drawer .job-number")
+                    page.click("#drawer button.primary:text-is('I applied')")
+                    page.wait_for_selector("dialog.which-sent[open]")
+                    asked = page.inner_text("dialog.which-sent")
+                    page.click(f"dialog.which-sent button:text-is('{pick}')")
+                    page.wait_for_selector("dialog.which-sent", state="detached")
+                    page.wait_for_function("() => /Waiting to hear|Nothing was recorded/.test(document.querySelector('#toast').textContent"
+                                           " + document.querySelector('#refresh-error').textContent)")
+                    return asked
+                asked = self.on_page(look, f"#job-{self.job}")
+                self.assertIn("resume.md", asked)
+                self.assertEqual(self.which(), kept)
+                self.assertEqual(bool(self.row()["applied_at"]), pick != "Cancel")
+                if pick != "Cancel":
+                    self.undo()
+                    store._remove_folder(self.sent)
+
+    def test_a_record_that_came_apart_says_so_and_offers_the_way_back(self):
+        self.assertIsNone(self.press())
+        store._remove_folder(self.sent)
+
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.click("#drawer [role=tab][data-tab=documents]")
+            said = page.inner_text("#drawer .sent-drift")
+            page.click("#drawer .sent-drift button")
+            page.wait_for_selector("#drawer .sent-drift", state="detached")
+            return said, page.inner_text("#job-panel-documents")
+        said, after = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("cover-letter.md and resume.md", said)
+        self.assertIn("The copies below are what went out", after)
+        self.assertRecordIs("v1")
+
+
+if __name__ == "__main__":
+    unittest.main()

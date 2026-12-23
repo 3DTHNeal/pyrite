@@ -134,7 +134,6 @@ from .store import (
     possible_replies,
     quiet_days_since,
     sent_changes,
-    sent_copies,
     set_status,
     shorten,
 )
@@ -294,8 +293,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["changed_after_sending"] = [] if acknowledged else changed
     # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.
     job["acknowledged_changes"] = changed if acknowledged else []
-    job["sent_files"] = ([p.relative_to(ROOT).as_posix() for p in sent_copies(ROOT / job["app_folder"])]
-                         if job["frozen"] and job["app_folder"] else [])
+    job["sent_files"] = [p.relative_to(ROOT).as_posix() for p in store.sent_on_record(row)] if job["frozen"] else []
     # The whole row, because priority reads the description even when the page isn't sent it.
     job.update(scoring.freshness(dict(row), cfg, date.fromisoformat(today), swept_at))
     # The deadline, pay, skills' ages and rarity, with what pay and rarity add to the priority.
@@ -1353,6 +1351,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         # The sheet is for filling the form, so a sent job doesn't get a new one.
         job["can_fill"] = (folder / "resume.md").exists() and (ROOT / fill.PASTE_SHEET).exists() and not job["frozen"] and not IS_EXAMPLE
     row = get_job(conn, job_id)
+    job["sent_drift"] = store.sent_drift(row) if job["frozen"] else None
     job["autofill"] = workday.states(conn).get(job_id)
     job["autofill_refusal"] = workday.refusal(conn, row, cfg)
     job["can_autofill"] = job["autofill_refusal"] is None or (job["autofill"] or {}).get("state") == "running"
@@ -1413,7 +1412,6 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         conn.rollback()
         raise
     conn.commit()
-    store.sent_recorded(job)
 
 
 def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1456,7 +1454,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
-            set_status(conn, job_id, body["status"], note, follow_up)
+            set_status(conn, job_id, body["status"], note, follow_up, keep=body.get("keep"))
+    elif action == "keep_sent":
+        # sent/ isn't what was recorded: put back what was, or with `keep`, record what's there as what you sent.
+        if not job["applied_at"]:
+            raise ValueError("This job hasn't been applied to, so there's nothing sent to keep.")
+        store.freeze_sent(conn, job_id, keep=body.get("keep"))
     elif action == "heard_back":
         kind = body.get("kind")
         if not isinstance(kind, str) or kind not in HEARD_BACK:
@@ -2126,6 +2129,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "not found"}, 404)
+        except store.WhichSent as err:
+            # The page asks which was sent, then sends I applied again with `keep`.
+            conn.rollback()
+            return self._json({"error": str(err), "which_sent": err.files}, 409)
         except settings.Conflict as err:
             # A save from a page whose copy is older than what's saved now, such as notes saved in another tab.
             conn.rollback()
