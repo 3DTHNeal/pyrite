@@ -3019,11 +3019,10 @@ function renderHealth() {
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
-// What the page says of the letter keys follows the setting (#581): Go to's help and the shortcuts named to a screen
-// reader. The buttons in a job's panel say theirs as it's drawn.
+// What the page says of the letter keys follows the setting (#581): the shortcuts named to a screen reader. The buttons
+// in a job's panel say theirs as it's drawn.
 function renderLetterKeys() {
   const on = letterKeys();
-  $("palette-help").textContent = `↑ and ↓ choose, Enter goes, Esc closes.${on ? " With no box open, J and K move through the list on show." : ""}`;
   if (on) $("help-keys").setAttribute("aria-keyshortcuts", "Shift+Slash");
   else $("help-keys").removeAttribute("aria-keyshortcuts");
   $("radar-search").title = on ? "Shortcut: /" : "";
