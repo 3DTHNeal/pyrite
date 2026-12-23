@@ -25,7 +25,7 @@ The bar along the top holds one line of status, **Go to**, **Add a posting**, an
 
 **Go to**, a magnifier on a narrower screen, or Ctrl+K (⌘K on a Mac) from anywhere, finds a job, a view, a section of Profile, a setting, a page of this guide or one of the top bar's actions by a few letters of its name, and goes there. Each word you type has to start a word of the name, or of where it is: `firm` finds every firmware job, `cit ind` finds Settings › Cities and industries, and a stage or status such as `applied` finds the jobs at it. Jobs most worth your time come first. A setting opens at its own panel, so `pause` goes to **Pause** on Settings › Daily run. With nothing typed, it lists the views and actions. A run that can't start now, such as in the demo, isn't offered.
 
-The dashboard labels its parts in plain words. The code and these docs sometimes use the prospector's name each started with:
+The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md) says what each means. Rest the mouse on a job's fit, or move to its card with the keyboard, and one line says what that fit is, with Claude's reason. The word **assay** in a draft's verdict says its own, and opens that page. The code and these docs sometimes use the prospector's name each started with:
 
 | On the dashboard | Also called | What it is |
 |---|---|---|

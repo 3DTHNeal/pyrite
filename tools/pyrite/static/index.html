@@ -215,6 +215,9 @@
      what the panel makes inert. -->
 <div id="said" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
+<!-- What a mark or a word with data-means means, by mouse or by keyboard. hint.js draws it. -->
+<div id="hint" class="hint" role="tooltip" hidden></div>
+
 <!-- ? lists the keys, from the guide's own table of them. -->
 <dialog id="keys-dialog" class="dialog" aria-labelledby="keys-title">
   <h2 id="keys-title">Keys</h2>
@@ -316,6 +319,7 @@
 <!-- profile sections -->
 <script src="/static/stages.js"></script>
 <!-- stage pages -->
+<script src="/static/hint.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

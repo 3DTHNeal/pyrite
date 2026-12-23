@@ -154,6 +154,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/focus.js": ("focus.js", "text/javascript; charset=utf-8"),
+    "/static/hint.js": ("hint.js", "text/javascript; charset=utf-8"),
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.
@@ -1124,6 +1125,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search_on": worksearch.on(cfg),
         # Whether J, K, T, P, / and ? are keys, under Settings › Dashboard (#581). Off for a screen reader's own letters.
         "letter_keys": cfg.get("dashboard", {}).get("letter_keys", True) is not False,
+        # What each fit and the assay mean, from the guide's page of words, for their hints (#572).
+        "means": guide.means(),
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,

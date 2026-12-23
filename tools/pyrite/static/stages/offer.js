@@ -403,7 +403,7 @@ function offerMoving(job, detail) {
 
 function offerFit(job) {
   if (!job.fit) return h("p", { class: "muted" }, "Not judged.");
-  return h("p", {}, pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`), " ",
+  return h("p", {}, fitPill(job), " ",
     job.fit_reason ? h("span", { title: job.fit_reason.length > 240 ? job.fit_reason : null }, clip(job.fit_reason, 240)) : null);
 }
 

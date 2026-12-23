@@ -179,7 +179,7 @@ function readyHead(job) {
       job.applied_here && job.applied_here < job.company_limit
         ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
     h("div", { class: "signals" }, deadlinePill(job),
-      job.fit ? pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, "Claude's read of the fit, when it judged the posting") : null),
+      job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }
 

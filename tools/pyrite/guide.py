@@ -5,6 +5,7 @@ of docs/ itself is served, by a name made of lower-case letters, digits and hyph
 over from when the guide was one file, which only says where each part went, is left out.
 """
 import re
+from functools import lru_cache
 from typing import Any
 
 from . import __version__, update
@@ -15,6 +16,8 @@ CHANGELOG = CODE_ROOT / "CHANGELOG.md"
 NAME = re.compile(r"README|[a-z0-9][a-z0-9-]{0,60}")
 LEFT_OUT = {"operating"}
 # A release's heading in CHANGELOG.md, "## [0.1.0] - 2026-11-09". [Unreleased] has no version, so it isn't one.
+# A word and what it means, as docs/words.md lists them: "| **Assay** | Pyrite's own fact check |".
+WORD = re.compile(r"^\| \*\*(.+?)\*\* \| (.+?) \|\s*$", re.M)
 RELEASE = re.compile(r"^## \[(\d[^\]]*)\](.*)$", re.M)
 
 
@@ -52,6 +55,24 @@ def page(name: str) -> dict[str, str]:
     """One page, `name`, `title` and its Markdown `text`. KeyError for anything that isn't a page of the guide."""
     text = _read(name)
     return {"name": name, "title": _title(text, name), "text": text}
+
+
+@lru_cache(maxsize=1)
+def terms() -> dict[str, str]:
+    """Each word docs/words.md lists, with what it means in plain text, so the dashboard's hints and the page can't
+    disagree (#572). Kept, since the page only changes with the code. Empty in a copy with no docs folder."""
+    try:
+        text = _read("words")
+    except KeyError:
+        return {}
+    return {word: re.sub(r"\*\*|`", "", means) for word, means in WORD.findall(text)}
+
+
+def means() -> dict[str, str]:
+    """What the dashboard's own hints say: each fit by the name Claude gives it, and the assay."""
+    named = {"strong": "Strong fit", "good": "Good fit", "stretch": "Stretch fit", "skip": "Skip", "assay": "Assay"}
+    found = terms()
+    return {key: f"{found[word]}." for key, word in named.items() if word in found}
 
 
 def latest_release() -> dict[str, str] | None:

@@ -183,7 +183,7 @@ function tailoringPills(job, risk) {
   const pills = [risk, deadlinePill(job)];
   if (job.priority) pills.push(pill("info", "Your pick", "You asked for this one first, so it goes ahead of every job you didn't pick"));
   else pills.push(addedPill(job));
-  if (job.fit) pills.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, 300)));
+  if (job.fit) pills.push(fitPill(job, clip(job.fit_reason, 300)));
   pills.push(dealbreakerPill(job));
   if (job.status === "needs_fix") pills.push(pill("bad", "Blocked", "The fact check blocked its draft. Failed the fact check says why."));
   if (job.rework) pills.push(pill("warn", "Rework", job.rework));

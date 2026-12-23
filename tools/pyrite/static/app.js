@@ -1100,6 +1100,9 @@ function judgedPills(job, hints = true) {
 }
 
 const FIT_TONE = { strong: "good", good: "good", stretch: "warn", skip: "bad" };
+// The fit Claude gave a job, whose hint says what it means and then `why`, where the page doesn't show the reason (#572).
+const fitPill = (job, why = "") => h("span", { class: `pill ${FIT_TONE[job.fit] || "muted"}`,
+  "data-means": [(state.means || {})[job.fit], why].filter(Boolean).join("\n\n") || null }, job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`);
 // How much of a fit reason a card's tooltip and the Closed table show. The job panel shows all of it.
 const CARD_REASON = 300;
 const TABLE_REASON = 160;
@@ -1243,7 +1246,7 @@ function cardMeta(job) {
   if (job.status === "ready" && job.send_place && Number.isFinite(job.rank) && job.rank !== job.score) {
     meta.push(h("span", { class: "score", title: priorityTitle(job) }, `Priority ${job.rank}`));
   }
-  if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
+  if (job.fit && !sent) meta.push(fitPill(job, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
@@ -4362,11 +4365,19 @@ function othersChecked(rechecked) {
 // A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result
 // itself is said in #said, never by a live region here (#597).
 let verdictIds = 0;
+// The word "assay" in a verdict is a way to what it means, and says it in one line on hover and focus (#572).
+function assayLinked(text) {
+  const means = (state.means || {}).assay;
+  const at = means ? text.search(/\bassay\b/) : -1;
+  if (at < 0) return text;
+  return [text.slice(0, at), h("a", { class: "term", href: "#help/words/drafts-and-the-assay", "data-means": means, "aria-description": means }, "assay"), text.slice(at + 5)];
+}
+
 function verdictBox(kind, heading, ...rest) {
   const id = `verdict-${++verdictIds}`;
   // Its first line is a heading too, so moving by headings finds the verdict (#591).
   return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" },
-    h("strong", { id, role: "heading", "aria-level": "3" }, heading), ...rest);
+    h("strong", { id, role: "heading", "aria-level": "3" }, assayLinked(heading)), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,

@@ -924,6 +924,11 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
   .profile-other > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
 }
 
+/* What a word means, by the word (hint.js). Over the job panel, which is as high as anything with one goes. */
+.hint { position: fixed; z-index: 30; max-width: min(340px, calc(100vw - 16px)); padding: 8px 11px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: var(--shadow-lift); font-size: 13px; line-height: 1.45; white-space: pre-line; }
+a.term { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+
 /* Help: the guide's pages down the side, the page beside them, and the version under both. A page reads at full
    height, unlike notes in the job panel. */
 .help-body { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -937,6 +942,9 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .help-page h2 { font-size: 17px; margin: 22px 0 8px; }
 .help-page h3 { font-size: 15px; margin: 16px 0 6px; }
 .help-page [data-heading] { scroll-margin-top: 72px; }
+/* A narrow window wraps a table's cells between words, and only a command or a path within one. */
+.help-page th, .help-page td { overflow-wrap: break-word; }
+.help-page td code { overflow-wrap: anywhere; }
 .help-about { margin-top: 20px; font-size: 13px; }
 .help-latest .prose { max-height: 260px; }
 .keys-list.prose { max-height: 60vh; }
