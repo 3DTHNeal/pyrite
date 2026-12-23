@@ -1,6 +1,9 @@
 """A run that failed says so first, in one line: when, why and that nothing was lost, then a next step that fits the
 cause (#600). The long detail is said once, folded, under the field report."""
+import contextlib
+import io
 import json
+import os
 import re
 import subprocess
 import unittest
@@ -10,7 +13,7 @@ from datetime import datetime
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, ClaudeRun, OnThePage
 
-from pyrite import claude_code, daily, health, server, store, tasks, whyfailed
+from pyrite import claude_code, cli, daily, health, launch, server, store, tasks, whyfailed
 
 SEVEN = datetime(2026, 11, 3, 7, 0)
 SIGNED_OUT = "Not logged in · Please run /login"
@@ -430,6 +433,58 @@ class FailedOnThePage(OnThePage, FailedRun):
         self.assertIn("calls to Claude failed: Claude was overloaded. Run it again later.", later)
         self.assertNotIn("signed in", later)
         self.assertNotEqual(status, later_status)  # It counts as a problem of its own.
+
+
+class SettingsThatCantBeRead(FailedRun):
+    """search.toml broken by an edit, and a run that finds out once it's claimed (#671): it left itself going for most of
+    an hour, so the next one said a run was already going."""
+
+    BROKEN = store.ConfigError("profile/search.toml: line 3 can't be read.")
+
+    def command(self, *argv, reads):
+        out = io.StringIO()
+        with mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(self.root / "t.db")), \
+                mock.patch.object(cli, "load_config", side_effect=reads), mock.patch.object(tasks, "not_ready", return_value=None), \
+                mock.patch.object(cli, "_on_terminal", return_value=False), mock.patch.object(cli, "_held", return_value=False), \
+                mock.patch.object(daily, "find_claude", return_value="claude"), contextlib.redirect_stdout(out):
+            try:
+                cli.main([str(arg) for arg in argv])
+            except SystemExit as stopped:
+                return stopped.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_the_run_failed_and_says_why_and_the_next_one_starts(self):
+        self.conn.commit()
+        for broken in (self.BROKEN, SystemExit("There's no profile/search.toml."), PermissionError(13, "Permission denied", "search.toml")):
+            with self.subTest(type(broken).__name__):
+                code, said = self.command("run", reads=broken)
+                run = tasks.latest(self.conn)[tasks.CLAUDE]
+                self.assertEqual((run["state"], bool(run["finished_at"])), ("failed", True))
+                self.assertIn("search.toml", run["detail"])
+                self.assertEqual(code, 1)
+                self.assertIn("search.toml", said)
+                self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))
+                self.assertIsNone(tasks.going(self.conn))
+        self.claude_says("Not logged in")
+        code, said = self.command("run", reads=lambda: CFG)
+        self.assertNotIn("already going", said)
+
+    def test_a_worker_the_dashboard_started_does_the_same(self):
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        code, _said = self.command("task", task, "--worker", reads=self.BROKEN)
+        self.assertEqual(code, 1)
+        run = tasks.latest(self.conn)[tasks.SWEEP]
+        self.assertEqual((run["state"], run["detail"]), ("failed", str(self.BROKEN)))
+
+    def test_a_run_claimed_here_has_its_process_from_the_start(self):
+        # Killed before it has done anything, it's known to be gone at once, not after its time limit.
+        with mock.patch.object(tasks, "run_claimed", return_value=True) as ran, mock.patch.object(tasks, "result", return_value=""):
+            self.command("run", reads=lambda: CFG)
+        row = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (ran.call_args.args[2],)).fetchone()
+        self.assertEqual((int(row["pid"]), row["pid_started"]), (os.getpid(), launch.process_started(os.getpid())))
+        self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["state"], "running")
+        with mock.patch.object(launch, "process_started", return_value=None):
+            self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["state"], "failed")
 
 
 if __name__ == "__main__":

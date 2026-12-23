@@ -7,3 +7,5 @@
 - A sent job says when `sent/` isn't the copy that was recorded, and puts the recorded files back if they're still in its folder.
 - `pyrite sent <id>` no longer records a folder that changed after you applied as what you sent.
 - **Check again** treats a draft with an old `sent/` in its folder as a draft, not as the record of an application.
+- If the database was busy or the disk full just as a check ended, that draft said it was being checked until the dashboard restarted. It's let go at the next look.
+- A run that finds `search.toml` can't be read is recorded as failed, with why, so the next run starts. It left itself going for most of an hour. The same goes for one killed as it starts from a terminal or a schedule.

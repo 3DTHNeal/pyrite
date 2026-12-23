@@ -12,6 +12,7 @@ import os
 import sqlite3
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -426,9 +427,10 @@ def record_refusal(conn, kind: str, why: str) -> None:
     _watch(conn, cfg)
 
 
-def begin(conn, kind: str, args: str | None = None) -> int:
+def begin(conn, kind: str, args: str | None = None, here: bool = False) -> int:
     """Claim the run, so a double click can't start two. `args` is what it was asked for, such as a generic resume's
-    lean, which the worker reads back."""
+    lean, which the worker reads back. `here` says this process does the work, so if it's killed at once the run is known
+    to have stopped, rather than thought to be starting until its time limit."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     problem = refusal(conn, kind)
@@ -437,7 +439,8 @@ def begin(conn, kind: str, args: str | None = None) -> int:
         raise ValueError(problem)
     ts = now()
     task_id = conn.execute(
-        "INSERT INTO tasks (kind, started_at, updated_at, detail, args) VALUES (?, ?, ?, 'Starting', ?)", (kind, ts, ts, args)
+        "INSERT INTO tasks (kind, started_at, updated_at, detail, args, pid, pid_started) VALUES (?, ?, ?, 'Starting', ?, ?, ?)",
+        (kind, ts, ts, args, *((os.getpid(), launch.process_started(os.getpid())) if here else (None, None)))
     ).lastrowid
     conn.commit()
     return task_id
@@ -518,13 +521,27 @@ class Unrecorded(RuntimeError):
     what happened. The dashboard shows the run as stopped once its process has ended."""
 
 
-def _why(err: Exception) -> str:
+def _why(err: BaseException) -> str:
     """What a run that failed says it stopped for: in plain words for a busy database or a full disk (#291)."""
     if store.busy(err):
         return store.busy_said()
     if store.disk_full(err):
         return store.full_said()
     return f"{err}" if str(err) else type(err).__name__
+
+
+def run_claimed(conn, read_settings: Callable[[], dict[str, Any]], task_id: int) -> bool:
+    """`run`, with your settings read first. The run is claimed by then, so settings that can't be read end it, saying
+    why, rather than leave it looking as if it were going (#671)."""
+    try:
+        cfg = read_settings()
+    except (Exception, SystemExit) as err:  # SystemExit is how a missing search.toml is said.
+        kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
+        _finish(conn, task_id, False, _why(err))
+        notices.after_task(conn, {}, kind, ok=False)
+        _watch(conn, {})
+        return False
+    return run(conn, cfg, task_id)
 
 
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:

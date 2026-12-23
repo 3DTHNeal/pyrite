@@ -536,7 +536,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
             # Someone at a terminal sees what it may spend, as the dashboard's question says it, in time to stop it (#563).
             print(spend.daily_said(conn, load_config()), flush=True)
         try:
-            task_id = tasks.begin(conn, kind, args)
+            task_id = tasks.begin(conn, kind, args, here=True)
         except ValueError as err:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
@@ -550,7 +550,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
                 tasks.record_refusal(conn, kind, store.busy_said())
             sys.exit(store.busy_said())
         try:
-            ok = tasks.run(conn, load_config(), task_id)
+            ok = tasks.run_claimed(conn, load_config, task_id)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
         except tasks.Unrecorded as err:
@@ -764,7 +764,7 @@ def cmd_task(args, conn):
                  "start one here.")
     with stop_on_signals():
         try:
-            ok = tasks.run(conn, load_config(), args.id)
+            ok = tasks.run_claimed(conn, load_config, args.id)
         except tasks.Unrecorded as err:
             sys.exit(str(err))
         if not ok:
