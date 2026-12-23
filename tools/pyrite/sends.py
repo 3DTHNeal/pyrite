@@ -50,6 +50,8 @@ SENDS: dict[str, str] = {
                  "named it, and never a prompt, a commit message or a file's text"),
     "fact_import": "the text you put in the box, and your fact bank",
     "fact_interview": "what you say the interview is about, your answers, and your fact bank",
+    "role_picks": ("the role's name and title words, your fact bank's lines about your work and your education, and up to 5 recent "
+                   "postings for that kind of role"),
     "outlook": (f"the industry's name and codes, the metro area, state and country you set, the employers you follow in "
                 f"it, and the official numbers. {WEB}"),
     "culture": f"the employer's name, the job's title and the posting's link, and nothing about you. {WEB}",

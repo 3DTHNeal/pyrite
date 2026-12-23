@@ -427,7 +427,7 @@ class Hub(Profile):
         self.assertEqual(self.section("masters")["summary"], "Resume and letter written")
         # Tools check depends on this computer, and Workspace and backup on a copy no test has made yet.
         # Nor has it a job yet, which these four are about, so none of them is set (#537).
-        waiting = {"blocked", "gaps", "coverage", "generic", "import_facts", "interview"}
+        waiting = {"blocked", "gaps", "coverage", "my_roles", "generic", "import_facts", "interview"}
         self.assertEqual({s["id"]: s["status"] for s in steps if s["id"] in waiting}, dict.fromkeys(waiting, "not_set"))
         self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace", *waiting)}, {"set"})
         self.assertEqual((self.section("workspace")["status"], self.section("workspace")["summary"]), ("not_set", "No backup here yet"))

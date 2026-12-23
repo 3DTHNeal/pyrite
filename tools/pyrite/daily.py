@@ -24,6 +24,7 @@ from . import (
     dealbreakers,
     discover,
     drafthold,
+    myroles,
     outcomes,
     refresh,
     signals,
@@ -174,6 +175,7 @@ def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", pol
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     text += skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += culture.tailor_section(job["company"] or "", today)
+    text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
     posting = job["description"] or checks.saved_posting(ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
