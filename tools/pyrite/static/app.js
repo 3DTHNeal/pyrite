@@ -165,13 +165,14 @@ const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
-// notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+// notes, `opts.link` is as mdInline's, and `opts.inline` draws the text inside a line instead of mdInline. Each heading
+// carries its address in data-heading.
 // A resume's heading as it reads: a field with nothing in it, as a role with no place has, goes with its separator.
 const plainHeading = (text) => text.replace(/\|\s+(?=\|)/g, "").replace(/\s*\|\s*$/, "");
 
 function markdown(text, opts = {}) {
   const below = opts.below ?? 3;
-  const inline = (part) => mdInline(part, opts);
+  const inline = opts.inline || ((part) => mdInline(part, opts));
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -219,6 +220,36 @@ function markdown(text, opts = {}) {
       for (i += 1; i < lines.length && !startsBlock(i); i += 1) para.push(lines[i].trim());
       blocks.push(h("p", {}, inline(para.join(" "))));
     }
+  }
+  return blocks;
+}
+
+// A resume or a letter as the document reads, from the few marks tools/build_resume.py knows: a name, headline, contact
+// line, headings, group labels, bullets and **bold**. Any other line is a paragraph of its own, as written, since that's
+// how it prints: Markdown's other marks would hide a stray one here and leave it in the PDF. Notes and citations, which
+// don't print, are shown muted. Every word of the file is there, and none of it can be a link or markup (#711).
+const RESUME_INLINE = /(\*\*.+?\*\*|<!--.{0,500}?-->|\[#[a-z0-9][a-z0-9-]{0,40}\])/;
+const resumeInline = (text, bold = true) => text.split(RESUME_INLINE).filter(Boolean).map((part) => (
+  bold && /^\*\*.+\*\*$/.test(part) ? h("strong", {}, resumeInline(part.slice(2, -2), false))
+    : /^(<!--.*-->|\[#.*\])$/.test(part) ? h("span", { class: "muted" }, part) : part));
+
+function resumeDrawn(text, opts = {}) {
+  const blocks = [];
+  let list = null;
+  // A note over several lines is one piece, so nothing inside it is drawn as part of the document.
+  const pieces = String(text || "").split(/^([^\S\n]*<!--(?:(?!-->)[^]){0,5000}-->)/m)
+    .flatMap((piece, at) => (at % 2 ? [piece.trim()] : piece.split(/\r\n|[\n\r\v\f\x85\u2028\u2029]/).map((line) => line.trim())));
+  for (const line of pieces) {
+    const [, mark, rest] = /^(#{1,4}|[=@~*+-])\s+(.+)$/.exec(line) || [];
+    const bullet = "*+-".includes(mark || "none");
+    if (bullet && !list) blocks.push(list = h("ul"));
+    if (!bullet) list = null;
+    if (bullet) list.append(h("li", {}, resumeInline(rest)));
+    // Closed with a mark of its own, which markdown() takes off, so the one in "C#" stays.
+    else if (mark && mark[0] === "#") blocks.push(...markdown(`${line} #`, { ...opts, inline: (part) => resumeInline(part, false) }));
+    else if (mark === "=" || mark === "~") blocks.push(h("p", {}, h("em", {}, resumeInline(rest, false))));
+    else if (mark) blocks.push(h("p", {}, resumeInline(rest, false)));
+    else if (line) blocks.push(h("p", {}, line.startsWith("<!--") && line.endsWith("-->") ? h("span", { class: "muted" }, line) : resumeInline(line)));
   }
   return blocks;
 }
@@ -808,6 +839,8 @@ function groupNames(orders) {
 // round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  // One to send asks you to read its draft, so it opens on that (#711).
+  if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -3133,6 +3166,13 @@ function refreshEnded(job) {
   if (!["done", "failed"].includes(run.state)) return;
   const label = REWRITE_NAMES[run.which] || "The rewrite";
   announce(`${label} for ${job.company}: ${job.title} ${run.state === "failed" ? "failed" : "finished"}. ${run.detail || ""}`.trim());
+  // Still where the rewrite left you, on the note that it was going, you're put on the verdict that took the note's place,
+  // or on why it failed (#710). Scrolled on to read something else, you stay there and only the keyboard's place moves.
+  const going = openJobId === job.id && drawerTab === "documents" && $("drawer").querySelector(".refresh-going");
+  if (!going || !(focusLost() || document.activeElement === going)) return;
+  const [box, panel] = [going, $("drawer")].map((el) => el.getBoundingClientRect());
+  focusOnOpen = { id: job.id, selector: `#job-panel-documents ${run.state === "failed" ? ".refresh-failed" : ".verdict"}`,
+    toFix: true, stay: box.bottom <= panel.top || box.top >= panel.bottom };
 }
 
 // What Tailor these now made, by the drafts checked since it started: which can go and which are blocked, with no usage
@@ -3350,7 +3390,8 @@ async function look() {
   await refresh();
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
-  if (job && panelSays(job) !== panelDrawn.says) await redrawKeeping(id);
+  // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
+  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
 }
 
 // What the open panel was drawn with, kept by openJob().
@@ -3593,12 +3634,15 @@ async function redrawKeeping(id) {
       forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
     return true;
   };
+  const led = focusOnOpen && focusOnOpen.id === id && !focusOnOpen.stay;
   if (!(await openJob(id, null, false, still))) return;
   drawer.querySelectorAll("details:not([open]) > summary").forEach((summary) => {
     if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
   });
   kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
   drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
+  // Put on what just finished, it stays there, and that's been said.
+  if (led && drawer.contains(document.activeElement) && document.activeElement !== drawer) return;
   if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
   else if (kept.had && (document.activeElement === drawer || focusLost())) {
     const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
@@ -4254,6 +4298,12 @@ const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkday
 
 // The posting and the one file of each kind to upload, with every other file a click away.
 function applyRow(job, href) {
+  const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
+  // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
+  const sent = sentDocs(job);
+  if (sent.files.length) {
+    return h("div", { class: "row" }, posting, [sent.resume, sent.letter].filter(Boolean).map((file) => fileLink(file, sentLabel(file))));
+  }
   const docs = job.files.filter((f) => /\.(pdf|docx|txt)$/.test(f));
   const kind = uploadKind(job);
   const pick = (name) => docs.find((f) => f.split("/").pop().includes(name) && f.endsWith(kind));
@@ -4264,7 +4314,7 @@ function applyRow(job, href) {
   const otherLabel = (file) => (file === job.prep_file ? "Interview prep brief" : file === job.fill_sheet ? "Fill sheet" : fileLabel(file));
   return h("div", { class: "stack" },
     h("div", { class: "row" },
-      href ? h("a", { class: `btn${job.status === "ready" ? " primary" : ""}`, href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null,
+      posting,
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
@@ -4584,12 +4634,17 @@ function confirmedNote(lines) {
 // 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.
 const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 
+// Whether its pass is that of a rewrite you asked for, which its own line under the verdict says: what the one before was
+// blocked for is what you asked it to fix (#710).
+const passedByRewrite = (job) => Boolean(job.refresh && job.refresh.state === "done" && job.check_result
+  && toDate(job.check_result.checked_at) <= toDate(job.refresh.at));
+
 // A draft that passed after the assay blocked a try at it, with what the first was blocked for (#524): the clearest sign
 // the check caught something, and where to read closest. Every finding of that try is there, the first in the sentence
 // and the rest under a toggle, so none goes unread. One that passed first time says nothing here.
 function retriedNote(job) {
   const after = job.passed_after;
-  if (!after || !after.blocked) return null;
+  if (!after || !after.blocked || passedByRewrite(job)) return null;
   const tries = `Passed on the ${ordinal(after.blocked + 1)} try.`;
   const findings = (after.findings || []).length ? after.findings : [after.first].filter(Boolean);
   if (!findings.length) return h("p", { class: "passed-retried" }, `${tries} Read this draft closely before you send it.`);
@@ -4888,16 +4943,22 @@ function refreshButtons(job) {
 
 function refreshBlock(job) {
   const result = job.refresh;
-  if (!result) return null;
+  // Sent, there's nothing left to read through before you send it.
+  if (!result || (job.frozen && result.state === "done")) return null;
   const kind = rewriteOf(job);
   if (result.state === "running") {
     return h("div", { class: "callout refresh-going", tabindex: "-1" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
   }
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
+  if (passedBlock(job)) {
+    return h("div", { class: "callout info rewritten" }, result.unchanged ? `${result.detail.replace(/\.$/, "")}, ${ago(result.at)}.`
+      : [h("strong", {}, `${capitalized(kind.noun)} rewritten ${ago(result.at)}.`), ` The one before is in ${kept}.`]);
+  }
   return h("div", { class: "callout" }, h("strong", {}, `${kind.label} done ${ago(result.at)}`), h("p", {}, result.detail),
     h("p", { class: "muted" }, `Read it through before you send it. The version before this one is in ${kept} in its folder.`));
 }
@@ -4964,8 +5025,13 @@ function draftBlock(job) {
   // The resume is open, to read, or the letter where it's the one that's blocked, or all there is. It scrolls in its own
   // box, so the keyboard needs a stop on it.
   const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
-  const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label,
-    h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind])) : null);
+  // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
+  // what's found names them by number, as the boxes under Edit have them.
+  const reads = job.frozen || (job.status === "ready" && !(job.changed_since_check || []).length);
+  const body = (kind, label) => (reads
+    ? h("div", { class: "prose markdown draft-drawn", tabindex: "0", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
+    : h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind]));
+  const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label, body(kind, label)) : null);
   const edit = job.can_edit ? h("button", { class: "btn small", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
     onclick: () => openEditor(job) }, "Edit") : null;
@@ -5471,16 +5537,21 @@ async function openJob(id, list, advance = false, still = () => true) {
   $("drawer").scrollTop = at;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
   // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
-  const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
-  if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  const { selector, toFix, stay } = focusOnOpen && focusOnOpen.id === id ? focusOnOpen : {};
+  const then = selector ? $("drawer").querySelector(selector) : null;
+  if (selector) focusOnOpen = null;
   if (!wasOpen || !$("drawer").contains(document.activeElement)) {
     const again = wasOpen && !then && focusPlace && focusPlace.layer === $("drawer") ? focusNearest(focusPlace) : null;
     if (again) focusPut(again, focusPlace.el);
     else $("drawer").focus();
   }
   if (then && document.activeElement === $("drawer")) {
-    then.scrollIntoView({ block: "start" });
-    then.focus();
+    if (stay) then.focus({ preventScroll: true });
+    else if (toFix) goToFix(job, selector);
+    else {
+      then.scrollIntoView({ block: "start" });
+      then.focus();
+    }
   }
   return true;
 }

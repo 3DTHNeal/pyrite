@@ -140,7 +140,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |
 | **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. It opens the job at Overview, where the mail and its buttons are. Only your buttons change its status. Until you log what it says or dismiss it, the job isn't also listed under **Follow up**, **Posting down**, **Gone quiet** or **Reach out**, since the mail may be the answer |
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
-| **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many |
+| **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
 | **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
@@ -358,7 +358,7 @@ In the order you'd apply:
 
 - **Before you apply**, when there's something to settle, such as a deadline or what the posting says that costs it points, a note if the posting came down or may be a ghost job, and what dealbreakers it has. When those are all flags, one red box, **Held back by your dealbreakers**, says both.
 - What came back.
-- The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)).
+- The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.
 - **The offer**, for an offer or the one you took.
 - The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
@@ -391,7 +391,9 @@ Before that, the assay's result comes first:
 - Once a draft, your fact bank or the assay itself has changed since, **Changed since the assay passed it** with **Check again**.
 - On a blocked draft, each blocked line once, with where it is and everything it's blocked for after it (never a line the check set aside, such as the contact line or a letter's date), up to four and the rest folded. Then any finding that's about no one line, or why its line can't be said for certain, such as the draft having changed since, and, under a number or term, [the honest ways past it](#a-blocked-number-or-term).
 
-A draft that passed after the assay blocked a try at it says which try passed and what the first was blocked for, every finding of it with the rest folded. A draft blocked again after it had passed, or a pass to clear its warnings that was thrown away, counts no try.
+A draft that passed after the assay blocked a try at it says which try passed and what the first was blocked for, every finding of it with the rest folded. A draft blocked again after it had passed, or a pass to clear its warnings that was thrown away, counts no try. Nor does one that passed because you had it rewritten.
+
+A rewrite that ends with its note still on screen puts you on the verdict, or on why it failed. Once passed, one line under it says which file keeps the version before. If you've gone on to something else, you stay there.
 
 For a draft blocked for a title or a role, each line that's the cause has **This line is honest** right under it. For a line that gives a title your record doesn't hold, first comes the title it calls you and that you can say it as the work instead, with **Edit the draft** before **This line is honest**, whose question names that title and your record's titles.
 
@@ -400,7 +402,7 @@ For a draft blocked for a title or a role, each line that's the cause has **This
 The rest, in order:
 
 - **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
-- **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF.
+- **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF. One that passed, or that you sent, is drawn as it reads, with its headings and bullets. One with something to fix shows the file as written, since what was found names its lines.
 - **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)). It's folded until you've pasted one.
 - **Interview prep**, once a brief is written: the brief, folded under a line that says when it was written, with what the assay asks you to look at and **Open the file**. One you asked for here shows unfolded, where the run's note was.
 - **Fit and interview notes**, folded: the job's `notes.md` as tailoring wrote it, with its headings, lists, tables and links drawn as such.
