@@ -3583,6 +3583,7 @@ async function backToVerdict(id, saved) {
 async function redrawKeeping(id) {
   const drawer = $("drawer");
   const before = panelDrawn.verdict;
+  const was = JSON.parse(panelDrawn.says || "[]")[0];
   let kept = null;
   const still = () => {
     if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
@@ -3599,7 +3600,7 @@ async function redrawKeeping(id) {
   kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
   drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
   if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
-  else if (kept.had && document.activeElement === drawer) {
+  else if (kept.had && (document.activeElement === drawer || focusLost())) {
     const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
     if (again) focusPut(again, kept.had);
   }
@@ -3610,7 +3611,7 @@ async function redrawKeeping(id) {
     now.scrollTop = kept.inside;
   }
   const job = state.jobs.find((j) => j.id === id);
-  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${verdictSaid(job)}`);
+  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
 }
 
 const recheckButton = (job) => (job.can_recheck

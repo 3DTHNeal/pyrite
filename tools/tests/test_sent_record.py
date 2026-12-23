@@ -519,7 +519,7 @@ class TheOpenPanelKeepsUp(OnThePage, Record):
         self.assertEqual(after["tab"], "overview")
         self.assertNotIn("I applied", after["applied"])
         self.assertIn("Blocked by the fact check", drawer)
-        self.assertIn("The assay blocked this draft", said)
+        self.assertEqual(said, "This draft was checked again. 1 line is blocked.")
 
     def test_an_open_form_and_fold_stay_as_they_are(self):
         def look(page, dialogs):

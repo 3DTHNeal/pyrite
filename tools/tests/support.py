@@ -395,11 +395,14 @@ class OnThePage:
                 browser = pw.chromium.launch(headless=True)
                 try:
                     page = browser.new_page(viewport={"width": 1400, "height": 1000})
-                    dialogs = []
+                    dialogs, broke = [], []
                     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
+                    page.on("pageerror", lambda err: broke.append(str(err)))
                     page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{where}")
                     page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
-                    return look(page, dialogs)
+                    seen = look(page, dialogs)
+                    self.assertEqual(broke, [], "The page's own code failed, which it wouldn't have said (#708).")
+                    return seen
                 finally:
                     browser.close()
         finally:

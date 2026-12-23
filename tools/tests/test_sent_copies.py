@@ -466,7 +466,7 @@ class OnThePageWhichWasSent(OnThePage, Copies):
             return said, page.inner_text("#job-panel-documents")
         said, after = self.on_page(look, f"#job-{self.job}")
         self.assertIn("cover-letter.md and resume.md", said)
-        self.assertIn("The copies below are what went out", after)
+        self.assertIn("Kept as they were. Nothing changes them now.", after)
         self.assertRecordIs("v1")
 
 
