@@ -31,6 +31,7 @@ profileStep("roles", {
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
+      showNeeds(Boolean(err));
       if (result) {
         last = result.preview;
         showProspects();
@@ -41,12 +42,32 @@ profileStep("roles", {
     });
     // A role type you're still filling in has no title yet, which the draft refuses, so it waits until you leave it (#690).
     const cards = new Map();
+    const needs = new Map(); // What each role type still needs and the boxes for it, as its card has them.
     let held = null;
     const filling = () => form.tracks.find((t) => !t.removed && !(t.name.trim() && (t.titles.length || t.patterns.length))
       && (t.name.trim() || t.titles.length || t.patterns.length) && cards.has(t) && cards.get(t).contains(document.activeElement)) || null;
     const changed = (now) => {
       held = filling();
-      if (!held) draft(now);
+      if (held) ctx.typing();
+      else draft(now);
+    };
+    // Counted as an edit meanwhile, so the footer's button doesn't grow under the mouse as you press it, and miss (#709).
+    profileHolding = () => Boolean(held);
+    const lacks = (t) => (t.removed ? null : !t.name.trim() && (t.titles.length || t.patterns.length) ? "name"
+      : t.name.trim() && !t.titles.length && !t.patterns.length ? "titles" : null);
+    const showNeeds = (refused) => form.tracks.forEach((t) => {
+      const card = needs.get(t);
+      if (!card) return;
+      card.name.textContent = refused && lacks(t) === "name" ? "Add a name." : "";
+      card.titles.textContent = refused && lacks(t) === "titles" ? "Add at least one job title." : "";
+    });
+    profileRefused = () => {
+      const track = form.tracks.find((t) => lacks(t) && needs.has(t));
+      if (!track) return false;
+      const field = needs.get(track).boxes[lacks(track)];
+      field.scrollIntoView({ block: "center" });
+      field.focus({ preventScroll: true });
+      return true;
     };
     const draft = (now) => send({
       tracks: form.tracks.filter((t) => !t.removed).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
@@ -81,29 +102,20 @@ profileStep("roles", {
       draw();
       return [box, draw];
     };
-    const adder = (placeholder, button, onAdd) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        onAdd(value);
-        field.value = "";
-        field.focus();
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
+    // Text left in a list's box, where a pattern may go too, is added only when it's words.
     // A chip list with its adder underneath.
     const editable = (current, before, opts) => {
       const [box, draw] = chips(current, before, opts);
       if (opts.redraw) opts.redraw.push(draw);
-      return h("div", { class: "stack" }, box, adder(opts.placeholder, opts.button || "Add", (value) => {
+      return h("div", { class: "stack" }, box, profileAdder(ctx, opts.placeholder, opts.button || "Add", (value) => {
         if (!current.includes(value)) current.push(value);
         draw();
         if (opts.redraw) opts.redraw.forEach((again) => again());
         changed(true);
-      }));
+      }, { whole: opts.plain ? undefined : profilePlainWords, attrs: opts.attrs }));
     };
+    // A label's words and its list. Not a <label>, which passes a click on its text to the first chip's button.
+    const listField = (label, ...content) => h("div", { class: "profile-field" }, h("span", {}, label), content);
 
     // ---- Role types ----
     const list = h("div", { class: "stack" });
@@ -165,32 +177,39 @@ profileStep("roles", {
           changed(true);
         });
         refresh();
-        // Not a <label>, which would pass a click on its text to the first chip's button.
-        return h("div", { class: "profile-field" }, h("span", {}, "Only in these industries"), box, pick, warn,
+        return listField("Only in these industries", box, pick, warn,
           h("small", { class: "muted" }, names.length
             ? "With any picked, this role type takes only postings in them, judged as Cities and industries judges them. With none, it takes any."
             : "Add industries under Settings › Cities and industries to pick from them here."));
       };
+      // What it still needs once a draft of it was refused, each under the box that answers it (#709).
+      const need = { name: h("small", { class: "error", id: `role-${at}-name` }), titles: h("small", { class: "error", id: `role-${at}-titles` }) };
+      name.setAttribute("aria-describedby", need.name.id);
+      const titles = editable(track.titles, track.index === null ? [] : was.titles, { placeholder: "A job title, such as data engineer",
+        empty: "No plain titles yet.", plain: true, attrs: { "aria-describedby": need.titles.id } });
+      needs.set(track, { ...need, boxes: { name, titles: titles.querySelector("input") } });
       const card = h("div", { class: "profile-employer" },
         h("div", { class: "row" }, h("small", { class: "muted" }, `${live + 1}.`), name, h("span", { class: "spacer" }),
           move(-1, "Move up", "↑"), move(1, "Move down", "↓"), remove),
-        profileField("Job titles", editable(track.titles, track.index === null ? [] : was.titles,
-          { placeholder: "A job title, such as data engineer", empty: "No plain titles yet." }),
-        "Each matches as whole words in any case, anywhere in a posting's title."),
-        hasPatterns ? profileField("Patterns", chips(track.patterns, track.index === null ? [] : was.patterns,
-          { pattern: true, empty: "No patterns." })[0], "Written by hand in search.toml. They still match as before.") : null,
+        need.name,
+        listField("Job titles", titles, need.titles,
+          h("small", { class: "muted" }, "Each matches as whole words in any case, anywhere in a posting's title.")),
+        hasPatterns ? listField("Patterns", chips(track.patterns, track.index === null ? [] : was.patterns,
+          { pattern: true, empty: "No patterns." })[0], h("small", { class: "muted" }, "Written by hand in search.toml. They still match as before.")) : null,
         h("details", { class: "profile-advanced" }, h("summary", {}, "Add a pattern"),
           h("p", { class: "muted" }, "A regular expression, matched against the title in any case. Plain titles above are easier to get right."),
-          adder("A pattern, such as \\bstaff\\b.*\\bengineer\\b", "Add pattern", (value) => {
+          profileAdder(ctx, "A pattern, such as \\bstaff\\b.*\\bengineer\\b", "Add pattern", (value) => {
             if (!track.patterns.includes(value)) track.patterns.push(value);
             drawTracks();
             changed(true);
-          })),
+          }, { whole: () => false })),
         h("label", { class: "profile-choice" }, level, "Needs a senior title"),
         industries(),
         profileField("What drafts lead with", emphasis, "Saved under Emphasis by track in run-notes.md, which the daily run reads."));
       card.addEventListener("focusout", (e) => {
-        if (held === track && !card.contains(e.relatedTarget)) {
+        // A title left in its box is on its way in, and sends the draft itself.
+        const adding = profileAddBoxes.some((each) => card.contains(each.box) && each.waiting());
+        if (held === track && !card.contains(e.relatedTarget) && !adding) {
           held = null;
           draft(true);
         }
@@ -257,7 +276,7 @@ profileStep("roles", {
       ];
       fill(skillsBox, shown.length ? shown : h("span", { class: "muted" }, "None yet."));
     };
-    const skillAdder = adder("A skill, such as Python or data pipelines", "Add skill", (value) => {
+    const skillAdder = profileAdder(ctx, "A skill, such as Python or data pipelines", "Add skill", (value) => {
       const kept = data.skills.filter((s) => form.keywords.some((row) => row[0] === s.pattern));
       const taken = data.skills.find((s) => s.name.toLowerCase() === value.toLowerCase() && !kept.includes(s));
       if (taken) {
@@ -402,8 +421,8 @@ profileStep("roles", {
           h("section", { class: "stack", "aria-label": "Senior titles" },
             h("b", {}, "Senior titles"),
             h("small", { class: "muted" }, "A role type that needs a senior title takes only titles with one of these words. Top-level words add 10 points, senior ones 5."),
-            profileField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
-            profileField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
+            listField("Top-level words", editable(form.level_top, data.level_top, { placeholder: "Such as principal", empty: "None." })),
+            listField("Senior words", editable(form.level_mid, data.level_mid, { placeholder: "Such as senior", empty: "None." }))),
           h("section", { class: "stack", "aria-label": "Words to drop" },
             h("b", {}, "Words to drop"),
             h("small", { class: "muted" }, "What Never these titles goes by: the words ticked there, and any you add. Each is whole words in any case, so intern doesn't catch Internal. Add \\w* to catch endings."),

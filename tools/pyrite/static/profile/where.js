@@ -92,20 +92,11 @@ profileStep("where", {
       callout.append(h("p", {}, h("a", { href: "#settings/ranking" }, "Settings › Cities and industries")));
     }
 
-    const adder = (placeholder, button, list) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
-        field.value = "";
-        field.focus();
-        draw();
-        changed(true);
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
+    const adder = (placeholder, button, list) => profileAdder(ctx, placeholder, button, (value) => {
+      if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
+      draw();
+      changed(true);
+    }, { whole: () => list === form.places });
 
     const toggle = (key, label) => {
       const box = h("input", { type: "checkbox", checked: form[key], disabled: off });

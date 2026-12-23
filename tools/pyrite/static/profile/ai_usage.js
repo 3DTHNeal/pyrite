@@ -214,20 +214,14 @@ function aiUsageSettings(ctx) {
   };
   const adder = (key, placeholder, button) => {
     const list = form[key];
-    const field = fields[key] = h("input", { type: key === "authors" ? "email" : "text", placeholder, "aria-label": placeholder, disabled: off,
-      spellcheck: "false", autocomplete: "off" });
-    const go = () => {
-      const value = field.value.trim();
-      if (!value) return;
+    const box = profileAdder(ctx, placeholder, button, (value) => {
       const same = key === "authors" ? (item) => item.toLowerCase() === value.toLowerCase() : (item) => item === value;
       if (!list.some(same)) list.push(value);
-      field.value = "";
-      field.focus();
       draw();
       changed();
-    };
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
+    }, { attrs: { type: key === "authors" ? "email" : "text", spellcheck: "false", autocomplete: "off" } });
+    fields[key] = box.querySelector("input");
+    return box;
   };
 
   const boxes = {};

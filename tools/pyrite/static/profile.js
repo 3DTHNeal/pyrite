@@ -31,6 +31,8 @@ let profileFactsToAdd = [];
 let profileFactsFrom = null;
 // Asks before a save, where the open section has something to ask, and says whether to go on.
 let profileSaveAsks = () => true;
+// Goes to what a refused save needs, where the open section knows where that is, and says whether it did.
+let profileRefused = () => false;
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.
@@ -40,11 +42,18 @@ let profileSaveAsks = () => true;
 // before, as after Discard or leaving the section, changes nothing.
 let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
-let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
+let profileDrafting = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
+let profileHolding = () => false; // Whether it's holding back an edit you're partway through.
+let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
+// The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
+const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting());
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
-const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(!profileTyping()));
+const profileSettled = () => {
+  profileAddLeft();
+  return profileSettling ? profileSettling() : Promise.resolve(!profileDrafting());
+};
 
 function profileDrafter(ctx, show) {
   const generation = profileGeneration;
@@ -97,10 +106,55 @@ function profileDrafter(ctx, show) {
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
-    profileTyping = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
+    profileDrafting = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
+}
+
+// ---- A box that adds to a list ----
+// Text left in one is added when you leave it, or save, as if you'd pressed its button: a first job title or a skill
+// was lost without a word (#709). A pattern is never added that way, since it may be half typed: `whole(text)` says
+// which text may be, and all of it may when it's left out.
+let profilePressed = false; // Whether the mouse, or a finger, is down.
+document.addEventListener("pointerdown", () => { profilePressed = true; }, true);
+["pointerup", "pointercancel"].forEach((type) => document.addEventListener(type, () => { profilePressed = false; }, true));
+// Adding moves the page, so with the mouse it waits for the press to land, and comes before what was pressed acts on it.
+document.addEventListener("click", (e) => profileAddLeft(e.target), true);
+
+// Whether text is words and not a pattern, for a box that takes either.
+const profilePlainWords = (text) => !/[\\^$*+?()[\]{}|]/.test(text);
+
+// Adds what's in every box but the one `target` is in.
+function profileAddLeft(target) {
+  profileAddBoxes = profileAddBoxes.filter((each) => each.box.isConnected);
+  profileAddBoxes.filter((each) => !target || !each.box.contains(target)).forEach((each) => each.left());
+}
+
+function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} } = {}) {
+  const off = !ctx.editable;
+  const field = h("input", { type: "text", placeholder: label, "aria-label": label, disabled: off, ...attrs });
+  const put = () => {
+    const value = field.value.trim();
+    field.value = "";
+    add(value);
+  };
+  const go = () => {
+    if (!field.value.trim()) return;
+    put();
+    field.focus();
+  };
+  const box = h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
+  const waiting = () => box.isConnected && Boolean(field.value.trim()) && whole(field.value.trim());
+  const left = () => { if (waiting()) put(); };
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  field.addEventListener("input", () => ctx.typing());
+  box.addEventListener("focusout", () => {
+    // Its button is still in the box, and so is the box when another window comes to the front.
+    if (!profilePressed) setTimeout(() => { if (!box.contains(document.activeElement)) left(); });
+  });
+  profileAddBoxes.push({ box, waiting, left });
+  return box;
 }
 
 // What a draft would do: why it can't, anything to know first, whether saving needs a code, and each file's diff.
@@ -122,6 +176,7 @@ function profileReview(result, err) {
 
 // A press that can't save says why in the review, which may be off the screen.
 function profileShowRefusal() {
+  if (profileRefused()) return;
   const why = $("profile-view").querySelector(".profile-review [role=alert]");
   if (why) why.scrollIntoView({ block: "center" });
 }
@@ -1285,8 +1340,11 @@ function renderProfileStep(root, step) {
   // A new drawing: whatever an earlier one's drafter sends from here on changes nothing.
   profileGeneration += 1;
   profileSettling = null;
-  profileTyping = () => false;
+  profileDrafting = () => false;
+  profileHolding = () => false;
+  profileAddBoxes = [];
   profileSaveAsks = () => true;
+  profileRefused = () => false;
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
