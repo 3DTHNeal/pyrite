@@ -18,6 +18,40 @@ A posting you add is kept whatever the filters think, and still gets a score so 
 
 **Tailor** and **Pass** sit on each row of Prospects, so a quick no doesn't need the panel. The panel's header shows the job's number, which the `pyrite` commands take, and while it's open the address ends in `#job-` and that number, so the link opens the same job again. In the job panel, **J** and **K** step through the list you opened it from, and on a job nothing has been written for yet, **T** tailors it and **P** passes, then the next one opens. [Keys](dashboard.md#keys) says how to turn the letters off, as with a screen reader. A pass shows **Undo** for ten seconds, and a passed job that hadn't been sent offers **Undo pass**, which puts it back where it was. A ready draft is only passed with the button, never a key. To act on many at once, tick their rows, or the box at the head of the table for every posting on show, and use **Tailor these next** or **Pass on these** in the bar that appears above it. One **Undo** puts all of them back. For an employer you've ruled out, **Pass on all from** it, under **More** on any of its jobs' panels, passes on every prospect and draft not yet ready from that employer at once. To keep the daily run off their new postings too, add the employer under **Settings › Dealbreakers**. The first time you open a prospect it's marked as looked at; the Prospects count says how many you haven't opened, and **Not looked at yet** filters to them. This browser remembers the filters you last used. While one leaves postings out, its box is outlined, the count says which filters are on, such as *1 of 4 postings, filtered by track*, and **Show all** clears them.
 
+## Naming places and roles
+
+Where you'll work and which roles you want can be written in plain words, with no regular expressions: `places = ["Springfield, IL", "Oak Park"]` under `[location]`, and `titles = ["data engineer", "platform engineer"]` under each `[[track]]`. **Where you'll work** and **Roles you want** on the Profile tab write them for you.
+
+Each is matched as whole words in any case, with any spacing, commas, hyphens, periods or parentheses between them. So `Springfield, IL` matches "springfield il" but not "Springfield, MO", `St. Louis` matches "St Louis", and `data engineer` matches "Senior Data Engineer" but not "Data Engineering Manager".
+
+They work beside the `local` and `title` patterns, so add a pattern only for what plain words can't say, such as a whole state. A blank workspace starts with `places` and shows `titles` in its example track.
+
+**A place that ends in a US state** matches the state written either way and on either side, so `Springfield, IL` also matches "Springfield, Illinois" and "US-IL-Springfield".
+
+**A place that ends in a country** matches the country written any of its usual ways, on either side, or left out. So `Berlin, Germany` also matches "Berlin, DE", "DE-Berlin" and plain "Berlin". The country can end your place as its code too:
+
+- `London, UK` matches "London, England", "London, United Kingdom", "London, GB" and plain "London", just as `London, United Kingdom` does.
+- `Utrecht, NL` matches "NL-Utrecht".
+
+A US state, a Canadian province or another country after the town is another place, so `Berlin, Germany` doesn't match "Berlin, NH" or "Berlin, Connecticut". That's any country, by its two-letter code just after the town ("Valencia, VE") or by name anywhere after it ("Valencia, Carabobo, Venezuela"), with two exceptions:
+
+- The place's own country follows too.
+- The code is one of that country's own states, Länder, provinces or cantons, as in "Gurugram, HR" (Haryana), "Munich, BY" (Bavaria) or "Curitiba, PR" (Paraná).
+
+### A code that means two places
+
+Some of a country's own codes are a US state's too, as India's OR and TN, Switzerland's NE, Australia's WA or Brazil's SC are. After a town Pyrite or the Census list knows in that state, such a code is the US state. So `Salem, India` doesn't take "Salem, OR" and `Geneva, Switzerland` doesn't take "Geneva, NE", unless the country follows ("Salem, OR, India"). After any other town it's the region, so `Perth, Australia` still takes "Perth, WA" and `Coimbatore, India` "Coimbatore, TN".
+
+A code that is a US state's as well as a country's (CA, DE, IN, IL, CO, AR, ID) is read as it is for deadlines ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)):
+
+- **A town Pyrite knows.** `Hamburg, DE` is in Germany, as Pyrite knows Hamburg, and `Wilmington, DE` in Delaware, as Pyrite knows Wilmington and the Census list of places has it there. Once that list is downloaded, a town it has nothing of in the state counts in both.
+- **A town it doesn't know, before then,** is read as the state, as it always was. It matches a posting that writes it the same way, whatever that pays, as well as the town written with the state's name, but not with the country's. **Where you'll work** says so when you add it, and so does **Settings › Dealbreakers** for a place you avoid: write the country's name, as `Kassel, Germany`, to say which. A town Pyrite knows in the state, such as Chicago, Denver, Indianapolis or Boise, gets no such note.
+
+A posting's place is read the same way, with its pay and its link to go on too, so its score and its deadline never put it in different countries:
+
+- "Kassel, DE" paying in euros is in Germany, and matches `Kassel, Germany`, and `Kassel, DE` too, as it's written the same. With your place `Kassel, Germany` it's in Germany whatever it pays.
+- "Wilmington, DE" is in Delaware, so `Wilmington, Germany` doesn't take it.
+
 ## Miles from home
 
 Local can mean within so many miles of where you live, so the towns nearby needn't each be listed. Set `home`, a town and its state or a ZIP code, and `radius_miles` under `[location]`, or **Home and distance** under [Where you'll work](profile.md#where-youll-work):
