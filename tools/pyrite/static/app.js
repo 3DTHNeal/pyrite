@@ -3074,9 +3074,27 @@ function refreshEnded(job) {
   announce(`${label} for ${job.company}: ${job.title} ${run.state === "failed" ? "failed" : "finished"}. ${run.detail || ""}`.trim());
 }
 
+// What Tailor these now made, by the drafts checked since it started: which can go and which are blocked, with no usage
+// figures, which Sources has (#684). "" when it wrote none, and the run's own words say why.
+function batchSaid(task, jobs) {
+  const made = jobs.filter((job) => !job.applied_at && job.check_result && toDate(job.check_result.checked_at) >= toDate(task.started_at));
+  const [ready, blocked] = ["ready", "needs_fix"].map((status) => made.filter((job) => job.status === status));
+  if (!ready.length && !blocked.length) return "";
+  const are = (count) => `${count} ${count === 1 ? "is" : "are"}`;
+  const drafts = (some) => `${plural(some.length, "draft")} ${some.length === 1 ? "is" : "are"}`;
+  const said = ready.length === 1 && !blocked.length ? `${ready[0].company} is ready to send.`
+    : blocked.length === 1 && !ready.length ? `${blocked[0].company}'s draft is blocked by the fact check.`
+    : !ready.length ? `${drafts(blocked)} blocked by the fact check.`
+    : `${drafts(ready)} ready to send${blocked.length ? `, ${are(blocked.length)} blocked` : ""}.`;
+  // Those it was asked for and didn't write, such as past its limit or where Claude failed.
+  const [, wrote, asked] = /Tailored (\d+) of (\d+) waiting/.exec(task.detail || "") || [0, 0, 0];
+  const left = asked - wrote;
+  return left > 0 ? `${said} ${plural(left, "draft")} ${left === 1 ? "wasn't" : "weren't"} written; Sources says why.` : said;
+}
+
 // A run's end in a line: what it made, or that it failed and why, as To do's Judge item and the status line say. Focus
 // that was on the Judge item, lost, or on the run's button goes to what the run made, not to whatever item took the
-// Judge item's place: the field report on To do, or Ready to send on the Pipeline.
+// Judge item's place: the field report on To do, or Ready to send on the Pipeline and on an emptied Being tailored.
 function runEnded(kind, task, focusWas) {
   const run = RUNS[kind];
   if (task.state === "failed") {
@@ -3093,10 +3111,15 @@ function runEnded(kind, task, focusWas) {
   const report = state.briefing;
   const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
   if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
-  else announce(`${run.name} finished: ${task.detail}`);
+  else {
+    const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
+    announce(said || `${run.name} finished: ${task.detail}`);
+    if (said) toast(said, null, false);
+  }
   if (!focusWas) return;
   const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
-    : !$("view-pipeline").hidden ? $("board").querySelector(`.column[data-column="${COLUMNS.findIndex((c) => c.slug === "ready")}"] h3`) : null;
+    : !$("view-pipeline").hidden ? $("board").querySelector(`.column[data-column="${COLUMNS.findIndex((c) => c.slug === "ready")}"] h3`)
+    : !$("view-stage").hidden ? $("stage-page").querySelector(".to-ready") : null;
   if (!target) return;
   target.scrollIntoView({ block: "nearest" });
   target.focus();

@@ -79,7 +79,7 @@ A third, **Tailor these now**, sits in the **Being tailored** column of the Pipe
 
 Every other Claude button, such as **Refresh resume** or **Interview prep**, asks the same way, its estimate first and what its run sends last, and one that starts without asking, such as a web search, says both in the line beside it. The status pop-up ends with the last 7 days of Claude calls and **See Claude usage**, which opens the table on the **Sources** tab.
 
-Each runs in the background, shows its progress in the status line while the crystal beside the name throws sparks, and refuses to start while one of its kind is already going. The Claude run and the tailoring batch also refuse to start while the other is going, since both write drafts. The demo starts none of them. A run that stopped because a file under `profile/` changed while it wrote offers **I made this change** in the status line: [When your profile changes during a run](schedule.md#when-your-profile-changes-during-a-run) says what it does.
+Each runs in the background, shows its progress in the status line while the crystal beside the name throws sparks, and refuses to start while one of its kind is already going. The Claude run and the tailoring batch also refuse to start while the other is going, since both write drafts. When the batch ends, the page says which drafts are ready to send and which are blocked, and Being tailored, once empty, has **Ready to send**. The demo starts none of them. A run that stopped because a file under `profile/` changed while it wrote offers **I made this change** in the status line: [When your profile changes during a run](schedule.md#when-your-profile-changes-during-a-run) says what it does.
 
 ## The to-do list
 

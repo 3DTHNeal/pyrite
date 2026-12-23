@@ -3,6 +3,7 @@ for the whole draft (#578), Save and check, Add round and Interview prep saying 
 (#577), and a Claude run's end said once, with focus on what it made (#576). One shared region says each
 result, and what's worked out again as you type only when it has changed. And the single-letter keys can be turned off
 (#581), with the Keys list saying what T does in each case (#565)."""
+import json
 import re
 import threading
 import unittest
@@ -15,6 +16,7 @@ import support
 from support import CFG, LETTER, RESUME, WORKSPACE, Base
 
 from pyrite import daily, options, pipeline, prep, server, store
+from test_job_panel import node
 
 assert support  # imported first, for the throwaway workspace
 
@@ -431,20 +433,81 @@ class RunEnds(InTheBrowser):
         self.assertEqual(focused["id"], "briefing")
         self.assertEqual(len(log), 1, log)
 
-    def test_a_tailoring_batch_ending_on_the_pipeline_focuses_ready_to_send(self):
-        self.job("shortlisted")
+    def judged(self, name: str, status: str, at: str | None = None) -> int:
+        """A draft the batch wrote, checked just now."""
+        job = self.add(status=status, source_id=name, company=name, title="Firmware Engineer", description="A posting.")
+        errors = [] if status == "ready" else ["Resume has numbers not in the fact bank: 77"]
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?",
+                          (json.dumps({"ok": not errors, "errors": errors, "warnings": [], "checked_at": at or store.now()}), job))
+        self.conn.commit()
+        return job
+
+    USED = " Used 2 Claude calls, under a minute, about 8k tokens; in the last 7 days, 3 Claude calls."
+
+    def batch(self, drafts: dict[str, str], detail: str, address: str, before=lambda page: None) -> tuple[str, dict, str]:
+        """A Tailoring batch that ends having left those drafts at those stages: what was said, what has focus, the toast."""
+        waiting = self.job("shortlisted")
+        self.judged("Long Ready", "ready", "2026-01-02T08:00:00+00:00")
         task = self.running("tailor")
 
         def look(page):
-            page.wait_for_selector("#board .column")
-            page.evaluate("() => document.activeElement.blur()")
-            self.finish(task, "Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
-            page.wait_for_function("() => document.getElementById('said').textContent.includes('finished')", timeout=20000)
-            return self.said(page), self.focused(page)
+            page.wait_for_function("() => state && state.tasks && state.tasks.tailor")
+            before(page)
+            for name, status in drafts.items():
+                self.judged(name, status)
+            self.conn.execute("DELETE FROM jobs WHERE id = ?", (waiting,))
+            self.finish(task, detail + self.USED)
+            page.wait_for_function("() => document.getElementById('said').textContent", timeout=20000)
+            page.wait_for_timeout(200)
+            return self.said(page), self.focused(page), page.locator("#toast").inner_text()
+        return self.browse(look, address)
 
-        said, focused = self.browse(look, "#pipeline")
-        self.assertEqual(said, "Tailoring batch finished: Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
+    def test_a_tailoring_batch_ending_on_the_pipeline_focuses_ready_to_send(self):
+        said, focused, toast = self.batch({"Acme Robotics": "ready"}, "Tailored 1 of 1 waiting draft: 1 ready.", "#pipeline",
+                                          lambda page: page.evaluate("() => document.activeElement.blur()"))
+        self.assertEqual((said, toast), ("Acme Robotics is ready to send.",) * 2)
         self.assertIn("Ready to send", focused["text"])
+
+    def test_on_being_tailored_the_way_on_is_there_and_has_focus(self):
+        # The page emptied to "Nothing is waiting to be written", and nothing said the draft was ready (#684).
+        said, focused, _toast = self.batch({"Acme Robotics": "ready"}, "Tailored 1 of 1 waiting draft: 1 ready.", "#pipeline/tailoring")
+        self.assertEqual(said, "Acme Robotics is ready to send.")
+        self.assertEqual((focused["tag"], focused["text"]), ("BUTTON", "Ready to send"))
+
+
+class BatchSaid(unittest.TestCase):
+    """What a tailoring batch made, in the drafts' own terms and with no usage figures (#684)."""
+    START = "2026-01-05T09:00:00+00:00"
+    DETAIL = "Tailored {} of {} waiting drafts: as counted. Used 5 Claude calls, 40k tokens."
+
+    def said(self, drafts, made=None, of=None):
+        jobs = [{"company": name, "status": status, "check_result": {"checked_at": at}} for name, status, at in drafts]
+        count = len(drafts) if made is None else made
+        task = {"started_at": self.START, "detail": self.DETAIL.format(count, count if of is None else of)}
+        return node(["plural", "toDate", "batchSaid"], f"((batch) => batch)(batchSaid({json.dumps(task)}, {json.dumps(jobs)}))")
+
+    def test_each_mix(self):
+        during, before = "2026-01-05T09:05:00+00:00", "2026-01-05T08:00:00+00:00"
+        ready = [(f"R{n}", "ready", during) for n in range(3)]
+        blocked = [(f"B{n}", "needs_fix", during) for n in range(2)]
+        for drafts, rest, said in (
+            (ready[:1], {}, "R0 is ready to send."),
+            (blocked[:1], {}, "B0's draft is blocked by the fact check."),
+            (ready, {}, "3 drafts are ready to send."),
+            (ready + blocked[:1], {}, "3 drafts are ready to send, 1 is blocked."),
+            (ready[:1] + blocked, {}, "1 draft is ready to send, 2 are blocked."),
+            (blocked, {}, "2 drafts are blocked by the fact check."),
+            # A draft from before the batch isn't its own.
+            ([*ready[:1], ("Old", "ready", before)], {"made": 1}, "R0 is ready to send."),
+            # What it didn't get to, or Claude failed on, isn't left out.
+            (ready[:1], {"of": 3}, "R0 is ready to send. 2 drafts weren't written; Sources says why."),
+            (ready[:1], {"of": 2}, "R0 is ready to send. 1 draft wasn't written; Sources says why."),
+            # None written: the run's own words.
+            ([("Old", "ready", before)], {"made": 0}, ""),
+            ([], {}, ""),
+        ):
+            with self.subTest(drafts=drafts, rest=rest):
+                self.assertEqual(self.said(drafts, **rest), said)
 
 
 class Headline(unittest.TestCase):

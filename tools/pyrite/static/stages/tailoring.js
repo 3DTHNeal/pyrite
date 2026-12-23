@@ -508,7 +508,12 @@ stagePage("tailoring", {
     const tasks = state.tasks || {};
     return ctx.jobs.length || (tasks.tailor && tasks.tailor.state === "running") ? [tailoringBatchButton()] : [];
   },
-  empty: "Nothing is waiting to be written. A prospect comes here when Claude judges it a fit, or when you pick it with Tailor a resume next.",
+  empty() {
+    const ready = stageJobs(stageColumn("ready")).length;
+    if (!ready) return "Nothing is waiting to be written. A prospect comes here when Claude judges it a fit, or when you pick it with Tailor a resume next.";
+    return h("div", { class: "stack" }, h("p", {}, h("strong", {}, "Nothing left to write."), ` ${plural(ready, "draft")} ${ready === 1 ? "is" : "are"} ready.`),
+      h("p", {}, h("button", { class: "btn primary to-ready", type: "button", onclick: () => showTab("pipeline/ready") }, "Ready to send")));
+  },
   render(ctx) {
     const settings = tailoringSettings();
     const next = tailoringNextRun();
