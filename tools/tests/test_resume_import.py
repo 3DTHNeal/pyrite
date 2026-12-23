@@ -19,7 +19,7 @@ import support
 from support import CODE_ROOT
 
 import build_resume
-from pyrite import cli, doctor, profile, resumeimport, server, steps, store, workspace
+from pyrite import cli, doctor, factsdoc, profile, resumeimport, server, steps, store, workspace
 
 EXAMPLE = CODE_ROOT / "example" / "profile" / "resume.md"
 HAVE_DOCX = importlib.util.find_spec("docx") is not None
@@ -714,8 +714,8 @@ class FromTheDashboard(Tmp):
         self.assertFalse(any("The name was in capitals" in note for note in found["read"]["notes"]))  # It's yours, as you spell it.
         self.assertEqual(set(found["changes"]), {"resume", "facts", "letter"})
         self.assertEqual([d["path"] for d in found["diffs"]], ["profile/resume.md", "profile/facts.md", "profile/cover-letter.md"])
-        self.assertIn("Fills in the Contact line of profile/facts.md", " ".join(found["notes"]))
-        self.assertIn("Fills in the Timeline of profile/facts.md", " ".join(found["notes"]))
+        doc = factsdoc.Doc(found["changes"]["facts"])  # Said once, in the sentence above the diffs (#689).
+        self.assertTrue(doc.contact() and doc.timeline(set())[0])
         self.assertEqual({key: profile.read(key) for key in ("resume", "facts")}, before)
         self.assertEqual(self.leftovers(), was)  # The file isn't kept.
 

@@ -587,20 +587,20 @@ function profileStatusPill(step) {
   return pill(step.status === "not_set" && step.required ? "warn" : tone, label);
 }
 
-function profileNeeds() {
-  const items = profileData.needs;
+// `carded` says the resume's card is on show above, which says and does the same as its item here (#689).
+function profileNeeds(carded) {
+  const items = profileData.needs.filter((item) => !(carded && item.card));
   const list = items.length ? items.map((item) => {
     // `tab` is where an optional one is written, without that section waiting on it.
     const step = profileSection(item.step || String(item.tab || "").replace(/^profile\//, ""));
-    // The import's card is right above, with what this would say and the button this presses.
     const here = item.action === "pick-resume";
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), here ? null : h("small", {}, withCode(item.detail))),
+      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
       here ? h("button", { class: "btn small", type: "button", onclick: profilePickResume }, "Pick a resume…")
       : step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
-  }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
+  }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, items.length < profileData.needs.length ? "Nothing else needs you." : "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
   return h("section", { class: "panel profile-needs", "aria-label": "Needs you" },
     // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537).
@@ -830,7 +830,7 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     ...(profileDone ? [setup, resume] : [resume, setup]),
-    profileNeeds(),
+    profileNeeds(Boolean(resume)),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
   if (profileJustDone && setup) {

@@ -267,7 +267,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         if {"profile/facts.md", "profile/resume.md"} <= set(blank):
             # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
             # (#634). `action` has the page offer the file picker itself.
-            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume",
+            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume", "card": True,
                      "detail": "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and fills in "
                                "your contact details, work history and master resume."}
         todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.", "fix": _blank_fix(blank), **shown})

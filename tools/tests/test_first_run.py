@@ -125,14 +125,29 @@ class FirstRun(unittest.TestCase):
             gold = lambda: page.locator("#profile-view .btn.primary:visible").all_inner_texts()
             order = "() => [...document.querySelectorAll('#profile-view section.panel')].map((s) => s.className.replace('panel ', ''))"
             before, sections, words = gold(), page.evaluate(order), page.inner_text("#profile-view")
-            with page.expect_file_chooser():
-                page.click(".profile-needs button:has-text('Pick a resume…')")
+            asked = lambda: (page.inner_text(".profile-needs"), page.locator(".profile-need:not(.info)").count())
+            needs = [asked()]
             self.import_resume(page, base, CV)
+            boxes = page.locator(".profile-import .callout").all_inner_texts()
+            needs.append(asked())
             page.click(".profile-import button:has-text('Save these')")
             page.wait_for_selector(".profile-imported")
-            return before, sections, words, gold(), page.evaluate(order)
+            needs.append(asked())
+            after, then = gold(), page.evaluate(order)
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders:has-text('Next, draft fact lines')")  # To do has no card, so it keeps it.
+            page.goto(f"{base}/#profile")
+            page.click(".profile-imported button:has-text('Not now')")
+            page.wait_for_selector(".profile-needs:has-text('no achievements yet')")
+            return before, sections, words, after, then, needs, boxes
 
-        before, sections, words, after, then = self.browse(look)
+        before, sections, words, after, then, needs, boxes = self.browse(look)
+        # Each step is said once: the card says it, so Needs you leaves it out and counts one fewer (#689).
+        for said, listed in needs:
+            self.assertNotIn("tart with your resume", said)
+            self.assertNotIn("Next, draft fact lines", said)
+            self.assertEqual(int(re.search(r"(?i)needs you · (\d+)", said).group(1)), listed, said)
+        self.assertEqual([box for box in boxes if "Fills in" in box], [])
         self.assertEqual(before, ["Pick a resume…"])
         self.assertEqual(sections[:3], ["profile-import", "profile-setup", "profile-needs"])
         self.assertEqual(words.count("with no AI"), 1)
