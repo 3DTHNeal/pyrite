@@ -45,6 +45,10 @@ MIN_ROWS = 1000
 ZIP = re.compile(r"\d{5}")
 # A ZIP code inside a posting's place, as in "Madison, WI 53703", which says nothing the town and state don't.
 _ZIP_IN = re.compile(r"\b\d{5}(?:-\d{4})?\b")
+# Where one place a posting lists ends and the next begins.
+_LISTED = re.compile(r"[|;]|\s+or\s+")
+# Longer than any place that names only a town, or a few.
+MAX_ALONE = 200
 # Workday's way of writing a place: "US-WI-Madison" or "USA-WI-Madison".
 _CODED = re.compile(r"^\s*(?:US|USA)\s*-\s*([A-Z]{2})\s*-\s*(.+?)\s*$")
 # What separates the parts of a place: commas, slashes and brackets, and a dash with space around it, since a dash
@@ -324,7 +328,7 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
     """Each (town, state) a posting's place could be naming, likeliest first. "Madison, WI | Chicago, IL" gives both;
     "Madison" alone gives nothing, since a town without its state could be in any of several."""
     found: list[tuple[str, str]] = []
-    for place in re.split(r"[|;]|\s+or\s+", location or ""):
+    for place in _LISTED.split(location or ""):
         place = _undot(place)
         coded = _CODED.match(place)
         if coded and coded.group(1) in score.US_STATES:
@@ -361,7 +365,7 @@ def towns(location: str) -> list[tuple[str, str]]:
     ("madison", "WI") and ("toronto", ""). A town abroad, or one written without its state, is the first part of its
     place. "Remote - US" names none."""
     found: list[tuple[str, str]] = []
-    for place in re.split(r"[|;]|\s+or\s+", location or ""):
+    for place in _LISTED.split(location or ""):
         pairs = towns_and_states(place)
         if pairs:
             found.append((_town_name(pairs[0][0]), pairs[0][1]))
@@ -371,6 +375,24 @@ def towns(location: str) -> list[tuple[str, str]]:
         if parts and _town_name(parts[0]):
             found.append((_town_name(parts[0]), ""))
     return found
+
+
+@lru_cache(maxsize=5000)
+def towns_alone(location: str) -> tuple[str, ...]:
+    """The town each place a posting lists names, as it's compared, when none of them says more than a town, which may
+    have the words boards put round one (`_NOT_NAME`) and the US: "Greater Boston", "Boston HQ" and "Boston, United
+    States" give ("boston",). () when any says more, as a state, a country or a second town does."""
+    found = []
+    if len(location) > MAX_ALONE:
+        return ()
+    for place in _LISTED.split(location):
+        if not place.strip():
+            continue
+        parts = [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+        if len(parts) != 1 or not _town_name(parts[0]):
+            return ()
+        found.append(_town_name(parts[0]))
+    return tuple(dict.fromkeys(found))
 
 
 def _town_name(town: str) -> str:

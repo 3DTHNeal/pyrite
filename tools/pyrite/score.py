@@ -14,7 +14,9 @@ from . import nearby, phrases, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 9
+VERSION = 10
+# The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
+TOWN_ALONE_VERSION = 10
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -620,6 +622,41 @@ def your_place(location: str, cfg: dict[str, Any], description: str = "", link: 
     return matched_place(matchers, raw, *_readings(raw, description, link, cfg))
 
 
+@lru_cache(maxsize=64)
+def _your_towns(places: tuple[str, ...]) -> dict[str, list[tuple[str, str]]]:
+    """Each town in these places that has its state with it, by its name as it's compared: as written, and the state."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for place in places:
+        for town, state in nearby.towns_and_states(place)[:1]:
+            found.setdefault(nearby._town_name(town), []).append((town, state))
+    return found
+
+
+def names_your_town(location: str, loc_cfg: dict[str, Any], description: str = "", link: str = "") -> bool:
+    """Whether a posting's place is only your town, with no state, as "Boston" or "Boston HQ" is when "Boston, MA" is a
+    place of yours, or your home with miles set. It could be another Boston, so it's no more than a place Pyrite isn't
+    sure of, and not even that where something says it's another: a town better known abroad, as Dublin is to someone in
+    Dublin, OH; the posting's link or pay, as in `deadline.state_or_country`; or the town written with another state's
+    code in the posting, and never with yours."""
+    from . import deadline  # Imported here, as it imports this module.
+    home = [str(loc_cfg["home"])] if loc_cfg.get("home") and nearby.radius(loc_cfg) is not None else []
+    yours = _your_towns((*_plain(loc_cfg.get("places")), *home))
+    towns = nearby.towns_alone(location) if yours else ()
+    if not towns or any(town not in yours for town in towns):
+        return False
+    if _foreign(location) or any(town in known for town in towns for known in deadline._TOWNS_ABROAD_BY_CODE.values()):
+        return False
+    pays = deadline._pay_currencies(description)
+    if deadline.link_country(link) not in (None, "US") or (pays and "USD" not in pays):
+        return False
+    for town in towns:
+        states = {found[1] for name, _ in yours[town]
+                  for found in re.finditer(rf"(?<!\w)(?i:{_words(_place_words(name))})\s?,\s?({'|'.join(US_STATES)})\b", description)}
+        if states and not states & {state for _, state in yours[town]}:
+            return False
+    return True
+
+
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
     """Return local, remote, unknown or out. A code a US state shares with a country is read by the posting's pay
     (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
@@ -658,6 +695,8 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
             _all_foreign(place) or (STATE_LIMITED.search(place) and not _open_from_home(place, state)) for place in places) else "remote"
 
     if not text.strip() or MULTI_LOCATION.match(text):
+        return "unknown"
+    if not is_remote and names_your_town(raw, loc_cfg, description, link):
         return "unknown"
     return "unknown" if loc_cfg.get("accept_relocation") else "out"
 

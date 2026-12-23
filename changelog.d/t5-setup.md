@@ -7,3 +7,4 @@
 - What you've typed in an add box on **Roles you want**, **Where you'll work**, **Off limits** and **AI usage review** is added when you leave the box or save. A first job title used to be refused and a skill dropped if you hadn't pressed **Add**. Patterns still wait for the button.
 - A role type saved with no job title puts you in its title box, with the reason under it.
 - A press on **Profile** gives a screen reader one short message. **Workspace and backup** and **Tools check** used to read out the whole page, and keeping a fact read the file's changes. **Back up now** keeps the keyboard on it.
+- A posting whose place is only your town, such as "Boston", "Boston HQ" or "Greater Boston" when you said Boston, MA, is kept as a place Pyrite isn't sure of. It used to be dropped. The next board check reads again the ones left out for it.
