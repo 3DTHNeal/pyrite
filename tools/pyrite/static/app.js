@@ -5964,7 +5964,13 @@ function paletteGo(index) {
   $("palette").close();
   // A view or an action belongs to the page behind the job panel, so the panel closes first. A job opens in it.
   if (openJobId && !entry.job) closeDrawer();
+  const had = document.activeElement;
+  const at = tabAddress();
   entry.go();
+  // A page, a section or the guide opens on its title, unless it put focus somewhere itself (#732), or you chose to stay
+  // with what you're typing.
+  const stayed = tabAddress() === at && (profilePending || profileTyping());
+  if (["View", "Section", "Guide"].includes(entry.kind) && document.activeElement === had && !stayed) focusOnTitle();
 }
 
 // What the job panel covers while it's open.
@@ -6814,8 +6820,12 @@ function addressNamed() {
 async function followAddress() {
   const id = jobInAddress();
   if (!id) {
+    // A link out of a job's panel lands on what it names, though closing the panel gave focus back to what opened it
+    // (#727). Going back to the page the panel was over leaves it there.
+    const from = openJobId ? tabAddress() : null;
     if (openJobId) closeDrawer();
     showTab(addressNamed());
+    if (from !== null && tabAddress() !== from) focusOnTitle();
   } else if (id !== openJobId) {
     const opened = await openJob(id);
     if (opened) return;
