@@ -374,7 +374,8 @@ class InTheBrowser(Folder, Base):
             page.wait_for_function("() => document.querySelectorAll('#settings-form .settings-section h2').length > 15")
             found = page.evaluate("""(typed) => Object.fromEntries(typed.map((words) => [words, paletteMatch(paletteEntries(), words).slice(0, 3).map((e) => e.label)]))""",
                                   ["pause", "notifications", "updates", "taxes", "password", "unemployment", "limit", "reply detection", "applying", "housing", "model",
-                                   "sponsor", "visa", "ghost", "flags"])
+                                   "sponsor", "visa", "ghost", "flags", "export", "spreadsheet", "csv", "excel", "download", "second folder", "restore",
+                                   "git", "stop the dashboard", "glossary", "meaning"])
             panels = page.evaluate("""() => [...document.querySelectorAll('#settings-form .settings-section')].flatMap((section) =>
                 [...section.querySelectorAll('h2')].map((h2) => `settings/${section.dataset.section} ${h2.textContent}`))""")
             return found, panels, page.evaluate("paletteEntries().map((e) => e.label)")
@@ -387,6 +388,13 @@ class InTheBrowser(Folder, Base):
                              ("model", "Model and effort"), ("sponsor", "Dealbreakers"), ("visa", "Dealbreakers"), ("ghost", "Dealbreakers"), ("flags", "Flags")):
             with self.subTest(typed=typed):
                 self.assertEqual(found[typed][0], first, found[typed])
+        # What's at the foot of Workspace and backup, and the word people look a word up by (#717).
+        for typed in ("export", "spreadsheet", "csv", "excel", "download", "second folder", "restore", "git", "stop the dashboard"):
+            with self.subTest(typed=typed):
+                self.assertIn("Workspace and backup", found[typed], found[typed])
+        for typed in ("glossary", "meaning"):
+            with self.subTest(typed=typed):
+                self.assertEqual(found[typed][:1], ["Words Pyrite uses"])
         self.assertIn("Unemployment benefits", found["unemployment"])
         # The places come from the server and the panels are drawn by the page, so a panel added to one and not the other fails here.
         named = {f"{place['tab']} {place['label']}" for place in server._places() if place.get("panel")}

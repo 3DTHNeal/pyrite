@@ -685,8 +685,10 @@ def _warned_words(warned: int, of: int) -> str:
 OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocation": ("Local taxes at home",),
               "ranking": ("Points", "Cities", "Industries"),
               "dealbreakers": ("Listings", "Places, employers and words", "Flags", "What these hold back now")}
-# Words someone may look for that a section's own name doesn't have.
-ALSO = {"dealbreakers": "sponsorship visa ghost", "mail": "password", "work_search": "unemployment"}
+# Words someone may look for that a place's own name doesn't have, by the address that opens it.
+ALSO = {"settings/dealbreakers": "sponsorship visa ghost", "settings/mail": "password", "settings/work_search": "unemployment",
+        "profile/workspace": "export spreadsheet csv excel download second folder restore git stop the dashboard",
+        "help/words": "glossary meaning"}
 
 
 @functools.lru_cache(maxsize=1)
@@ -703,13 +705,15 @@ def _places() -> list[dict[str, Any]]:
     found += [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"},
               {"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}]
     panels = {section["id"]: tuple(panel["title"] for panel in section["panels"]) for section in options.SECTIONS}
+    for place in found:
+        if place["tab"] in ALSO:
+            place["also"] = ALSO[place["tab"]]
     for place in [place for place in found if place["tab"].startswith("settings/")]:
         section = place["tab"].partition("/")[2]
-        if section in ALSO:
-            place["also"] = ALSO[section]
         found += [{"label": title, "where": f"Settings, {place['label']}", "tab": place["tab"], "panel": True}
                   for title in panels.get(section, ()) + OWN_PANELS.get(section, ())]
-    return found + [{"label": title, "where": "Help", "tab": f"help/{name}", "also": name} for name, title in _guide_places(guide.DOCS)]
+    return found + [{"label": title, "where": "Help", "tab": f"help/{name}",
+                     "also": f"{name} {ALSO.get(f'help/{name}', '')}".strip()} for name, title in _guide_places(guide.DOCS)]
 
 
 def _gaps_order(found: dict[str, Any]) -> list[dict[str, Any]]:

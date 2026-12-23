@@ -2,3 +2,4 @@
 
 - To do says a blocked draft you edited once: "Edit 2 lines your facts don't back." After an update to the assay, a ready draft says "The assay was updated since it passed this. Check it again before you send it.", in To do, the job's panel and Ready to send (#705).
 - To do's **Judge**, **How it went** and **Follow up** start with what to do, so a phone doesn't cut them off before it: "Claude judges them and drafts the best: about 6 to 25 calls on your plan." (#716)
+- Go to finds Workspace and backup by "export", "spreadsheet", "second folder" and "restore", and Words Pyrite uses by "glossary" (#717).
