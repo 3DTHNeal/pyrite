@@ -6,6 +6,11 @@ counts as local. A posting counts when a place it names, as a town and its state
 places and within that many miles of home. A place the list doesn't have, or one written without its state, isn't
 measured, so the towns you name under `places` still count as they always have.
 
+A city you name counts as its area. A town and its state under `places`, or a preferred city under [promote], takes in
+every place within area_miles of the city's edge, 20 unless set, since a suburb is as good as the city to someone
+travelling to it. The edge is worked out from the city's land, as if it were a circle, so a large city reaches farther
+than a small one. A city written without its state could be any of several, so it has no area.
+
 The list is the Census Bureau's Gazetteer of places, and of ZIP code areas for a home written as a ZIP code: public
 files, with no key or account. Each is downloaded once, trimmed to the names and coordinates, and kept in the
 workspace's data/places/. Nothing about you is sent, since the same file is downloaded whoever asks, and the distances
@@ -21,6 +26,7 @@ import threading
 import unicodedata
 import urllib.error
 import zipfile
+from collections.abc import Iterable
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -37,6 +43,11 @@ FILES = {"place": "places.tsv", "zcta": "zips.tsv"}
 TIMEOUT = 60
 EARTH_MILES = 3958.8
 MAX_RADIUS = 250
+# How far past its own edge a city you name reaches, unless area_miles under [location] says, and the most it may.
+AREA_MILES = 20
+MAX_AREA = 100
+# The farthest a city's edge is taken to be from its middle. A few places are a whole borough of wilderness.
+MAX_EDGE = 20
 # Nearby towns shown when you set home, as a check that it's the home you meant.
 TOWNS_SHOWN = 12
 # Fewer places than this in a downloaded list means it isn't the list it should be.
@@ -197,7 +208,8 @@ def _trim(kind: str, rows: list[dict[str, str]]) -> list[str]:
         if kind == "place":
             state, name = row["USPS"].upper(), " ".join(row["NAME"].split())
             if re.fullmatch(r"[A-Z]{2}", state) and name and "\t" not in name:
-                kept.append(f"{state}\t{name}\t{lat:.5f}\t{lon:.5f}")
+                land = _coordinate(row.get("ALAND_SQMI", ""), 0, 1_000_000)
+                kept.append(f"{state}\t{name}\t{lat:.5f}\t{lon:.5f}" + (f"\t{land:.2f}" if land is not None else ""))
         elif ZIP.fullmatch(row["GEOID"]):
             kept.append(f"{row['GEOID']}\t{lat:.5f}\t{lon:.5f}")
     return kept
@@ -261,11 +273,26 @@ def _places(stamp: tuple[str, float]) -> dict[tuple[str, str], list[tuple[float,
     with Path(stamp[0]).open(encoding="utf-8") as handle:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
-            if len(parts) != 4 or line.startswith("#"):
+            if len(parts) not in (4, 5) or line.startswith("#"):
                 continue
             point = (float(parts[2]), float(parts[3]))
             for name in names(parts[1]):
                 found.setdefault((parts[0], name), []).append(point)
+    return found
+
+
+@lru_cache(maxsize=2)
+def _edges(stamp: tuple[str, float]) -> dict[tuple[float, float], float]:
+    """How far each place's edge is from its middle, in miles, by its point: the radius of a circle with its land. A list
+    kept before Pyrite kept the land has none."""
+    found: dict[tuple[float, float], float] = {}
+    if not stamp[1]:
+        return found
+    with Path(stamp[0]).open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 5 and not line.startswith("#"):
+                found[(float(parts[2]), float(parts[3]))] = min(math.sqrt(float(parts[4]) / math.pi), MAX_EDGE)
     return found
 
 
@@ -278,7 +305,7 @@ def _towns(stamp: tuple[str, float]) -> list[tuple[str, str, float, float]]:
     with Path(stamp[0]).open(encoding="utf-8") as handle:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
-            if len(parts) == 4 and not line.startswith("#"):
+            if len(parts) in (4, 5) and not line.startswith("#"):
                 bare = re.sub(r"\s+\(balance\)$", "", parts[1])
                 bare = _KIND_SHOWN.sub("", bare) or bare
                 found.append((parts[0], bare, float(parts[2]), float(parts[3])))
@@ -526,6 +553,68 @@ def at_home(location: str, loc_cfg: dict[str, Any]) -> bool:
     return any(_town_name(there) == town and where == state for there, where in towns_and_states(location))
 
 
+# ---------- A city's area ----------
+
+
+def area_miles(loc_cfg: dict[str, Any]) -> float:
+    """How far past its edge a city you name reaches: area_miles under [location], or AREA_MILES. 0 is the city alone."""
+    value = loc_cfg.get("area_miles")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= MAX_AREA:
+        return float(AREA_MILES)
+    return float(value)
+
+
+@lru_cache(maxsize=1024)
+def city(place: str) -> tuple[str, str] | None:
+    """The town and state a place you name is, as "Madison, WI" is, or None for one that's no single US town: a whole
+    state, a town abroad, or one without its state."""
+    found = towns_and_states(place)
+    return found[0] if found and len(_LISTED.split(place)) == 1 else None
+
+
+@lru_cache(maxsize=50000)
+def _from_city(location: str, place: str, stamp: tuple[str, float]) -> tuple[float, float] | None:
+    """How far the nearest place a posting names is from a city, in miles, from its middle and from its edge."""
+    named = city(place)
+    best: tuple[float, float] | None = None
+    for middle in points(*named) if named else []:
+        edge = _edges(stamp).get(middle, 0.0)
+        for town, state in towns_and_states(location):
+            for point in points(town, state):
+                far = miles(middle, point)
+                if best is None or far - edge < best[1]:
+                    best = (far, far - edge)
+    return best
+
+
+def area(location: str, places: Iterable[str], loc_cfg: dict[str, Any]) -> tuple[str, float] | None:
+    """The city among `places` whose area a posting is in, and how many miles it is from the city's middle, or None. The
+    nearest city, when it's in the area of more than one."""
+    reach = area_miles(loc_cfg)
+    if not reach or not location:
+        return None
+    stamp = _stamp("place")
+    near = [(found[0], place) for place in places if (found := _from_city(location, place, stamp)) and found[1] <= reach]
+    return (min(near)[1], round(min(near)[0], 1)) if near else None
+
+
+def _cities(cfg: dict[str, Any]) -> list[str]:
+    """The cities named in search.toml that have an area: under `places`, and the preferred ones."""
+    loc, promote = cfg.get("location"), cfg.get("promote")
+    loc = loc if isinstance(loc, dict) else {}
+    promoted = promote.get("cities") if isinstance(promote, dict) else None
+    named = [*score._plain(loc.get("places")),
+             *(str(item.get("name") or "") for item in (promoted if isinstance(promoted, list) else []) if isinstance(item, dict))]
+    return [name for name in named if city(name)] if area_miles(loc) else []
+
+
+def waiting(cfg: dict[str, Any]) -> bool:
+    """Whether something in search.toml is measured in miles, from home or from a city you name, and the list that
+    measures them isn't here yet, so places are judged by name alone for now."""
+    loc = cfg.get("location")
+    return unmeasured(loc if isinstance(loc, dict) else {}) or (not have("place") and bool(_cities(cfg)))
+
+
 def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, Any] | None:
     """How many other places on the list are within the radius of home, and the nearest few with their miles, or None
     when there's no home or radius to measure from."""
@@ -564,22 +653,27 @@ def problems(cfg: dict[str, Any]) -> list[str]:
     value = loc.get("radius_miles")
     if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= MAX_RADIUS):
         found.append(f"radius_miles under [location] is {value!r}, which needs to be a number of miles from 1 to {MAX_RADIUS}.")
+    value = loc.get("area_miles")
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= MAX_AREA):
+        found.append(f"area_miles under [location] is {value!r}, which needs to be a number of miles from 0 to {MAX_AREA}.")
     return found
 
 
 def ensure_for(cfg: dict[str, Any]) -> str | None:
-    """Download the lists home and the radius need, if they aren't here yet, before postings are judged. Returns why
-    they couldn't be, or None. Nothing is downloaded until both are set."""
+    """Download the lists that home and the radius, or a city you name, need, if they aren't here yet, before postings
+    are judged. Returns why they couldn't be, or None. Nothing is downloaded until one of those is set."""
     loc = cfg.get("location") or {}
     raw = str(loc.get("home") or "").strip()
-    if not raw or radius(loc) is None:
+    from_home = bool(raw) and radius(loc) is not None
+    if not from_home and not _cities(cfg):
         return None
     try:
         ensure("place")
-        if ZIP.fullmatch(raw):
+        if from_home and ZIP.fullmatch(raw):
             ensure("zcta")
     except Unavailable as err:
         # A network's own reason ends with no full stop, and what's said here is followed by another sentence.
-        said = f"Distances from home weren't measured: {str(err).strip()}"
+        what = "Distances from home weren't" if from_home else "The towns around the cities you name weren't"
+        said = f"{what} measured: {str(err).strip()}"
         return said if said.endswith((".", "!", "?", "…")) else f"{said}."
     return None

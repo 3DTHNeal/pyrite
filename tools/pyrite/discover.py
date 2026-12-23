@@ -485,16 +485,25 @@ def check_patterns(cfg: dict[str, Any]) -> None:
 
 def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "") -> bool:
     """Worth the slower call for a full description? A track limited to industries counts here, since the industry
-    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere, and
-    one whose place the description's pay could put in your area."""
-    if not scoring.match_track(title, cfg, {"company": company}, industry_unknown=True):
+    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere or in
+    a preferred city, and one whose place the description's pay could put in your area."""
+    def takes(place: str) -> bool:
+        return scoring.match_track(title, cfg, {"company": company}, industry_unknown=True, place=place) is not None
+
+    if not takes(scoring.ANY):
         return False
     if scoring.MULTI_LOCATION.match(location):
         return True
     # A code a US state shares with a country that only the posting's pay could settle, as in "Kassel, DE", is judged
     # both ways here, since the pay isn't in until the fetch. The full reading after it decides.
-    return any(scoring.classify_location(place, workplace, cfg) != "out" or bool(scoring.kept_anywhere(company, title, place, cfg))
-               for place in dict.fromkeys((location, deadline.as_country(location))))
+    for place in dict.fromkeys((location, deadline.as_country(location))):
+        kind = scoring.classify_location(place, workplace, cfg)
+        city = kind in ("out", "unknown") and bool(scoring.kept_for_city(place, cfg))
+        if kind == "out" and not city and not scoring.kept_anywhere(company, title, place, cfg):
+            continue
+        if takes(scoring.NEAR if kind == "local" else scoring.CITY if city else ""):
+            return True
+    return False
 
 
 def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:
@@ -1353,7 +1362,7 @@ def _unmeasured_place(reason: str, location: str, cfg: dict[str, Any]) -> bool:
     measures miles from home is missing. A rescore leaves it as it was: judged by name alone, a town a few miles away
     would be dropped. A place that names no town, such as "Remote - US", is judged as ever."""
     return (reason == "location" and bool(nearby.towns_and_states(location or ""))
-            and nearby.unmeasured(cfg.get("location") or {}))
+            and nearby.waiting(cfg))
 
 
 def rescore(conn, cfg=None) -> dict[str, Any]:
@@ -1376,6 +1385,13 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
         for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall():
             if scoring.names_your_town(row["location"] or "", cfg.get("location") or {}):
                 conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
+    if scoring_version(conn) < scoring.AREA_VERSION:
+        judged = _gate_cfg(cfg)
+        gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
+            "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
+            "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
+            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
+        conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     rows = conn.execute(
         "SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')"
     ).fetchall()

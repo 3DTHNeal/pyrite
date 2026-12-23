@@ -14,15 +14,20 @@ from . import nearby, phrases, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 10
+VERSION = 11
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
+# The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
+# senior word near home. One left out for its title or place before it is read again.
+AREA_VERSION = 11
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
 LEVEL_POINTS = {"top": 10, "mid": 5}
 PLACE_POINTS = {"local": 15, "remote": 10, "unknown": 3}
 KEYWORD_CAP = 40
+# How far over min_score a posting kept only for its preferred city must score, unless relocate_min_score says.
+MOVING_MARGIN = 10
 # What the points for the keywords under [scoring] say: the posting asks for what you listed. They were "skills", which
 # read as skills on your record (#561). A reason stored in the old words is said in these, by said_now().
 KEYWORDS_SAID = "asks for what you listed"
@@ -197,6 +202,31 @@ def _in_industry(industry: dict[str, Any], job: dict[str, Any], mentions_needed:
     return _mentions(tuple(terms), job.get("description") or "") >= mentions_needed
 
 
+def _table(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+@lru_cache(maxsize=1024)
+def _city_pattern(name: str, _places: tuple[str, float]) -> str:
+    """A preferred city's name as a pattern: with its state, written any way a board writes the two, as a place of yours
+    is, and without one, the name as a whole word."""
+    return plain_pattern(name, place=True) if nearby.city(name) else _named(name)
+
+
+def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False) -> list[dict[str, Any]]:
+    """The cities under [promote] a posting's place is in, or is in the area of (nearby.area). `sure` leaves out one with
+    neither its state nor a pattern to say which city of that name it is."""
+    found = []
+    for item in _tables(_table(cfg.get("promote")).get("cities")):
+        name, stated = str(item.get("name") or ""), nearby.city(str(item.get("name") or ""))
+        if not location or not (name or item.get("match")) or (sure and not stated and not item.get("match")):
+            continue
+        if (re.search(item.get("match") or _city_pattern(name, nearby._stamp("place")), location, re.I)
+                or (stated and nearby.area(location, (name,), _table(cfg.get("location"))))):
+            found.append(item)
+    return found
+
+
 def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str], list[str]]:
     """Priority points for the cities and industries you named under [promote].
 
@@ -207,7 +237,7 @@ def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str],
     points, names, reasons = 0, [], []
 
     location = job.get("location") or ""
-    cities = [c for c in rules.get("cities", []) if re.search(c.get("match") or _named(c["name"]), location, re.I)]
+    cities = preferred_cities(location, cfg)
     if cities:
         gained = max(c.get("points", rules.get("city_points", 0)) for c in cities)
         points += gained
@@ -669,6 +699,9 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
             or any(_any(loc_cfg.get("local", []), each) for each in seen)
             or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
         return "local"
+    # In the area of a city you name, by the same list.
+    if nearby.area(text, _plain(loc_cfg.get("places")), loc_cfg):
+        return "local"
     # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded. Home itself is within any
     # radius, so it counts by name before then.
     if nearby.within(text, loc_cfg) or nearby.at_home(text, loc_cfg):
@@ -750,6 +783,27 @@ def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], 
             if i.get("anywhere") is True and _in_industry(i, job, 1)]
 
 
+def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> list[str]:
+    """The preferred cities that keep a posting outside your area: the ones it's in the area of, each named with its state
+    or by a pattern. You'd move there for the right job, so it's marked as outside your area and held to more
+    (moving_score). Its place is read as classify_location reads it."""
+    return [str(item.get("name") or item.get("match"))
+            for item in preferred_cities(read_place(location or "", description, link, cfg), cfg, sure=True)]
+
+
+def moving_score(cfg: dict[str, Any]) -> float:
+    """The least a posting kept only for its preferred city must score: relocate_min_score under [run], or a little over
+    min_score."""
+    run = _table(cfg.get("run"))
+    value = run.get("relocate_min_score")
+    return value if value is not None else (run.get("min_score") or 0) + MOVING_MARGIN
+
+
+# Where a posting is, as match_track takes it: in your area, in a preferred city's outside it, or not known until the
+# whole posting is read. "" is anywhere else.
+NEAR, CITY, ANY = "near", "city", "any"
+
+
 def level(title: str, cfg: dict[str, Any]) -> str:
     """How senior a title reads: "top" for a level_top word, "mid" for a level_mid one, or "" for neither."""
     scoring = cfg["scoring"]
@@ -759,7 +813,8 @@ def level(title: str, cfg: dict[str, Any]) -> str:
     return "mid" if _any([rf"\b(?:{p})\b\.?" for p in scoring["level_mid"]], title or "") else ""
 
 
-def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = None, industry_unknown: bool = False) -> tuple[str, int] | None:
+def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = None, industry_unknown: bool = False,
+                place: str = "") -> tuple[str, int] | None:
     """Return (track name, seniority points) for an eligible title, else None.
 
     A track with `industries` applies only to postings in one of those industries, judged
@@ -767,6 +822,10 @@ def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = No
     carries the employer and description; without it, such a track is skipped. With
     `industry_unknown`, as for a listing whose description hasn't been fetched yet, such a
     track counts as matching, so the description is fetched and the industry judged from it.
+
+    `place` is where the posting is: NEAR, CITY, ANY or "". A track that needs a senior word doesn't need one in your
+    area or in a preferred city's, unless nearby_any_level under [location] is false: fewer jobs come up there, and one
+    worth a look may not say its level. A track with `local_only` takes only postings in your area.
     """
     scoring = cfg["scoring"]
     if _any([rf"\b(?:{p})\b" for p in scoring["exclude_titles"]], title):
@@ -774,15 +833,23 @@ def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = No
     seniority = level(title, cfg)
     top, mid = seniority == "top", seniority == "mid"
     level_points = LEVEL_POINTS.get(seniority, 0)
+    any_level = bool(place) and _table(cfg.get("location")).get("nearby_any_level", True) is not False
+    # The tracks that take the title as it is come first, so one that needs a senior word doesn't take it from them.
+    waived = None
     for track in cfg.get("track", []):  # A blank search.toml has none yet.
         if _any(title_patterns(track), title):
-            if track.get("needs_level") and not (top or mid):
+            short = track.get("needs_level") and not (top or mid)
+            if short and (not any_level or waived):
+                continue
+            if track.get("local_only") and place not in (NEAR, ANY):
                 continue
             if (track.get("industries") and not industry_unknown
                     and not (job and _in_any_industry(track["industries"], {**job, "title": title}, cfg))):
                 continue
-            return track["name"], level_points
-    return None
+            if not short:
+                return track["name"], level_points
+            waived = track["name"], level_points
+    return waived
 
 
 def _tables(value) -> list[dict[str, Any]]:
@@ -950,27 +1017,39 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     The rest is scored as usual, so the score still says how the posting compares. `link`, the posting's address, can
     say which country a code a US state shares with one names, as the description's pay can (read_place).
     """
-    matched = match_track(title, cfg, {"company": company, "description": description})
+    job = {"company": company, "description": description}
+    # Most postings' titles match nothing wherever they are, and are left out before their place is read.
+    if not match_track(title, cfg, job, place=ANY) and not added:
+        return Verdict(False, "title")
+    kind = classify_location(location, workplace, cfg, description, link)
+    cities = kept_for_city(location, cfg, description, link) if kind in ("out", "unknown") else []
+    place = NEAR if kind == "local" else CITY if cities else ""
+    matched = match_track(title, cfg, job, place=place)
     if not matched and not added:
         return Verdict(False, "title")
     track, level_points = matched or ("", LEVEL_POINTS.get(level(title, cfg), 0))
 
-    kind = classify_location(location, workplace, cfg, description, link)
     anywhere = kept_anywhere(company, title, location, cfg, description, link) if kind == "out" else []
-    if kind == "out" and not anywhere and not added:
+    if kind == "out" and not anywhere and not cities and not added:
         return Verdict(False, "location", track=track)
+    least = cfg["run"]["min_score"]
+    if kind == "out" and cities and not anywhere:
+        least = max(least, moving_score(cfg))
 
     reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no track for this title +0"]
     score = TITLE_POINTS if track else 0
     if level_points:
         score += level_points
         reasons.append(f"seniority +{level_points}")
+    elif track and any(each.get("needs_level") for each in _tables(cfg.get("track")) if each.get("name") == track):
+        reasons.append("no senior word, taken for its place +0")
 
     if kind == "out":
-        # Kept for its industry or because you added it, with nothing for the place, so a local or remote role of the
-        # same kind still ranks above it.
+        # Kept for its industry or its city, or because you added it, with nothing for the place, so a local or remote
+        # role of the same kind still ranks above it.
         kind = ELSEWHERE
-        reasons.append(f"outside your area, kept for {', '.join(anywhere)} +0" if anywhere else "outside your area +0")
+        kept_for = [*anywhere, *cities]
+        reasons.append(f"outside your area, kept for {', '.join(kept_for)} +0" if kept_for else "outside your area +0")
     else:
         location_points = PLACE_POINTS[kind]
         score += location_points
@@ -997,7 +1076,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
     score = max(0, min(100, score))
-    if score < cfg["run"]["min_score"] and not added:
+    if score < least and not added:
         return Verdict(False, "score", score=score, track=track, location_kind=kind)
     return Verdict(True, "", score, track, kind, reasons, flags)
 
@@ -1025,11 +1104,11 @@ def reach(cfg: dict[str, Any]) -> tuple[int, int]:
 
 def settings_key(cfg: dict[str, Any]) -> str:
     """A short fingerprint of the search.toml settings `evaluate` reads: the places, the role types, [scoring], the
-    industries that let a role type or a place through, and min_score. The database keeps the one its prospects were
-    scored with, so the next sweep rescores them after any of these change. Settings that only order what you see,
-    such as [freshness] or the points for a city, aren't in it, so changing them drops nothing. Nor is the Census list
-    that measures miles from home, except while it's missing: then places are judged by name alone, so the next sweep
-    after it arrives rescores them with their miles."""
+    industries and cities that let a role type or a place through, and the least a posting must score. The database keeps
+    the one its prospects were scored with, so the next sweep rescores them after any of these change. Settings that only
+    order what you see, such as [freshness] or the points for a city, aren't in it, so changing them drops nothing. Nor is
+    the Census list that measures miles, except while it's missing: then places are judged by name alone, so the next
+    sweep after it arrives rescores them with their miles."""
     return hashlib.sha256(settings_used(cfg).encode()).hexdigest()[:16]
 
 
@@ -1039,8 +1118,11 @@ def settings_used(cfg: dict[str, Any]) -> str:
     promote = cfg.get("promote") or {}
     used = {"location": cfg.get("location"), "scoring": cfg.get("scoring"), "track": cfg.get("track"),
             "industry": promote.get("industry"), "mentions_needed": promote.get("mentions_needed"),
-            "min_score": (cfg.get("run") or {}).get("min_score")}
-    if nearby.unmeasured(cfg.get("location") or {}):
+            # What a preferred city keeps, and not its points, which only order what you see.
+            "cities": [{key: item[key] for key in ("name", "match") if item.get(key)} for item in _tables(promote.get("cities"))],
+            "min_score": (cfg.get("run") or {}).get("min_score"),
+            "relocate_min_score": (cfg.get("run") or {}).get("relocate_min_score")}
+    if nearby.waiting(cfg):
         used["unmeasured"] = True
     return json.dumps(used, sort_keys=True, default=str)
 
@@ -1055,7 +1137,7 @@ def settings_judged(used: str | None) -> dict[str, Any] | None:
         return None
     if not isinstance(was, dict) or was.get("unmeasured"):
         return None
-    promote = {key: was[key] for key in ("industry", "mentions_needed") if was.get(key) is not None}
-    run = {"min_score": was["min_score"]} if was.get("min_score") is not None else {}
+    promote = {key: was[key] for key in ("industry", "mentions_needed", "cities") if was.get(key) is not None}
+    run = {key: was[key] for key in ("min_score", "relocate_min_score") if was.get(key) is not None}
     return {"location": was.get("location") or {}, "scoring": was.get("scoring") or {}, "track": was.get("track") or [],
             "promote": promote, "run": run}

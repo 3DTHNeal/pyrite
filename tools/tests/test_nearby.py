@@ -295,7 +295,10 @@ class Classify(unittest.TestCase):
     def test_a_named_place_still_counts_with_no_home(self):
         cfg = config(places=["Middleton, WI"])
         self.assertEqual(score.classify_location("Middleton, WI", "", cfg), "local")
-        self.assertEqual(score.classify_location("Sun Prairie, WI", "", cfg), "out")
+        self.assertEqual(score.classify_location("Chicago, IL", "", cfg), "out")
+        # Its area counts too (test_areas), unless it's set to none.
+        alone = config(places=["Middleton, WI"], area_miles=0)
+        self.assertEqual(score.classify_location("Sun Prairie, WI", "", alone), "out")
 
     def test_the_example_search_measures_from_its_home(self):
         self.assertEqual(support.CFG["location"]["home"], "Madison, WI")
@@ -364,7 +367,7 @@ class Download(NoList):
         self.assertEqual([url.split("/")[-1] for url in asked], ["2025_Gaz_place_national.zip", "2024_Gaz_place_national.zip"])
         lines = kept.read_text(encoding="utf-8").splitlines()
         self.assertIn("2024 Gazetteer", lines[0])
-        self.assertEqual(lines[1], "WI\tTestville 0 village\t43.00000\t-89.00000")
+        self.assertEqual(lines[1], "WI\tTestville 0 village\t43.00000\t-89.00000\t1.00")
         self.assertEqual(len(lines), nearby.MIN_ROWS + 1)
         self.assertEqual(nearby.points("Testville 5", "WI"), [(43.0005, -89.0005)])
         self.assertFalse(list(self.folder.glob("*.tmp")))
