@@ -888,9 +888,9 @@ class FirstRun(unittest.TestCase):
         self.assertIn("needs at least one job title", left[0])
         self.assertEqual(notes, [])
         self.assertLessEqual(stops, 26)
-        self.assertIn("Advanced: senior titles, words to drop, score limits, points and flags", shown)
+        self.assertRegex(shown, r"(?m)^Advanced$")
         self.assertIn("Not internships", shown)
-        for hidden in ("co-?op", "Top-level words", "The least a board check keeps"):
+        for hidden in ("co-?op", "Top-level words", "The least a board check keeps", "Roles so far", "What drafts lead with"):
             self.assertNotIn(hidden, shown)
             self.assertIn(hidden, fold)
 

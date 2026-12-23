@@ -280,6 +280,60 @@ class AddBoxes(unittest.TestCase):
 
         self.assertEqual(self.browse(look), ("Add a name.", ["firmware engineer"]))
 
+    # ---- The page as it opens with no role type (#714) ----
+
+    def test_with_no_role_type_one_is_open_on_its_name(self):
+        def look(page, go):
+            go("roles")
+            opened = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+            review = page.inner_text(".profile-review")
+            foot = page.inner_text(".profile-foot")
+            # The boxes in sight, besides those for adding to a list and trying a title.
+            boxes = page.evaluate("() => [...document.querySelectorAll('.profile-main input[type=text], .profile-main textarea')]"
+                                  ".filter((el) => el.checkVisibility()).map((el) => el.getAttribute('aria-label') || el.placeholder)")
+            page.click("button:has-text('+ Add a role type')")  # The one that's open is still blank, so it's that one.
+            page.wait_for_timeout(100)
+            again = (page.locator("input[aria-label='Role type']").count(), page.evaluate("() => document.activeElement.getAttribute('aria-label')"))
+            page.click(".profile-foot .btn.primary")  # Nothing's changed, so it goes on and saves nothing.
+            page.wait_for_function("() => !location.hash.endsWith('roles')")
+            return opened, review, foot, boxes, again
+
+        before = profile.versions()
+        opened, review, foot, boxes, again = self.browse(look)
+        self.assertEqual(opened, "Role type")
+        self.assertIn("No changes yet", review)
+        self.assertNotIn("Save", foot)
+        self.assertEqual(boxes, ["Role type", TITLE, SKILL, "A job title to try"])
+        self.assertEqual(again, (1, "Role type"))
+        self.assertEqual(profile.versions(), before)
+        self.assertEqual(self.asked, [])
+
+    def test_whats_for_the_daily_run_is_under_advanced(self):
+        lead = "input[aria-label='What drafts lead with for Firmware']"
+
+        def look(page, go):
+            go("roles")
+            page.fill("input[aria-label='Role type']", "Firmware")
+            page.click(box(TITLE))
+            page.keyboard.type("firmware engineer")
+            page.click(".profile-main summary:text-is('Advanced')")
+            page.fill("textarea[aria-label='Roles so far']", "Staff firmware roles.")
+            page.fill(lead, "the bootloader work leads")
+            page.click(SAVE)
+            page.wait_for_function("() => !location.hash.endsWith('roles')")
+            go("roles")
+            focus = page.evaluate("() => document.activeElement.tagName")
+            shut = page.locator(lead).is_visible()
+            page.click(".profile-main summary:text-is('Advanced')")
+            said = page.input_value(lead)
+            page.fill("input[aria-label='Role type']", "Embedded")  # Follows the name as you type it.
+            return focus, shut, said, page.locator("input[aria-label='What drafts lead with for Embedded']").input_value()
+
+        self.assertEqual(self.browse(look), ("H2", False, "the bootloader work leads", "the bootloader work leads"))
+        notes = profile.read("run_notes")
+        self.assertIn("**Roles so far:** Staff firmware roles.", notes)
+        self.assertIn("*Firmware:* the bootloader work leads", notes)
+
 
 if __name__ == "__main__":
     unittest.main()

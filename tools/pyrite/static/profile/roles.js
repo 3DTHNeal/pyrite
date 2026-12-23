@@ -11,6 +11,10 @@ profileStep("roles", {
     const data = ctx.data.roles;
     const memo = ctx.memo;
     const off = !ctx.editable;
+    const newTrack = () => ({ index: null, name: "", titles: [], patterns: [], needs_level: false, industries: [], emphasis: "", removed: false });
+    // Nothing filled in yet, so it isn't sent, and leaving it is no change.
+    const blank = (t) => t.index === null && !t.name.trim() && !t.titles.length && !t.patterns.length && !t.needs_level
+      && !t.industries.length && !t.emphasis.trim();
     if (!memo.form) {
       memo.form = {
         tracks: data.tracks.map((t) => ({ index: t.index, name: t.name, titles: [...t.titles], patterns: [...t.patterns],
@@ -23,6 +27,8 @@ profileStep("roles", {
       };
     }
     const form = memo.form;
+    // With no role type yet, one is open to fill in, so it's the first box in sight (#714).
+    if (!off && !form.tracks.length) form.tracks.push(newTrack());
     const original = (index) => data.tracks.find((t) => t.index === index) || { titles: [], patterns: [], industries: [] };
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const prospects = h("div", { class: "stack", "aria-live": "polite" });
@@ -70,7 +76,7 @@ profileStep("roles", {
       return true;
     };
     const draft = (now) => send({
-      tracks: form.tracks.filter((t) => !t.removed).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
+      tracks: form.tracks.filter((t) => !t.removed && !blank(t)).map((t) => ({ index: t.index, name: t.name, titles: t.titles,
         patterns: t.patterns, needs_level: t.needs_level, industries: t.industries, emphasis: t.emphasis })),
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
@@ -128,7 +134,7 @@ profileStep("roles", {
       }
       const name = h("input", { type: "text", value: track.name, "aria-label": "Role type", placeholder: "A name, such as Data platform",
         class: "profile-employer-name", disabled: off });
-      name.addEventListener("input", () => { track.name = name.value; changed(); });
+      name.addEventListener("input", () => { track.name = name.value; drawLeads(); changed(); });
       if (focusNew === track) setTimeout(() => name.focus());
       const move = (by, label, text) => h("button", { class: "btn small", type: "button", "aria-label": `${label} ${track.name}`, title: label,
         disabled: off || (by < 0 ? live === 0 : live === form.tracks.filter((t) => !t.removed).length - 1), onclick: () => {
@@ -149,9 +155,6 @@ profileStep("roles", {
         } }, "✕");
       const level = h("input", { type: "checkbox", checked: track.needs_level, disabled: off });
       level.addEventListener("change", () => { track.needs_level = level.checked; changed(true); });
-      const emphasis = h("input", { type: "text", value: track.emphasis, disabled: off,
-        placeholder: "Such as: the evaluation harness and the pilot results lead" });
-      emphasis.addEventListener("input", () => { track.emphasis = emphasis.value; changed(); });
       const hasPatterns = track.patterns.length || was.patterns.length;
       // Picked from the industries under Settings › Cities and industries, the only names the scorer can match.
       const industries = () => {
@@ -204,8 +207,7 @@ profileStep("roles", {
             changed(true);
           }, { whole: () => false })),
         h("label", { class: "profile-choice" }, level, "Needs a senior title"),
-        industries(),
-        profileField("What drafts lead with", emphasis, "Saved under Emphasis by track in run-notes.md, which the daily run reads."));
+        industries());
       card.addEventListener("focusout", (e) => {
         // A title left in its box is on its way in, and sends the draft itself.
         const adding = profileAddBoxes.some((each) => card.contains(each.box) && each.waiting());
@@ -221,11 +223,23 @@ profileStep("roles", {
       let live = 0;
       fill(list, form.tracks.map((track, at) => trackCard(track, at, track.removed ? -1 : live++)));
       focusNew = null;
+      drawLeads();
+    };
+    // What drafts for each role type lead with, a box for each that has a name.
+    const leads = h("div", { class: "stack" });
+    const drawLeads = () => {
+      const named = form.tracks.filter((t) => !t.removed && t.name.trim());
+      fill(leads, named.length ? named.map((track) => {
+        const emphasis = h("input", { type: "text", value: track.emphasis, disabled: off, "aria-label": `What drafts lead with for ${track.name.trim()}`,
+          placeholder: "Such as: the evaluation harness and the pilot results lead" });
+        emphasis.addEventListener("input", () => { track.emphasis = emphasis.value; changed(); });
+        return profileField(track.name, emphasis);
+      }) : h("span", { class: "muted" }, "No role types yet."));
     };
     const addTrack = h("button", { class: "btn", type: "button", disabled: off, onclick: () => {
-      const track = { index: null, name: "", titles: [], patterns: [], needs_level: false, industries: [], emphasis: "", removed: false };
-      form.tracks.push(track);
-      focusNew = track;
+      // One that's still blank is the one you'd be adding.
+      focusNew = form.tracks.find(blank) || newTrack();
+      if (!form.tracks.includes(focusNew)) form.tracks.push(focusNew);
       drawTracks();
     } }, "+ Add a role type");
     // Prose, not a list, so it's yours to word: it isn't kept in step with the role types' names.
@@ -401,8 +415,7 @@ profileStep("roles", {
       h("section", { class: "panel stack", "aria-label": "Role types" },
         h("h3", { class: "profile-sub" }, "Role types"),
         h("small", { class: "muted" }, "A posting's title goes to the first role type that matches it, from the top. A title none of them match is dropped."),
-        list, h("div", {}, addTrack),
-        profileField("Roles so far", sofar, `Saved as Roles so far in run-notes.md: the kinds of role you've gone for, in your words, which the daily run reads.${more ? ` The ${more === 1 ? "line" : `${more} lines`} under it there stay as they are.` : ""}`)),
+        list, h("div", {}, addTrack)),
       h("section", { class: "panel stack", "aria-label": "Skills you'd like to use" },
         h("h3", { class: "profile-sub" }, "Skills you'd like to use"),
         h("small", { class: "muted" }, `A posting that names one scores ${data.skill_points} more, up to 40 for skills in all, so the jobs that use what you know come first and reach the score a draft is written for. Write each as a posting would, such as Python, Kubernetes or data pipelines.`),
@@ -416,7 +429,7 @@ profileStep("roles", {
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
       // All of it works as it comes, so none of it is between a first job title and Save (#690).
-      h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: senior titles, words to drop, score limits, points and flags"),
+      h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced"),
         h("div", { class: "profile-parts" }, h("div", { class: "profile-pair" },
           h("section", { class: "stack", "aria-label": "Senior titles" },
             h("b", {}, "Senior titles"),
@@ -433,6 +446,11 @@ profileStep("roles", {
           h("div", { class: "profile-pair" },
             profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
             profileField("The least a draft is written for", limit("tailor_min_score", "The least a draft is written for")))),
+        h("section", { class: "stack", "aria-label": "Notes for the daily run" },
+          h("b", {}, "What drafts lead with"),
+          h("small", { class: "muted" }, "Saved under Emphasis by track in run-notes.md, which the daily run reads."),
+          leads,
+          profileField("Roles so far", sofar, `Saved as Roles so far in run-notes.md: the kinds of role you've gone for, in your words, which the daily run reads.${more ? ` The ${more === 1 ? "line" : `${more} lines`} under it there stay as they are.` : ""}`)),
         h("section", { class: "stack", "aria-label": "Points and flags" }, h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card; 0 only marks it, and points below 0 add. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
@@ -448,6 +466,7 @@ profileStep("roles", {
     changed(true);
     return {
       main,
+      focus: !data.tracks.length && form.tracks.length === 1 && blank(form.tracks[0]) ? list.querySelector("input") : null,
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How a title is read"),
         h("p", {}, "A plain title such as “data engineer” matches as whole words in any case, so it takes “Senior Data Engineer, Platform” but not “Data Engineering Manager”."),
         h("p", {}, "Order matters: a title goes to the first role type that takes it, and that decides what its drafts lead with."),
