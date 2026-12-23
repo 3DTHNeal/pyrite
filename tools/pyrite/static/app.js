@@ -5281,6 +5281,8 @@ async function openJob(id, list, advance = false, still = () => true) {
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
+  const dayCounts = new Map();
+  job.events.forEach((e) => dayCounts.set(shortDate(e.ts), (dayCounts.get(shortDate(e.ts)) || 0) + 1));
   const blocks = {
     // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
     // and the files to upload, then where it stands.
@@ -5336,7 +5338,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
     ],
   };
 
@@ -5685,6 +5687,15 @@ const statusName = (status) => {
 };
 
 // What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
+// When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
+// of a later rewrite (#611). An application recorded for a day given without a time is stamped noon UTC (tracking.py).
+const DAY_ONLY = /T12:00:00\+00:00$/;
+function eventWhen(e, dayCounts) {
+  const day = shortDate(e.ts);
+  if (DAY_ONLY.test(e.ts) || dayCounts.get(day) < 2) return day;
+  return `${day}, ${toDate(e.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
 const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.

@@ -14,3 +14,4 @@
 - If the database was busy or the disk full just as a check ended, that draft said it was being checked until the dashboard restarted. It's let go at the next look.
 - A run that finds `search.toml` can't be read is recorded as failed, with why, so the next run starts. It left itself going for most of an hour. The same goes for one killed as it starts from a terminal or a schedule.
 - **Remove** on an interview round offers **Undo**, which brings back the round, your notes on it, its place in the work search record and the next step. One press used to delete the notes for good.
+- **Activity** shows the time of each entry on a day with more than one, so a run's tries don't read as part of a later rewrite.
