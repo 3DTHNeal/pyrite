@@ -115,6 +115,135 @@ class ReadItThenSendIt(Documents):
         self.assertEqual((said, seen), ("Claude is rewriting this resume", True))
 
 
+# What has focus, and whether it and the header's main button are in view.
+AT = """() => { const el = document.activeElement, seen = (one) => { const box = one.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; };
+  return {cls: el.className, said: el.innerText.split("\\n")[0], seen: seen(el), main: seen(document.querySelector("#drawer .job-actions .btn.primary"))}; }"""
+
+
+class RewriteEnds(Documents):
+    """A rewrite you asked for, ending with the panel open (#710)."""
+    BAD = RESUME + "\n- Ran 77 rigs.\n"
+
+    def ends(self, page, resume: str = RESUME, said: str = "Rewrote it.", kind: str = refresh.DONE) -> None:
+        """The run's end as its worker leaves it, then the page's own look at it."""
+        self.draft(resume)
+        store.log_event(self.conn, self.job, kind, said)
+        self.conn.commit()
+        page.evaluate("() => look()")
+        page.wait_for_function("() => !document.querySelector('#drawer .refresh-going')")
+        page.wait_for_timeout(300)
+
+    def going(self, page, which: str = "resume") -> None:
+        """The run under way, and you on the note that it is, where pressing its button leaves you."""
+        refresh.begin(self.conn, self.job, which)
+        self.conn.commit()
+        page.evaluate("async (id) => { await refresh(); await openJob(id); goToFix(null, '#drawer .refresh-going'); }", self.job)
+
+    def test_the_verdict_has_focus_with_i_applied_in_view_and_one_line_says_what_was_kept(self):
+        self.assertFalse(self.draft(self.BAD)["ok"])
+
+        def look(page, _dialogs):
+            page.set_viewport_size({"width": 1280, "height": 800})
+            self.going(page)
+            self.ends(page)
+            return page.evaluate(AT), page.locator("#job-panel-documents .rewritten").inner_text(), page.locator("#drawer .verdict").inner_text(), \
+                page.evaluate("() => document.getElementById('said').textContent")
+        at, line, verdict, said = self.panel(look)
+        self.assertIn("verdict", at["cls"])
+        self.assertEqual((at["seen"], at["main"]), (True, True))
+        self.assertEqual(line, "Resume rewritten just now. The one before is in resume.previous.md.")
+        # You've just seen what the one before was blocked for.
+        self.assertEqual(verdict, "The assay passed this draft just now. Nothing it was checked against has changed since.")
+        self.assertIn("Refresh resume for Acme", said)
+        self.assertNotIn("checked again", said, "one end, said once")
+
+    def test_the_panels_own_wait_for_the_run_ends_there_too(self):
+        self.assertFalse(self.draft(self.BAD)["ok"])
+
+        def look(page, _dialogs):
+            self.going(page)
+            self.draft(RESUME)
+            store.log_event(self.conn, self.job, refresh.DONE, "Rewrote it.")
+            self.conn.commit()
+            page.evaluate("(id) => watchRefresh(id)", self.job)
+            page.wait_for_timeout(300)
+            return page.evaluate(AT)
+        at = self.panel(look)
+        self.assertIn("verdict", at["cls"])
+        self.assertTrue(at["main"])
+
+    def test_nothing_pulls_you_back_once_youve_moved_on(self):
+        self.assertFalse(self.draft(self.BAD)["ok"])
+
+        def typing(page, _dialogs):
+            self.going(page)
+            page.fill("#drawer [aria-label='Note for this update']", "half a no")
+            self.ends(page)
+            return page.evaluate("() => [document.activeElement.getAttribute('aria-label'), document.activeElement.value]")
+
+        def elsewhere(page, _dialogs):
+            self.going(page)
+            page.click("#drawer [role=tab]:text-is('Posting')")
+            self.ends(page)
+            return page.evaluate("() => [document.activeElement.innerText, drawerTab]")
+
+        def reading(page, _dialogs):
+            page.set_viewport_size({"width": 1280, "height": 500})
+            self.going(page)
+            page.evaluate("() => { const drawer = document.getElementById('drawer'); drawer.scrollTop = drawer.scrollHeight; }")
+            self.ends(page)
+            return page.evaluate("() => [document.querySelector('#drawer .verdict').getBoundingClientRect().bottom < 0, document.activeElement.className]")
+        self.assertEqual(self.panel(typing), ["Note for this update", "half a no"])
+        self.draft(self.BAD)
+        self.assertEqual(self.panel(elsewhere), ["Posting", "posting"])
+        self.draft(self.BAD)
+        above, cls = self.panel(reading)
+        self.assertTrue(above, "scrolled to read on, it stays there")
+        self.assertIn("verdict", cls, "the keyboard goes on from the verdict, which took the note's place")
+
+    def test_a_run_that_failed_puts_you_on_why(self):
+        self.assertFalse(self.draft(self.BAD)["ok"])
+
+        def look(page, _dialogs):
+            self.going(page)
+            self.ends(page, resume=self.BAD, said="Claude said no. The earlier draft is still in place.", kind=refresh.FAILED)
+            return page.evaluate(AT)
+        at = self.panel(look)
+        self.assertEqual((at["said"], at["seen"]), ("Last Refresh resume failed, just now", True))
+
+    def lines(self, which: str, said: str = "Led with the test rig.", draft: str = RESUME) -> list[str]:
+        self.draft(self.BAD)
+        refresh.begin(self.conn, self.job, which)
+        self.draft(draft)
+        store.log_event(self.conn, self.job, refresh.DONE, said)
+        self.conn.commit()
+        return self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .rewritten").all_inner_texts())
+
+    def test_each_rewrite_names_its_own_files(self):
+        self.assertEqual(self.lines("letter"), ["Cover letter rewritten just now. The one before is in cover-letter.previous.md."])
+        self.assertEqual(self.lines("again"), ["Draft rewritten just now. The one before is in resume.previous.md and cover-letter.previous.md."])
+
+    def test_one_that_changed_nothing_doesnt_say_it_was_rewritten(self):
+        self.assertEqual(self.lines("resume", refresh.left_as_it_was("resume")), ["Claude left the resume as it was, just now."])
+
+    def test_a_draft_still_blocked_keeps_what_the_run_said(self):
+        self.assertEqual(self.lines("letter", refresh.STILL_BLOCKED, self.BAD), [])
+        said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents").inner_text())
+        self.assertIn(refresh.STILL_BLOCKED, said)
+
+    def test_once_sent_nothing_asks_you_to_read_the_rewrite(self):
+        self.assertEqual(len(self.lines("resume")), 1)
+        self.send(".pdf")
+        said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents").inner_text())
+        self.assertNotIn("before you send it", said)
+
+    def test_a_pass_that_came_after_the_rewrite_still_says_what_the_first_was_blocked_for(self):
+        self.lines("letter", refresh.STILL_BLOCKED, self.BAD)
+        self.conn.execute("UPDATE events SET ts = '2026-01-22T18:00:00+00:00' WHERE kind = ?", (refresh.DONE,))
+        self.draft(RESUME)
+        self.assertRegex(self.panel(lambda page, _dialogs: page.locator("#drawer .verdict").inner_text()), r"Passed on the \d\w\w try")
+
+
 class BlockedDraft(Documents):
     """A blocked draft: what blocked it and its ways out, then the document that's blocked, open (#686)."""
 

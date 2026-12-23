@@ -142,8 +142,14 @@ def _which(started_kind: str) -> str:
     return next(name for name, kind in KINDS.items() if kind.started == started_kind)
 
 
+def left_as_it_was(which: str) -> str:
+    """What a run that changed nothing says."""
+    return f"Claude left {KINDS[which].noun} as it was."
+
+
 def states(conn) -> dict[int, dict[str, Any]]:
-    """Each job's latest refresh of any kind, by job id, with `which` naming the kind of the run it was."""
+    """Each job's latest refresh of any kind, by job id, with `which` naming the kind of the run it was and
+    `unchanged` saying it finished and changed nothing."""
     died = "The run stopped without finishing. Check the draft: the files from before it started are kept as *.previous.md in its folder."
     found = claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, died)
     # Once its worker has the draft, its process says whether it's going, not the clock: a laptop may have slept (#616).
@@ -157,7 +163,8 @@ def states(conn) -> dict[int, dict[str, Any]]:
                 SELECT MAX(id) FROM events WHERE kind IN ({", ".join("?" * len(starts))}) GROUP BY job_id)""", starts).fetchall()
     for row in rows:
         if row["job_id"] in found:
-            found[row["job_id"]]["which"] = _which(row["kind"])
+            run, which = found[row["job_id"]], _which(row["kind"])
+            run.update(which=which, unchanged=run["state"] == "done" and run["detail"] == left_as_it_was(which))
     return found
 
 
@@ -593,7 +600,7 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
         conn.commit()
         return False
     unchanged = all(path.exists() and path.read_bytes() == kept.get(path) for path in files if path.name in changes(which, cfg) and path.name != NOTES)
-    said = f"Claude left {kind.noun} as it was." if unchanged else summary[:500] or f"Rewrote {kind.noun}."
+    said = left_as_it_was(which) if unchanged else summary[:500] or f"Rewrote {kind.noun}."
     after = get_job(conn, job_id)
     if which == LETTER_KIND and after["status"] == "needs_fix" and only_resume_blocks(_verdict(after)):
         said = f"{said.rstrip()} {STILL_BLOCKED}"

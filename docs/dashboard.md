@@ -391,7 +391,9 @@ Before that, the assay's result comes first:
 - Once a draft, your fact bank or the assay itself has changed since, **Changed since the assay passed it** with **Check again**.
 - On a blocked draft, each blocked line once, with where it is and everything it's blocked for after it (never a line the check set aside, such as the contact line or a letter's date), up to four and the rest folded. Then any finding that's about no one line, or why its line can't be said for certain, such as the draft having changed since, and, under a number or term, [the honest ways past it](#a-blocked-number-or-term).
 
-A draft that passed after the assay blocked a try at it says which try passed and what the first was blocked for, every finding of it with the rest folded. A draft blocked again after it had passed, or a pass to clear its warnings that was thrown away, counts no try.
+A draft that passed after the assay blocked a try at it says which try passed and what the first was blocked for, every finding of it with the rest folded. A draft blocked again after it had passed, or a pass to clear its warnings that was thrown away, counts no try. Nor does one that passed because you had it rewritten.
+
+A rewrite that ends with its note still on screen puts you on the verdict, or on why it failed. Once passed, one line under it says which file keeps the version before. If you've gone on to something else, you stay there.
 
 For a draft blocked for a title or a role, each line that's the cause has **This line is honest** right under it. For a line that gives a title your record doesn't hold, first comes the title it calls you and that you can say it as the work instead, with **Edit the draft** before **This line is honest**, whose question names that title and your record's titles.
 

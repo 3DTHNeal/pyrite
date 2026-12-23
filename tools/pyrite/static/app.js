@@ -3133,6 +3133,13 @@ function refreshEnded(job) {
   if (!["done", "failed"].includes(run.state)) return;
   const label = REWRITE_NAMES[run.which] || "The rewrite";
   announce(`${label} for ${job.company}: ${job.title} ${run.state === "failed" ? "failed" : "finished"}. ${run.detail || ""}`.trim());
+  // Still where the rewrite left you, on the note that it was going, you're put on the verdict that took the note's place,
+  // or on why it failed (#710). Scrolled on to read something else, you stay there and only the keyboard's place moves.
+  const going = openJobId === job.id && drawerTab === "documents" && $("drawer").querySelector(".refresh-going");
+  if (!going || !(focusLost() || document.activeElement === going)) return;
+  const [box, panel] = [going, $("drawer")].map((el) => el.getBoundingClientRect());
+  focusOnOpen = { id: job.id, selector: `#job-panel-documents ${run.state === "failed" ? ".refresh-failed" : ".verdict"}`,
+    toFix: true, stay: box.bottom <= panel.top || box.top >= panel.bottom };
 }
 
 // What Tailor these now made, by the drafts checked since it started: which can go and which are blocked, with no usage
@@ -3350,7 +3357,8 @@ async function look() {
   await refresh();
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
-  if (job && panelSays(job) !== panelDrawn.says) await redrawKeeping(id);
+  // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
+  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
 }
 
 // What the open panel was drawn with, kept by openJob().
@@ -3593,12 +3601,15 @@ async function redrawKeeping(id) {
       forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
     return true;
   };
+  const led = focusOnOpen && focusOnOpen.id === id && !focusOnOpen.stay;
   if (!(await openJob(id, null, false, still))) return;
   drawer.querySelectorAll("details:not([open]) > summary").forEach((summary) => {
     if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
   });
   kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
   drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
+  // Put on what just finished, it stays there, and that's been said.
+  if (led && drawer.contains(document.activeElement) && document.activeElement !== drawer) return;
   if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
   else if (kept.had && (document.activeElement === drawer || focusLost())) {
     const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
@@ -4577,12 +4588,17 @@ function confirmedNote(lines) {
 // 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.
 const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 
+// Whether its pass is that of a rewrite you asked for, which its own line under the verdict says: what the one before was
+// blocked for is what you asked it to fix (#710).
+const passedByRewrite = (job) => Boolean(job.refresh && job.refresh.state === "done" && job.check_result
+  && toDate(job.check_result.checked_at) <= toDate(job.refresh.at));
+
 // A draft that passed after the assay blocked a try at it, with what the first was blocked for (#524): the clearest sign
 // the check caught something, and where to read closest. Every finding of that try is there, the first in the sentence
 // and the rest under a toggle, so none goes unread. One that passed first time says nothing here.
 function retriedNote(job) {
   const after = job.passed_after;
-  if (!after || !after.blocked) return null;
+  if (!after || !after.blocked || passedByRewrite(job)) return null;
   const tries = `Passed on the ${ordinal(after.blocked + 1)} try.`;
   const findings = (after.findings || []).length ? after.findings : [after.first].filter(Boolean);
   if (!findings.length) return h("p", { class: "passed-retried" }, `${tries} Read this draft closely before you send it.`);
@@ -4881,16 +4897,22 @@ function refreshButtons(job) {
 
 function refreshBlock(job) {
   const result = job.refresh;
-  if (!result) return null;
+  // Sent, there's nothing left to read through before you send it.
+  if (!result || (job.frozen && result.state === "done")) return null;
   const kind = rewriteOf(job);
   if (result.state === "running") {
     return h("div", { class: "callout refresh-going", tabindex: "-1" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
   }
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
+  if (passedBlock(job)) {
+    return h("div", { class: "callout info rewritten" }, result.unchanged ? `${result.detail.replace(/\.$/, "")}, ${ago(result.at)}.`
+      : [h("strong", {}, `${capitalized(kind.noun)} rewritten ${ago(result.at)}.`), ` The one before is in ${kept}.`]);
+  }
   return h("div", { class: "callout" }, h("strong", {}, `${kind.label} done ${ago(result.at)}`), h("p", {}, result.detail),
     h("p", { class: "muted" }, `Read it through before you send it. The version before this one is in ${kept} in its folder.`));
 }
@@ -5462,16 +5484,21 @@ async function openJob(id, list, advance = false, still = () => true) {
   $("drawer").scrollTop = at;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
   // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
-  const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
-  if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  const { selector, toFix, stay } = focusOnOpen && focusOnOpen.id === id ? focusOnOpen : {};
+  const then = selector ? $("drawer").querySelector(selector) : null;
+  if (selector) focusOnOpen = null;
   if (!wasOpen || !$("drawer").contains(document.activeElement)) {
     const again = wasOpen && !then && focusPlace && focusPlace.layer === $("drawer") ? focusNearest(focusPlace) : null;
     if (again) focusPut(again, focusPlace.el);
     else $("drawer").focus();
   }
   if (then && document.activeElement === $("drawer")) {
-    then.scrollIntoView({ block: "start" });
-    then.focus();
+    if (stay) then.focus({ preventScroll: true });
+    else if (toFix) goToFix(job, selector);
+    else {
+      then.scrollIntoView({ block: "start" });
+      then.focus();
+    }
   }
   return true;
 }
