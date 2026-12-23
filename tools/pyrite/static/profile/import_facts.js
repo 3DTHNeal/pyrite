@@ -31,7 +31,10 @@ profileStep("import_facts", {
       const drafted = await ask({ text });
       const standing = profileData.resume_offer;
       if (drafted && offer && standing && text === offer.text && standing.text === offer.text) {
-        api("/api/profile/resume-offer", { answer: "draft" }).then((data) => { profileData.resume_offer = data.resume_offer; }, () => {});
+        api("/api/profile/resume-offer", { answer: "draft" }).then((data) => {
+          profileData.resume_offer = data.resume_offer;
+          refresh();
+        }, () => {});
       }
     };
     const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: draft }, "Draft facts from this");

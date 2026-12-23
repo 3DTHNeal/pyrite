@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import tomllib
+from collections.abc import Collection
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -338,8 +339,8 @@ def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
 
 
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
-               found: dict[str, Any] | None = None) -> dict[str, tuple[bool, str]]:
-    """Each section's one-line summary, and whether it's set at all."""
+               found: dict[str, Any] | None = None, used: Collection[str] = ()) -> dict[str, tuple[bool, str]]:
+    """Each section's one-line summary, and whether it's set at all. `used` names the sections you've saved from."""
     found = found or gaps.view()
     name = str(cfg.get("candidate", {}).get("name", "")).strip()
     contact = factsdoc.Doc(texts["facts"]).contact()
@@ -377,7 +378,6 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     # Places are plain names. Patterns are written by hand, and one may be a whole state, so they're counted apart.
     named = len(score._plain(location.get("places")))
     patterns = len(location.get("local", [])) + len(location.get("local_exact", []))
-    places = named + patterns
     counted = ([util.plural(named, "place")] if named else []) + \
         ([util.plural(patterns, "pattern" if named else "location pattern")] if patterns else [])
     where = [" and ".join(counted)] if counted else []
@@ -399,9 +399,10 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "achievements": (facts > 0, f"{util.plural(facts, 'fact')} in {util.plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done" + _reviewed(cfg)),
         "skills": (terms > 0, f"{util.plural(terms, 'approved term')}" if terms else "No approved terms"),
-        # Each of these waits on something of yours to work with, so none is set until there is (#537).
-        "import_facts": (facts > 0, "From resumes and letters you have"),
-        "interview": (facts > 0, "A few questions about one role"),
+        # Each of these waits on something of yours to work with, so none is set until there is (#537). These two are
+        # ways to add facts, so they're set once one was used, and not by facts that came another way.
+        "import_facts": ("import_facts" in used, "From resumes and letters you have"),
+        "interview": ("interview" in used, "A few questions about one role"),
         "blocked": _blocked_summary(cfg),
         "gaps": (bool(found["applications"]), _questions(found)),
         "coverage": _coverage_summary(cfg, texts["facts"]),
@@ -580,10 +581,10 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
     """Each section with its state and summary, and the list of what needs you."""
     found = gaps.view()
     waiting = needs(cfg, unread, len(gaps.questions(found)), unusable)
-    summaries = _summaries(texts, cfg or {}, employers, sections, found)
     changed: dict[str, str] = {}
     for entry in history(limit=10_000):
         changed.setdefault(str(entry.get("step") or ""), entry["at"])
+    summaries = _summaries(texts, cfg or {}, employers, sections, found, changed.keys())
     steps = []
     for step in STEPS:
         is_set, summary = summaries[step["id"]]

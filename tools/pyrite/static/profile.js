@@ -166,7 +166,11 @@ function profileTextEditor(key) {
   let facts = null;
   // The top of the file, then one piece per "## " heading. Joined back together they are the file.
   const pieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
-  const saved = (data) => { facts = data; loadProfile(); };
+  const saved = (data) => {
+    facts = data;
+    if (!data.facts_changed) refresh();
+    loadProfile();
+  };
 
   function editor(file, initial, rebuild) {
     box.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
@@ -443,6 +447,13 @@ function profileTake(data) {
   profileRailCount(data.guide);
 }
 
+// The same for the answer to a save, which also changes what To do lists, so the dashboard's state is read again now and
+// not at its next look (#676). api() already did when facts.md changed.
+function profileSaved(data) {
+  profileTake(data);
+  if (!data.facts_changed) refresh();
+}
+
 // The app rail's Profile count: how many required sections are set while setup is going, and nothing after. A save
 // here updates it at once, rather than at the dashboard's next refresh.
 function profileRailCount(guide) {
@@ -662,7 +673,7 @@ async function profilePutBack(what, named, button, actions, error) {
   error.textContent = "";
   const body = { ...what, based_on: profileData.versions };
   const done = (data) => {
-    profileTake(data);
+    profileSaved(data);
     toast(`Put back ${named}. What ${what.whole ? "they" : "it"} replaced is in History.`);
     renderProfile();
   };
@@ -948,7 +959,7 @@ async function profileSave(step, foot, button, error, then) {
   };
   const from = profileFrom(step);
   const saved = (data) => {
-    profileTake(data);
+    profileSaved(data);
     profilePending = null;
     // Going back to a job checks its draft, and says both once it has (#662).
     if (!from) toast("Saved. The files as they were before are in History.");
@@ -1117,7 +1128,7 @@ function profileImporter() {
     const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
       imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
     const saved = (data) => {
-      profileTake(data);
+      profileSaved(data);
       profilePending = null;
       toast("Saved. The files as they were before are in History.");
       renderProfile();
@@ -1173,7 +1184,7 @@ function profileImportedOffer(step) {
   if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
   const go = async (answer, at) => {
     try {
-      profileTake(await api("/api/profile/resume-offer", { answer }));
+      profileSaved(await api("/api/profile/resume-offer", { answer }));
     } catch (err) {
       toast(err.message);
       return;

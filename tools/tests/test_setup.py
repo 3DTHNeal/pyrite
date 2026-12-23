@@ -425,8 +425,9 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             orders = server._setup_orders(cfg)
         self.assertFalse(found["setting_up"])
         self.assertTrue(any(need["title"] == "Your run notes are still empty." for need in found["needs"]))
-        # The To do item still opens the section that writes them.
-        self.assertEqual([order["tab"] for order in orders], ["profile/roles"])
+        # It's a note, so To do doesn't list it as something left to finish (#537), and it still opens what writes them.
+        self.assertEqual(orders, [])
+        self.assertEqual([need["tab"] for need in found["needs"] if "run notes" in need["title"]], ["profile/roles"])
         self.assertFalse(workspace.setting_up())
         with self.assertRaises(confirm.CodeNeeded):
             confirm.require(self.change, self.current, self.based_on)

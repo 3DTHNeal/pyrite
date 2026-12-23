@@ -241,7 +241,83 @@ class FirstRun(unittest.TestCase):
         self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
         self.facts("## Achievements\n", "## Achievements\n- Cut nightly batch time from 6 hours to 2 hours.\n")
         status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        # Facts typed by hand don't mean either was used: only a save from the section does.
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
+        for step in ("import_facts", "interview"):
+            facts = profile.read("facts").replace("## Achievements", f"## Achievements\n- Kept from {step}.", 1)
+            server._save_profile({"changes": {"facts": facts}, "based_on": profile.versions(), "step": step, "reason": "x"})
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
         self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, {"import_facts", "interview"})
+
+    def test_to_do_is_right_as_soon_as_you_open_it(self):
+        # #676: To do kept a step just done, and its count, until the page's next look a minute later.
+        self.health_check()
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x",
+                              "imported": {"file": "cv.txt", "text": "x"}})
+
+        def look(page, base):
+            seen = []
+
+            def todo(name, there, act):
+                page.goto(f"{base}/#todo")
+                page.wait_for_function("(t) => $('orders').textContent.includes(t)", arg=there)
+                act()
+                page.evaluate("() => showTab('todo')")
+                try:
+                    page.wait_for_function("(t) => !$('orders').textContent.includes(t)", arg=there, timeout=5000)
+                    seen.append((name, True))
+                except Exception:  # Named below with the ones that went.
+                    seen.append((name, False))
+
+            def offer():
+                page.goto(f"{base}/#profile")
+                page.click(".profile-imported button:has-text('Not now')")
+
+            def where():
+                page.goto(f"{base}/#profile/where")
+                page.click("button:has-text('No, remote only')")
+                page.wait_for_function("() => !location.hash.endsWith('where')")
+
+            def roles():
+                page.goto(f"{base}/#profile/roles")
+                page.click("button:has-text('+ Add a role type')")
+                page.fill("input[aria-label='Role type']", "Robotics")
+                page.fill("[aria-label*='titles'] input, input[aria-label*='title']", "robotics engineer")
+                page.keyboard.press("Enter")
+                page.click(".profile-foot button:has-text('Save and')")
+                page.wait_for_function("() => !location.hash.endsWith('roles')")
+
+            def put_back():
+                page.goto(f"{base}/#profile")
+                page.click(".profile-history .files button")
+                page.click(".profile-kept button:has-text('Put back profile/search.toml')")
+                page.wait_for_selector("#toast:has-text('Put back')")
+
+            todo("Not now on the resume's offer", "Next, draft fact lines", offer)
+            todo("an answer that changes no file", "said where", where)
+            todo("a save", "said what roles", roles)
+            put_back()
+            page.evaluate("() => showTab('todo')")
+            page.wait_for_function("() => $('orders').textContent.includes('said what roles')", timeout=5000)
+            badge = page.inner_text("#count-todo")
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-needs h2")
+            return seen, badge, page.inner_text(".profile-needs h2").split("·")[1].strip()
+
+        seen, badge, needs = self.browse(look)
+        self.assertEqual([name for name, gone in seen if not gone], [])
+        self.assertEqual(badge, needs)
+
+    def test_empty_run_notes_are_a_note_and_not_a_step(self):
+        # They're optional, so a finished setup doesn't say something still needs you (#537).
+        self.health_check()
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+        need = next(n for n in profile.view()["needs"] if "run notes" in n["title"])
+        self.assertEqual((need["severity"], need["tab"]), ("info", "profile/roles"))
+        self.assertFalse([o for o in server._setup_orders(store.load_config()) if "run notes" in o["text"]])
 
     def test_a_board_checked_by_hand_is_named_not_counted(self):
         def said(boards, watch=None):

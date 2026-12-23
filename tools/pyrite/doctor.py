@@ -262,7 +262,8 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                  "detail": "Optional. Roles you want fills in a line of them." if not step else
                            "Claude writes from them, and the assay checks every draft against them."
                            + (" Or start with the resume you have, in Master resume and letter." if "profile/resume.md" in blank else ""),
-                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]})}
+                 # Run notes alone are a note, not a step: a finished setup shouldn't say something needs you (#537).
+                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]], "severity": "info"})}
         if {"profile/facts.md", "profile/resume.md"} <= set(blank):
             # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
             # (#634). `action` has the page offer the file picker itself.
