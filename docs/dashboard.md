@@ -358,7 +358,7 @@ In the order you'd apply:
 
 - **Before you apply**, when there's something to settle, such as a deadline or what the posting says that costs it points, a note if the posting came down or may be a ghost job, and what dealbreakers it has. When those are all flags, one red box, **Held back by your dealbreakers**, says both.
 - What came back.
-- The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)).
+- The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.
 - **The offer**, for an offer or the one you took.
 - The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.

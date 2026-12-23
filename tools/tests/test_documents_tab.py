@@ -1,5 +1,6 @@
 """The job panel's Documents, one screen for three moments: a blocked draft, one to read and send, and what was sent. Each
 has the document itself in view and everything that isn't that moment's folded (#686, #687, #688)."""
+import json
 import unittest
 import unittest.mock as mock
 
@@ -313,6 +314,49 @@ class WhatYouSent(Documents):
         self.assertEqual(parts[0], "changed after sending")
         self.assertIn("The sent copies below are the record", box)
         self.assertEqual(text.strip(), RESUME.strip())
+
+    def links(self) -> tuple[list, int]:
+        """Overview's buttons for the files, as [label, address], and how many folds of files it has (#712)."""
+        def look(page, _dialogs):
+            return page.locator("#job-panel-overview a.btn").evaluate_all(
+                "(all) => all.map((a) => [a.innerText, decodeURIComponent(a.getAttribute('href'))]).filter(([, href]) => href.startsWith('/files/'))"), \
+                page.locator("#job-panel-overview .more-files").count()
+        return self.panel(look, "Overview")
+
+    def built(self, *suffixes: str) -> None:
+        """The draft's documents, in its folder and on the job as its build leaves them."""
+        paths = [self.folder / f"{name}{suffix}" for name in BUILT for suffix in suffixes]
+        for path in paths:
+            path.write_bytes(b"built")
+        self.conn.execute("UPDATE jobs SET files = ? WHERE id = ?", (json.dumps([path.relative_to(WORKSPACE).as_posix() for path in paths]), self.job))
+        self.conn.commit()
+
+    def test_overviews_buttons_open_what_was_sent_not_the_folders_files_since(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.built(".docx", ".pdf", ".txt")
+        self.send(".docx", ".pdf", ".txt")
+        (self.folder / f"{BUILT[0]}.pdf").write_bytes(b"changed since")
+        (self.folder / "interview-prep.md").write_text("# Prep\n", encoding="utf-8")
+        found, folds = self.links()
+        self.assertEqual([label for label, _href in found], ["Resume (.pdf)", "Cover letter (.pdf)"])
+        self.assertTrue(all("/sent/" in href for _label, href in found), found)
+        self.assertEqual(folds, 0, "Documents has every file")
+
+    def test_overview_opens_the_one_kind_that_was_kept(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.send(".docx")
+        self.assertEqual([label for label, _href in self.links()[0]], ["Resume (.docx)", "Cover letter (.docx)"])
+
+    def test_overview_with_no_copy_kept_has_the_folders_files_as_before(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.built(".docx", ".pdf")
+        ready = self.links()
+        self.assertEqual([label for label, _href in ready[0][:2]], ["Resume (.pdf)", "Cover letter (.pdf)"])
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = '2026-01-22T18:00:00+00:00' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        self.assertEqual(self.links(), ready)
+        self.assertEqual(ready[1], 1)
+        self.assertTrue(all("/sent/" not in href for _label, href in ready[0]), ready)
 
     def test_with_no_copy_kept_it_says_so_and_calls_the_folders_text_the_draft(self):
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = '2026-01-22T18:00:00+00:00' WHERE id = ?", (self.job,))

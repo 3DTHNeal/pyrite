@@ -4258,6 +4258,12 @@ const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkday
 
 // The posting and the one file of each kind to upload, with every other file a click away.
 function applyRow(job, href) {
+  const posting = href ? h("a", { class: `btn${job.status === "ready" ? " primary" : ""}`, href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
+  // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
+  const sent = sentDocs(job);
+  if (sent.files.length) {
+    return h("div", { class: "row" }, posting, [sent.resume, sent.letter].filter(Boolean).map((file) => fileLink(file, sentLabel(file))));
+  }
   const docs = job.files.filter((f) => /\.(pdf|docx|txt)$/.test(f));
   const kind = uploadKind(job);
   const pick = (name) => docs.find((f) => f.split("/").pop().includes(name) && f.endsWith(kind));
@@ -4268,7 +4274,7 @@ function applyRow(job, href) {
   const otherLabel = (file) => (file === job.prep_file ? "Interview prep brief" : file === job.fill_sheet ? "Fill sheet" : fileLabel(file));
   return h("div", { class: "stack" },
     h("div", { class: "row" },
-      href ? h("a", { class: `btn${job.status === "ready" ? " primary" : ""}`, href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null,
+      posting,
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
