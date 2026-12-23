@@ -45,6 +45,13 @@ FILLER = frozenset((
     # Categories rather than requirements: "Domain" in one posting's notes and another's aren't the same question.
     "domain", "scale", "scope", "seniority",
 ))
+# A gap named for the offer's pay and nothing more, as "Level and pay" or "Salary expectations", is no requirement a record
+# could meet, so it isn't one to ask about. "Compensation planning" and "Pay equity analysis" are work, and stay.
+PAY = frozenset(("pay", "salary", "salaries", "compensation", "comp", "wage", "wages"))
+OFFER_WORDS = PAY | frozenset((
+    "base", "total", "level", "levels", "band", "bands", "range", "ranges", "expectation", "expectations", "floor", "cut",
+    "rate", "title", "seniority", "grade", "fit", "gap", "step", "down", "lower", "below", "above", "a", "an", "the", "and", "or",
+    "of", "for", "in", "vs", "versus", "with", "your", "this", "role"))
 # A one-letter word names nothing, but these two are languages.
 LETTERS = frozenset("cr")
 # "Aren't" and "the team's" would leave a stray letter behind.
@@ -116,9 +123,16 @@ def _kind(text: str) -> str:
     return "known" if KNOWN.search(text) else "open"
 
 
+def about_pay(name: str) -> bool:
+    """Whether a gap's name is about what the job pays rather than something it asks for."""
+    words = set(re.findall(r"[^\W_]+", name.lower()))
+    return bool(words & PAY) and words <= OFFER_WORDS
+
+
 def parse(text: str, folder: str = "") -> list[Gap]:
     """The numbered gaps under a notes file's "Gaps to prepare for" heading. A gap is its number, the requirement in
-    bold at its start (or its first sentence, without one), and every line up to the next number or heading."""
+    bold at its start (or its first sentence, without one), and every line up to the next number or heading. One about
+    the offer's pay is no requirement, so it's left out, and the others keep their numbers."""
     found: list[tuple[int, list[str]]] = []
     inside = False
     for line in text.splitlines():
@@ -143,7 +157,7 @@ def parse(text: str, folder: str = "") -> list[Gap]:
         else:
             first = re.split(r"(?<=[.:])\s", body, maxsplit=1)
             name, rest = _clean_name(first[0]), first[1] if len(first) > 1 else ""
-        if not name:
+        if not name or about_pay(name):
             continue
         whole = re.sub(r"\s+", " ", f"{name}. {rest}".replace("**", "")).strip()
         # A name that's only a category, such as "Domain", names no requirement, so the words after it say which.

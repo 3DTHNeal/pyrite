@@ -1635,6 +1635,11 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
 
         data["score_reasons"] = [score.said_now(reason) if isinstance(reason, str) else reason for reason in data["score_reasons"]]
     data["check_result"] = json.loads(data["check_result"]) if data.get("check_result") else None
+    if data["check_result"]:
+        from . import allowed  # Here, since it reads this module.
+
+        # What you allowed is listed apart from what's worth a look, wherever the draft is shown or counted.
+        data["check_result"] = allowed.sort_out(data["check_result"], data.get("id"), data.get("applied_at"))
     if "offer_terms" in data:
         try:
             terms = json.loads(data["offer_terms"]) if data["offer_terms"] else None

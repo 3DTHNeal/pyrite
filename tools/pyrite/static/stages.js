@@ -41,10 +41,13 @@ function typingIn(root) {
   return Boolean(el && root.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.type !== "checkbox");
 }
 
+let stageDrawn = "";  // The page last drawn, so a box left open on it doesn't hold the next one.
 function renderStage(force = false) {
   const root = $("stage-page");
   if (!stageAt || !state || !root || $("view-stage").hidden) return;
-  if (!force && typingIn(root)) return;
+  // A reason half typed, or its code, waits too, wherever focus is.
+  if (!force && stageDrawn === stageAt && (typingIn(root) || root.querySelector(".reason-form"))) return;
+  stageDrawn = stageAt;
   const column = stageColumn(stageAt);
   const def = stagePages[stageAt];
   const memo = stageMemos[stageAt] || (stageMemos[stageAt] = {});

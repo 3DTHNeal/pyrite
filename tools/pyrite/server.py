@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
+    allowed,
     answers,
     backup,
     blocked,
@@ -289,6 +290,11 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["verdict"] = "" if job["frozen"] else _verdict_key(job["check_result"], job["confirmed_in_draft"])
     if job["frozen"]:
         job["check_result"] = checks.as_sent(job["check_result"])
+    # The terms its findings ask about, each of which approving clears, and which warnings quote their whole line, so that
+    # allowing one holds for that line in every draft (allowed.py).
+    result = job["check_result"] or {}
+    job["terms_asked"] = [] if job["frozen"] else drafts.terms_asked(result)
+    job["warns_of_line"] = [allowed.quotes_line(finding) for finding in result.get("warnings") or []]
     # Which drafter built the documents is worth a word only when it's an older one.
     job["older_drafter"] = checks.older_drafters(job["check_result"])
     # Being tailored lists a blocked draft's findings, so each number and term one lists is on its line there too (#531).
@@ -2768,15 +2774,97 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest{where} and it went "
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
-        check = None
-        # A draft being written is checked by that run when it's done, as Check again says.
-        if job["status"] in RECHECKABLE:
-            # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
-            # daily run's tries, which Check again's do.
-            with suppress(drafthold.Held), drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refresh.rewriting(conn, job_id)):
-                report = finish_job(conn, cfg, job_id, count_try=False)
-                check = {"ok": report["ok"], "errors": report["errors"]}
+        check = _checked_after(conn, cfg, job_id, job["status"])
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
+
+
+def _found_job(conn, job_id) -> dict[str, Any]:
+    """A job as the panel shows it, for a request about its findings. Refuses one that isn't there or was sent, since
+    what was sent is a record."""
+    if not isinstance(job_id, int) or isinstance(job_id, bool) or not 0 < job_id < 2**63:
+        raise ValueError("Say which job.")
+    try:
+        job = job_dict(get_job(conn, job_id))
+    except store.JobNotFound as err:
+        raise ValueError(str(err)) from None
+    if job["applied_at"]:
+        raise ValueError("This draft was sent, so what the assay found in it is a record and can't be changed.")
+    return job
+
+
+def _allow_finding(body: dict[str, Any]) -> dict[str, Any]:
+    """Allow a finding under Worth a look, with your reason: it's listed under Allowed by you instead, here and, when it
+    quotes its line, in every draft with that line (allowed.py). Only a warning the draft has now can be. It lets
+    nothing past a block, so it asks for no code."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so nothing can be allowed. In your own workspace, this keeps your reason and stops asking.")
+    finding = body.get("finding")
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        result = job["check_result"] or {}
+        if finding in (result.get("errors") or []):
+            raise ValueError("That finding blocks this draft, so it can't be allowed: confirm the line, add the fact, approve the term or change the draft.")
+        if not isinstance(finding, str) or finding not in [*(result.get("warnings") or []), *(row["finding"] for row in result.get("allowed") or [])]:
+            raise ValueError("The assay doesn't ask about that in this draft now. Reload the job to see where it stands.")
+        row = allowed.allow(job["id"], finding, body.get("reason"))
+        holds = "every draft with this line" if row["everywhere"] else "this draft"
+        log_event(conn, job["id"], allowed.EVENT, f"You allowed this in {holds}: {finding} Your reason: {row['reason']}")
+        conn.commit()
+    return {"ok": True, "everywhere": row["everywhere"]}
+
+
+def _stop_allowing(body: dict[str, Any]) -> dict[str, Any]:
+    """Ask about a finding you allowed again, wherever it held."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so nothing can be allowed or stopped.")
+    finding = body.get("finding")
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        if not isinstance(finding, str) or not allowed.stop(job["id"], finding):
+            raise ValueError("That finding isn't allowed now. Reload the job to see where it stands.")
+        log_event(conn, job["id"], allowed.STOPPED, f"You stopped allowing this: {finding}")
+        conn.commit()
+    return {"ok": True}
+
+
+def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
+    """Approve one term a draft's findings ask about, from its panel, with your reason: both go into approved-terms.txt,
+    the reason as a note the assay leaves out. It holds for every draft, so it needs a code, as approving one on Blocked
+    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so no term can be approved. In your own workspace, this adds it to your approved terms.")
+    term, terms_file = body.get("term"), checks.ROOT / profile.FILES["terms"]
+    cfg = load_config()
+    with closing(connect()) as conn:
+        job = _found_job(conn, body.get("job"))
+        if not isinstance(term, str) or term not in drafts.terms_asked(job["check_result"]):
+            raise ValueError("The assay doesn't ask about that term in this draft now. Reload the job to see where it stands.")
+        reason = allowed.why(body.get("reason"))
+        current = profile.read("terms")
+        based_on = {"terms": profile.version(current)}
+        note = f"Approved from a draft on {date.today().isoformat()}: {reason}"
+        updated = blocked.approve_noted(current, term, note)
+        confirm.require({"terms": updated}, {"terms": current}, based_on, body.get("request_id"), body.get("code"))
+        before = terms_file.read_bytes() if terms_file.exists() else None
+        profile.write({"terms": updated}, based_on, f"Approved {term} from the {job['company']} draft: {reason}")
+        log_event(conn, job["id"], blocked.APPROVED, f"You approved {term} for every draft. Your reason: {reason}")
+        conn.commit()
+        check = _checked_after(conn, cfg, job["id"], job["status"])
+        rechecked = None
+        with suppress(Exception):  # As recheck_ready: one that can't finish leaves the drafts marked changed.
+            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"])
+    return {"ok": True, "check": check, "rechecked": rechecked}
+
+
+def _checked_after(conn, cfg: dict[str, Any], job_id: int, status: str) -> dict[str, Any] | None:
+    """What checking a draft again found, once a line in it was confirmed or a term approved, or None for one being
+    written, which that run checks when it's done, as Check again says. That's no try at the draft, so one still blocked
+    uses none of the daily run's tries, which Check again's do."""
+    if status in RECHECKABLE:
+        with suppress(drafthold.Held), drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refresh.rewriting(conn, job_id)):
+            report = finish_job(conn, cfg, job_id, count_try=False)
+            return {"ok": report["ok"], "errors": report["errors"]}
+    return None
 
 
 def _facts_bytes() -> bytes | None:
@@ -2849,6 +2937,9 @@ PROFILE_WRITES = {
     "/api/gaps": _gap_question,
     "/api/offlimits/review": _offlimits_review,
     "/api/blocked-terms": _blocked_term,
+    "/api/blocked-terms/approve": _approve_term,
+    "/api/findings/allow": _allow_finding,
+    "/api/findings/stop": _stop_allowing,
     "/api/profile/suggest-facts": _suggest_facts,
     "/api/work-search/rule": worksearch.save_rule,
 }

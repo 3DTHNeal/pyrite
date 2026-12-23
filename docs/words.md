@@ -38,6 +38,7 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Assay** | Pyrite's own fact check, which blocks a draft over a number, name or term your facts don't hold |
 | **Blocked** | The assay found something to fix in the draft, so it isn't ready to send |
 | **Worth a look** | The draft passed the assay, with something to read before you send it |
+| **Allow** | Say why a finding worth a look is fine, so it stops asking |
 | **Daily run** | Claude judges the new postings and tailors the best, on a schedule or when you press **Run Claude now** |
 | **Field report** | The summary a run leaves at the top of **To do** |
 | **Claude call** | One time Pyrite asks Claude for something, which uses your Claude plan |
