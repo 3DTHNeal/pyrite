@@ -1277,7 +1277,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
-    job["draft_text"] = drafts.texts(job)
+    job["draft_text"] = drafts.shown(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).

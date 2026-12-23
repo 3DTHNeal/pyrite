@@ -297,8 +297,9 @@ class LetterOnABlockedResume(Browser):
 
         def look(page, dialogs):
             self.drawer(page, job)
-            page.click("#drawer button:text-is('Refresh cover letter')")
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh cover letter')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             self.drawer(page, job, "Overview")
             return dialogs, page.locator("#drawer .job-actions .btn.primary").inner_text()
         dialogs, primary = self.page(look)

@@ -8,12 +8,13 @@ can't be edited at all.
 import ast
 import hashlib
 import re
+from pathlib import Path
 from typing import Any
 
 from . import checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
-from .store import IS_EXAMPLE, ROOT, get_job, log_event
+from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, sent_copies
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
@@ -27,11 +28,21 @@ MAX_DOCUMENT = 100_000
 def texts(job) -> dict[str, str | None]:
     """The draft's documents as they are on disk, by kind, with None for one that isn't there. Line endings are shown
     as plain newlines, since a file written on Windows has CRLFs and a text box gives back newlines."""
+    return _read(ROOT / job["app_folder"]) if job["app_folder"] else {kind: None for kind in FILES}
+
+
+def shown(job) -> dict[str, str | None]:
+    """The documents a job's panel shows: its draft's, or once it's sent, the copies kept of what went, since the folder's
+    may have changed after (#687). With no copy on record, the folder's are all there is."""
+    if job["applied_at"] and job["app_folder"] and sent_copies(ROOT / job["app_folder"]):
+        return _read(ROOT / job["app_folder"] / SENT_FOLDER)
+    return texts(job)
+
+
+def _read(folder: Path) -> dict[str, str | None]:
     found: dict[str, str | None] = {kind: None for kind in FILES}
-    if not job["app_folder"]:
-        return found
     for kind, name in FILES.items():
-        path = ROOT / job["app_folder"] / name
+        path = folder / name
         if path.exists():
             found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     return found

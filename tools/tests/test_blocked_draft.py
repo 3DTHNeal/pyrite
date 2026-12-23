@@ -716,7 +716,8 @@ class InTheBrowser(Base):
         def look(page):
             asked = []
             page.on("dialog", lambda dialog: asked.append(dialog.message) or dialog.dismiss())
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             page.wait_for_timeout(200)
             return asked
         asked = self.panel(look)

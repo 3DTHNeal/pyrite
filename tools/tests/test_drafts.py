@@ -381,7 +381,8 @@ class RewriteDuringARun(OnThePage, ClaudeRun):
 
         def look(page, dialogs):
             page.click("#drawer [role=tab]:text-is('Documents')")
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             page.wait_for_selector("#refresh-error .callout")
             said = page.text_content("#refresh-error")
             page.goto(page.url.split("#")[0] + "#pipeline/tailoring")
@@ -401,7 +402,8 @@ class RewriteDuringARun(OnThePage, ClaudeRun):
 
         def look(page, dialogs):
             page.click("#drawer [role=tab]:text-is('Documents')")
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             page.wait_for_selector("#refresh-error .callout")
             return page.text_content("#refresh-error"), list(dialogs)
         with drafthold.holding(self.conn, self.job, drafthold.RUN):
@@ -414,8 +416,9 @@ class RewriteDuringARun(OnThePage, ClaudeRun):
 
         def look(page, dialogs):
             page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
             with page.expect_response(lambda r: r.url.endswith("/action")):
-                page.click("#drawer button:text-is('Refresh resume')")
+                page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             return list(dialogs)
         self.assertEqual(len(self.on_page(look, f"#job-{self.job}")), 1)
         self.assertEqual(self.started, [refresh.RESUME_KIND])

@@ -1,3 +1,9 @@
+### Changed
+
+- A job's **Documents** has the document itself open: the resume, or the letter when only that is blocked. On a draft that passed, it comes right after the verdict. **Rewrite or prepare**, **Application questions** with none pasted and **Fit and interview notes** are folded, and stay as you leave them.
+- After **I applied**, **Documents** opens with **What you sent on** that day and two buttons, **Resume** and **Cover letter**, with the rest under **All files**.
+
 ### Fixed
 
 - After a check, a job's panel says how many lines are still blocked, as its box lists them, such as "Checked again. 1 line still blocked." It counted every finding, so one line could be 4 problems.
+- A sent job's **Documents** shows the text of what you sent. It showed the folder's files, which may have changed since.
