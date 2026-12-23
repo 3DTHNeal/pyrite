@@ -1711,13 +1711,7 @@ async function manyAtOnce(action, ids, button, company = "") {
   const { done, skipped } = result;
   done.forEach((id) => radarTicked.delete(id));
   const what = action === "pass" ? `Passed on ${plural(done.length, "posting")}` : `${plural(done.length, "posting")} queued for tailoring`;
-  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? async () => {
-    await api("/api/jobs/bulk", { action: "undo", ids: done });
-    if (openJobId && done.includes(openJobId)) {
-      await refresh();
-      await openJob(openJobId);
-    }
-  } : null);
+  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? () => api("/api/jobs/bulk", { action: "undo", ids: done }) : null);
   await refresh();
   if (openJobId && done.includes(openJobId)) await openJob(openJobId);
 }
@@ -3872,13 +3866,7 @@ async function moveWithUndo(job, body) {
   }
   const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
   if (!now) return;
-  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, async () => {
-    await api(`/api/job/${job.id}/action`, { action: "undo" });
-    if (openJobId === job.id) {
-      await refresh();
-      await openJob(job.id);
-    }
-  });
+  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
 }
 
 // After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
@@ -3974,13 +3962,7 @@ function showAppliedForm(job, noteEl) {
       error.textContent = err.message;
       return;
     }
-    toast(`${job.company}: ${job.title} is recorded as sent.`, async () => {
-      await api(`/api/job/${job.id}/action`, { action: "undo" });
-      if (openJobId === job.id) {
-        await refresh();
-        await openJob(job.id);
-      }
-    });
+    toast(`${job.company}: ${job.title} is recorded as sent.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -4064,6 +4046,7 @@ function toastClear() {
 // says why in its place.
 // Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
 // the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
+// `undo` never draws the panel itself: a second drawing a moment later shut a menu you'd opened by then.
 // `heard` is false for one that announce() says too, so a screen reader hears it once.
 function toast(text, undo, heard = true) {
   const box = $("toast");

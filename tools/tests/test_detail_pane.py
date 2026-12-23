@@ -274,6 +274,24 @@ class PuttingItRight(Browsing):
 
         self.assertEqual(self.browse(look), ("applied", "applied"))
 
+    def test_undo_draws_the_panel_once(self):
+        # Drawn a second time a moment later, it shut a More menu you'd opened in between, on a slow machine.
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            self.open(page, base, job)
+            page.click("#drawer .job-actions button:text-is('Got a reply')")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Interview')")
+            drawn = []
+            page.on("request", lambda request: drawn.append(request.url) if request.url.endswith(f"/api/job/{job}") else None)
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_selector("#drawer .drawer-title h2:focus")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
+            return len(drawn)
+
+        self.assertEqual(self.browse(look), 1)
+
     def test_a_posting_you_added_can_be_edited_and_removed(self):
         job = server.add_manual_job(self.conn, CFG, "Umbrela Systems", "Controls Lead")
         self.conn.commit()
