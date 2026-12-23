@@ -91,7 +91,7 @@ An evidence-based review of how you use AI, for the jobs that ask about it. **Ga
 
 ## Your search
 
-The sections under **Your search** decide which postings Pyrite keeps. Lists in `search.toml` are changed an item at a time, so the other items, their lines and any comments among them stay as they were.
+The sections under **Your search** decide which postings Pyrite keeps. Lists in `search.toml` are changed an item at a time, so the other items, their lines and any comments among them stay as they were. On **Roles you want** and **Where you'll work**, what you type in a list's box is added when you leave the box or save, as **Add** does, except a pattern, which waits for its button.
 
 ### Roles you want
 

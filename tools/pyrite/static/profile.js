@@ -1038,7 +1038,7 @@ function profileSetupFoot(step, built) {
     const skip = !step.required && step.status !== "set";
     profileFillLive(status, count ? profileCount(count, "unsaved change")
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
-        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "");
+        : step.required && step.status !== "set" && !typing ? "Required: setup comes back to this until it's set." : "");
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
