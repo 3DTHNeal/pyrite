@@ -458,7 +458,8 @@ class FirstRun(unittest.TestCase):
         shown, needs, badge, folded, later, cards = self.browse(look)
         required = [step["label"] for step in profile.STEPS if step["required"]]
         self.assertEqual(shown, required)
-        self.assertEqual((needs.split("·")[1].strip(), badge), ("4", "4"))
+        # Needs you leaves the resume to the card above it, so it's one fewer than To do's (#689).
+        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "4"))
         self.assertEqual(len(folded), len(profile.STEPS) - len(required))
         self.assertFalse([card for card in folded if "\nset" in card and not card.startswith(("Tools check", "Schedule"))], folded)
         self.assertTrue([card for card in folded if card.startswith("Import facts") and "optional" in card.lower()])
@@ -499,6 +500,9 @@ class FirstRun(unittest.TestCase):
     def lives_in(self, place):
         self.facts("## Contact\n", f"## Contact\n{place} · (555) 010-0199 · jordan.lee@example.com\n")
 
+    def put(self, name, text):
+        (self.root / "profile" / name).write_bytes(text.encode())  # With the line endings it was read with.
+
     def kept(self, location):
         return score.classify_location(location, "", store.load_config())
 
@@ -530,7 +534,7 @@ class FirstRun(unittest.TestCase):
                 config = blank
                 for key, value in values:
                     config = tomledit.set_value(config, "location", key, value)
-                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                self.put("search.toml", config)
                 self.assertEqual(self.step("where")["status"], "set" if kind else "attention")
                 self.assertEqual(self.kept(self.TOWN), kind or "out")
 
@@ -564,7 +568,7 @@ class FirstRun(unittest.TestCase):
         config = profile.read("config")
         for key, value in (("home", self.TOWN), ("radius_miles", 25)):
             config = tomledit.set_value(config, "location", key, value)
-        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+        self.put("search.toml", config)
         need = next(n for n in profile.view()["needs"] if "Miles from home" in n["title"])
         self.assertEqual((need["step"], need["tab"]), (None, "profile/where"))
         self.assertEqual(self.step("where")["status"], "set")
@@ -589,14 +593,14 @@ class FirstRun(unittest.TestCase):
         try:
             return self.browse(look)
         finally:
-            (self.root / "profile" / "facts.md").write_text(blank, encoding="utf-8")
+            self.put("facts.md", blank)
 
     def test_one_press_answers_where_and_setup_goes_on(self):
         self.health_check()
         config = profile.read("config")
         for press, onsite, near in (("Yes, and towns nearby", "local", 25), ("Only Springfield", "local", None), ("No, remote only", "out", None)):
             with self.subTest(press):
-                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                self.put("search.toml", config)
                 workspace._start_setup(self.root)
                 asked, at, _said = self.answer_where(self.TOWN, press)
                 self.assertIn("Do you want onsite jobs in Springfield, IL?", asked)
@@ -617,7 +621,7 @@ class FirstRun(unittest.TestCase):
                 ("Toronto, Ontario", "There, and towns nearby", "#profile/where", "out"),
                 ("", "No, remote only", "#profile/companies", "out")):
             with self.subTest(typed=typed, press=press):
-                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                self.put("search.toml", config)
                 workspace._start_setup(self.root)
                 asked, went, said = self.answer_where("", press, typed)
                 self.assertIn("Where do you want onsite jobs?", asked)
@@ -684,7 +688,7 @@ class FirstRun(unittest.TestCase):
         self.assertFalse([t for t in support.WORKSPACE_TODOS(self.root, store.load_config()) if t.get("severity") == "bad"])
 
     def test_a_long_file_name_wraps_on_a_phone(self):
-        # The name is one word to the browser, in the preview, the saved card and Needs you.
+        # The name is one word to the browser, in the preview, the saved card and To do.
         def look(page, base):
             page.set_viewport_size({"width": 390, "height": 844})
             wide = "() => document.documentElement.scrollWidth"
@@ -692,10 +696,12 @@ class FirstRun(unittest.TestCase):
             preview = page.evaluate(wide)
             page.click(".profile-import button:has-text('Save these')")
             page.wait_for_selector(".profile-imported")
-            page.wait_for_selector(".profile-need:has-text('resume_')")
-            return preview, page.evaluate(wide)
+            saved = page.evaluate(wide)
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders:has-text('resume_')")
+            return preview, saved, page.evaluate(wide)
 
-        self.assertEqual(self.browse(look), (390, 390))
+        self.assertEqual(self.browse(look), (390, 390, 390))
 
     def test_an_import_says_one_line_puts_you_on_the_preview_and_leaves_no_stray_separator(self):
         # #590, #594.

@@ -258,7 +258,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
-        shown = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
+        shown: dict[str, Any] = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
                  "detail": "Optional. Roles you want fills in a line of them." if not step else
                            "Claude writes from them, and the assay checks every draft against them."
                            + (" Or start with the resume you have, in Master resume and letter." if "profile/resume.md" in blank else ""),

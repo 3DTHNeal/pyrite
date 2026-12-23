@@ -212,6 +212,7 @@ profileStep("where", {
         box.querySelector("[role=alert]").textContent = "Write a town and its state first, such as Springfield, IL.";
         field.focus();
       };
+      if (field) field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(true); } });
       const button = (text, press, first) => h("button", { class: `btn${first ? " primary" : ""}`, type: "button", disabled: off, onclick: press }, text);
       return fill(box,
         h("b", {}, town ? `Do you want onsite jobs in ${town}?` : "Where do you want onsite jobs?"), field,
