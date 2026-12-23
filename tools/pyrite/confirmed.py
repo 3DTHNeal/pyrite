@@ -131,16 +131,22 @@ def _says_done(part: str, named: bool, own: set[str]) -> bool:
     return False
 
 
+# "Award-winning" says nothing of what was won, so a title it's put before is as bare as without it.
+_PRAISED = re.compile(r"\b(?:award|prize)[ -]winning\b", re.I)
+
+
 def title_only(line: str) -> bool:
     """Whether a line gives a title and nothing that says what was done in it: the title alone, or with an employer, a
     place, dates or a word such as "interim". Confirmed, such a line would pass wherever a title stands alone, as the
     line under your name, a letter's signature or a role line under any employer, so it can't be confirmed: a title you
-    held goes into your record, and one that heads a resume under headline_titles."""
-    from .checks import _title_line, _title_spans  # Here, since checks reads this module as it loads.
+    held goes into your record, and one that heads a resume under headline_titles. A line that names a win or an honour,
+    such as "Engineer of the Year, 2021", says more than a title (#736)."""
+    from .checks import HONOUR, WIN, _title_line, _title_spans  # Here, since checks reads this module as it loads.
 
     text = _title_line(_shown(BOLD.sub(r"\1", line)))
     spans = _title_spans(text)
-    if not spans:
+    praised = _PRAISED.sub(" ", text)
+    if not spans or WIN.search(praised) or HONOUR.search(praised):
         return False
     rest = list(text)
     own = set()

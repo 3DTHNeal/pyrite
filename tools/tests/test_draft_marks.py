@@ -411,9 +411,9 @@ class TitleConfirm(Browser):
             item.locator("button:text-is('This line is honest')").click()
             return note, buttons, dialogs, page.locator("#drawer .confirm-pointer").all_inner_texts()
         note, buttons, dialogs, pointer = self.page(look)
-        self.assertEqual(note, "This line claims a win, and your record says finalist: “Best Paper finalist, ICRA 2024”. If that's right, "
+        self.assertEqual(note, "This line reads as claiming a win, and your record says finalist: “Best Paper finalist, ICRA 2024”. If that's right, "
                                "say so in the line instead.")
         self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
-        self.assertTrue(dialogs[0].startswith("Your record says finalist: “Best Paper finalist, ICRA 2024”. Confirm only if you won.\n\n"
+        self.assertTrue(dialogs[0].startswith("Your record says finalist: “Best Paper finalist, ICRA 2024”. Confirm only if this line is true.\n\n"
                                               "Confirm this line of resume.md as honest, exactly as written?"), dialogs[0])
         self.assertEqual(pointer, ["1 line to confirm, below. It's blocked for a win your record doesn't give."])

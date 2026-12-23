@@ -489,6 +489,27 @@ class AWinTheRecordCallsLess(unittest.TestCase):
         self.assertEqual(len(entry["errors"]), 2, entry)
         self.assertEqual(check(resume, confirmed.add(WON_FACTS, line)), [])
 
+    def test_a_win_beside_a_role_word_is_more_than_a_title(self):
+        facts = WON_FACTS.replace(f"- {FINALIST}", f"- {FINALIST}\n- Nominated for Engineer of the Year, 2021", 1)
+        for line in ("- Won Engineer of the Year in 2021.", "- Engineer of the Year, 2021", "- As Senior Firmware Engineer, won Best Paper at ICRA 2024."):
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+                self.assertEqual([entry["text"] for entry in offered(resume, facts)], [line])
+                self.assertFalse([error for error in check(resume, confirmed.add(facts, line)) if "claims a win" in error])
+        # A title is no less bare for being called award-winning.
+        for line in ("Award-Winning VP of Engineering", "VP of Engineering"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+
+    def test_the_question_names_every_win_the_line_claims(self):
+        facts = WON_FACTS.replace(f"- {FINALIST}", f"- {FINALIST}\n- Runner-up, 2022 Madison robotics hackathon", 1)
+        resume = RESUME.replace(FALSE_TITLE_LINE, "- Won Best Paper at ICRA 2024 and the 2022 Madison robotics hackathon.", 1)
+        [entry] = offered(resume, facts)
+        self.assertEqual([win["called"] for win in checks.wins_claimed(entry["errors"])], ["finalist", "runner-up"])
+        # Two of the record's lines on one event are one win.
+        twice = WON_FACTS.replace(f"- {FINALIST}", f"- {FINALIST}\n- Nominated for Best Paper at ICRA 2024", 1)
+        self.assertEqual(len(check(WON_RESUME, twice)), 1)
+
     def test_confirming_leaves_its_numbers_and_what_you_never_claim(self):
         line = "- Won Best Paper at ICRA 2024 over 731 papers."
         resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)

@@ -4573,7 +4573,7 @@ function notSourcedBlock(job) {
       numbers ? h("p", {}, "A number has to be in your fact bank as written, so a sum or a rounded figure blocks. Give its parts, such as "
         + "“3 PhD students and 2 MSc theses” rather than “5 researchers”.") : null,
       terms ? h("p", {}, "A term passes in words your fact bank uses, or once you add it under Profile › Skills and terms.") : null,
-      h("p", {}, "Confirming a line as honest covers only titles and roles.")));
+      h("p", {}, "Confirming a line as honest covers only titles, roles and wins.")));
 }
 
 function checkBlock(job) {
@@ -4728,7 +4728,7 @@ function titleQuestion(titles, record) {
 
 // The same for a line that claims a win: what the record calls it, in its own words.
 const winQuestion = (wins) => (wins.length
-  ? `${wins.map((win) => `Your record says ${win.called}: “${win.fact}”.`).join(" ")} Confirm only if you won.\n\n` : "");
+  ? `${wins.map((win) => `Your record says ${win.called}: “${win.fact}”.`).join(" ")} Confirm only if this line is true.\n\n` : "");
 
 // The way past a title or win block that isn't confirming it: a note on saying it as the work, or as the record has it,
 // and Edit the draft before This line is honest, so it's offered first (#580).
@@ -4737,7 +4737,7 @@ function asWorkBlock(job, entry) {
     entry.titles.length ? h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(entry.titles[0])}, a title your record doesn't hold. `
       + "If you didn't hold it, say it as the work you did, not as the title.") : null,
     ...entry.wins.map((win) => h("p", { class: "confirm-as-work" },
-      `This line claims a win, and your record says ${win.called}: “${win.fact}”. If that's right, say so in the line instead.`))].filter(Boolean);
+      `This line reads as claiming a win, and your record says ${win.called}: “${win.fact}”. If that's right, say so in the line instead.`))].filter(Boolean);
   const edit = job.can_edit && !inDemo() ? h("button", { class: "btn", type: "button",
     title: "Change the line yourself. Saving checks it again, and keeps the file from before.",
     onclick: () => openEditor(job, true) }, "Edit the draft") : null;
@@ -4874,7 +4874,7 @@ function confirmLinesBlock(job) {
   const block = h("div", { class: "stack" }, doneBlock, verdictBox("confirm-lines", heading,
     h("ul", { class: "confirm-list" }, listed),
     offered.length ? [
-      h("p", { class: "confirm-lead" }, "The title, role and win checks are strict on purpose, so now and then they block a true line. Confirming one:"),
+      h("p", { class: "confirm-lead" }, "These checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },
         h("li", {}, "lets that exact line, where it sits, pass the title, role and win checks;"),
         h("li", {}, "still checks its numbers, terms and citations, and nothing under Do not use or Unsupported can be confirmed;"),
@@ -5402,17 +5402,28 @@ function outreachBlock(job) {
           ["outreachDay", "outreachTo", "outreachNote"]) }, "Reached out"))));
 }
 
+// Goes up with each job asked for, each closing and each address gone to, but not when the open job is drawn again.
+let panelAsked = 0;
+
 // `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
 // tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
 // Answers whether it opened: false when it couldn't, and null when the server says there's no such job.
 // `still`, asked once the job's answer is in, says whether to go on: false leaves the panel as it is.
+// An answer that comes after you closed the panel, or asked for another job, is dropped, and undefined says so: on a slow
+// machine it opened the panel again, and took the address with it.
 async function openJob(id, list, advance = false, still = () => true) {
+  const again = openJobId === id;
+  if (!again) panelAsked += 1;
+  const asked = panelAsked;
+  const dropped = () => asked !== panelAsked || (again && openJobId !== id);
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
+    if (dropped()) return undefined;
     return err.status === 404 ? null : false;
   }
+  if (dropped()) return undefined;
   if (!still()) return false;
   panelDrawn = { says: panelSays(job), verdict: job.verdict || "" };
   if (list) {
@@ -5994,6 +6005,7 @@ function pageBehind() {
 }
 
 function closeDrawer() {
+  panelAsked += 1;
   openJobId = null;
   focusOnOpen = null;
   $("drawer").hidden = true;
@@ -6838,12 +6850,13 @@ async function followAddress() {
     // A link out of a job's panel lands on what it names, though closing the panel gave focus back to what opened it
     // (#727). Going back to the page the panel was over leaves it there.
     const from = openJobId ? tabAddress() : null;
+    panelAsked += 1;
     if (openJobId) closeDrawer();
     showTab(addressNamed());
     if (from !== null && tabAddress() !== from) focusOnTitle();
   } else if (id !== openJobId) {
     const opened = await openJob(id);
-    if (opened) return;
+    if (opened || opened === undefined) return;
     showTab("");  // No such job, so the address goes back to the first tab rather than naming it.
     if (opened === null) toast(`There's no job ${id} here, so this is the ${tabs[0].querySelector(".rail-label").textContent} view.`);
   }

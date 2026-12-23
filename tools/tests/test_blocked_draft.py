@@ -746,7 +746,7 @@ class InTheBrowser(Base):
         said, added, focused, note = self.panel(look)
         self.assertIn("If it's true, add it to your fact bank", said)
         self.assertIn("in your fact bank as written, so a sum or a rounded figure blocks", said)
-        self.assertIn("honest covers only titles and roles", said)
+        self.assertIn("honest covers only titles, roles and wins", said)
         self.assertIn("throw away your edit", said)
         self.assertEqual(added.count(MENTORED[2:]), 1, added)
         self.assertEqual(focused, MENTORED[2:])

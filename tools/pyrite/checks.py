@@ -5910,7 +5910,7 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], 
 
 
 def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[int]] | None = None) -> list[str]:
-    """A finding for each sentence that claims a win (won, winner, award, prize, first place), or names the honour with
+    """A finding for each win a sentence claims (won, winner, award, prize, first place), or names the honour with
     any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
     a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
     sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
@@ -5938,24 +5938,26 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
             # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
             # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
             years = _event_years(sentence)
-            shared, best = 0, None
-            for honour in lesser:
-                if _other_year(years, _marked_years(honour[2])):
-                    continue
-                if not claimed and not (honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
-                                                          for m in re.finditer(honour[3], sentence, re.I))):
-                    continue
-                count = len(words & _named_by(honour[2]))
-                if count >= min(2, len(_named_by(honour[2]))) and count > shared:
-                    shared, best = count, honour
-            if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
-                                   for won in wins):
-                continue
-            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
-            message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
-            errors.append(message)
-            if rows_out is not None:
-                rows_out.setdefault(message, set()).add(at)
+            named = [honour for honour in lesser if not _other_year(years, _marked_years(honour[2]))
+                     and (claimed or honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
+                                                       for m in re.finditer(honour[3], sentence, re.I)))]
+            # Each event in turn, nearest first, by the words no event before it has taken, so a line that claims two
+            # wins has a finding for each: confirming it lets both by (#736).
+            while True:
+                shared, best = 0, None
+                for honour in named:
+                    count = len(words & _named_by(honour[2]))
+                    if count >= min(2, len(_named_by(honour[2]))) and count > shared:
+                        shared, best = count, honour
+                if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
+                                       for won in wins):
+                    break
+                words -= _named_by(best[2])
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
+                message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
+                errors.append(message)
+                if rows_out is not None:
+                    rows_out.setdefault(message, set()).add(at)
     return list(dict.fromkeys(errors))
 
 
