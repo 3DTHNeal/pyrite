@@ -19,11 +19,12 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import threading
 import uuid
 import zipfile
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterable
+from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,8 @@ FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 FILES = "-files.zip"
 KEEP_FILES = 3
 FOLDERS = ("profile", "applications")
-# The file a lost disk costs most, so the newest zip that has it is kept, however many without it come after (#693).
+# The file a lost disk costs most, so the newest zip that has it is kept, however many without it come after (#693), as is
+# the newest with each file you sent (#720).
 FACT_BANK = "profile/facts.md"
 NO_FACT_BANK = (f"The zip has no fact bank, since {FACT_BANK} is missing or empty here. The last zip that has it, if there "
                 "is one, is kept. Put the file back, then back up again.")
@@ -303,24 +305,43 @@ def _copy(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
-def _has_fact_bank(packed: zipfile.ZipFile) -> bool:
-    return any(info.filename == FACT_BANK and info.file_size for info in packed.infolist())
+def _sent_files(database: Path) -> dict[str, str]:
+    """The copies kept of what was sent, as a backup has them on record: each file's path, with its job's folder. None
+    when it can't be read, since a zip is made whatever the record says."""
+    found: dict[str, str] = {}
+    try:
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            for folder, files in conn.execute("SELECT app_folder, sent_files FROM jobs WHERE app_folder LIKE 'applications/%' AND sent_files != ''"):
+                with suppress(ValueError):
+                    names = json.loads(files)
+                    found.update((f"{folder}/{store.SENT_FOLDER}/{name}", folder) for name in (names if isinstance(names, dict) else ())
+                                 if not LEFT_OUT.fullmatch(name))
+    except (sqlite3.Error, OSError):
+        return {}
+    return found
 
 
-def _keeps_fact_bank(path: Path) -> bool:
-    """Whether a zip there has the fact bank in it. One that isn't a whole zip doesn't."""
+def _kept(packed: zipfile.ZipFile, sent: Iterable[str]) -> set[str]:
+    """What a zip has of the things that can't be made again: the fact bank, each of the `sent` files, and anything of
+    applications/ at all."""
+    names = {info.filename for info in packed.infolist() if info.file_size}
+    return ({FACT_BANK, *sent} & names) | ({"applications/"} if any(name.startswith("applications/") for name in names) else set())
+
+
+def _kept_in(path: Path, sent: Iterable[str]) -> set[str]:
+    """The same of a zip there. One that isn't a whole zip has nothing."""
     try:
         with zipfile.ZipFile(path) as packed:
-            return _has_fact_bank(packed)
+            return _kept(packed, sent)
     except (zipfile.BadZipFile, FileNotFoundError):
-        return False
+        return set()
 
 
-def _pack(root: Path, target: Path) -> str:
+def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
     """profile/ and applications/ in one zip, or none at all. Returns what's missing from it, as a sentence, or "" when
-    it's whole: a file or folder that couldn't be read, such as one another program has locked, or the fact bank. One
-    without the fact bank never takes the place of one with it. A link is passed over, since it may lead out of the
-    workspace."""
+    it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
+    the `sent` files. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
+    may lead out of the workspace."""
     partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
     unread: list[str] = []
 
@@ -347,8 +368,8 @@ def _pack(root: Path, target: Path) -> str:
                             unread.append(rel.encode(errors="replace").decode())
                             continue
                         packed.writestr(info, data, zipfile.ZIP_DEFLATED)
-            has_fact_bank = _has_fact_bank(packed)
-        if has_fact_bank or not target.is_file() or not _keeps_fact_bank(target):
+            kept = _kept(packed, sent)
+        if not target.is_file() or _kept_in(target, sent) <= kept:
             os.replace(partial, target)
     finally:
         with suppress(OSError):
@@ -357,19 +378,30 @@ def _pack(root: Path, target: Path) -> str:
         more = f" and {len(unread) - 1} more" if len(unread) > 1 else ""
         return (f"The zip there is missing {unread[0]}{more}, which couldn't be read. If it's open in another program, close "
                 "it, then back up again.")
-    return "" if has_fact_bank else NO_FACT_BANK
+    gone = sorted({folder for path, folder in sent.items() if path not in kept})
+    more = f" and {len(gone) - 1} more" if len(gone) > 1 else ""
+    no_sent = (f"The zip doesn't have what you sent for {len(gone)} job{'' if len(gone) == 1 else 's'}, in {gone[0]}/{more}, since it's "
+               "missing or empty here. The last zip that has it, if there is one, is kept. Put it back, then back up again.") if gone else ""
+    return " ".join(filter(None, ["" if FACT_BANK in kept else NO_FACT_BANK, no_sent]))
 
 
-def _clear_zips(place: Path, whole: str) -> None:
-    """Delete the zips beyond the newest few, but never the newest with the fact bank in it, nor `whole`, the last that
-    had everything. Nothing is deleted when one can't be read now, since it may be the only one that has it."""
+def _clear_zips(place: Path, whole: str, sent: dict[str, str]) -> None:
+    """Delete the zips beyond the newest few, but never the newest that has the fact bank, any one of the `sent` files or
+    anything of applications/ (#720), nor `whole`, the last that had everything. Nothing is deleted when one can't be read
+    now, since it may be the only one that has it."""
     zips = sorted(place.glob(f"pyrite-*{FILES}"), reverse=True)
     if len(zips) <= KEEP_FILES:
         return
     with suppress(OSError):
-        spare = next((path for path in zips if _keeps_fact_bank(path)), None)
+        had: set[str] = set()
+        spare = []
+        for path in zips:
+            kept = _kept_in(path, sent)
+            if kept - had:
+                spare.append(path)
+                had |= kept
         for old in zips[KEEP_FILES:]:
-            if old != spare and old.name != whole:
+            if old not in spare and old.name != whole:
                 with suppress(OSError):
                     old.unlink()
 
@@ -392,13 +424,14 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
     _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
     files, missing = target.with_name(target.stem + FILES), ""
+    sent = _sent_files(root / backup.FOLDER / newest["name"])
     if not files.is_file() or state.get("whole_zip") != files.name:
         try:
-            missing = _pack(root, files)
+            missing = _pack(root, files, sent)
         except OSError as err:
             raise Failed(f"The zip wasn't made. {_plainly(err, state['folder'])}") from err
     whole = {"whole": newest["at"], "whole_zip": files.name} if not missing else {}
-    _clear_zips(place, whole.get("whole_zip") or state.get("whole_zip") or "")
+    _clear_zips(place, whole.get("whole_zip") or state.get("whole_zip") or "", sent)
     return {**done, **whole, "error": missing}
 
 

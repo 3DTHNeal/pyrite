@@ -387,6 +387,92 @@ class Files(Second):
         self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES)
         self.assertNotIn(whole, self.zips())
 
+    def applied(self, *names):
+        """Jobs on record as sent, each with a copy of its resume in its folder's sent/."""
+        with closing(store.connect(self.db)) as conn:
+            for name in names:
+                sent = self.root / "applications" / name / "sent"
+                sent.mkdir(parents=True)
+                (sent / "resume.md").write_text(name, encoding="utf-8")
+                conn.execute("INSERT INTO jobs (source_key, source_id, company, title, first_seen, last_seen, status, status_changed_at, "
+                             "app_folder, applied_at, sent_files) VALUES ('t', ?, 'Acme', 'Engineer', '', '', 'applied', '', ?, '2026-12-01', ?)",
+                             (name, f"applications/{name}", json.dumps({"resume.md": "print"})))
+            conn.commit()
+
+    def test_a_zip_without_what_you_sent_says_so_and_never_pushes_out_the_last_that_has_it(self):
+        """#720: applications/, or one sent job's folder in it, gone from the workspace."""
+        self.applied("2026-12-quill", "2026-12-kestrel")
+        apps, away = self.root / "applications", self.drive.parent / "away"
+        for gone, said in ((apps, r"what you sent for 2 jobs, in applications/2026-12-kestrel/ and 1 more"),
+                           (apps / "2026-12-quill", r"what you sent for 1 job, in applications/2026-12-quill/, "),
+                           (apps / "2026-12-quill" / "sent" / "resume.md", r"what you sent for 1 job, in applications/2026-12-quill/, ")):
+            with self.subTest(gone.name):
+                backup.make(self.root)
+                self.assertEqual(self.send()["state"], "copied")
+                whole, day = self.zips()[-1], self.about()["whole"]
+                gone.rename(away)
+                self.name_it()  # Forgets which zip was whole, so the zips themselves have to say.
+                for _ in range(secondcopy.KEEP_FILES + 2):
+                    backup.make(self.root)
+                    found = self.send()
+                    self.assertEqual(found["state"], "failed")
+                    self.assertRegex(found["said"], said)
+                self.assertIn(whole, self.zips())
+                self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES + 1)
+                self.assertNotEqual(self.about()["whole"], self.about()["at"], day)
+                away.rename(gone)
+                for _ in range(secondcopy.KEEP_FILES):
+                    backup.make(self.root)
+                    self.assertEqual(self.send()["state"], "copied")
+                self.assertNotIn(whole, self.zips())
+
+    def test_the_last_zip_with_applications_in_it_is_kept_though_nothing_was_sent(self):
+        backup.make(self.root)
+        self.send()
+        (last,) = self.zips()
+        self.draft.unlink()
+        for _ in range(secondcopy.KEEP_FILES + 2):
+            backup.make(self.root)
+            self.send()
+        self.assertIn(last, self.zips())
+        self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES + 1)
+
+    def test_each_thing_gone_keeps_the_newest_zip_that_has_it(self):
+        self.applied("2026-12-quill", "2026-12-kestrel")
+        backup.make(self.root)
+        self.send()
+        (both,) = self.zips()
+        (self.root / "applications/2026-12-quill/sent/resume.md").unlink()
+        backup.make(self.root)
+        self.send()
+        with_facts = self.zips()[-1]
+        self.facts.unlink()
+        for _ in range(secondcopy.KEEP_FILES + 2):
+            backup.make(self.root)
+            found = self.send()
+        self.assertRegex(found["said"], "no fact bank.*what you sent for 1 job")
+        self.assertEqual(self.zips()[:2], [both, with_facts])
+        self.assertEqual(len(self.zips()), secondcopy.KEEP_FILES + 2)
+
+    def test_the_same_backup_sent_again_without_what_you_sent_leaves_its_whole_zip(self):
+        self.applied("2026-12-quill")
+        backup.make(self.root)
+        self.send()
+        (self.root / "applications/2026-12-quill/sent/resume.md").unlink()
+        self.name_it()
+        self.assertIn("what you sent", self.send()["said"])
+        self.assertIn("applications/2026-12-quill/sent/resume.md", self.inside(self.zips()[0]))
+
+    def test_a_record_that_cant_be_read_stops_no_zip(self):
+        self.applied("2026-12-quill")
+        with closing(store.connect(self.db)) as conn:
+            conn.execute("UPDATE jobs SET sent_files = '[1'")
+            conn.commit()
+        backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+        with mock.patch.object(secondcopy.sqlite3, "connect", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(secondcopy._sent_files(self.db), {})
+
     def test_the_last_whole_zip_is_kept_while_the_ones_after_it_miss_a_file(self):
         backup.make(self.root)
         self.send()
