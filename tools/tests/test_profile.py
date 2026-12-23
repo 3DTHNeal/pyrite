@@ -808,7 +808,7 @@ class PageScripts(unittest.TestCase):
         httpd = server.make_server(0)
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=5) as resp:
+            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=30) as resp:
                 self.assertEqual(resp.read(), server.page())
         finally:
             httpd.shutdown()

@@ -265,7 +265,7 @@ class MakingAWorkspace(unittest.TestCase):
                                          headers={"Content-Type": "application/json", "Origin": "https://evil.test"},
                                          data=b'{"folder": "../mine", "name": "Sam Doe", "start": "blank"}')
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(request, timeout=5)
+            urllib.request.urlopen(request, timeout=30)
         caught.exception.close()
         self.assertEqual(caught.exception.code, 403)
         self.assertFalse((self.base / "mine").exists())

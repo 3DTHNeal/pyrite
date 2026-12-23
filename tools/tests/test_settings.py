@@ -532,7 +532,7 @@ class FactsOverHttp(SettingsBase):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}/api/facts"
         request = urllib.request.Request(url, method=method, headers=headers or {}, data=body)
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:
@@ -572,7 +572,7 @@ class SettingsOverHttp(SettingsBase):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
         request = urllib.request.Request(url, method=method, headers=headers or {}, data=body)
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:

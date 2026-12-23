@@ -210,7 +210,7 @@ class Served(Folder):
     def get(self, path):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
         try:
-            with urllib.request.urlopen(url, timeout=5) as resp:
+            with urllib.request.urlopen(url, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:

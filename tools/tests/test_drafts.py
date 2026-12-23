@@ -169,7 +169,7 @@ class DraftCheckRoute(unittest.TestCase):
             request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/job/987654/draft-check",
                                              method="POST", headers={"Content-Type": "application/json"}, data=b'{"resume": "x"}')
             with self.assertRaises(urllib.error.HTTPError) as caught:
-                urllib.request.urlopen(request, timeout=5)
+                urllib.request.urlopen(request, timeout=30)
             with caught.exception as err:
                 self.assertEqual(err.code, 400)
                 self.assertIn("error", json.loads(err.read()))

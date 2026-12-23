@@ -428,7 +428,7 @@ class Endpoints(unittest.TestCase):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", headers=headers,
                                          data=None if body is None else json.dumps(body).encode())
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:

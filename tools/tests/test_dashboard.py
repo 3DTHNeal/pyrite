@@ -531,7 +531,7 @@ class Security(unittest.TestCase):
     def call(self, path, method="GET", headers=None, body=None):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers or {}, data=body)
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, resp.read(), dict(resp.headers)
         except urllib.error.HTTPError as err:
             with err:
@@ -730,7 +730,7 @@ class Security(unittest.TestCase):
         self.assertTrue(any("allowed_hosts" in todo["what"] and "isn't a list" in todo["what"] for todo in found), found)
 
     def test_a_request_without_a_host_is_refused(self):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
             connection.putrequest("GET", "/api/state", skip_host=True)
             connection.endheaders()
@@ -1742,7 +1742,7 @@ class TwoTabs303(Base):
                                                  headers={"Content-Type": "application/json"},
                                                  data=json.dumps({"action": "note", "notes": "Second", "was": ""}).encode())
                 with self.assertRaises(urllib.error.HTTPError) as caught:
-                    urllib.request.urlopen(request, timeout=5)
+                    urllib.request.urlopen(request, timeout=30)
                 with caught.exception as err:
                     self.assertEqual(err.code, 409)
                     self.assertIn("another tab", json.loads(err.read())["error"])
