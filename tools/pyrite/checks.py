@@ -35,7 +35,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage
+from . import aiusage, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
@@ -5499,11 +5499,67 @@ def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...])
     return any(_same_noun(stem, other) for _said, others in held for other in others for stem in stems)
 
 
+@functools.lru_cache(maxsize=16)
+def _source_units(sources: str) -> tuple[dict[str, tuple[tuple[units.Amount, str], ...]], tuple[units.Amount, ...]]:
+    """What the sources give with a unit, as (for each number, its amounts with the sentence of each, every amount)."""
+    found: dict[str, list[tuple[units.Amount, str]]] = {}
+    held: list[units.Amount] = []
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            quantities = number_quantities(sentence)
+            amounts = units.read(sentence, quantities)
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip() if amounts else ""
+            for q in quantities:
+                if q.kind == "number" and q.start in amounts:
+                    found.setdefault(q.value, []).append((amounts[q.start], said))
+            held += [*amounts.values(), *units.in_words(sentence)]
+    return {value: tuple(given) for value, given in found.items()}, tuple(dict.fromkeys(held))
+
+
+def _other_units(amount: units.Amount, value: str, sources: str) -> list[tuple[units.Amount, str]] | None:
+    """What the sources give a draft's number with, where that's never this unit and the amount is nowhere in them in
+    another: "42 s" for a draft's 42 ms, as (the amount, its sentence). None when they hold the amount, and nothing when
+    they give the number no unit to go by. One of the same kind, a time for a time, is told before any other."""
+    given, held = _source_units(sources)
+    # "3 shifts a week" is no other unit for "3 years": how often a thing happened is held only to how often one did.
+    against = [entry for entry in given.get(value, ()) if amount.named and entry[0].named or units.same_kind(amount, entry[0])]
+    if any(units.same(amount, other) for other in held):
+        return None
+    return [entry for entry in against if units.same_kind(amount, entry[0])] or against
+
+
+def _given_as(amount: units.Amount, value: str, sources: str) -> list[units.Amount]:
+    """This amount as the sources give it with this number, whether or not the unit is spelled the same way."""
+    return [other for other, _said in _source_units(sources)[0].get(value, ()) if units.same(amount, other)]
+
+
+def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]], sentence: str, label: str) -> list[str]:
+    """The warnings for the numbers of one sentence in another unit than its sources', each as (the draft's amount, the
+    number's value, what the sources give). Those of one fact, "from 42 ms to 9 ms", are one thing to look at (#261)."""
+    told: dict[tuple[str, ...], tuple[list[str], list[units.Amount]]] = {}
+    for written, value, against in wrong:
+        quotes = tuple(_distinct_quotes([_quoted_at(said, value) for _amount, said in against])[:3])
+        drafts, facts = told.setdefault(quotes, ([], []))
+        drafts.append(written)
+        for amount, _said in against:
+            if not any(units.same(amount, other) for other in facts):  # "42 s" and "42 seconds" are said once.
+                facts.append(amount)
+
+    def listed(amounts: list[str]) -> str:
+        amounts = list(dict.fromkeys(amounts))[:4]
+        return " and ".join([", ".join(amounts[:-1]), amounts[-1]]) if len(amounts) > 1 else amounts[0]
+
+    line = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence[:400]).split())[:160]
+    return [f"{label} gives {listed(drafts)} in {line!r}, but your sources give {listed([amount.text for amount in facts])}: "
+            f"{', '.join(map(repr, quotes))}. If the line is true, add it to your fact bank; if not, write it as your record does."
+            for quotes, (drafts, facts) in told.items()]
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
-    """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
-    an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
-    a number missing from the sources is number_errors' to report, and binding a number to the fact it counts, as a
-    block, is the assay's (#261, #285)."""
+    """A warning for each number a draft gives that its sources give only beside other words, or in another unit (#261),
+    and for sole credit for an amount the sources say was shared, each quoting the source line, for the writer to judge
+    (#568). None blocks: a number missing from the sources is number_errors' to report, and binding a number to the fact
+    it counts, as a block, is the assay's (#261, #285)."""
     lines = _source_counts(sources)
     measures = _source_measures(sources)
     warnings: list[str] = []
@@ -5519,12 +5575,20 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
             verb_ends = [m.end() for m in verbs]
             breaks = [m.start() for m in re.finditer(r"[;:]", sentence)]
             measured = _Elsewhere(label, sentence, row)
-            for q in number_quantities(sentence):
+            quantities = number_quantities(sentence)
+            amounts = units.read(sentence, quantities)
+            wrong_units: list[tuple[str, str, list[tuple[units.Amount, str]]]] = []
+            for q in quantities:
                 if q.kind == "percent":
                     held = measures.get(("percent", q.value))
                     # One the sources don't give is number_errors' to block.
                     if held and (found := measured.warning(q.kind, q.value, q.text, q.start, q.end, held)):
                         warnings.append(found)
+                    continue
+                amount = amounts.get(q.start)
+                others = _other_units(amount, q.value, sources) if amount else []
+                if amount and others:
+                    wrong_units.append((amount.text, q.value, others))
                     continue
                 # A year counts nothing here, and a comma after a number ends the clause, not the number.
                 if q.kind != "number" or re.fullmatch(r"(?:19|20)\d\d", q.value):
@@ -5537,7 +5601,16 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 if not holding:
                     continue  # Not in the sources: number_errors blocks it.
                 noun = _count_noun(sentence, end)
-                if noun and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
+                # "42 seconds" is the sources' 42 s, not another thing they'd count. An amount they give only in another
+                # unit, 0.5 s for 500 ms, is no more the 0.5 they give for something else.
+                same_amount = amount is not None and others is None
+                given = _given_as(amount, q.value, sources) if amount and same_amount else []
+                if same_amount and not given:
+                    continue
+                # Nor is a rate its sources give by name, the 60 fps of "60 frames per second".
+                its_unit = same_amount and (noun in units.SYMBOLS or noun.lower() in units.WORDS
+                                            or bool(amount and not amount.named and any(other.named for other in given)))
+                if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
                     said = ", ".join(repr(quote) for quote in _distinct_quotes(
                         [_quoted_at(line, q.value) for line, _stems, _shared in holding])[:3])
                     warnings.append(
@@ -5560,6 +5633,7 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     found = measured.warning(q.kind, q.value, written, q.start, end, measures[q.kind, q.value])
                     if found:
                         warnings.append(found)
+            warnings += _unit_warnings(wrong_units, sentence, label)
     return list(dict.fromkeys(warnings))
 
 
