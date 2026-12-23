@@ -586,11 +586,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
-        # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548).
-        detail = joined(detail, job.get("send_why", ""))
+        # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548). The first
+        # is tagged Send first, and the one after it says the comparison (#635).
+        why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
+        detail = joined(detail, why)
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
-                       "whole": bool(job.get("send_why"))})  # Its reason is shown whole, not cut to two lines (#609).
+                       "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.

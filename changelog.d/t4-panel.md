@@ -12,3 +12,4 @@
 - When **Tailor these now** ends, the page says so in the draft's own terms, such as "Brightwater Motion is ready to send.", where only a screen reader heard a line of usage figures. **Being tailored**, once empty, says how many drafts are ready, with **Ready to send**.
 - A line blocked for a title is answered with the rule alone, "say it as the work you did, not as the title". The example made from the line was broken English for titles such as "Director of Firmware".
 - A draft that passed with a line you confirmed as honest says so each time you open it, and **I applied** no longer asks whether to record it "anyway" for that alone.
+- The order to send says what decided each draft's place in one sentence, such as "both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)". The one tagged **Send first** no longer repeats it.
