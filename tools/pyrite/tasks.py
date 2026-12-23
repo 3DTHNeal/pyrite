@@ -16,7 +16,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, store, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
@@ -577,14 +577,23 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
-        try:
-            # A copy a day, so there's one even if you never click Back up now. After the pan is marked finished, so
-            # putting the copy back doesn't show a pan that never ended.
-            backup.daily(store.ROOT)
-        except (OSError, ValueError, sqlite3.Error):
-            pass  # It never fails a pan. The Workspace section says when the newest copy was made.
-    _watch(conn, cfg)
+        _after_pan(conn, cfg)
+    else:
+        _watch(conn, cfg)
     return True
+
+
+def _after_pan(conn, cfg: dict[str, Any]) -> None:
+    """The day's backup, once a pan is over. It never fails a pan: the Workspace section says how it went."""
+    try:
+        # A copy a day, so there's one even if you never click Back up now. After the pan is marked finished, so
+        # putting the copy back doesn't show a pan that never ended.
+        backup.daily(store.ROOT)
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    _watch(conn, cfg)
+    # Last of all, since the drive it's on may take its time.
+    secondcopy.send(store.ROOT, cfg, wait=secondcopy.PAN_SECONDS)
 
 
 def _watch(conn, cfg: dict[str, Any]) -> None:

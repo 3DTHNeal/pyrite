@@ -1,6 +1,7 @@
 "use strict";
 // Workspace and backup: the private folder in use, how it was chosen, and how data/pyrite.db is kept. The database is the
-// one file in it that can't be made again, so this section can copy it into data/backups. Nothing else is saved.
+// one file in it that can't be made again, so this section can copy it into data/backups, and each copy goes to a second
+// folder too, if you name one. That name is all it saves.
 
 // 999,600 bytes would round to 1000 KB, so megabytes start where the rounding reaches them.
 const profileSize = (bytes) => (bytes >= 999.5e3 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
@@ -54,8 +55,10 @@ profileStep("workspace", {
         try {
           const done = await api("/api/profile/backup", {});
           toast(`Copied data/pyrite.db to ${kept.folder}/${done.made.name}.`);
-          draw(done);
+          draw(done, Boolean(done.second.folder));
           loadProfile();
+          // Asked for by itself, so a slow drive holds up nothing that's done already.
+          if (done.second.folder) draw(await api("/api/profile/backup/second", {}).catch(() => done));
         } catch (err) {
           error.textContent = err.message;
           make.disabled = false;
@@ -75,11 +78,64 @@ profileStep("workspace", {
         h("div", { class: "part-actions" }, make,
           h("span", { class: "muted" }, `Pyrite keeps the newest ${kept.keep} you made, the pan's newest ${kept.keep_daily}, and the newest ${kept.keep_auto} it made before a change. It's safe while a run is going.`)),
         error,
-        h("p", { class: "muted" }, `A copy on this computer is lost with it. From time to time, copy ${kept.folder} somewhere else, `
-          + "such as a USB drive or a private cloud folder."),
-        h("p", { class: "muted" }, "Put back makes a copy of the database as it is first, kept apart from yours, so it can be undone the same way. "
-          + "It's refused while a run is going, and the dashboard starts again on the copy. The pan makes a copy each day too, kept apart from yours. "
-          + "In a terminal, pyrite backup and pyrite restore do the same."));
+        h("p", { class: "muted" }, "Put back copies the database as it is first, so it can be undone the same way. "
+          + "It's refused while a run is going, and restarts the dashboard. In a terminal, pyrite backup and pyrite restore do the same."));
+    };
+
+    // The second folder: which it is, when a copy last got there, and what's in it. The folder itself is only looked at
+    // when asked, since its drive may be away.
+    let typed = null; // What's in the box and not saved, kept as the section is drawn again.
+    const secondPanel = (about, copying) => {
+      const second = about.second;
+      const error = h("p", { class: "error", role: "alert" });
+      const list = h("div", { class: "stack" });
+      const field = h("input", { type: "text", value: typed ?? second.folder, "aria-label": "Second folder", spellcheck: "false",
+        autocomplete: "off", placeholder: "Off. Give a folder's whole path", disabled: copying });
+      field.addEventListener("input", () => { typed = field.value; });
+      const save = h("button", { class: "btn", type: "button", disabled: copying }, "Save");
+      const send = async () => {
+        if (save.disabled) return;
+        save.disabled = true;
+        error.textContent = "";
+        try {
+          const done = await api("/api/profile/backup/folder", { folder: field.value, version: about.version });
+          typed = null;
+          toast(done.second.folder ? "Saved the second folder." : "Backups stay on this computer.");
+          draw(done);
+          box.querySelector("[aria-label='Second folder']").focus();
+        } catch (err) {
+          error.textContent = err.message;
+          save.disabled = false;
+        }
+      };
+      save.addEventListener("click", send);
+      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+      const look = h("button", { class: "btn small", type: "button", disabled: copying }, "Show what's there");
+      look.addEventListener("click", async () => {
+        look.disabled = true;
+        error.textContent = "";
+        try {
+          const { copies } = await api("/api/profile/backup/there", {});
+          fill(list, copies.length
+            ? h("ol", { class: "profile-copies" }, copies.map((copy) => h("li", {},
+              h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" },
+                ` · ${profileSize(copy.bytes)}${copy.mine ? "" : ` · from ${copy.workspace}`} · ${copy.name} `), putBack(copy, error))))
+            : h("p", { class: "empty" }, "No backups there."));
+        } catch (err) {
+          error.textContent = err.message;
+        }
+        look.disabled = false;
+      });
+      return h("section", { class: "panel stack", "aria-label": "A second folder" },
+        h("h3", { class: "profile-sub" }, "A second folder"),
+        h("p", {}, "A copy on this computer is lost with it. Name a folder on another drive and each backup goes there too. "
+          + "In a synced folder, your data leaves this computer."),
+        h("div", { class: "profile-add" }, field, save),
+        error,
+        !second.folder ? null : h("div", { class: "part-actions" }, h("span", { class: "muted" }, copying ? "Copying there…"
+          : second.at ? `The newest copy there is from ${profileDay(second.at)}.` : "No copy there yet."), look),
+        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, "The last copy there failed. "), second.error) : null,
+        list);
     };
 
     // Put back: the database becomes the copy, after a copy of it as it is now. The dashboard restarts, so the page reloads.
@@ -131,7 +187,7 @@ profileStep("workspace", {
         h("div", { class: "part-actions" }, button), error);
     };
 
-    const draw = (about) => {
+    const draw = (about, copying = false) => {
       fill(box,
         h("section", { class: "panel stack", "aria-label": "Folder in use" },
           h("h3", { class: "profile-sub" }, "Folder in use"),
@@ -140,6 +196,7 @@ profileStep("workspace", {
             ? "This is the fictional example that comes with Pyrite. Point PYRITE_HOME at your own workspace to use yours."
             : `${about.chosen_by} names it. Pyrite's code is in ${about.code}, which never holds anything of yours.`)),
         copiesPanel(about),
+        about.demo ? null : secondPanel(about, copying),
         about.demo ? null : gitPanel(about),
         about.demo ? null : stopPanel(about));
     };

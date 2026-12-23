@@ -350,7 +350,7 @@ class HowPyriteRuns(SettingsBase):
         self.assertEqual(self.text(), SETTINGS_TOML)
         # The fact check's rules, the filters and the names the dashboard answers to are never in the list.
         self.assertLessEqual({field["table"] for field in options.FIELDS.values()},
-                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search"})
+                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search", "backup"})
         # Of the work search rule, only the model that looks it up and whether you're claiming at all (#553): the rule
         # itself is set on the Work search tab.
         self.assertEqual([name for name in options.FIELDS if name.startswith("work_search.")], ["work_search.model", "work_search.claiming"])

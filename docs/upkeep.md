@@ -30,7 +30,16 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 .venv/Scripts/python.exe tools/pyrite.py restore <name>      # put one back
 ```
 
-A copy on this computer is lost with it. Copy `data/backups/` somewhere else from time to time, such as a USB drive or a private cloud folder. The backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
+### A second folder
+
+A copy on this computer is lost with it. Under **A second folder** in the same section, name one on another drive, such as a USB stick, and each backup you or the pan makes is copied there too. It's off until you name one, which sets `second_folder` under `[backup]` in `search.toml`. A synced folder, such as a cloud drive's, works as well, and then your data leaves this computer.
+
+- The copies go in a folder of their own there, `pyrite-backups-` and your workspace's name. It keeps as many as `data/backups/` does, less the ones Pyrite makes before a change. Nothing else in the folder is touched, so two workspaces can share it.
+- The section says when the newest copy there was made, and why the last try failed: the folder isn't there, is full, can't be written to, or didn't answer. The backup on this computer is made either way. The next backup tries again, and [Pyrite's own health](#pyrites-own-health) warns once nothing has got there for two weeks.
+- When a drive is unplugged, some systems leave an empty folder where it goes. If your earlier copies aren't in it, Pyrite writes nothing there and says so. If you did move them, save the folder again to start over.
+- **Show what's there** lists its copies with **Put back**, and so does `pyrite restore`. After a lost disk, make a new workspace, name the same folder, and put the old workspace's newest copy back.
+
+The backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
 
 ## Moving to another computer
 
@@ -68,7 +77,7 @@ Pyrite watches job boards and Claude, and it watches itself too. Eight checks sa
 | Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
 | Job boards | A board still tried hasn't been read for three days (a warning), or none has (a failure). |
 | Mail | Reply detection is set up and hasn't read mail for two days. |
-| Backups | There's none, the newest is over three days old (eight while paused), or the pan's daily copy failed. |
+| Backups | There's none, the newest is over three days old (eight while paused), the pan's daily copy failed, or nothing has reached your second folder for two weeks. |
 | Disk | Under 1 GB is free where the workspace is (a warning), or under 256 MB (a failure). |
 | Database | SQLite's quick check finds damage. It reads the whole file, so only `pyrite health --deep` runs it. |
 

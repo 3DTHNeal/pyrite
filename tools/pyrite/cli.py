@@ -663,7 +663,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
     would, so a long pause doesn't leave the workspace without a recent copy. `limits` says the run is one your limits on
     Claude calls hold, which --anyway doesn't lift (#562)."""
-    from . import backup, interviews
+    from . import backup, interviews, secondcopy
 
     if getattr(args, "anyway", False):
         return False
@@ -688,6 +688,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
                 backup.daily(store.ROOT)
         except (OSError, ValueError, sqlite3.Error):
             pass  # As after a pan that ran: the Workspace section says when the newest copy was made.
+        secondcopy.send(store.ROOT, secondcopy.config(), wait=secondcopy.PAN_SECONDS)
     return True
 
 
@@ -1316,30 +1317,48 @@ def cmd_stop(args):
 
 
 def cmd_backup(args):
-    """Copy data/pyrite.db into data/backups, as Back up now does."""
-    from . import backup
+    """Copy data/pyrite.db into data/backups, as Back up now does, and to the second folder if one is named."""
+    from . import backup, secondcopy
 
     try:
         made = backup.make(store.ROOT)
     except ValueError as err:
         sys.exit(str(err))
-    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.")
+    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
+    second = secondcopy.send(store.ROOT, secondcopy.config())
+    if second["state"] == "failed":
+        print(f"It wasn't copied to your second folder. {second['said']}", file=sys.stderr)
+    elif second["said"]:
+        print(second["said"])
 
 
 def cmd_restore(args):
-    """Put a copy from data/backups back, or list them."""
-    from . import backup
+    """Put a copy from data/backups, or the second folder, back, or list them."""
+    from . import backup, secondcopy
 
     if not args.name:
         copies = backup.copies(store.ROOT)
+        elsewhere, trouble = [], ""
+        try:
+            here = {copy["name"] for copy in copies}
+            elsewhere = [copy for copy in secondcopy.there(secondcopy.config()) if copy["name"] not in here]
+        except ValueError as err:
+            trouble = f"Your second folder couldn't be read. {err}"
         if not copies:
             print(f"There are no copies in {backup.FOLDER.as_posix()} yet. `pyrite backup` makes one.")
-            return
-        print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
+        else:
+            print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
         for copy in copies:
             print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB")
+        if elsewhere:
+            print("Only in your second folder, put back the same way:")
+        for copy in elsewhere:
+            print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB  from {copy['workspace']}")
+        if trouble:
+            print(trouble, file=sys.stderr)
         return
     try:
+        secondcopy.fetch(store.ROOT, secondcopy.config(), args.name)
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
