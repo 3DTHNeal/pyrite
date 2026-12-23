@@ -140,7 +140,7 @@ class About(Folder):
 
 class ShortParagraphs(unittest.TestCase):
     """The pages you follow while doing something stay short enough to follow (#541)."""
-    PAGES = ("setup",)
+    PAGES = ("setup", "dashboard")
     WORDS = 120
 
     def test_no_paragraph_is_a_wall(self):
