@@ -53,7 +53,7 @@ Without a second folder, the backup is the database alone: `profile/` and `appli
 
 ## Taking your data out
 
-**Your applications**, in the Profile tab's **Workspace and backup** section, saves every application you sent as a spreadsheet: the employer, position and place, the days it was sent, answered, interviewed, offered and closed, its status, what came of it, and its link. Give a first or last day to take only those sent then. In a terminal:
+**Your applications**, in the Profile tab's **Workspace and backup** section, saves every application you sent as a spreadsheet: the employer, position and place, the days it was sent, a reply was recorded, its first interview round was on, and it was offered and closed, its status, what came of it, and its link. Give a first or last day to take only those sent then. In a terminal:
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py export ~/applications.csv --from 2026-01-01 --to 2026-06-30

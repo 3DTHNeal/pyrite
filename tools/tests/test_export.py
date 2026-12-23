@@ -14,7 +14,7 @@ from pathlib import Path
 
 import support
 
-from pyrite import cli, export, server, store, util, worksearch
+from pyrite import cli, export, interviews, server, store, util, worksearch
 
 
 class Sent(support.Base):
@@ -44,12 +44,21 @@ class Rows(Sent):
     def test_each_application_with_its_dates_status_and_outcome_oldest_first(self):
         rows = self.rows()
         self.assertEqual([row["Employer"] for row in rows], ["Acme", "Søren & Müller", "Hooli"])
-        self.assertEqual({key: rows[0][key] for key in ("Applied", "Status", "Outcome", "Closed", "Interview")},
+        self.assertEqual({key: rows[0][key] for key in ("Applied", "Status", "Outcome", "Closed", "First interview")},
                          {"Applied": "2026-11-02", "Status": "Rejected", "Outcome": "Turned down before an interview",
-                          "Closed": "2026-11-20", "Interview": ""})
-        self.assertEqual({key: rows[1][key] for key in ("Position", "First reply", "Interview", "Outcome")},
-                         {"Position": "Ingénieur, systèmes", "First reply": "2026-12-05", "Interview": "2026-12-10", "Outcome": ""})
+                          "Closed": "2026-11-20", "First interview": ""})
+        # The day it moved to Interviewing is when you pressed the button, not the interview's, so it isn't given (#713).
+        self.assertEqual({key: rows[1][key] for key in ("Position", "Reply recorded", "First interview", "Outcome")},
+                         {"Position": "Ingénieur, systèmes", "Reply recorded": "2026-12-05", "First interview": "", "Outcome": ""})
         self.assertEqual(rows[2]["Outcome"], "")
+
+    def test_the_first_interview_is_the_earliest_round_on_record(self):
+        jobs = {row["company"]: row["id"] for row in self.conn.execute("SELECT id, company FROM jobs")}
+        for day in ("2026-12-22T09:30", "2026-12-09", "2026-12-09T23:45"):  # Written here as it was here, so never moved to UTC.
+            interviews.add_round(self.conn, jobs["Søren & Müller"], {"at": day, "kind": "phone_screen"})
+        interviews.add_round(self.conn, jobs["Hooli"], {"at": "2026-12-20T23:30", "kind": "technical"})
+        rows = {row["Employer"]: row["First interview"] for row in self.rows()}
+        self.assertEqual(rows, {"Acme": "", "Søren & Müller": "2026-12-09", "Hooli": "2026-12-20"})
 
     def test_the_days_chosen_count_both_ends_by_the_day_applied(self):
         for start, end, found in (("2026-12-01", "2026-12-15", 2), ("2026-12-02", None, 1), (None, "2026-12-01", 2),

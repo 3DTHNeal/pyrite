@@ -12,8 +12,9 @@ from typing import Any
 
 from . import score, util, words
 
-COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "First reply", "Interview", "Offer", "Closed", "Link")
-DATES = ("response_at", "interview_at", "offer_at", "closed_out_at")
+COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "Reply recorded", "First interview", "Offer", "Closed", "Link")
+# The day you recorded each, but for the interview, which has a day of its own: its earliest round's (#713).
+DATES = ("response_at", "first_round", "offer_at", "closed_out_at")
 ENDED = {"rejected": "Turned down", "ghosted": "Nothing more", "withdrawn": "You withdrew"}
 
 
@@ -53,7 +54,8 @@ def outcome(job: Any) -> str:
 def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[str, str]]:
     """Each application sent from `start` to `end`, both included, by the day it was here, oldest first."""
     found = []
-    for job in conn.execute("SELECT * FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
+    for job in conn.execute("SELECT *, (SELECT MIN(substr(at, 1, 10)) FROM rounds WHERE job_id = jobs.id) AS first_round "
+                            "FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
         applied = score.parse_date(job["applied_at"])
         if applied is None or (start and applied < start) or (end and applied > end):
             continue
