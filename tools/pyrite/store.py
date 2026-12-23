@@ -911,103 +911,305 @@ def _remove_folder(folder: Path) -> None:
     folder.rmdir()
 
 
-# Beside sent/ from before a copy takes its place until the database has it: the fingerprints of the files that copy
-# took from the folder. A `sent/` still matching it, on a job with none on record, is a copy nothing recorded, as when
-# Pyrite was stopped in between, and not one made by hand (#645).
-UNRECORDED = f".{SENT_FOLDER}-unrecorded.json"
+# ---- What was sent, one record in two places ----
+#
+# The database holds the fingerprints of what was sent, and sent/ the files. They can come apart: a stop between the copy
+# and the commit, Undo, an older database put back, a file changed by hand. One rule settles them all (#645, #670, #673):
+# - What the database has on record is what was sent. A sent/ that isn't that is said (`sent_drift`), and put right from
+#   wherever files with those fingerprints still are.
+# - With nothing on record, a copy Pyrite made was never the record: the next I applied keeps the draft you see. MADE
+#   says which those are. A copy it didn't make is yours, and counts: if it isn't the draft's, you say which was sent.
+# - What's kept is one draft whole, never some of each, and a copy that gives way is set aside, never deleted.
+
+# Beside sent/: the fingerprints of every file Pyrite has put there, by name. It's written before a copy takes its place
+# and never taken from, so no stop, and no database put back, leaves a copy of its own that it doesn't know.
+MADE = f".{SENT_FOLDER}-by-pyrite.json"
+ASIDE = f"{SENT_FOLDER}-set-aside-"
+KEEP_DRAFT, KEEP_SENT = "draft", "sent"
 
 
-def _unrecorded(folder: Path) -> set[str]:
-    """The files in sent/ that a copy nothing recorded put there. None once any of them has been changed by hand."""
+class WhichSent(ValueError):
+    """A copy in sent/ that Pyrite didn't make isn't the draft's, so only the person knows which was sent. `files` are
+    those there, and `str()` says which differ."""
+
+    def __init__(self, files: list[str], differs: list[str]):
+        super().__init__(f"{SENT_FOLDER}/ in this job's folder already holds a copy that isn't this draft, in "
+                         f"{_and(differs)}, and Pyrite can't tell who put it there. "
+                         "Which did you send? Nothing was recorded.")
+        self.files = files
+
+
+def _and(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
+
+
+def _fingerprint(path: Path) -> str:
     import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _held(folder: Path) -> dict[str, str]:
+    """The documents in sent/, whatever they're called there, each with its fingerprint, or "" for one that can't be read
+    now, as while another program has it."""
+    held = {}
+    for path in sent_copies(folder):
+        if path.suffix.lower() in SENT_SUFFIXES:
+            try:
+                held[path.name] = _fingerprint(path)
+            except OSError:
+                held[path.name] = ""
+    return held
+
+
+def _made(folder: Path) -> dict[str, list[str]]:
+    """What MADE says. One that can't be read says nothing, so a copy there is asked about."""
+    try:
+        made = json.loads((folder / MADE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {name: prints for name, prints in made.items() if isinstance(prints, list)} if isinstance(made, dict) else {}
+
+
+def _note_made(folder: Path, files: dict[str, str]) -> None:
+    made = _made(folder)
+    for name, print_ in files.items():
+        made[name] = sorted({*made.get(name, []), print_})
+    fresh = folder / f"{MADE}.new"
+    fresh.write_text(json.dumps(made), encoding="utf-8")
+    os.replace(fresh, folder / MADE)
+
+
+def _yours(folder: Path, held: dict[str, str]) -> list[str]:
+    """The documents in sent/ that Pyrite didn't put there."""
+    made = _made(folder)
+    return [name for name, print_ in held.items() if print_ not in made.get(name, [])]
+
+
+def sent_on_record(job) -> list[Path]:
+    """The files in sent/ that are the record of a sent job: all of them, once the database has it, or what you put there
+    yourself. A copy Pyrite made that nothing recorded isn't, as on a job recorded as applied to without a draft."""
+    if not job["app_folder"]:
+        return []
+    folder = ROOT / job["app_folder"]
+    copies = sent_copies(folder)
+    if not copies or _recorded(job, "sent_files"):
+        return copies
+    yours = _yours(folder, _held(folder))
+    return [path for path in copies if path.name in yours]
+
+
+def sent_folders() -> dict[str, bool]:
+    """Every job's application folder, with whether any job on it was sent, as the database has it now. Empty when it
+    can't be read."""
+    from contextlib import closing
 
     try:
-        took = json.loads((folder / UNRECORDED).read_text(encoding="utf-8"))
-        same = all(hashlib.sha256((folder / SENT_FOLDER / name).read_bytes()).hexdigest() == digest for name, digest in took.items())
-    except (OSError, ValueError, AttributeError, TypeError):
-        return set()
-    return set(took) if same else set()
+        with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            return {str(folder): bool(sent) for folder, sent in conn.execute(
+                "SELECT app_folder, MAX(applied_at IS NOT NULL) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+    except (sqlite3.Error, OSError):
+        return {}
 
 
-def sent_recorded(job) -> None:
-    """Call once the commit that recorded a sent copy is made: `sent/` is the record from here on, whatever the database
-    says later, as when an older one is put back."""
-    if job["app_folder"] and not IS_EXAMPLE:
-        (ROOT / job["app_folder"] / UNRECORDED).unlink(missing_ok=True)
+def holds_record(folder: Path, known: dict[str, bool]) -> bool:
+    """Whether a folder is the record of what was sent, rather than a draft. `known` is sent_folders(): the database says,
+    since a draft's folder can hold an old copy. A folder no job has goes by its sent/."""
+    try:
+        name = folder.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        name = ""
+    return known.get(name, bool(sent_copies(folder)))
 
 
-def freeze_sent(conn, job_id: int, source: Path | None = None) -> dict[str, str]:
-    """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show.
+def set_aside(folder: Path) -> list[Path]:
+    """The copies that gave way to another, oldest first."""
+    return sorted((path for path in folder.iterdir() if path.is_dir() and path.name.startswith(ASIDE)),
+                  key=lambda path: (path.name[:len(ASIDE) + 10], len(path.name), path.name)) if folder.is_dir() else []
 
-    Copies resume.md, cover-letter.md and the built documents into the folder's `sent/`, read-only, the
-    first time a job is marked applied. A copy that already exists is left alone: the first application
-    is the one that was sent, and a second application is a new job. `source` names another folder to
-    copy from, for applications made before this existed. The fictional example is never written to.
 
-    The copy is made in a folder of its own and put in place only once every file is in it, so a copy that
-    fails part-way, as one does when Word holds a lock on a document, leaves no `sent/` to pass for the record.
-    A `sent/` with no fingerprints on record is a copy made by hand: its files are kept as they are, and the documents
-    it lacks are added. One this made and nothing recorded, since it was stopped before the commit, was never the
-    record, so it's replaced by the folder as it is now (#645). The caller calls `sent_recorded` once it has committed.
-    """
-    import hashlib
-    import shutil
-    import stat
+def _on_file(folder: Path, recorded: dict[str, str]) -> dict[str, Path] | None:
+    """Where each file on record still is, by its fingerprint: in sent/, in the folder, or in a copy set aside. None when
+    any is nowhere."""
+    found: dict[str, Path] = {}
+    for name, print_ in recorded.items():
+        for place in (folder / SENT_FOLDER, folder, *reversed(set_aside(folder))):
+            try:
+                if _fingerprint(place / name) == print_:
+                    found[name] = place / name
+                    break
+            except OSError:
+                continue
+        else:
+            return None
+    return found
 
+
+def sent_drift(job) -> dict[str, Any] | None:
+    """How sent/ isn't what the database recorded as sent: files `missing` from it, and those that `differs`; whether
+    every one on record was `found` somewhere, to be put back; and the documents it has instead, `held`. None when they
+    agree or nothing's on record."""
+    recorded = _recorded(job, "sent_files")
+    if not recorded or not job["app_folder"] or IS_EXAMPLE:
+        return None
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    missing = sorted(name for name in recorded if name not in held)
+    differs = sorted(name for name, print_ in held.items() if print_ and recorded.get(name, print_) != print_)
+    if not missing and not differs:
+        return None
+    return {"missing": missing, "differs": differs, "found": _on_file(folder, recorded) is not None, "held": sorted(held)}
+
+
+def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None = None) -> dict[str, str]:
+    """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show, by the rule above.
+
+    Copies resume.md, cover-letter.md, answers.md and the built documents into the folder's `sent/`, read-only, the
+    first time a job is marked applied: a second application is a new job. `source` names another folder to copy from,
+    for applications made before this existed. Once there's a record, this only puts sent/ right by it, and raises
+    ValueError when the files it names are nowhere. `keep` says which was sent, KEEP_DRAFT or KEEP_SENT, where only the
+    person knows: without it, that raises WhichSent. The fictional example is never written to.
+
+    The copy is made in a folder of its own and put in place only once every file is in it, so a copy that fails
+    part-way, as one does when Word holds a lock on a document, leaves no `sent/` to pass for the record."""
+    if keep not in (None, KEEP_DRAFT, KEEP_SENT):
+        raise ValueError(f"Say which copy to keep as {KEEP_DRAFT} or {KEEP_SENT}.")
     job = get_job(conn, job_id)
     if IS_EXAMPLE or not job["app_folder"] or not (ROOT / job["app_folder"]).is_dir():
         return {}
     folder = ROOT / job["app_folder"]
-    sent = folder / SENT_FOLDER
-    recorded = json.loads(job["sent_files"] or "{}")
-    if recorded and sent_copies(folder):
-        return recorded
+    _tidy_copies(folder)
+    recorded, held = _recorded(job, "sent_files"), _held(folder)
+    for name in [name for name, print_ in held.items() if not print_]:
+        held[name] = _fingerprint(folder / SENT_FOLDER / name)  # Read again, to say what's wrong with it.
+    if recorded and not keep:
+        drift = sent_drift(job)
+        if not drift:
+            return recorded
+        files = _on_file(folder, recorded)
+        if files is None:
+            raise ValueError(f"{SENT_FOLDER}/ isn't what was recorded when you applied: {_and(drift['missing'] + drift['differs'])}. "
+                             "No file that matches the record is in the job's folder, so nothing was changed.")
+        return _copy_in(conn, job_id, folder, files, held, "Put back the")
     source = source or folder
-    if not source.is_dir():
-        return {}
-    wanted = [p for p in sorted(source.iterdir()) if p.is_file() and is_sent_document(p)]
-    if not wanted:
-        return {}
-    staging, aside = folder / f".{SENT_FOLDER}-copying", folder / f".{SENT_FOLDER}-replaced"
+    here = {path.name: path for path in sorted(source.iterdir()) if path.is_file() and is_sent_document(path)} if source.is_dir() else {}
+    differs = [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
+    yours = _yours(folder, held)
+    if keep == KEEP_SENT and not held:
+        raise ValueError(f"There's no copy in {SENT_FOLDER}/ to keep.")
+    if keep == KEEP_SENT or (yours and not here):
+        import stat
+
+        for name in held:
+            os.chmod(folder / SENT_FOLDER / name, stat.S_IREAD)
+        _record_copy(conn, job_id, held, f"Kept the {_files(held)} already in {SENT_FOLDER}/ as what you sent")
+        return held
+    asked = [name for name in yours if name in differs]
+    if asked and not keep:
+        raise WhichSent(sorted(held), sorted(asked))
+    return _copy_in(conn, job_id, folder, here, held, "Kept a read-only copy of") if here else {}
+
+
+def _files(names) -> str:
+    return f"{len(names)} sent file{'' if len(names) == 1 else 's'}"
+
+
+def _record_copy(conn, job_id: int, files: dict[str, str], said: str) -> None:
+    conn.execute("UPDATE jobs SET sent_files = ? WHERE id = ?", (json.dumps(files), job_id))
+    log_event(conn, job_id, "sent_copy", said)
+
+
+def _tidy_copies(folder: Path) -> None:
+    """Clear what a copy that was stopped left behind. One replaced by a copy that never took its place is put back."""
+    staging, replaced = folder / f".{SENT_FOLDER}-copying", folder / f".{SENT_FOLDER}-replaced"
     if staging.is_dir():
         _remove_folder(staging)
-    if aside.is_dir():
-        # Set aside by a run that stopped before the new copy took its place, so it's still the only copy.
-        if sent.exists():
-            _remove_folder(aside)
+    if replaced.is_dir():
+        if (folder / SENT_FOLDER).exists():
+            _remove_folder(replaced)
         else:
-            os.replace(aside, sent)
+            os.replace(replaced, folder / SENT_FOLDER)
+
+
+def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict[str, str], said: str) -> dict[str, str]:
+    """Make sent/ hold exactly these documents, and record them. A sent/ that held any other is set aside whole."""
+    import stat
+
+    sent, staging = folder / SENT_FOLDER, folder / f".{SENT_FOLDER}-copying"
     staging.mkdir()
-    fingerprints: dict[str, str] = {}
-    leftover = _unrecorded(folder)
-    took = {}
     try:
-        for path in wanted:
-            earlier = sent / path.name
-            copy = staging / path.name
-            # A copy made before is what was sent, even if the folder's file has changed since.
-            by_hand = earlier.is_file() and path.name not in leftover
-            shutil.copyfile(earlier if by_hand else path, copy)
-            fingerprints[path.name] = hashlib.sha256(copy.read_bytes()).hexdigest()
-            if not by_hand:
-                took[path.name] = fingerprints[path.name]
-        for earlier in sent_copies(folder):
-            if earlier.name not in fingerprints and earlier.name not in leftover:
-                shutil.copyfile(earlier, staging / earlier.name)  # Not one of the documents, but not this code's to delete.
+        for name, path in files.items():
+            shutil.copyfile(path, staging / name)
+        prints = {name: _fingerprint(staging / name) for name in files}
+        other = any(prints.get(name) != print_ for name, print_ in held.items())
+        if not other:
+            for path in sent_copies(folder):
+                if path.name not in prints:
+                    shutil.copyfile(path, staging / path.name)  # Not a document, but not this code's to delete.
+        _note_made(folder, {name: print_ for name, print_ in prints.items() if held.get(name) != print_})
+        was = _aside_name(folder) if other else folder / f".{SENT_FOLDER}-replaced"
+        if sent.exists():
+            os.replace(sent, was)
+        try:
+            os.replace(staging, sent)
+        except OSError:
+            if was.exists():
+                os.replace(was, sent)
+            raise
     except BaseException:
-        _remove_folder(staging)
+        if staging.is_dir():
+            _remove_folder(staging)
         raise
-    (folder / UNRECORDED).write_text(json.dumps(took), encoding="utf-8")
-    if sent.exists():
-        os.replace(sent, aside)
-    os.replace(staging, sent)
-    if aside.exists():
-        _remove_folder(aside)
+    if not other and was.exists():
+        _remove_folder(was)
     for path in sent_copies(folder):
         os.chmod(path, stat.S_IREAD)
-    conn.execute("UPDATE jobs SET sent_files = ? WHERE id = ?", (json.dumps(fingerprints), job_id))
-    log_event(conn, job_id, "sent_copy", f"Kept a read-only copy of {len(fingerprints)} sent files in {SENT_FOLDER}/")
-    return fingerprints
+    _record_copy(conn, job_id, prints, f"{said} {_files(prints)} in {SENT_FOLDER}/"
+                 + (f". The copy that was there is in {was.name}/" if other else ""))
+    return prints
+
+
+def _aside_name(folder: Path) -> Path:
+    name = f"{ASIDE}{today_plus(0)}"
+    path, n = folder / name, 2
+    while path.exists():
+        path, n = folder / f"{name}-{n}", n + 1
+    return path
+
+
+def sent_before(job) -> dict[str, Any]:
+    """What sent/ holds as I applied is pressed, for Undo to put it back by: see `sent_after`."""
+    folder = ROOT / job["app_folder"] if job["app_folder"] else None
+    return {"held": _held(folder), "aside": [path.name for path in set_aside(folder)]} if folder else {"held": {}, "aside": []}
+
+
+def sent_after(job, before: dict[str, Any]) -> dict[str, Any]:
+    """What I applied put in sent/, each file with its fingerprint, and what it set aside to do it."""
+    after = sent_before(job)
+    aside = next((name for name in after["aside"] if name not in before["aside"]), "")
+    return {"put": {name: print_ for name, print_ in after["held"].items() if aside or before["held"].get(name) != print_},
+            "aside": aside}
+
+
+def take_back_sent(job, put: dict[str, str], aside: str) -> None:
+    """Undo of I applied: take away the files it put in sent/, while they're still those, and put back the copy it set
+    aside. Whatever else is there was there before. One that can't be deleted, such as one open in Word, stays: it's
+    Pyrite's own, so it's never taken for what was sent."""
+    import stat
+    from contextlib import suppress
+
+    folder = ROOT / job["app_folder"]
+    sent = folder / SENT_FOLDER
+    for name, print_ in put.items():
+        with suppress(OSError):
+            if _fingerprint(sent / name) == print_:
+                os.chmod(sent / name, stat.S_IWRITE)
+                (sent / name).unlink()
+    with suppress(OSError):  # One that isn't empty has something else in it.
+        sent.rmdir()
+    if aside and not sent.exists() and (folder / aside).is_dir():
+        with suppress(OSError):
+            os.replace(folder / aside, sent)
 
 
 def _recorded(job, column: str) -> dict[str, Any]:
@@ -1125,8 +1327,8 @@ def undone_milestones(was: str, status: str) -> list[str]:
     return [stamp for stamp, stage in MILESTONES if back_to < ACTIVE.index(stage) <= back_from]
 
 
-def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7) -> None:
-    """Move a job to a status, stamping the funnel dates it has now reached."""
+def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None) -> None:
+    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
@@ -1166,7 +1368,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
-            freeze_sent(conn, job_id)
+            freeze_sent(conn, job_id, keep=keep)
         except OSError as err:
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
             raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "

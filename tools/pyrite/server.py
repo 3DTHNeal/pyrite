@@ -5,6 +5,7 @@ requests from other websites can neither read this data nor change it.
 """
 import base64
 import functools
+import hashlib
 import http.cookies
 import json
 import os
@@ -133,7 +134,6 @@ from .store import (
     possible_replies,
     quiet_days_since,
     sent_changes,
-    sent_copies,
     set_status,
     shorten,
 )
@@ -281,6 +281,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
+    job["verdict"] = "" if job["frozen"] else _verdict_key(job["check_result"], job["confirmed_in_draft"])
     if job["frozen"]:
         job["check_result"] = checks.as_sent(job["check_result"])
     # Which drafter built the documents is worth a word only when it's an older one.
@@ -292,8 +293,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["changed_after_sending"] = [] if acknowledged else changed
     # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.
     job["acknowledged_changes"] = changed if acknowledged else []
-    job["sent_files"] = ([p.relative_to(ROOT).as_posix() for p in sent_copies(ROOT / job["app_folder"])]
-                         if job["frozen"] and job["app_folder"] else [])
+    job["sent_files"] = [p.relative_to(ROOT).as_posix() for p in store.sent_on_record(row)] if job["frozen"] else []
     # The whole row, because priority reads the description even when the page isn't sent it.
     job.update(scoring.freshness(dict(row), cfg, date.fromisoformat(today), swept_at))
     # The deadline, pay, skills' ages and rarity, with what pay and rarity add to the priority.
@@ -313,6 +313,16 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     if job["status"] not in NOT_SENT:
         job["blockers"], job["decide_soon"] = [], False
     return job
+
+
+def _verdict_key(result: dict[str, Any] | None, confirmed: list[str]) -> str:
+    """What the assay's last check says of a draft, as a few letters: whether it passed, what it found, and the lines you
+    confirmed that it holds. The page sends it back with I applied, and draws an open job again when it's another (#667).
+    The same said again, by a check that ran since, is the same verdict."""
+    if not result:
+        return ""
+    said = [bool(result.get("ok")), result.get("errors") or [], result.get("warnings") or [], confirmed]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
 
 
 def _changed_since_check(job: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
@@ -1341,6 +1351,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         # The sheet is for filling the form, so a sent job doesn't get a new one.
         job["can_fill"] = (folder / "resume.md").exists() and (ROOT / fill.PASTE_SHEET).exists() and not job["frozen"] and not IS_EXAMPLE
     row = get_job(conn, job_id)
+    job["sent_drift"] = store.sent_drift(row) if job["frozen"] else None
     job["autofill"] = workday.states(conn).get(job_id)
     job["autofill_refusal"] = workday.refusal(conn, row, cfg)
     job["can_autofill"] = job["autofill_refusal"] is None or (job["autofill"] or {}).get("state") == "running"
@@ -1387,12 +1398,13 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
 
 def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     """I applied: keep the documents as what was sent, only while nothing is writing them and, when the page says which
-    draft it showed, only if they're still that one (#645). Nothing can start on the draft until it's recorded."""
+    draft and verdict it showed, only if they're still those (#645, #667). Nothing can start on the draft until it's
+    recorded."""
     drafthold.free(conn, lambda: refresh.unsettled(conn, get_job(conn, job_id)))
     try:
         job = get_job(conn, job_id)
-        if "seen" in body and not job["applied_at"] and job["app_folder"]:
-            _as_seen(ROOT / job["app_folder"], body["seen"])
+        if not job["applied_at"] and job["app_folder"]:
+            _as_seen(job_dict(job), body, cfg)
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)
@@ -1400,20 +1412,35 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         conn.rollback()
         raise
     conn.commit()
-    store.sent_recorded(job)
 
 
-def _as_seen(folder: Path, seen: Any) -> None:
-    """Refuse a draft that isn't the one the page showed. `seen` is what that draft's pass covered, each file's hash
-    under "checked", and the files the page said had changed after it, under "changed", which the question named."""
+def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> None:
+    """Refuse a draft that isn't as the page showed it. `verdict` is what its check said there, as _verdict_key() has it.
+    `seen` is what that draft's pass covered, each file's hash under "checked", and what the page said had changed after
+    it, under "changed", which the question named. A request with neither, from a script, is recorded as it is."""
+    if "verdict" in body:
+        verdict = body["verdict"]
+        if not isinstance(verdict, str):
+            raise ValueError("The verdict as the page showed it should be text.")
+        result = job["check_result"]
+        if verdict != _verdict_key(result, drafts.confirmed_in(job, cfg)):
+            raise settings.Conflict(
+                "The assay blocked this draft after this page showed it. Nothing was recorded." if result and not result.get("ok")
+                else "This draft was checked again after this page showed it, and the check says something else now. "
+                     "Nothing was recorded. Look it over, then press I applied again.")
+    if "seen" not in body:
+        return
+    seen = body["seen"]
     checked, changed = (seen.get("checked"), seen.get("changed")) if isinstance(seen, dict) else (None, None)
     if (not isinstance(checked, dict) or not all(value is None or isinstance(value, str) for value in checked.values())
             or not isinstance(changed, list) or not all(isinstance(name, str) for name in changed)):
         raise ValueError("The draft as the page showed it should be the files its pass covered and those that changed since.")
-    moved = [name for name in checks.changed_since(folder, checked) if name not in changed]
+    # The files against the draft shown, and what its pass was judged by, such as the fact bank, against the pass.
+    now = dict.fromkeys([*checks.changed_since(ROOT / job["app_folder"], checked), *_changed_since_check(job, cfg)])
+    moved = [name for name in now if name not in changed]
     if moved:
         raise settings.Conflict(f"{' and '.join(moved)} changed after this page showed you the draft, so nothing was "
-                                "recorded. Reload the page, look the draft over, then press I applied again.")
+                                "recorded. Look the draft over, then press I applied again.")
 
 
 def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1427,7 +1454,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
-            set_status(conn, job_id, body["status"], note, follow_up)
+            set_status(conn, job_id, body["status"], note, follow_up, keep=body.get("keep"))
+    elif action == "keep_sent":
+        # sent/ isn't what was recorded: put back what was, or with `keep`, record what's there as what you sent.
+        if not job["applied_at"]:
+            raise ValueError("This job hasn't been applied to, so there's nothing sent to keep.")
+        store.freeze_sent(conn, job_id, keep=body.get("keep"))
     elif action == "heard_back":
         kind = body.get("kind")
         if not isinstance(kind, str) or kind not in HEARD_BACK:
@@ -1449,7 +1481,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
-    elif action in ("add_round", "update_round", "delete_round", "add_person", "delete_person"):
+    elif action in ("add_round", "update_round", "delete_round", "undo_round", "add_person", "delete_person"):
         fields = body.get("fields") or {}
         if not isinstance(fields, dict):
             raise ValueError("Say what to record.")
@@ -1473,6 +1505,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             interviews.update_round(conn, job_id, which, fields)
         elif action == "delete_round":
             interviews.delete_round(conn, job_id, which)
+        elif action == "undo_round":
+            interviews.undo_round(conn, job_id, which)
         elif action == "add_person":
             interviews.add_person(conn, job_id, fields)
         else:
@@ -2097,6 +2131,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "not found"}, 404)
+        except store.WhichSent as err:
+            # The page asks which was sent, then sends I applied again with `keep`.
+            conn.rollback()
+            return self._json({"error": str(err), "which_sent": err.files}, 409)
         except settings.Conflict as err:
             # A save from a page whose copy is older than what's saved now, such as notes saved in another tab.
             conn.rollback()

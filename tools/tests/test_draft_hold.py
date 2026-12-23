@@ -1,6 +1,7 @@
 """One draft, one writer: a daily run or a tailoring batch and a rewrite never both hold the same draft, whichever came
 first and wherever each was started, and a run that fails never puts old files over newer ones (#616, #261)."""
 import json
+import sqlite3
 import subprocess
 import time
 import unittest
@@ -124,6 +125,67 @@ class ARefreshCameFirst(Hold):
         self.assertEqual(refresh.states(self.conn)[self.job]["state"], "failed")
         self.claude_does(lambda cmd: (self.resume.write_text(self.draft, encoding="utf-8"), ended(cmd))[1])
         self.assertTrue(self.tailor())
+
+
+class AHoldWhoseWorkHasEnded(Hold):
+    """Letting go is a write, and one that can't be made then, on a busy database or a full disk, mustn't leave the draft
+    held for as long as the dashboard runs (#671)."""
+
+    def ends_busy(self, fails=None):
+        """A check in this process that ends while another program has the database."""
+        other = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(other.close)
+        with closing(store.connect(self.db)) as page:
+            page.execute("PRAGMA busy_timeout = 20")
+            with drafthold.holding(page, self.job, drafthold.CHECK):
+                other.execute("BEGIN IMMEDIATE")
+                if fails:
+                    raise fails
+        return other
+
+    def kept(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'draft_hold:%'").fetchone()[0]
+
+    def test_it_holds_nothing_from_then_on(self):
+        other = self.ends_busy()  # The check ended, so it isn't said to have failed.
+        self.assertEqual(self.kept(), 1)
+        self.assertIsNone(drafthold.holder(self.conn, self.job), "even while the database is still busy")
+        self.assertIsNone(refresh.going(self.conn))
+        other.execute("ROLLBACK")
+        with drafthold.holding(self.conn, self.job, drafthold.CHECK):
+            self.assertEqual(drafthold.holder(self.conn, self.job), drafthold.CHECK, "a later one is a hold of its own")
+        self.assertEqual(self.kept(), 0)
+
+    def test_the_next_look_lets_go_for_every_other_program_too(self):
+        # `pyrite status` in a terminal reads only that the dashboard, which has it, is still running.
+        for look in (lambda: drafthold.holder(self.conn, self.job), lambda: refresh.states(self.conn), lambda: refresh.going(self.conn)):
+            other = self.ends_busy()
+            look()
+            self.assertEqual(self.kept(), 1)
+            other.execute("ROLLBACK")
+            look()
+            self.assertEqual(self.kept(), 0)
+            self.assertFalse(self.conn.in_transaction)
+
+    def test_a_look_never_waits_on_the_busy_database_nor_ends_a_write_of_yours(self):
+        other = self.ends_busy()
+        started = time.monotonic()
+        drafthold.holder(self.conn, self.job)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(self.conn.execute("PRAGMA busy_timeout").fetchone()[0], store.BUSY_SECONDS * 1000)
+        other.execute("ROLLBACK")
+        self.conn.execute("UPDATE jobs SET notes = 'Mine.' WHERE id = ?", (self.job,))
+        drafthold.holder(self.conn, self.job)
+        self.conn.rollback()
+        self.assertNotEqual(store.get_job(self.conn, self.job)["notes"], "Mine.")
+        drafthold.holder(self.conn, self.job)
+        self.assertEqual(self.kept(), 0)
+
+    def test_a_check_that_broke_says_why_not_that_the_database_was_busy(self):
+        with self.assertRaisesRegex(RuntimeError, "the builder broke"):
+            self.ends_busy(RuntimeError("the builder broke"))
+        self.assertIsNone(drafthold.holder(self.conn, self.job))
 
 
 class ARunCameFirst(Hold):

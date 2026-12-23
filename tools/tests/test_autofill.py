@@ -1392,8 +1392,9 @@ class Gate(ClaudeRun):
         (staging / "resume.md").write_text("Half copied.", encoding="utf-8")
         aside.mkdir()
         (aside / "resume.md").write_text("As sent.", encoding="utf-8")
-        kept = store.freeze_sent(self.conn, self.job)
-        store.sent_recorded(store.get_job(self.conn, self.job))  # As every caller does once it has committed.
+        with self.assertRaises(store.WhichSent):  # It isn't the folder's draft, so you're asked which went (#673).
+            store.freeze_sent(self.conn, self.job)
+        kept = store.freeze_sent(self.conn, self.job, keep="sent")
         self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), "As sent.")
         self.assertEqual(kept["resume.md"], hashlib.sha256(b"As sent.").hexdigest())
         self.assertFalse(writable(sent / "resume.md"))
@@ -1408,7 +1409,7 @@ class Gate(ClaudeRun):
         (sent / "resume.md").write_text("The new copy.", encoding="utf-8")
         aside.mkdir()
         (aside / "resume.md").write_text("The old copy.", encoding="utf-8")
-        kept = store.freeze_sent(self.conn, self.job)
+        kept = store.freeze_sent(self.conn, self.job, keep="sent")
         self.assertEqual(kept["resume.md"], hashlib.sha256(b"The new copy.").hexdigest())
         self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), "The new copy.")
         self.assertFalse(aside.exists())

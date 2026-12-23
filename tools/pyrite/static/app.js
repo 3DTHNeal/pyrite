@@ -359,9 +359,42 @@ function movesTo(job, body) {
 async function jobAction(id, body) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
-  const answer = await api(`/api/job/${id}/action`, body);
+  const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
   return answer;
+}
+
+// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and that Pyrite didn't make,
+// then sent again with the answer (#673). Not answered, nothing is recorded.
+async function sendAction(id, body) {
+  const path = `/api/job/${id}/action`;
+  try {
+    return await api(path, body);
+  } catch (err) {
+    if (!err.data || !err.data.which_sent) throw err;
+    const keep = await askWhichSent(id, err.data.which_sent);
+    if (!keep) throw new Error("Nothing was recorded.");
+    return api(path, { ...body, keep });
+  }
+}
+
+// "draft", "sent" or "" for neither.
+function askWhichSent(id, files) {
+  const { app_folder: folder } = (state && state.jobs.find((j) => j.id === id)) || {};
+  return new Promise((done) => {
+    let keep = "";
+    const pick = (label, value, cls = "btn") => h("button", { class: cls, type: "button", onclick: () => { keep = value; box.close(); } }, label);
+    const box = h("dialog", { class: "dialog which-sent", "aria-labelledby": "which-sent-title" },
+      h("h2", { id: "which-sent-title" }, "Which did you send?"),
+      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and Pyrite can't tell who put it there."),
+      h("ul", {}, files.map((file) => h("li", {}, folder
+        ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
+      h("p", { class: "muted" }, "Your pick is kept as the record of what you sent. Nothing is deleted."),
+      h("div", { class: "row" }, pick("This draft", "draft"), pick("The copy in sent/", "sent"), pick("Cancel", "")));
+    box.addEventListener("close", () => { box.remove(); done(keep); });
+    document.body.append(box);
+    box.showModal();
+  });
 }
 
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
@@ -2898,9 +2931,9 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up: a job's own run too, such as
   // an interview prep brief started from the Interviewing page, whose end is said there (r4 QA 1).
   clearTimeout(runWatch);
-  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(refresh, 5000);
+  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(look, 5000);
   // A waiting run starts by itself, so look now and then for it to.
-  else if (waits.length) runWatch = setTimeout(refresh, 15000);
+  else if (waits.length) runWatch = setTimeout(look, 15000);
 }
 
 // Each run's question and what it does, which the estimate goes between (#574).
@@ -3253,15 +3286,34 @@ async function refresh() {
   }
 }
 
+// The page's own look at the server, every so often and when you come back to it. A panel left open is drawn again when
+// its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
+// assay passed a draft that was blocked by then.
+async function look() {
+  await refresh();
+  const id = openJobId;
+  const job = id && state && state.jobs.find((j) => j.id === id);
+  if (job && panelSays(job) !== panelDrawn.says) await redrawKeeping(id);
+}
+
+// What the open panel was drawn with, kept by openJob().
+let panelDrawn = { says: "", verdict: "" };
+const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
+
 // ---- Job drawer ----
 
 // The panel's buttons stay disabled while a request is out, so a second click can't send it twice.
+// `buttonsHeld` counts those requests: the panel is drawn again once each is answered.
+let buttonsHeld = 0;
+
 async function holdButtons(root, work) {
   const held = [...root.querySelectorAll("button:not(:disabled)")];
   held.forEach((button) => { button.disabled = true; });
+  buttonsHeld += 1;
   try {
     return await work();
   } finally {
+    buttonsHeld -= 1;
     held.forEach((button) => { button.disabled = false; });
   }
 }
@@ -3447,6 +3499,42 @@ async function backToVerdict(id, saved) {
   toast(`${lead} ${verdict.split(". ")[0].replace(/\.$/, "")}.`, null, false);
 }
 
+// The open panel drawn again while you may be at work in it: what you type, where you are in it, an open form and the
+// folds you opened all stay. Not while a button's request is out or a code is asked for, which draw it again
+// themselves, nor once you've closed it or gone on to another job, even while its answer was on the way.
+async function redrawKeeping(id) {
+  const drawer = $("drawer");
+  const before = panelDrawn.verdict;
+  let kept = null;
+  const still = () => {
+    if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
+    const had = drawer.contains(document.activeElement) ? document.activeElement : null;
+    kept = { had, place: focusPlace, rounds: [...drawer.querySelectorAll("li.round > .stack")].map((box) => !box.hidden), top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
+      folds: [...drawer.querySelectorAll("details[open] > summary")].map(focusName),
+      forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
+    return true;
+  };
+  if (!(await openJob(id, null, false, still))) return;
+  drawer.querySelectorAll("details:not([open]) > summary").forEach((summary) => {
+    if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
+  });
+  kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
+  drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
+  if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
+  else if (kept.had && document.activeElement === drawer) {
+    const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
+    if (again) focusPut(again, kept.had);
+  }
+  drawer.scrollTop = kept.scroll;
+  const now = document.activeElement;
+  if (kept.had && now !== drawer && drawer.contains(now)) {
+    drawer.scrollTop += now.getBoundingClientRect().top - kept.top;
+    now.scrollTop = kept.inside;
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${verdictSaid(job)}`);
+}
+
 const recheckButton = (job) => (job.can_recheck
   ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => recheck(job) }, "Check again"))
   : null);
@@ -3459,6 +3547,24 @@ function changedBlock(job) {
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${changed.join(", ")} changed after this draft passed, so the pass no longer covers what's on file. Check it again before you send it.`),
     recheckButton(job));
+}
+
+// A sent job whose sent/ isn't what was recorded, as after an older database is put back: what's off, and the one button
+// that settles it. It takes the place of the block that calls those copies what went out.
+function sentDriftBlock(job) {
+  const drift = job.sent_drift;
+  if (!drift) return null;
+  const said = (names, one, many) => (names.length
+    ? `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} ${many}` : `${names[0]} ${one}`} ` : "");
+  const settle = (label, body) => h("button", { class: "btn", type: "button",
+    onclick: () => tryAct(job.id, { action: "keep_sent", ...body }, "Couldn't put that right") }, label);
+  return h("div", { class: "callout bad sent-drift" },
+    h("strong", {}, "The copy in sent/ isn't what was recorded"),
+    h("p", {}, said(drift.missing, "is gone from it. ", "are gone from it. "),
+      said(drift.differs, "isn't the file recorded when you applied. ", "aren't the files recorded when you applied. "),
+      drift.found ? "The files on record are still in the job's folder." : "The files on record aren't in the job's folder any more, so only you can say what you sent."),
+    drift.found ? h("div", { class: "row" }, settle("Put back the files on record", {}))
+      : drift.held.length ? h("div", { class: "row" }, settle("I sent what's in sent/ now", { keep: "sent" })) : null);
 }
 
 // After sending, the folder is a record. Say so, link the sent copies, and shout if the record has drifted.
@@ -3600,6 +3706,8 @@ async function moveWithUndo(job, body) {
   try {
     await act(job.id, body, ["update"]);
   } catch (err) {
+    if (err.status === 409) await showWhatChanged(job.id);
+    if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
     return;
   }
@@ -3612,6 +3720,13 @@ async function moveWithUndo(job, body) {
       await openJob(job.id);
     }
   });
+}
+
+// After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
+// the open panel.
+async function showWhatChanged(id) {
+  await refresh();
+  if (openJobId === id) await redrawKeeping(id);
 }
 
 // What a job's panel adds under More besides the status buttons: going back a stage, correcting it, and taking away a
@@ -3754,11 +3869,12 @@ function appliedQuestion(job) {
     : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
-// I applied, with the draft the page showed: the files its pass covered, and those the question named as changed since.
-// If the draft isn't that one any more, the server refuses rather than keep another as what was sent (#645).
+// I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
+// as changed since. If any of that is out of date, the server refuses rather than keep another as what was sent (#645,
+// #667).
 function appliedAction(job, note) {
   const checked = job.check_result && job.check_result.checked;
-  return { action: "status", status: "applied", note, ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
+  return { action: "status", status: "applied", note, ...(job.verdict === undefined ? {} : { verdict: job.verdict }), ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
 }
 
 function confirmApplied(job, note) {
@@ -5105,13 +5221,16 @@ function outreachBlock(job) {
 // `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
 // tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
 // Answers whether it opened: false when it couldn't, and null when the server says there's no such job.
-async function openJob(id, list, advance = false) {
+// `still`, asked once the job's answer is in, says whether to go on: false leaves the panel as it is.
+async function openJob(id, list, advance = false, still = () => true) {
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
     return err.status === 404 ? null : false;
   }
+  if (!still()) return false;
+  panelDrawn = { says: panelSays(job), verdict: job.verdict || "" };
   if (list) {
     nav = list;
     navAdvance = advance;
@@ -5162,6 +5281,8 @@ async function openJob(id, list, advance = false) {
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
+  const dayCounts = new Map();
+  job.events.forEach((e) => dayCounts.set(shortDate(e.ts), (dayCounts.get(shortDate(e.ts)) || 0) + 1));
   const blocks = {
     // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
     // and the files to upload, then where it stands.
@@ -5195,7 +5316,7 @@ async function openJob(id, list, advance = false) {
     // The draft, the check that covers it, and the runs that rewrite or prepare.
     documents: [
       autofillBlock(job),
-      frozenBlock(job),
+      sentDriftBlock(job) || frozenBlock(job),
       checkBlock(job),
       toolsRow(job),
       refreshBlock(job),
@@ -5217,7 +5338,7 @@ async function openJob(id, list, advance = false) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
     ],
   };
 
@@ -5282,6 +5403,49 @@ function keepForm(id, boxes) {
   return Object.keys(boxes).some((field) => field in (drafts.get(id) || {}));
 }
 
+// A round's words, as its line on the panel has them: "Phone screen, Thu, Dec 10, 2:30 PM".
+const roundSaid = (job, r) => `${(job.round_kinds || {})[r.kind] || "Interview"}, ${roundWhen(r.at)}`;
+
+// Remove takes a round's notes with it and sits beside Edit notes, so it offers Undo, as Take off does (#677). What you
+// typed and hadn't saved comes back too.
+async function removeRound(job, r) {
+  if (!(await tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off"))) return;
+  toast(`${job.company}: took off ${roundSaid(job, r)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo_round", id: r.id }));
+}
+
+// A round moved to another day or time keeps its notes. The boxes keep what's picked through a redraw, as its notes do.
+function roundMover(job, r) {
+  const [wasDay, wasTime = ""] = r.at.split("T");
+  const fields = [`round${r.id}Day`, `round${r.id}Time`];
+  const day = h("input", { type: "date", "aria-label": "Round's new day" });
+  const time = h("input", { type: "time", "aria-label": "Round's new time (optional)" });
+  keepDraft(job.id, fields[0], day, wasDay);
+  keepDraft(job.id, fields[1], time, wasTime);
+  const error = h("p", { class: "error", role: "alert" });
+  const save = async () => {
+    if (!day.value) {
+      error.textContent = "Pick the round's day first. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const at = time.value ? `${day.value}T${time.value}` : day.value;
+    if (await actHere(job, { action: "update_round", id: r.id, fields: { at } }, error, fields)) {
+      announce(`Round moved: ${roundSaid(job, { ...r, at })}.`);
+      $("drawer").querySelector(`li.round[data-round="${r.id}"]`)?.focus();
+    }
+  };
+  const form = h("div", { class: "stack", hidden: !fields.some((field) => field in (drafts.get(job.id) || {})) },
+    h("div", { class: "row" }, day, time, h("button", { class: "btn small primary", type: "button", onclick: save }, "Save time"),
+      h("button", { class: "btn small", type: "button", onclick: () => {
+        forgetDraft(job.id, fields);
+        [day.value, time.value] = [wasDay, wasTime];
+        form.hidden = true;
+        button.focus();
+      } }, "Cancel")), error);
+  const button = h("button", { class: "btn small", type: "button", onclick: () => { form.hidden = false; day.focus(); } }, "Edit time");
+  return { button, form };
+}
+
 function roundsBlock(job) {
   if (!job.applied_at) return null;
   const kinds = job.round_kinds || {};
@@ -5293,15 +5457,17 @@ function roundsBlock(job) {
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
+    const { button: move, form: mover } = roundMover(job, r);
     return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
       h("div", { class: "row" },
         h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = false; notes.focus(); } }, r.notes ? "Edit notes" : "How it went"),
+        move,
         calendarLink(`/api/job/${job.id}/round-${r.id}.ics`, "Add this round to your calendar"),
-        h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off") }, "Remove")),
-      editor);
+        h("button", { class: "btn small danger", type: "button", onclick: () => removeRound(job, r) }, "Remove")),
+      mover, editor);
   });
   const day = h("input", { type: "date", "aria-label": "Round's day" });
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
@@ -5319,6 +5485,11 @@ function roundsBlock(job) {
       return;
     }
     const had = new Set((job.rounds || []).map((r) => r.id));
+    // A new round can be given the number of one taken off, whose unsaved notes aren't its own.
+    forgetDraft(job.id, Object.keys(drafts.get(job.id) || {}).filter((field) => {
+      const [, number] = field.match(/^round(\d+)/) || [];
+      return number && !had.has(Number(number));
+    }));
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
     if (!added) {
@@ -5334,7 +5505,7 @@ function roundsBlock(job) {
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
     h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next one becomes the next step, unless you wrote your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
 }
@@ -5516,6 +5687,15 @@ const statusName = (status) => {
 };
 
 // What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
+// When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
+// of a later rewrite (#611). An application recorded for a day given without a time is stamped noon UTC (tracking.py).
+const DAY_ONLY = /T12:00:00\+00:00$/;
+function eventWhen(e, dayCounts) {
+  const day = shortDate(e.ts);
+  if (DAY_ONLY.test(e.ts) || dayCounts.get(day) < 2) return day;
+  return `${day}, ${toDate(e.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
 const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
@@ -6954,5 +7134,5 @@ if (!startJob) showTab(addressNamed());
 showKept();
 refresh().then(() => (startJob ? followAddress() : null));
 // Pick up what the morning run does while the page sits open, and catch up at once when you come back to the tab.
-setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) look(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });

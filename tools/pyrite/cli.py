@@ -536,7 +536,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
             # Someone at a terminal sees what it may spend, as the dashboard's question says it, in time to stop it (#563).
             print(spend.daily_said(conn, load_config()), flush=True)
         try:
-            task_id = tasks.begin(conn, kind, args)
+            task_id = tasks.begin(conn, kind, args, here=True)
         except ValueError as err:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
@@ -550,7 +550,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
                 tasks.record_refusal(conn, kind, store.busy_said())
             sys.exit(store.busy_said())
         try:
-            ok = tasks.run(conn, load_config(), task_id)
+            ok = tasks.run_claimed(conn, load_config, task_id)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
         except tasks.Unrecorded as err:
@@ -764,7 +764,7 @@ def cmd_task(args, conn):
                  "start one here.")
     with stop_on_signals():
         try:
-            ok = tasks.run(conn, load_config(), args.id)
+            ok = tasks.run_claimed(conn, load_config, args.id)
         except tasks.Unrecorded as err:
             sys.exit(str(err))
         if not ok:
@@ -847,7 +847,7 @@ def _application_folder(text: str) -> Path:
 
 def cmd_check(args):
     cfg = load_config()
-    company, title, posting = args.company, args.title, {}
+    company, title, posting, job = args.company, args.title, {}, None
     # Whether a built document under another name is one left from before a change: only for a job's own employer,
     # and only while its documents can still be rebuilt. A folder named by path brings no employer of its own.
     names = False
@@ -880,7 +880,8 @@ def cmd_check(args):
     # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
-    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
+    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean,
+                                      sent=bool(job["applied_at"]) if job else None)
     _check_said(args, report, folder)
 
 
@@ -911,7 +912,7 @@ def cmd_fill(args):
     """Write a job's fill sheet: the Workday paste sheet with this application's tailored role text."""
     if not args.job.isdigit():
         folder = _application_folder(args.job)
-        if store.sent_copies(folder):
+        if store.holds_record(folder, store.sent_folders()):
             sys.exit(f"{folder} has a copy of what was sent in {store.SENT_FOLDER}/, so it's a record and gets no new fill "
                      f"sheet. {SECOND_APPLICATION}")
         # A bare folder names no job, so there's no assay verdict to look up and the sheet says so.
@@ -993,6 +994,10 @@ def cmd_autofill(args, conn):
     print(report.summary())
 
 
+# What a command that can't tell which copy was sent says to add.
+WHICH_SENT = "Add --keep draft for the draft in the folder, or --keep sent for the copy already in sent/. Nothing is deleted either way."
+
+
 @_with_db
 def cmd_sent(args, conn):
     job = get_job(conn, args.id)
@@ -1001,10 +1006,18 @@ def cmd_sent(args, conn):
     source = (ROOT / job["app_folder"] / args.source) if args.source else None
     if source and not source.is_dir():
         sys.exit(f"No folder {source}.")
-    kept = store.freeze_sent(conn, args.id, source)
+    # Sent already, so a copy in sent/ with nothing on record is what went, unless you name another.
+    keep = args.keep or ("sent" if not job["sent_files"] and not source and job["app_folder"]
+                         and store.sent_copies(ROOT / job["app_folder"]) else None)
+    drafthold.free(conn, lambda: None)
+    try:
+        kept = store.freeze_sent(conn, args.id, source, keep)
+    except store.WhichSent as err:
+        sys.exit(f"{err} {WHICH_SENT}")
+    except ValueError as err:
+        sys.exit(f"{err} If what's in {store.SENT_FOLDER}/ is what you sent, `pyrite sent {args.id} --keep sent` records that.")
     conn.commit()
-    store.sent_recorded(job)
-    print(f"{len(kept)} files on record in {job['app_folder']}/{store.SENT_FOLDER}/: {', '.join(sorted(kept)) or 'none'}")
+    print(f"{words.plural(len(kept), 'file')} on record in {job['app_folder']}/{store.SENT_FOLDER}/: {', '.join(sorted(kept)) or 'none'}")
 
 
 @_with_db
@@ -1049,18 +1062,22 @@ def cmd_status(args, conn):
     for job_id in dict.fromkeys(args.id):
         if job_id not in there:
             try:
-                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
+                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
+            except store.WhichSent as err:
+                sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
             except ValueError as err:
                 sys.exit(f"Job {job_id}: {err}")
     conn.commit()
-    if args.status == "applied":
-        for job in before.values():
-            store.sent_recorded(job)
     for job_id in dict.fromkeys(args.id):
         job = before[job_id]
         unsaved = " The note went with no move, so it wasn't saved." if args.note else ""
         print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status).lower()}. "
               f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job, uncovered.get(job_id, "")))
+
+
+def _sent_copy_said(conn, job_id: int) -> str:
+    """The timeline's own words for the copy just kept, which say where one it replaced went."""
+    return conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'sent_copy' ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()[0]
 
 
 def _status_said(conn, status: str, job, uncovered: str = "") -> str:
@@ -1071,7 +1088,7 @@ def _status_said(conn, status: str, job, uncovered: str = "") -> str:
     if status == "applied" and not job["applied_at"]:
         # The first applied keeps a copy of what was sent, as I applied does, or finds nothing to keep.
         kept = json.loads(after["sent_files"] or "{}")
-        said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
+        said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
         if kept and uncovered:
@@ -1891,6 +1908,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("sent", "keep a read-only copy of what was sent for a job you've applied to, if none exists yet")
     p.add_argument("id", type=int, help=JOB_ID)
     p.add_argument("--from", dest="source", default="", help="a subfolder of the job's folder to copy from, for applications made before this existed")
+    p.add_argument("--keep", choices=("draft", "sent"), help="which was sent, where sent/ already holds another copy")
     p.set_defaults(func=cmd_sent)
 
     p = command("status", "move a job, or several, to a status. Ready and needs_fix come only from `finish`")
@@ -1899,6 +1917,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
                         + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
     p.add_argument("--note", default="", help="a note for the job's timeline, in quotes")
+    p.add_argument("--keep", choices=("draft", "sent"),
+                   help="with applied: which was sent, the draft or a copy already in the job's sent/")
     p.set_defaults(func=cmd_status)
 
     p = command("outreach", "log reaching out about an application you've sent, such as a note to the hiring manager")

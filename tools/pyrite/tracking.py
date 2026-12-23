@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import interviews, store, words
-from .store import ACTIVE, SENT_FOLDER, STATUSES, TAILOR_REQUESTED, _remove_folder, get_job, log_event, now, set_status, shorten
+from .store import ACTIVE, STATUSES, TAILOR_REQUESTED, get_job, log_event, now, set_status, shorten
 
 # What an earlier application can have come to, for the Add a posting form. Accepted is only ever an offer you take.
 OUTCOMES = ("applied", "responded", "interviewing", "offer", "rejected", "ghosted", "withdrawn")
@@ -239,7 +239,7 @@ def remove(conn, job_id: int) -> None:
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
     store.forget_job(conn, job_id)
-    conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
+    conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (f"round_step:{job_id}", f"{interviews.REMOVED}{job_id}"))
 
 
 # ---- Undo and back a stage (#158) ----
@@ -259,10 +259,9 @@ def before_change(conn, job_id: int) -> dict[str, Any]:
     """The job as a status button found it, to keep for Undo once the button has changed it."""
     job = get_job(conn, job_id)
     last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-    # The files already in sent/, such as a copy made by hand, which Undo of I applied must leave where they are.
-    sent = store.ROOT / job["app_folder"] / SENT_FOLDER if job["app_folder"] else None
-    had = sorted(path.name for path in sent.iterdir()) if sent and sent.is_dir() else None
-    return {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now(), "sent_had": had}
+    kept = {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now()}
+    # What's in sent/ already, such as a copy made by hand, which Undo of I applied must leave as it was.
+    return kept if job["applied_at"] else {**kept, "sent": store.sent_before(job)}
 
 
 def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
@@ -273,6 +272,10 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
         # the one Undo takes back, and the tab that made it can still undo it.
         return
     after = {key: job[key] for key in UNDO_FIELDS}
+    before = {**before}
+    had = before.pop("sent", None)
+    if had and job["sent_files"]:
+        before["sent"] = store.sent_after(job, had)
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
 
 
@@ -301,29 +304,14 @@ def undo(conn, job_id: int) -> str:
                  (*fields.values(), job_id))
     marks = ",".join("?" * len(UNDONE_KINDS))
     conn.execute(f"DELETE FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (job_id, kept["event"], *UNDONE_KINDS))
-    if not fields["sent_files"] and job["sent_files"] and job["app_folder"]:
-        # The copies I applied made. Nothing went, so they aren't a record of anything. Whatever sent/ held before,
-        # such as a copy made by hand, stays, and so does sent/ itself if it was there.
-        _take_back_copies(store.ROOT / job["app_folder"] / SENT_FOLDER, kept.get("sent_had"))
     was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
     log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
+    copies = kept.get("sent")
+    if not fields["sent_files"] and job["sent_files"] and job["app_folder"] and copies:
+        # The copies I applied made. Nothing went, so they aren't a record of anything. Last, and stopped before the
+        # commit, they're put back from the folder by their fingerprints (store.freeze_sent).
+        store.take_back_sent(job, copies["put"], copies["aside"])
     return str(fields["status"])
-
-
-def _take_back_copies(sent, had: list[str] | None) -> None:
-    import os
-    import stat
-
-    (sent.parent / store.UNRECORDED).unlink(missing_ok=True)
-    if not sent.is_dir():
-        return
-    if had is None:
-        _remove_folder(sent)
-        return
-    for path in sent.iterdir():
-        if path.is_file() and path.name not in had:
-            os.chmod(path, stat.S_IWRITE)
-            path.unlink()
 
 
 # The stages after hearing back, each with the one before it, for a job moved forward by mistake.

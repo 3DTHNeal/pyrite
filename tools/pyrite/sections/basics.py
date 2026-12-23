@@ -149,8 +149,9 @@ def _unsent_drafts() -> Iterator[tuple[Path, dict[str, str]]]:
     """Each application folder you haven't sent from, with the text of its resume and letter. A sent draft is a record
     of what went, so it's left out."""
     apps = store.ROOT / "applications"
+    known = store.sent_folders()
     for folder in sorted(apps.iterdir()) if apps.is_dir() else []:
-        if not folder.is_dir() or store.sent_copies(folder):
+        if not folder.is_dir() or store.holds_record(folder, known):
             continue
         rows = {}
         for draft in ("resume.md", "cover-letter.md"):

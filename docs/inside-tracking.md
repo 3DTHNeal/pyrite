@@ -49,7 +49,7 @@ The last row is deliberate: a match only adds a `reply_detected` line to the job
 
 Three things move a job backwards, each narrower than the last:
 
-- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** removes the `sent/` copies it made, but not any you put there by hand, and is refused once the job has rounds or people.
+- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** leaves `sent/` as it was before the press, and is refused once the job has rounds or people.
 - **Back a stage** (`back_a_stage()`) works only from Replied, Interviewing or Offer, and goes to the stage the timeline says came before.
 - **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, an accepted offer to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
 
@@ -66,16 +66,27 @@ Lines are added, not rewritten, except that Undo removes the lines of the move i
 You send the application yourself, on the employer's site, then press **I applied**. What it keeps has to be the draft you saw pass, so the first time, before anything is recorded (#645):
 
 - It's refused while anything is writing or building the draft (`refresh.unsettled()`): a rewrite, a run, or a check. The question is asked inside a write transaction that lasts until the copy is recorded (`drafthold.free()`), so nothing can start on the draft in between. `pyrite status <id> applied` asks the same.
-- The page sends which files the pass it showed you covered, by hash. If a file has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`).
+- The page sends which files the pass it showed you covered, by hash. If a file or a source has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`). It also sends the verdict it showed (`verdict`, from `server._verdict_key()`), so a draft a check has blocked since, or found something new in, is refused too. An open panel follows on the page's next look (`look()` in `app.js`), keeping what you're typing and where.
 
 Then `set_status(..., "applied")`:
 
 1. Stamps `applied_at` and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
-2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. If Pyrite is stopped after the move and before the record is saved, a note beside the folder (`store.UNRECORDED`) says those copies were never the record, so the next press replaces them. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
+2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
 From then on the job is frozen: `finish_job()` won't rebuild it, or move it for a verdict that was still being reached when it was sent, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
 
 Documents become a record the moment they leave: if Globex calls in three weeks, you need the resume they're holding, not one a later run rewrote. So `applied_at` is permanent: a job that has one stays sent, and **Reopen** puts it back to Waiting to hear, never earlier. A second application to the same company is a new job with its own folder.
+
+### When `sent/` and the database disagree
+
+The database holds the fingerprints of what was sent and `sent/` holds the files, so a stop between the two, Undo, an older database put back or a file changed by hand can part them. One rule in `store.freeze_sent()` settles every case (#670, #673):
+
+- **What the database has on record is what was sent.** When `sent/` isn't that, `store.sent_drift()` says so on the job's Documents tab, with a button that puts the files back from wherever ones with those fingerprints still are: `sent/`, the folder or a copy set aside. If they're nowhere, only you can say that what's there now is what you sent.
+- **With nothing on record, a copy Pyrite made was never the record**, so the next **I applied** keeps the draft you see. `.sent-by-pyrite.json` (`store.MADE`) lists the fingerprint of every file Pyrite has put in `sent/`. It's written before the copy takes its place and only ever added to, so a stop can't leave a copy it doesn't know.
+- **A copy it didn't make is yours.** When it's the same as the draft, nothing is asked. When it isn't, **I applied** raises `store.WhichSent` and the page asks which you sent, as `--keep draft` or `--keep sent` says on the command line. A copy kept by an older Pyrite is asked about too, since nothing says who made it.
+- **What's kept is one draft, whole.** The copy that gives way is moved to `sent-set-aside-<date>/`, never deleted, and the timeline names the folder. Undo moves it back.
+
+An unsent job's old `sent/` doesn't make its folder a record: a check judges it as the draft it is (`checks.check_application()`'s `sent`).
 
 ### Applications made outside Pyrite
 
