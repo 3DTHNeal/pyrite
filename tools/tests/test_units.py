@@ -153,6 +153,36 @@ class AnotherUnit(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(checks.count_warnings(line, FACTS, "Resume"), [])
 
+    # (the fact, lines that say no more than it does, lines that say something else)
+    LOGS = "- Moved 2 TB per day of logs from 40 robots"
+    LATER = (
+        # How often, said later in the same clause (#698).
+        (LOGS, ("Moved 2 TB of logs daily.", "Moved 2 TB of robot logs every day.", "Moved 2 TB of logs each day across 40 robots.",
+                "Moved 2 TB of logs a day.", "Moved 2 TB of compressed logs per day; nothing lost.", "Moved 2 TB daily.", "Moved 2 TB daily from 40 robots."),
+         ("Moved 2 TB of logs.", "Moved 2 TB of logs weekly.", "Moved 2 TB of logs every month.", "Moved 2 GB of logs daily.", "Moved 2 TB weekly.",
+          "Moved 2 TB of logs, then checked them daily.", "Moved 2 TB of logs in daily batches.", "Moved 2 TB of logs in a week.",
+          "Moved 2 TB of logs. Ran it daily.", "Moved 2 TB of logs and ran 3 checks a day.")),
+        ("- Moved 2 TB of logs daily", ("Moved 2 TB per day of logs.", "Moved 2 TB a day.", "Moved 2 TB of logs."), ("Moved 2 TB a week.",)),
+        # A flat amount said as a rate was no warning, and isn't one now.
+        ("- Moved 2 TB of logs", ("Moved 2 TB of logs daily.",), ("Moved 2 GB of logs daily.",)),
+        # "down" and "up" after a unit are no thing counted.
+        ("- Cut boot time from 42 s to 9 s", ("Cut boot time from 42 s down to 9 s.", "Cut boot time from 42 seconds down to 9 seconds.", "Cut boot time from 42 down to 9 s.",
+                                              "Cut a 42 s boot to 9 s.", "Took boot time 42 s down to 9 s."),
+         ("Cut boot time from 42 ms down to 9 ms.", "Cut boot time from 42 down to 9 ms.", "Cut 42 robots down to 9 s.", "Took 42 down payments.")),
+        ("- Raised the load from 40 kg to 90 kg", ("Raised the load from 40 kg up to 90 kg.", "Raised the load from 40 up to 90 kg."), ("Raised the load from 40 lb up to 90 lb.",)),
+        # What was counted is still read with how often between.
+        ("- Closed 300 tickets a day", ("Closed 300 daily tickets.", "Closed 300 tickets daily."), ("Closed 300 daily outages.", "Trained 300 people daily.")),
+    )
+
+    def test_how_often_said_later_in_the_clause_and_down_and_up(self):
+        for fact, true, wrong in self.LATER:
+            for line in true:
+                with self.subTest(fact, line=line):
+                    self.assertEqual(checks.count_warnings(checks.matchable(f"- {line}"), checks.matchable(fact), "Resume"), [])
+            for line in wrong:
+                with self.subTest(fact, line=line):
+                    self.assertTrue(checks.count_warnings(checks.matchable(f"- {line}"), checks.matchable(fact), "Resume"))
+
     def test_the_whole_warning(self):
         self.assertEqual(self.warned("- Cut motion-controller boot time from 42 ms to 9 ms."), [
             "Resume gives 42 ms and 9 ms in 'Cut motion-controller boot time from 42 ms to 9 ms.', but your sources give "
@@ -202,7 +232,7 @@ class AnotherUnit(unittest.TestCase):
         self.assertTrue([error for error in errors if "numbers not in the fact bank: 0.5" in error], errors)
 
     def test_a_long_line_takes_linear_time(self):
-        for piece in ("42 ms ", "42 to ", "42-", "9 a ", "42 requests planner served per ", "42 ms to 9 ms and ", "9/"):
+        for piece in ("2 TB of logs ", "2 TB of a ", "42 s down ", "42 down to ", "42 ms ", "42 to ", "42-", "9 a ", "42 requests planner served per ", "42 ms to 9 ms and ", "9/"):
             with self.subTest(piece):
                 timed = []
                 for size in (4000, 16000):

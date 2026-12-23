@@ -120,12 +120,18 @@ UNIT = re.compile(rf"\+?[ \t-]?({_UNIT})")
 _EVERY = rf"(?:(?:\s?/\s?|\s+per\s+)({_UNIT})|\s+(?:an?|each|every)\s+({_UNIT})(?!\s+(?:after|before|later|earlier|ago|into|from|sooner|ahead)\b))"
 OFTEN = {"hourly": "hour", "daily": "day", "nightly": "day", "weekly": "week", "monthly": "month", "yearly": "year", "annually": "year"}
 RATE = re.compile(rf"{_EVERY}|\s+((?i:{'|'.join(OFTEN)}))\b")
+# The same said later in the clause: "2 TB of logs daily" (#698). Not past a number or a word that starts another part of the
+# sentence, nor for how long it took, "in a day", or a word for the next one, "daily batches".
+LATER = re.compile(r"(?:\s+(?!(?:in|within|for|over|after|before|than|and|or|then|but|while)\b)[A-Za-z][\w'’-]*){1,6}?"
+                   rf"(?:{_EVERY}|\s+((?i:{'|'.join(OFTEN)}))(?=\s*(?:$|[,;:.)–—])|\s+(?:from|to|at|in|on|for|and|or|by|with|across|over|"
+                   r"after|before|since|into|through|via|while|as|between|using)\b))")
 # What was counted, before how often: "1,200 planner requests per minute". Words that join it to more of the sentence end it.
 COUNTED = re.compile(r"(?:\s+(?!(?:an?|per|each|every|to|from|in|on|at|of|for|and|or|with|by|over|the|" + "|".join(OFTEN)
                      + r")\b)[A-Za-z][\w'’-]*){0,3}?(?=\s+(?:an?|per|each|every|" + "|".join(OFTEN) + r")\b|\s?/)")
 # What joins two numbers that share the unit written once, after the second: "42 to 9 s", "90–120 min", "5 or 6 days",
-# "8- and 16-bit", "8/16-bit".
-JOINED = re.compile(r"\s?(?:-\s(?:and|or|to)\b|-|–|—|→|->|/|\bto\b|\bor\b)\s?(?:(?:about|around|under|over|just|only|roughly|nearly|below)\s|~|<)?", re.I)
+# "8- and 16-bit", "8/16-bit", "42 down to 9 s".
+JOINED = re.compile(r"\s?(?:-\s(?:and|or|to)\b|-|–|—|→|->|/|\b(?:(?:down|up)\s)?to\b|\bor\b)\s?"
+                    r"(?:(?:about|around|under|over|just|only|roughly|nearly|below)\s|~|<)?", re.I)
 _BETWEEN = re.compile(r"\bbetween\s*$", re.I)
 _AND = re.compile(r"\s+and\s+", re.I)
 # "The 90s" and "the 2010s" are years, as a number read with "s" for seconds would never be said.
@@ -159,7 +165,10 @@ def _unit_at(text: str, end: int) -> tuple[int, tuple[Reading, ...], bool] | Non
             whole = [r for r in readings if not r.per]
             kept = [r for r in whole if r.kind != "time" or min(seconds) > r.size] or whole
             return every.end(), tuple(r._replace(per=per) for r in kept for per in seconds), True
-        return unit.end(), readings, True
+        later = LATER.match(text, unit.end()) if not all(reading.per for reading in readings) else None
+        # Read both ways, as the amount and as how much each time, since the clause may be about something else by then.
+        often = tuple(r._replace(per=per) for r in readings if not r.per and r.kind != "time" for per in _per(later)) if later else ()
+        return unit.end(), (*readings, *often), True
     counted = COUNTED.match(text, end)
     every = RATE.match(text, counted.end()) if counted else None
     seconds = _per(every) if every else ()

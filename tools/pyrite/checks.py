@@ -5215,7 +5215,12 @@ def _count_noun(sentence: str, end: int) -> str:
         hyphened = run.group(1).split()[0]
         return hyphened if len(hyphened) >= 3 and hyphened.lower() not in COUNT_STOP else ""
     head = ""
-    for i, word in enumerate(run.group(1).split()):
+    words = run.group(1).split()
+    for i, word in enumerate(words):
+        if word.lower() in units.OFTEN:
+            continue  # "2 TB daily" counts no "daily" (#698).
+        if word.lower() == "down" and (i or words[1:2] in (["to"], ["from"])):
+            break  # "42 s down to 9 s" counts no "down", and "12 down payments" does count payments.
         if word.lower() in COUNT_STOP or (i and re.search(r"(?:ed|ing)$", word.lower())):
             break
         head = word
