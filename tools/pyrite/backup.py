@@ -42,7 +42,11 @@ def _folder(root: Path) -> Path:
 
 def copies(root: Path) -> list[dict[str, Any]]:
     """The copies in data/backups, newest first, each as {"name", "at", "bytes"}."""
-    folder = _folder(root)
+    return copies_in(_folder(root))
+
+
+def copies_in(folder: Path) -> list[dict[str, Any]]:
+    """The copies in a folder of them, as copies() gives them."""
     if not folder.is_dir():
         return []
     found = []
@@ -82,10 +86,10 @@ def _problem(conn: sqlite3.Connection) -> str:
     return "" if found == "ok" else str(found)
 
 
-def _clear_unfinished(folder: Path) -> None:
+def clear_unfinished(folder: Path) -> None:
     """Delete what copies stopped partway left behind, once they're too old to be one still being made."""
     cutoff = datetime.now().timestamp() - PARTIAL_HOURS * 3600
-    for path in folder.glob("pyrite-*.db.partial*"):
+    for path in folder.glob("pyrite-*.partial*"):
         try:
             if path.stat().st_mtime < cutoff:
                 path.unlink()
@@ -93,10 +97,37 @@ def _clear_unfinished(folder: Path) -> None:
             pass  # Gone already, or in use: the next copy tries again.
 
 
-def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
+# Where two copies of one database differ with nothing in it changed: the journal mode, and the counts SQLite moves when
+# it writes a file or copies over one.
+_HEADER = 100
+_NOT_CONTENT = ((18, 20), (24, 28), (40, 44), (92, 100))
+
+
+def _same(one: Path, other: Path) -> bool:
+    """Whether two copies hold the same database, page for page."""
+    if one.stat().st_size != other.stat().st_size:
+        return False
+    with open(one, "rb") as first, open(other, "rb") as second:
+        heads = [bytearray(file.read(_HEADER)) for file in (first, second)]
+        for head in heads:
+            for start, end in _NOT_CONTENT:
+                head[start:end] = bytes(end - start)
+        if heads[0] != heads[1]:
+            return False
+        while piece := first.read(1 << 20):
+            if piece != second.read(1 << 20):
+                return False
+    return True
+
+
+def make(root: Path, kind: str = "", spare: str = "", updating: bool = False) -> dict[str, Any]:
     """Copy data/pyrite.db into data/backups, and delete the copies of the same kind beyond the newest it keeps: KEEP of
     yours, KEEP_DAILY of the pan's daily ones ("daily"), KEEP_AUTO of those Pyrite makes before a change ("auto").
     `spare` names a copy that's never deleted, such as the one being put back. Returns the new copy.
+
+    `updating` is for the copy before an update changes the database, which any connection can ask for: when a copy that's
+    there already is the same, as after a Put back or a change that failed, that one is returned and no other is made, and
+    none is ever deleted for it.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
     copying the file wouldn't: a copy taken halfway through a write can't be opened. The copy is written under a
@@ -110,7 +141,7 @@ def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
         raise ValueError("There's no data/pyrite.db yet, so there's nothing to back up.")
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
-    _clear_unfinished(folder)
+    clear_unfinished(folder)
     now = datetime.now()
     suffix = f"-{kind}" if kind else ""
     while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
@@ -125,13 +156,20 @@ def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
         if problem:
             raise ValueError(f"data/pyrite.db is damaged, so no copy was made and none were deleted. SQLite's check says: "
                              f"{problem}. Put back a copy from before it was damaged.")
+        if updating:
+            for there in copies(root):
+                if _same(partial, folder / there["name"]):
+                    return there
         os.replace(partial, target)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
-        partial.unlink(missing_ok=True)
+        for extra in ("", "-journal"):  # SQLite leaves its own beside a copy that a full disk stopped.
+            partial.with_name(partial.name + extra).unlink(missing_ok=True)
     (root / DAILY_FAILED).unlink(missing_ok=True)
     made = copies(root)
+    if updating:
+        return next(copy for copy in made if copy["name"] == target.name)
     keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
     alike = [copy for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
     for old in alike[keep:]:
@@ -202,8 +240,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first, or
     None, "set_aside": where a database that wouldn't open went, or ""}.
 
-    Only a copy in data/backups, by its own name. Refused while a run is going, since it would write over what the run
-    writes. The database as it stands is copied first, so putting one back can itself be undone. The chosen copy is read
+    Only a copy in data/backups, by its own name. Refused while a run or a rewrite is going, since it would write over what
+    that writes. The database as it stands is copied first, so putting one back can itself be undone. The chosen copy is read
     before that, so the copy made first can't push it out. SQLite's backup writes it into the open database, under its
     lock, so the dashboard and anything else with it open see it at once.
 
@@ -217,6 +255,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
+    from . import drafthold  # Here, as in _put_back.
+
     database = root / "data" / "pyrite.db"
     chosen = sqlite3.connect(":memory:")
     try:
@@ -224,6 +264,11 @@ def restore(root: Path, name: str) -> dict[str, Any]:
             raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
         with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source:
             source.backup(chosen)
+        if store.version(chosen) > store.DB_VERSION:
+            raise ValueError(f"{name} is from a newer Pyrite than this one, which couldn't read it. Update Pyrite, then "
+                             "put it back. Nothing was changed.")
+        # A copy made while the dashboard checked a draft says it still does, for as long as the dashboard is up (#652).
+        drafthold.forget(chosen, drafthold.CHECK)
         if database.is_file() and not _is_pyrite_database(database):
             aside = _set_aside(database)
             with closing(sqlite3.connect(database)) as target:
@@ -251,14 +296,16 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     lets go and the other takes hold moves the file's change counter, so the backup stops then, before it has changed
     anything. A write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than
     waiting for ever, as SQLite's backup otherwise would."""
-    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
+    from . import refresh, tasks  # Here, since they reach much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
-    with closing(store.connect(database)) as conn:
-        running = tasks.going(conn)
+    with closing(store.connect(database, newer_ok=True)) as conn:  # Going back is one way out of a newer one (#246).
+        running, writing = tasks.going(conn), refresh.going(conn)
         wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     if running:
         raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
+    if writing:
+        raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
     saved: dict[str, Any] = {}
     started: list[bool] = []
     counted: list[int] = []
@@ -266,9 +313,11 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     def going_now() -> None:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
             conn.row_factory = sqlite3.Row
-            running = tasks.going(conn)  # Asked again, in case one started since.
+            running, writing = tasks.going(conn), refresh.going(conn)  # Asked again, in case one started since.
         if running:
             raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
+        if writing:
+            raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
 
     def held(status: int, remaining: int, pages: int) -> None:
         if started:
@@ -347,7 +396,9 @@ def _git_state(root: Path) -> dict[str, Any]:
 
 def about(root: Path) -> dict[str, Any]:
     """What the Workspace and backup section shows: the folder in use and what named it, whether it's a git
-    repository and keeps the database, the database's size and age, and the copies in data/backups."""
+    repository and keeps the database, the database's size and age, the copies in data/backups, and the second folder."""
+    from . import secondcopy  # Here, since it's built on this module.
+
     database = root / "data" / "pyrite.db"
     stat = database.stat() if database.is_file() else None
     return {
@@ -362,4 +413,5 @@ def about(root: Path) -> dict[str, Any]:
         },
         "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "keep_auto": KEEP_AUTO,
                     "fresh_days": FRESH_DAYS, "copies": copies(root)},
+        "second": secondcopy.about(root),
     }

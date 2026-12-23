@@ -3,8 +3,9 @@
 // AI's, not yours, so this section only shows it: there's no box to edit it in. What you can edit is what the evidence
 // is counted from, the transcripts, repos and authors lists under [ai_usage] in search.toml, drafted and saved like any
 // other section; the server's drafter changes those three lists and nothing else. Gather evidence counts the evidence
-// again from what's saved there, Run again starts the review as a run of its own, and each line has Hide or Show, which
-// the server keeps apart from the sealed text. Nothing here sends anything anywhere.
+// again from what's saved there, Run again starts the review as a run of its own, Check again holds an out of date one's
+// lines to what there is now with no Claude, and each line has Hide or Show, which the server keeps apart from the
+// sealed text. Nothing here sends anything anywhere.
 
 const AI_USAGE_STATES = {
   sealed: ["good", "Sealed, used where a job asks for AI skills"],
@@ -25,7 +26,7 @@ const AI_USAGE_LISTS = [
 
 profileStep("ai_usage", {
   render(ctx) {
-    const box = h("div", { class: "stack", "aria-live": "polite" });
+    const box = h("div", { class: "stack" });
     const error = h("p", { class: "error", role: "alert" });
     let timer = null;
     const settingsPanel = aiUsageSettings(ctx);
@@ -67,23 +68,24 @@ profileStep("ai_usage", {
       const onFile = (evidence.sources || []).map((s) => `${s.kind === "repo" ? "Repository" : "Transcripts"}: ${s.path}`);
       return h("section", { class: "panel stack", "aria-label": "The evidence" },
         h("h3", { class: "profile-sub" }, "The evidence"),
-        h("p", {}, "Counted by code from what [ai_usage] in search.toml names, and from Pyrite's own Claude runs. No prompt "
+        h("p", {}, "Counted by code from what's named above, and from Pyrite's own Claude runs. No prompt "
           + "text, commit message or file is copied, and no model is involved."),
         sources.length
           ? h("ul", { class: "muted ai-usage-sources" }, sources.map((line) => h("li", {}, line)))
           : h("p", { class: "muted" }, onFile.length
-            ? "Nothing is named under [ai_usage] in search.toml now. The evidence on file was gathered from these:"
+            ? "Nothing is named above now. The evidence on file was gathered from these:"
             : "Nothing is named yet, so only Pyrite's own runs are counted. Name transcripts and repositories above, and save."),
         !sources.length && onFile.length ? h("ul", { class: "muted ai-usage-sources" }, onFile.map((line) => h("li", {}, line))) : null,
-        evidence.problem ? h("p", { class: "muted" }, evidence.problem)
+        // With none yet, the button says what to do.
+        evidence.missing ? null : evidence.problem ? h("p", { class: "muted" }, evidence.problem)
           : h("p", { class: "muted" }, `Gathered ${(evidence.gathered || "").slice(0, 10)}, in ${evidence.path}.`),
         h("div", { class: "part-actions" }, gather, waitNote));
     };
 
     const runPanel = (data) => {
       const running = data.run && data.run.state === "running";
-      const why = data.not_ready || (running ? "The review is being written now." : data.refusal || "");
-      const go = h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
+      const why = (data.evidence && data.evidence.missing ? "Gather the evidence first." : data.not_ready) || (running ? "The review is being written now." : data.refusal || "");
+      const go = h("button", { class: data.checkable ? "btn" : "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
         data.status === "none" ? "Write the review" : "Run again");
       go.addEventListener("click", async () => {
         go.disabled = true;
@@ -97,18 +99,26 @@ profileStep("ai_usage", {
           go.disabled = false;
         }
       });
+      // An out of date review can be checked as it stands, for free, so that comes before running it again.
+      const check = data.checkable ? h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || running,
+        onclick: () => send("/api/ai-usage/check", {}, check) }, "Check again") : null;
+      const failed = data.checked_again && !data.checked_again.sealed ? data.checked_again : null;
       const [tone, said] = AI_USAGE_STATES[data.status] || ["", data.status];
       return h("section", { class: "panel stack", "aria-label": "The review" },
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "The review"), h("span", { class: "spacer" }), pill(tone, said)),
-        h("p", {}, "Claude's judgment of the evidence, with no tools and nothing else to read. Every line was checked against "
-          + "the evidence by the assay, and a line that never passed was dropped. It's the AI's, so you can hide a line but "
-          + "not edit one."),
+        h("p", {}, "Claude's judgment of the evidence, with nothing else to read. The assay checked every line, and dropped any "
+          + "that never passed."),
         data.why ? h("p", { class: data.status === "broken" ? "error" : "muted" }, data.why) : null,
         data.written ? h("small", { class: "muted" }, `Written ${data.written.slice(0, 10)}`
+          + (data.checked ? `, checked again ${data.checked.slice(0, 10)}` : "")
           + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing` : "")
           + (data.over ? `${data.dropped ? " and" : ", with"} ${profileCount(data.over, "line")} over a section's limit left out` : "")
           + ".") : null,
-        h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("ai_usage")}`, " ", sendsLine("ai_usage")])),
+        h("div", { class: "part-actions" }, check, go, h("span", { class: "muted" }, check ? "Check again uses no Claude. " : null,
+          why || [`${check ? "Run again uses" : "Uses"} your Claude plan. ${spendShort("ai_usage")}`, " ", sendsLine("ai_usage")])),
+        failed ? h("div", { class: "callout bad ai-usage-failed", role: "alert" }, h("b", {}, failed.said),
+          h("ul", { class: "ai-usage-lines" }, failed.failed.map((line) => h("li", {}, h("div", {}, line.text),
+            line.errors.map((why) => h("div", { class: "muted" }, why)))))) : null,
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null);
     };
 
@@ -169,7 +179,7 @@ function aiUsageSettings(ctx) {
   if (!memo.form) memo.form = { transcripts: [...saved.transcripts], repos: [...saved.repos], authors: [...saved.authors] };
   const form = memo.form;
   const off = !ctx.editable;
-  const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+  const review = h("div", { class: "profile-review" }, profileReview(null));
   const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
   const changed = () => send({ transcripts: form.transcripts, repos: form.repos, authors: form.authors }, true);
 
@@ -204,20 +214,14 @@ function aiUsageSettings(ctx) {
   };
   const adder = (key, placeholder, button) => {
     const list = form[key];
-    const field = fields[key] = h("input", { type: key === "authors" ? "email" : "text", placeholder, "aria-label": placeholder, disabled: off,
-      spellcheck: "false", autocomplete: "off" });
-    const go = () => {
-      const value = field.value.trim();
-      if (!value) return;
+    const box = profileAdder(ctx, placeholder, button, (value) => {
       const same = key === "authors" ? (item) => item.toLowerCase() === value.toLowerCase() : (item) => item === value;
       if (!list.some(same)) list.push(value);
-      field.value = "";
-      field.focus();
       draw();
       changed();
-    };
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
+    }, { attrs: { type: key === "authors" ? "email" : "text", spellcheck: "false", autocomplete: "off" } });
+    fields[key] = box.querySelector("input");
+    return box;
   };
 
   const boxes = {};
@@ -225,7 +229,7 @@ function aiUsageSettings(ctx) {
   const lists = AI_USAGE_LISTS.map(([key, label, placeholder, button, help]) => {
     boxes[key] = h("div", { class: "profile-chips" });
     return h("div", { class: "stack" },
-      h("b", {}, `${label}: ${key} under [ai_usage]`),
+      h("b", {}, label),
       h("small", { class: "muted" }, help),
       boxes[key],
       adder(key, placeholder, button));

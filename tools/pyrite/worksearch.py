@@ -640,10 +640,7 @@ def csv_text(conn, cfg: dict[str, Any], today: date | None = None) -> str:
     return out.getvalue()
 
 
-def _cell(value: str) -> str:
-    """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @."""
-    text = str(value or "")
-    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+_cell = util.sheet_cell
 
 
 # ---------- The page ----------

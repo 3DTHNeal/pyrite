@@ -14,6 +14,7 @@
 <body>
 <!-- Hidden by style.css. Without the server the stylesheet can't load, so only then does this show. -->
 <p class="not-served">This is only the dashboard's template, so it can't load any data. <a href="http://127.0.0.1:8787/">Open Pyrite at http://127.0.0.1:8787</a></p>
+<button id="skip" class="skip btn" type="button">Skip to main content</button>
 <div class="shell">
 <!-- The rail names every view, with a count where one helps, so the page needs no key numbers or tab bar above the work. -->
 <nav class="rail" aria-label="Views">
@@ -71,6 +72,7 @@
     <div class="view-head"><h2>To do</h2><p id="kpis" class="stat-line" aria-label="Key numbers"></p></div>
     <div class="panel orders">
       <div id="briefing" class="briefing" tabindex="-1"></div>
+      <p id="check-said" class="check-said" hidden></p>
       <ol id="orders" class="order-list"></ol>
     </div>
   </section>
@@ -120,6 +122,8 @@
          hide, each with why. Kept in this browser, as the filters above are. -->
     <details id="radar-limits" class="radar-limits">
       <summary>Filters<span id="radar-limits-on" class="muted"></span></summary>
+      <!-- On a phone, app.js moves the filters by track, location and listing here, so one fold holds every filter. -->
+      <div id="radar-picks" class="limits-row" hidden></div>
       <div class="limits-row">
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Priority at least <input id="radar-min-priority" type="number" step="1" inputmode="numeric" placeholder="Any"></label>
@@ -131,7 +135,7 @@
       <p class="muted limits-help">Pay compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept. Hide places takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept. Within so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find; set home under Where you'll work on the Profile tab.</p>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost. Repost counts begin with the first pan.</p>
+    <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
   </section>
@@ -213,6 +217,9 @@
      what the panel makes inert. -->
 <div id="said" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
+<!-- What a mark or a word with data-means means, by mouse or by keyboard. hint.js draws it. -->
+<div id="hint" class="hint" role="tooltip" hidden></div>
+
 <!-- ? lists the keys, from the guide's own table of them. -->
 <dialog id="keys-dialog" class="dialog" aria-labelledby="keys-title">
   <h2 id="keys-title">Keys</h2>
@@ -224,15 +231,15 @@
 <dialog id="palette" class="dialog palette" aria-label="Go to">
   <div class="palette-box">
     <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
-      aria-label="Go to" placeholder="Go to a job, a view, a section or an action" autocomplete="off" spellcheck="false" maxlength="200">
+      aria-label="Go to" placeholder="A job, a setting or a page of the guide" autocomplete="off" spellcheck="false" maxlength="200">
     <ul id="palette-list" class="palette-list" role="listbox" aria-label="Matches"></ul>
-    <p id="palette-help" class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes. With no box open, J and K move through the list on show.</p>
+    <p class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes.</p>
   </div>
 </dialog>
 
-<dialog id="add-dialog" class="dialog">
+<dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
   <form id="add-form">
-  <h2>Add a posting</h2>
+  <h2 id="add-dialog-title">Add a posting</h2>
   <p class="muted">For anything the watchlist misses, such as a LinkedIn or referral lead. It goes to the front of the next run. Paste its link and Pyrite reads the posting into the boxes you've left empty. Check what it found, or paste the description yourself, so the resume can be tailored to it.</p>
   <label>Link <input id="add-url" type="url" maxlength="2000" placeholder="https://"></label>
   <p id="add-read" class="muted" role="status" aria-live="polite"></p>
@@ -262,7 +269,7 @@
   </form>
 </dialog>
 
-<dialog id="update-dialog" class="dialog">
+<dialog id="update-dialog" class="dialog" aria-labelledby="update-title">
   <h2 id="update-title">Update Pyrite</h2>
   <p id="update-summary"></p>
   <ul id="update-changes" class="update-changes"></ul>
@@ -276,9 +283,9 @@
 </dialog>
 
 <!-- Opens by itself while nothing names a workspace. Behind it is the demo, to look around in first. -->
-<dialog id="setup-dialog" class="dialog">
+<dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
   <form id="setup-form">
-  <h2>Make your workspace</h2>
+  <h2 id="setup-title">Make your workspace</h2>
   <p>Your resumes, fact bank and the jobs Pyrite tracks live in a private folder of their own on this computer. Pyrite's code folder never holds them, so nothing personal can be published from it.</p>
   <label>Your name <input id="setup-name" required maxlength="200" autocomplete="name"></label>
   <small class="muted">As it goes at the top of your resume. Every draft is checked for it.</small>
@@ -301,10 +308,13 @@
   <p id="setup-error" class="error" role="alert"></p>
   <div class="row end">
     <button id="setup-later" class="btn" type="button">Look around the demo first</button>
+    <button id="setup-use" class="btn" type="button" hidden>Use that workspace</button>
     <button id="setup-go" class="btn primary" type="submit">Make my workspace</button>
   </div>
   </form>
 </dialog>
+<!-- Where the keyboard is, kept through every redraw. -->
+<script src="/static/focus.js"></script>
 <!-- The Profile tab, then one file per section, then the Pipeline's stage pages, one file per stage, then app.js,
      which starts the page. The server puts a script tag for every file in static/profile/ and static/stages/ in place
      of the lines below, so adding a section's or a stage's file adds no line here. -->
@@ -312,6 +322,7 @@
 <!-- profile sections -->
 <script src="/static/stages.js"></script>
 <!-- stage pages -->
+<script src="/static/hint.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

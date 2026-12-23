@@ -1,7 +1,12 @@
 """Drafting answers to an application's own questions (#183), each held to the assay before it's shown."""
+import contextlib
+import io
 import subprocess
+import threading
 import unittest
 import unittest.mock as mock
+from contextlib import closing
+from pathlib import Path
 
 import support
 from support import CFG, CONFIDENTIAL, ClaudeRun
@@ -199,6 +204,70 @@ class DraftAnswers(ClaudeRun):
         self.assertEqual(answers.states(self.conn)[self.job]["state"], "running")
         args = cli.build_parser().parse_args(["answers", "3", WHY])
         self.assertEqual(args.questions, [WHY])
+
+    def test_the_questions_saved_are_the_ones_the_run_that_started_was_asked(self):
+        # Two posts together (#261): the second once saved its questions over those the first's run was reading.
+        self.conn.commit()
+        path = Path(self.tmp.name) / "t.db"
+        started = []
+
+        def post(questions: str) -> None:
+            with closing(store.connect(path)) as conn:
+                try:
+                    server.apply_action(conn, self.job, {"action": "answers", "questions": questions}, CFG)
+                    started.append(questions)
+                except ValueError as err:
+                    self.assertIn("already being drafted", str(err))
+        other = threading.Thread(target=post, args=(TEAM,))
+        load, calls = answers.load, []
+
+        def slowly(folder):
+            calls.append(folder)
+            if len(calls) == 1:
+                other.start()  # The other post comes just as this one is about to save, and gets as far as it can.
+                other.join(1)
+            return load(folder)
+        with mock.patch.object(answers, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=True), \
+                mock.patch.object(claude_code, "spawn_worker"), mock.patch.object(answers, "load", side_effect=slowly):
+            post(WHY)
+            other.join(30)
+        self.assertEqual(len(started), 1)
+        self.assertEqual([item["question"] for item in load(self.folder)["questions"]],
+                         [answers.parse_questions(started[0])[0]["question"]])
+
+    def test_the_command_saves_its_questions_with_the_claim(self):
+        self.conn.commit()
+        answers.begin(self.conn, self.job, TEAM)
+        with self.assertRaisesRegex(ValueError, "already being drafted"):
+            answers.begin(self.conn, self.job, WHY)
+        self.assertEqual([item["question"] for item in answers.load(self.folder)["questions"]],
+                         [answers.parse_questions(TEAM)[0]["question"]])
+        with self.assertRaisesRegex(ValueError, "No questions"):
+            answers.begin(self.conn, self.job, " ")
+        self.assertFalse(self.conn.in_transaction)
+
+    def test_the_command_says_what_is_worth_a_look_as_the_page_does(self):
+        # #623: it printed the answer alone, or that every question was answered, whatever the assay warned about.
+        self.fake(answered("I cut test time by 40%.", "A team of 7."))
+        self.conn.commit()
+
+        def command(*args: str) -> str:
+            out = io.StringIO()
+            with mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")), \
+                    mock.patch.object(answers, "find_claude", return_value="claude"), \
+                    mock.patch.object(checks, "check_text", side_effect=lambda text, *a, **kw: (
+                        [], ["40% isn't in your fact bank."] if "40%" in text else [])), \
+                    contextlib.redirect_stdout(out):
+                cli.main(["answers", str(self.job), *args])
+            return out.getvalue()
+        drafted = command(WHY, TEAM)
+        self.assertIn("Answered both.", drafted)
+        shown = command()
+        for said in (drafted, shown):
+            self.assertEqual(said.count("Worth a look: 40% isn't in your fact bank."), 1)
+        self.assertRegex(shown, r"I cut test time by 40%\.\n\nWorth a look: ")
+        self.assertRegex(drafted, r"Why do you want to work at Acme\?.*\n\nWorth a look: ")
 
     def test_the_fill_sheet_and_autofill_offer_a_passing_answer_for_the_same_question(self):
         self.fake(answered("I like robots.", "A team of 7."))

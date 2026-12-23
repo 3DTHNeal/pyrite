@@ -14,16 +14,17 @@ import sqlite3
 import sys
 import tomllib
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, unenforced, util
+from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util, workspace
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, backspaced, command_line
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, ConfigError, backspaced, command_line, parse_config
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -107,7 +108,7 @@ def example_settings_left(cfg: dict[str, Any], example: dict[str, Any]) -> str:
 
 def _text(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+        return util.read_edited(path).replace("\r\n", "\n").strip()
     except (OSError, UnicodeError):
         return None
 
@@ -167,12 +168,17 @@ def still_blank(root: Path) -> list[str]:
     return blank
 
 
+# The finding that there are no achievements yet, for what stands in for it: an imported resume's own next step.
+NO_FACTS = "no-facts"
+
+
 def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """What a fact bank that's been started still lacks before a draft can be written from it, as a to-do, or None.
     A contact line or one employer makes facts.md no longer blank, but with no achievements Claude has nothing to
     write, and with a blank master resume every draft's employers and dates are blocked. Either way a run would
     spend usage on drafts that can't pass. A file that's still blank or the example's is named elsewhere."""
-    waiting = still_example(root) + still_blank(root)
+    example = still_example(root)
+    waiting = example + still_blank(root)
     text = _text(root / "profile" / "facts.md")
     if text is None or "profile/facts.md" in waiting:
         return None
@@ -180,16 +186,23 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if not any(item.level == 0 for section in doc.sections() if section.kind == "facts" for item in doc.items(section)):
         return {"what": "profile/facts.md has no achievements yet, so Claude has nothing to write a resume from.",
                 "fix": "Add what you did and what came of it, one fact to a line, under Achievements on the Profile tab or "
-                       "in the file. Drafts may only claim what's there.", "step": "achievements",
+                       "in the file. Drafts may only claim what's there.", "step": "achievements", "id": NO_FACTS,
                 "title": "You have no achievements yet, so Claude has nothing to write a resume from.",
                 "detail": "Add what you did and what came of it in Achievements, one to a line. Drafts may only claim what's there."}
     heading = str(cfg.get("guard", {}).get("heading_source", "") or "")
+    if heading in example and heading in BLANK_FILES:
+        # It isn't empty, so filling it in isn't what to do (#501).
+        return {"what": f"{heading} is still the fictional example's, so every draft's employers, titles and dates would be blocked.",
+                "fix": "Make Master resume on the Profile tab yours, or have `pyrite import-resume <file>` draft it from the "
+                       ".docx, PDF or .txt one you have.", "step": "masters",
+                "title": "Your master resume is still the fictional example's, so every draft's employers, titles and dates would be blocked.",
+                "detail": "Start from the resume you have in Master resume, or write your own there."}
     if heading and heading in waiting and heading in BLANK_FILES:
         return {"what": f"{heading} is still blank, so every draft's employers, titles and dates would be blocked.",
-                "fix": "Fill in Master resume on the Profile tab, or have `pyrite import-resume <file>` draft it from the "
+                "fix": "Fill in Master resume and letter on the Profile tab, or have `pyrite import-resume <file>` draft it from the "
                        ".docx, PDF or .txt one you have.", "step": "masters",
                 "title": "Your master resume is empty, so every draft's employers, titles and dates would be blocked.",
-                "detail": "Start from the resume you have in Master resume, or fill it in there."}
+                "detail": "Start from the resume you have in Master resume and letter, or fill it in there."}
     return None
 
 
@@ -246,19 +259,26 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
-        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
-                      "title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
-                      "detail": "Claude writes from them, and the assay checks every draft against them. Setup fills them in "
-                                "a section at a time" + (", and Start from the resume you have reads the one you have into "
-                                                          "Name and contact, Work history and Master resume." if
-                                                          "profile/resume.md" in blank else "."),
-                      "fix": _blank_fix(blank),
-                      **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]}),
-                      **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
+        shown: dict[str, Any] = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
+                 "detail": "Optional. Roles you want fills in a line of them." if not step else
+                           "Claude writes from them, and the assay checks every draft against them."
+                           + (" Or start with the resume you have, in Master resume and letter." if "profile/resume.md" in blank else ""),
+                 # Run notes alone are a note, not a step: a finished setup shouldn't say something needs you (#537).
+                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]], "severity": "info"})}
+        if {"profile/facts.md", "profile/resume.md"} <= set(blank):
+            # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
+            # (#634). `action` has the page offer the file picker itself.
+            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume", "card": True,
+                     "detail": "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and fills in "
+                               "your contact details, work history and master resume."}
+        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.", "fix": _blank_fix(blank), **shown})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):
-            todos.append({"what": f"{rel} is still the fictional example's.", "fix": fix})
+            todos.append({"what": f"{rel} is still the fictional example's.", "fix": fix,
+                          "title": "Your Workday answers are still the fictional example's.",
+                          "detail": f"They're only in the file {rel}. Type your own in a text editor, or delete it if you "
+                                    "don't fill in Workday forms from Pyrite."})
     unwritten = not_written_yet(root, cfg)
     # A blank master resume is named with the blank files above, so only the fact bank's own gap is added here.
     if unwritten and unwritten["step"] == "achievements":
@@ -309,13 +329,19 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # A single string would match any piece of it, so the dashboard answers to none of these until it's a list.
         todos.append({"what": "allowed_hosts under [dashboard] in profile/search.toml isn't a list of names, so the dashboard "
                               "ignores it and answers only on this computer.",
-                      "fix": "Write it as a list, such as allowed_hosts = ['workstation'], or remove it."})
+                      "fix": "Write it as a list, such as allowed_hosts = ['workstation'], or remove it.",
+                      "title": "allowed_hosts isn't a list of names, so the dashboard answers only on this computer.",
+                      "detail": "It's changed only in the file, profile/search.toml, on purpose. Write it as a list there, "
+                                "such as allowed_hosts = ['workstation'], or remove it."})
         named = []
     hosts = set(named)
     leftover = sorted(hosts & set(example.get("dashboard", {}).get("allowed_hosts", [])))
     if leftover:
         todos.append({"what": f"allowed_hosts under [dashboard] still lists the example's {', '.join(leftover)}.",
-                      "fix": "Remove them. The dashboard has no login, so it should answer only to names you use."})
+                      "fix": "Remove them. The dashboard has no login, so it should answer only to names you use.",
+                      "title": f"allowed_hosts still lists the example's {', '.join(leftover)}.",
+                      "detail": "It's changed only in the file, profile/search.toml, on purpose: the dashboard has no login, so "
+                                "it should answer only to names you use. Remove them there."})
     left = example_settings_left(cfg, example)
     if left:
         todos.append({"what": f"profile/search.toml still has the example's {left}.",
@@ -327,7 +353,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                 "limits, or clear them."})
     # What a blank search.toml leaves empty, and what each stops. An example's copy has both, so it's named above instead.
     if not cfg.get("track"):
-        todos.append({"what": "profile/search.toml lists no roles under [[track]], so a pan keeps no postings.",
+        todos.append({"what": "profile/search.toml lists no roles under [[track]], so a board check keeps no postings.",
                       "fix": "Add a [[track]] for each kind of role you want, with the title words that name it in plain words, "
                              "such as titles = [\"data engineer\"]. A blank search.toml shows the form in a comment where "
                              "they go.", "step": "roles",
@@ -341,35 +367,45 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                              "Settings › Cities and industries, or add the industry there.", "step": "roles",
                       "title": f"The role type {track} is only for postings in “{name}”, an industry Pyrite doesn't know, so it takes none.",
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
+    if workspace.setting_up(root) and not workspace.where_said(cfg, root):
+        todos.append({"what": "profile/search.toml doesn't say where you'll work, so a board check drops every onsite posting that names a place.",
+                      "fix": "Under [location], name places, such as places = [\"Springfield, IL\"], or set home and "
+                             "radius_miles. If you want remote roles only, say so in Where you'll work on the Profile tab.",
+                      "step": "where",
+                      "title": "You haven't said where you'll work, so onsite jobs in your own town are dropped.",
+                      "detail": "Say in Where you'll work whether you want onsite jobs near you, or remote only."})
     if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
-        todos.append({"what": "profile/search.toml watches no companies, so a pan reads no job boards.",
+        todos.append({"what": "profile/search.toml watches no companies, so a board check reads no job boards.",
                       "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",
                       "detail": "Add each company in Companies to watch. Paste its careers page, and Pyrite finds its job board."})
     if isinstance(cfg.get("location"), dict) and nearby.unmeasured(cfg["location"]):
         todos.append({"what": "home and radius_miles under [location] in profile/search.toml are set, but the Census "
                               "Bureau's list of places that measures miles from home isn't downloaded yet.",
-                      "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "
+                      "fix": "Each board check tries to download it again. Until then only the towns you name, and your home town, "
                              "count as local. If it keeps failing, check this computer can reach www2.census.gov.",
-                      "step": "where",
+                      # The section to look in, but not one that waits on you: Pyrite tries again by itself, and setup
+                      # would never end on a computer that can't reach the list (#680).
+                      "tab": "profile/where",
                       "title": "Miles from home can't be measured yet, so only the towns you name and your home town count "
                                "as local.",
                       "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "
                                 "and once it's here, the postings left out meanwhile are read again. If it keeps failing, "
                                 "check this computer can reach www2.census.gov."})
     for problem in discover.watch_problems(cfg):
-        todos.append({"what": problem, "fix": 'Until then a pan skips that company and lists it as failing. See "Adding companies" '
+        todos.append({"what": problem, "fix": 'Until then a board check skips that company and lists it as failing. See "Adding companies" '
                                               "in docs/prospects.md.", "step": "companies",
                       "title": problem.replace("profile/search.toml", "your search settings"),
                       "detail": "Until it's fixed, a board check skips that company and lists it as failing. Fix it in "
                                 "Companies to watch, where Test reads its board once."})
     for table, problem in score.bad_patterns(cfg):
-        todos.append({"what": problem, "fix": "Until it's fixed, a pan stops before reading any job board. A literal character "
+        todos.append({"what": problem, "fix": "Until it's fixed, a board check stops before reading any job board. A literal character "
                                               "such as ( or + needs a backslash before it.", "severity": "bad",
                       "step": PATTERN_STEPS[table], "title": problem.replace(" in profile/search.toml", ""),
                       "detail": "Until it's fixed, a board check stops before reading any job board. Fix it in the section "
                                 "below. A literal character such as ( or + needs a backslash before it."})
     todos += _score_todos(cfg)
+    todos += _flag_todos(cfg)
     todos += _master_todos(root, cfg)
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
@@ -393,7 +429,7 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     run = cfg.get("run", {})
     limits = [run.get("min_score"), run.get("tailor_min_score")]
     if not cfg.get("track") or not all(isinstance(limit, int) and not isinstance(limit, bool) for limit in limits):
-        return []  # No role types yet keeps nothing, and a limit that isn't a number stops a pan: each is named already.
+        return []  # No role types yet keeps nothing, and a limit that isn't a number stops a board check: each is named already.
     try:
         plain, best = score.reach(cfg)
     except (TypeError, ValueError):
@@ -406,13 +442,13 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     def fix(limit: str) -> str:
         return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, under Score limits there ({limit} under [run] in "
+                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, in Score limits, under Advanced there ({limit} under [run] in "
                 "profile/search.toml).")
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."
     if best < keep:
-        return [{"what": f"No posting can score {keep}, the least a pan keeps (min_score): with your settings the most "
-                         f"one can score is {best}. So a pan keeps none.",
+        return [{"what": f"No posting can score {keep}, the least a board check keeps (min_score): with your settings the most "
+                         f"one can score is {best}. So a board check keeps none.",
                  "fix": fix("min_score"), "step": "roles", "severity": "bad",
                  "title": f"No posting can score {keep}, the least a board check keeps: with your settings the most one "
                           f"can score is {best}. So a board check keeps none.", "detail": shown}]
@@ -427,11 +463,39 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                                "yourself.", "detail": shown})
     if plain < keep and not cfg.get("scoring", {}).get("keywords"):
         todos.append({"what": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
-                              f"points, under the {keep} a pan keeps (min_score). So a pan drops it.",
+                              f"points, under the {keep} a board check keeps (min_score). So it's dropped.",
                       "fix": fix("min_score"), "step": "roles",
                       "title": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
                                f"points, under the {keep} a board check keeps. So it's dropped.", "detail": shown})
     return todos
+
+
+# The pattern Pyrite shipped for Clearance or citizenship before it kept its own phrases for it, which misses "U.S.
+# persons", green card holders, ITAR and export control (#599).
+FORMER_CLEARANCE = r"security clearance|\bts/sci\b|top secret|active clearance|must be (a )?u\.?s\.? citizen"
+
+
+def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The lines to paste over a flag still as an older example had it. search.toml is the user's, so Pyrite never
+    rewrites it, and a pattern of their own, or a flag taken out, is left alone."""
+    flags = [row for row in (cfg.get("scoring") or {}).get("flags") or [] if isinstance(row, list) and len(row) == 3]
+    old = next((row for row in flags if row[1] == FORMER_CLEARANCE), None)
+    if not old:
+        return []
+    lines = [[old[0], "@clearance", old[2]]]
+    named = " ".join(str(row[1]) for row in flags)
+    more = [row for row in _example_config()["scoring"]["flags"] if row[1] in ("@no-sponsorship", "@sponsors") and row[1] not in named]
+    lines += more
+    return [{"what": f"{old[0]}, one of the flags under [scoring] in profile/search.toml, has the pattern an older Pyrite "
+                     "came with. It misses \"U.S. persons\", green card holders, ITAR and export control.",
+             "fix": "To catch those too, put this in place of its line"
+                    + (". The rest is new, and marks what a posting says of visa sponsorship at no cost in points" if more else "") + ":\n"
+                    + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines)
+                    + "\nIt marks every posting you have at once. Scores change at the next board check, or with pyrite rescore.", "severity": "info",
+             "title": f"Your {old[0]} flag misses “U.S. persons”, green card holders and export control.",
+             "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
+                       + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "
+                          "sponsorship." if more else ""), "step": "roles"}]
 
 
 def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -450,12 +514,12 @@ def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                      f"under [guard] unsupported matches, so a draft can make {'it' if one else 'them'} and pass the assay: "
                      f"{'; '.join(f'“{line}”' for line in lines[:3])}{more}.",
              "fix": "For each, add a pattern to unsupported under [guard] in profile/search.toml that matches how a draft "
-                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification, or whitelist it with "
-                    "a reason on the dashboard's Profile tab, under Off limits.",
+                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification, or stop asking "
+                    "about it, with a reason, on the dashboard's Profile tab, under Off limits.",
              "title": f"{util.plural(len(lines), 'line')} under Unsupported {'has' if one else 'have'} no pattern blocking "
                       f"{'it' if one else 'them'} and {'is' if one else 'are'} waiting for your review.",
-             "detail": "Block each with a pattern, or whitelist it with a reason. A whitelisted line stays under "
-                       "Unsupported for the drafter, and only a new line asks again.",
+             "detail": "Block each with a pattern, or stop asking about it, with a reason. It stays under "
+                       "Unsupported for the drafter, and only a new line is asked about.",
              "step": "offlimits"}]
 
 
@@ -471,7 +535,7 @@ def _backspace_todos(root: Path) -> list[dict[str, Any]]:
     return [{"what": f"{_and(where)} in profile/search.toml {'has' if len(where) == 1 else 'have'} \\b in double quotes, "
                      "which TOML reads as a backspace. Pyrite reads it as the \\b you wrote, which in a pattern is a word boundary.",
              "fix": "Nothing needs to change. To make it plain to anything else that reads the file, write \\\\b inside "
-                    "the double quotes, as in \"n't\\\\b\".", "severity": "info",
+                    "the double quotes, as in \"n't\\\\b\", in a text editor.", "severity": "info",
              **({"step": "offlimits"} if where[0].startswith("[guard]") else {})}]
 
 
@@ -494,6 +558,13 @@ def master_problems(text: str, kind: str, name: str = "", contact: str | None = 
         if not any(row.startswith("### ") for row in lines):
             problems.append("no '### Employer | dates' heading")
     return problems
+
+
+def other_name(text: str, name: str) -> str:
+    """The name a resume or letter opens with, when it isn't `name`, letter for letter, or "". Every draft must open
+    with [candidate] name, so one of the two has to change before a draft can pass (#610)."""
+    first = next((row[2:].strip() for row in text.splitlines() if row.startswith("# ")), "")
+    return first if name and first != name else ""
 
 
 def unwritten(text: str) -> bool:
@@ -525,27 +596,41 @@ def _master_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         if text is None or text == _text(EXAMPLE_ROOT / rel) or rel in same:
             continue  # Missing, still the example's or still blank, and each is named already.
         problems = master_problems(text, kind, name, contact)
+        called = "resume" if kind == "resume" else "cover letter"
+        other = other_name(text, name) if f"no '# {name}' line" in problems else ""
+        if other:
+            # Named apart from the rest, since Name and contact mends it whichever of the two names is right (#610).
+            problems.remove(f"no '# {name}' line")
+            todos.append({"what": f"{rel} opens with \"{other}\", and [candidate] name in profile/search.toml is \"{name}\", "
+                                  f"so no {kind} drafted from it can pass the assay.",
+                          "fix": "Make the two the same, letter for letter: the one you want at the top of your documents.",
+                          "step": "basics", "severity": "bad",
+                          "title": f"Your master {called} opens with “{other}”, but your name here is “{name}”, so no {kind} "
+                                   "drafted from it can pass the assay.",
+                          "detail": "Put the one you want in Name and contact. Saving it writes it in both."})
         if problems:
             todos.append({"what": f"{rel} has {_and(problems)}, so no {kind} drafted from it can pass the assay.",
-                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "step": "masters", "severity": "bad",
-                          "title": f"Your master {'resume' if kind == 'resume' else 'cover letter'} has {_and(problems)}, so "
+                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "severity": "bad",
+                          # The section that writes what's missing, where one section does.
+                          "step": "basics" if all("'# " in p or "'@ '" in p for p in problems) else "masters",
+                          "title": f"Your master {called} has {_and(problems)}, so "
                                    f"no {kind} drafted from it can pass the assay.",
                           "detail": "Name and contact writes the name and contact line, and Work history the employer "
                                     f"headings. {FORMAT_DOCS}"})
         elif kind == "resume" and unwritten(text):
             todos.append({"what": f"{rel} has its headings and nothing under them, so every draft starts from an empty resume.",
-                          "fix": "Write the summary and each role's bullets under Master resume on the Profile tab, or have "
+                          "fix": "Write the summary and each role's bullets under Master resume and letter on the Profile tab, or have "
                                  "`pyrite import-resume <file>` draft it from the .docx, PDF or .txt one you have.",
                           "step": "masters",
                           "title": "Your master resume has its headings and nothing under them, so every draft starts empty.",
-                          "detail": "Write the summary and each role's bullets in Master resume, or start from the resume you have there."})
+                          "detail": "Write the summary and each role's bullets in Master resume and letter, or start from the resume you have there."})
         elif kind == "letter" and unwritten(text) and letters_wanted(cfg):
             todos.append({"what": f"{rel} has no letter after the contact line, so every cover letter starts from nothing.",
-                          "fix": "Write it under Master resume on the Profile tab. With cover_letters = false under [run] "
+                          "fix": "Write it under Master resume and letter on the Profile tab. With cover_letters = false under [run] "
                                  "in profile/search.toml, no letter is written and this isn't needed.",
                           "step": "masters",
                           "title": "Your master cover letter has nothing after the contact line, so every letter starts from nothing.",
-                          "detail": "Write it in Master resume. If you don't want cover letters, turn them off under "
+                          "detail": "Write it in Master resume and letter. If you don't want cover letters, turn them off under "
                                     "Settings › Daily run, and this isn't needed."})
     return todos
 
@@ -597,20 +682,55 @@ def seed_still_example(root: Path) -> bool:
     return root.resolve() != EXAMPLE_ROOT and path.exists() and _text(path) == _text(EXAMPLE_ROOT / "profile" / "seed.toml")
 
 
+def read_seed(root: Path) -> list[dict[str, str]]:
+    """The applications in profile/seed.toml, each with its company and title. ConfigError says what's wrong with the
+    file in words that name it, for `pyrite seed` to stop on before any is imported and `pyrite doctor` to list."""
+    name = "profile/seed.toml"
+    try:
+        text = util.read_edited(root / name)
+    except UnicodeDecodeError:
+        raise ConfigError(f"{name} isn't saved as UTF-8. Save it as UTF-8 and try again.") from None
+    except OSError as err:
+        raise ConfigError(f"{name} can't be read ({err.strerror or err}).") from None
+    raws = parse_config(text, name).get("application", [])
+    if not isinstance(raws, list) or not all(isinstance(raw, dict) for raw in raws):
+        raise ConfigError(f"{name} needs [[application]], in two pairs of brackets, above each application.")
+    found = []
+    for at, raw in enumerate(raws, 1):
+        for key in ("company", "title"):
+            if not isinstance(raw.get(key), str) or not raw[key].strip():
+                raise ConfigError(f"Application {at} in {name} has no {key} in quotes, which each one needs.")
+        seed = dict(raw)
+        if seed.get("applied_on"):
+            try:
+                seed["applied_on"] = date.fromisoformat(str(seed["applied_on"])).isoformat()
+            except ValueError:
+                raise ConfigError(f"applied_on for {seed['company']} in {name} is {seed['applied_on']!r}, which needs to be a "
+                                  "day, as \"2026-11-02\".") from None
+        wrong = next((key for key in ("location", "url", "note", "folder", "pattern") if not isinstance(seed.get(key, ""), str)), None)
+        if wrong:
+            raise ConfigError(f"{wrong} for {seed['company']} in {name} needs to be text in quotes.")
+        found.append(seed)
+    return found
+
+
 def _seed_todos(root: Path) -> list[dict[str, Any]]:
     path = root / "profile" / "seed.toml"
     if not path.exists():
         return []
     if seed_still_example(root):
         return [{"what": "profile/seed.toml is still the fictional example's.",
-                 "fix": "List the applications you made before Pyrite there, or delete it. `pyrite seed` imports it."}]
+                 "fix": "List the applications you made before Pyrite there, or delete it. `pyrite seed` imports it.",
+                 "title": "The applications you made before Pyrite are still the fictional example's.",
+                 "detail": "They're only in the file profile/seed.toml. List yours there in a text editor, or delete it."}]
     try:
-        with path.open("rb") as handle:
-            seeds = tomllib.load(handle).get("application", [])
-    except (OSError, tomllib.TOMLDecodeError) as err:
-        return [{"what": "profile/seed.toml can't be read.", "fix": str(err)}]
+        seeds = read_seed(root)
+    except ConfigError as err:
+        fix = "`pyrite seed` imports none of it until it's fixed in a text editor."
+        return [{"what": str(err), "fix": fix, "detail": fix}]
     return [{"what": f"profile/seed.toml names the folder {seed['folder']}, which isn't in your workspace.",
-             "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then."}
+             "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then.",
+             "detail": "Fix its path in a text editor, or remove `folder` from that entry. `pyrite seed` skips it until then."}
             for seed in seeds if seed.get("folder") and not (root / seed["folder"]).is_dir()]
 
 
@@ -713,6 +833,11 @@ def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if inbox.CREDENTIALS_PATH.exists():
         return {"ok": True, "what": f"Reply detection reads {imap_place()}, with the login in {inbox.CREDENTIALS_PATH}",
                 "fix": "Test it with `pyrite inbox`."}
+    if last_ok and not IS_EXAMPLE:
+        # Read before, so it was set up: on another computer, whose login file didn't come with the workspace (#254).
+        return {"ok": None, "what": f"Mail was read here before, last on {last_ok[:10]}, but its login file isn't on this computer",
+                "fix": f"If this workspace came from another computer, copy {inbox.CREDENTIALS_PATH} from there and keep it private to "
+                       "you, or make it again as docs/mail.md says."}
     return {"ok": None, "what": "Reply detection isn't set up", "fix": 'Optional. See docs/mail.md.'}
 
 
@@ -750,6 +875,10 @@ LIBREOFFICE_HELP = ("Install LibreOffice from https://www.libreoffice.org/downlo
                     "`brew install --cask libreoffice`, or on Debian or Ubuntu, `sudo apt install libreoffice-writer`.")
 
 
+PDFTOTEXT_HELP = ("Git for Windows includes it. On a Mac with Homebrew, `brew install poppler`, or on Debian or Ubuntu, "
+                  "`sudo apt install poppler-utils`.")
+
+
 def program_checks() -> list[dict[str, Any]]:
     """The programs that build the documents, each as {"id", "ok": True | False | None, "what", "fix"} with what
     TOOLS_ABOUT says of it. None means optional and missing. Each is a quick look, so the Profile tab can ask often."""
@@ -765,7 +894,7 @@ def program_checks() -> list[dict[str, Any]]:
                       "fix": f"{LIBREOFFICE_HELP} Until then `pyrite finish` can't build a draft."})
     found.append({"id": "pdftotext", "ok": True if shutil.which("pdftotext") else None,
                   "what": "poppler's pdftotext, which reads each PDF back as a parser would",
-                  "fix": "" if shutil.which("pdftotext") else "Optional. Git for Windows includes it. Without it that step is skipped."})
+                  "fix": "" if shutil.which("pdftotext") else f"Optional. {PDFTOTEXT_HELP} Without it that step is skipped."})
     return [{**check, **TOOLS_ABOUT[check["id"]]} for check in found]
 
 
@@ -785,16 +914,73 @@ def tool_checks(cfg: dict[str, Any] | None, claude: dict[str, Any] | None = None
 
 
 def notify_check() -> list[dict[str, Any]]:
-    """On Linux, whether notify-send is here to show a confirmation code, which not every desktop has. Windows and
-    macOS always have a way, so there's nothing to check there. Optional, since `pyrite code` shows the code too."""
-    if sys.platform in ("win32", "darwin"):
+    """On Linux, whether notify-send is here to show a confirmation code, which not every desktop has, and on a Mac,
+    osascript, with what Pyrite can't confirm: macOS takes a notification whether or not it's allowed to show (#556).
+    Windows always has a way, so there's nothing to check there. Optional, since `pyrite code` shows the code too."""
+    if sys.platform == "win32":
         return []
+    if sys.platform == "darwin":
+        code = f"run `{command_line('code')}` in a terminal to see a code"
+        if not shutil.which("osascript"):
+            return [{"id": "notify", "ok": None, "what": "osascript isn't here, so a confirmation code can't pop up",
+                     "fix": f"It comes with macOS, in /usr/bin. Until it's found, {code}.", **TOOLS_ABOUT["notify"]}]
+        return [{"id": "notify", "ok": None, "unconfirmed": True,
+                 "what": "Notifications go through osascript, and Pyrite can't confirm that this Mac shows them",
+                 "fix": "If none pops up, allow them for Script Editor under System Settings › Notifications. Until then, "
+                        f"{code}. docs/schedule.md has more under On a Mac.", **TOOLS_ABOUT["notify"]}]
     if shutil.which("notify-send"):
         return [{"id": "notify", "ok": True, "what": "notify-send, which shows confirmation codes", "fix": "", **TOOLS_ABOUT["notify"]}]
     return [{"id": "notify", "ok": None, "what": "notify-send isn't here, so a confirmation code can't pop up",
              "fix": "Optional. Install it with your desktop's notifications package, such as `sudo apt install "
                     f"libnotify-bin`. Until then, run `{command_line('code')}` in a terminal to see a code.",
              **TOOLS_ABOUT["notify"]}]
+
+
+def schedule_checks() -> list[dict[str, Any]]:
+    """Whether each daily run is set up here and will open this workspace with this copy of Pyrite, each as {"id", "ok",
+    "what", "fix"}: False for one that never starts or opens something else, as after a move, and None for one that isn't
+    set up or can't be confirmed. For `pyrite doctor`: Settings › Daily run shows the same on the dashboard."""
+    from . import schedule
+
+    if IS_EXAMPLE:
+        return []
+    view = schedule.view()
+    runs, scheduler = view["runs"], view.get("scheduler") or ""
+    again, docs = "Set it up again under Settings › Daily run.", f"{schedule.DOCS} says more."
+    if not view["available"]:
+        if any(run.get("set") for run in runs):  # Task Scheduler has them, and they'd open another workspace.
+            return [{"id": "schedule", "ok": False, "what": view["why_not"], "fix": docs}]
+        return [{"id": "schedule", "ok": None, "what": "Whether the daily runs start by themselves here couldn't be confirmed",
+                 "fix": view["why_not"]}]
+    if not any(run["set"] or run["elsewhere"] for run in runs):
+        return [{"id": "schedule", "ok": None, "what": "Nothing starts by itself on this computer: the board check and the daily run aren't scheduled",
+                 "fix": "Optional. Set them up under Settings › Daily run."}]
+    found = []
+    for run in runs:
+        name, at = run["label"], f" for {run['time']}" if run.get("time") else ""
+        ok: bool | None = False
+        fix = f"{again} {docs}"
+        if not run["set"]:
+            other = run["elsewhere"][0] if run["elsewhere"] else None
+            ok = None
+            what = (f"{name} is started by {other['name']}, which Pyrite didn't set up, so whether it works couldn't be confirmed"
+                    if other else f"{name} isn't scheduled on this computer, so it only runs when you start it")
+            fix = docs if other else "Optional. Set it up under Settings › Daily run."
+        elif run["other_copy"]:
+            what = f"{name} is set up from another copy of Pyrite, so it runs that copy's code rather than this one's"
+        elif run.get("other_home"):
+            what = f"{name} opens another workspace, {run['other_home']}, rather than this one"
+        elif run.get("unconfirmed"):
+            ok, what = None, f"{name} is set{at}, but whether {scheduler} has loaded it couldn't be confirmed"
+            fix = f"Run `pyrite doctor` in a terminal on this computer's own screen. {docs}"
+        elif run["disabled"] and scheduler == "launchd":
+            what = f"{name} is set{at}, but launchd hasn't loaded it, so it never starts"
+        elif run["disabled"]:
+            ok, what, fix = None, f"{name} is set{at} and turned off in {scheduler}", again
+        else:
+            ok, what, fix = True, f"{name} is set{at} in {scheduler}", ""
+        found.append({"id": run["id"], "ok": ok, "what": what, "fix": fix})
+    return found
 
 
 def updates_check(cfg: dict[str, Any] | None = None, repo: Path | None = None) -> dict[str, Any]:

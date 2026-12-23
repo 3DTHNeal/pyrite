@@ -146,6 +146,7 @@ def _write(conn, cfg, job_id: int, folder: str, claude: str) -> tuple[str, list[
 
 def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
     """Write the brief. On any failure an earlier brief goes back, or none is left. Returns whether it worked."""
+    claude_code.note_process(conn, job_id, STARTED)
     job = get_job(conn, job_id)
     folder = job["app_folder"]
     write_posting(ROOT / folder, job, overwrite=False)

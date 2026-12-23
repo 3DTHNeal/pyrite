@@ -152,7 +152,7 @@ class RescoreNow(unittest.TestCase):
             conn.commit()
         status, done = self.post()
         self.assertEqual(status, 400)
-        self.assertIn("A pan is going", done["error"])
+        self.assertIn("A board check is going", done["error"])
         self.assertEqual((self.jobs(), self.copies()), (["1", "2", "3"], []))
 
     def test_the_demo_refuses(self):

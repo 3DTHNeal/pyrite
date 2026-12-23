@@ -35,12 +35,12 @@ DOCS = "docs/schedule.md"
 # Each run Pyrite can set up. `name` is the task's name in Task Scheduler, and `same` finds a task made by hand that
 # already runs the same command, from what it starts.
 RUNS: tuple[dict[str, Any], ...] = (
-    {"id": "pan", "name": "Pyrite pan", "unit": "pyrite-pan", "label": "The pan", "command": "sweep", "default": "05:15",
+    {"id": "pan", "name": "Pyrite pan", "unit": "pyrite-pan", "label": "The board check", "command": "sweep", "default": "05:15",
      "does": "Reads the job boards, then checks mail for replies. It uses no AI.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+(?:sweep|discover|inbox)\b", re.I)},
     {"id": "run", "name": "Pyrite daily run", "unit": "pyrite-daily-run", "label": "The daily run", "command": "run", "default": "07:00",
      "does": "Judges new postings and tailors the best with Claude, as much as this page allows. Set it for after "
-             "the pan.",
+             "the board check.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+run\b", re.I)},
 )
 BY_ID = {run["id"]: run for run in RUNS}
@@ -84,7 +84,12 @@ Unregister-ScheduledTask -TaskName $env:PYRITE_TASK_NAME -TaskPath '\' -Confirm:
 
 class ScheduleError(ValueError):
     """The scheduler couldn't be asked, or refused. With Task Scheduler nothing was changed; with launchd or systemd a
-    file may be written but not loaded, which the section then shows as turned off."""
+    file may be written but not loaded, which the section then shows as turned off. `code` is what the tool stopped
+    with, or None when it never answered."""
+
+    def __init__(self, said: str, code: int | None = None):
+        super().__init__(said)
+        self.code = code
 
 
 def _powershell(script: str, env: dict[str, str] | None = None) -> str:
@@ -257,7 +262,7 @@ def change(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(reason)
     run = BY_ID.get(str(body.get("run") or ""))
     if run is None:
-        raise ValueError("Say which run: the pan or the daily run.")
+        raise ValueError("Say which run: the board check or the daily run.")
     action = body.get("action")
     at = str(body.get("time") or "")
     if action == "set" and not TIME.fullmatch(at):
@@ -343,6 +348,9 @@ def own_tasks() -> dict[str, dict[str, Any] | None] | None:
 LAUNCHD_PREFIX = "local.pyrite."
 # A key launchd ignores, in each agent Pyrite writes. A file at one of its names without it was put there by hand.
 LAUNCHD_MARK = "SetUpByPyrite"
+# What `launchctl print` stops with for an agent that isn't loaded. Any other code, such as 125 over SSH, where there's
+# no session to look in, says nothing about whether it is.
+LAUNCHD_NOT_LOADED = 113
 # How long launchd gets to let go of an agent before the new one is loaded in its place.
 BOOTOUT_SECONDS = 5
 # The first line of each systemd file Pyrite writes. A file at one of its names without it was put there by hand.
@@ -351,6 +359,7 @@ SYSTEMD_MARK = "# Set up from Pyrite's Settings › Daily run, which changes or 
 UNIX_PATH = ":".join((str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"))
 _CRON_TIME = re.compile(r"^\s*(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\S+\s")
 _ON_CALENDAR = re.compile(r"^\s*OnCalendar\s*=\s*(?:\S+\s+)?(\d{1,2}):(\d{2})", re.M)
+_HOME_LINE = re.compile(r'^Environment="PYRITE_HOME=(.*)"$', re.M)
 _EXEC_START = re.compile(r"^\s*ExecStart\s*=\s*(.+)$", re.M)
 
 
@@ -372,7 +381,7 @@ def _tool(command: list[str]) -> str:
         raise ScheduleError(f"{command[0]} didn't answer within {TIMEOUT_SECONDS} seconds. Try again in a moment.") from err
     if done.returncode:
         said = [line.strip() for line in (done.stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
-        raise ScheduleError(f"{command[0]} refused: {said[0] if said else f'it stopped with code {done.returncode}'}")
+        raise ScheduleError(f"{command[0]} refused: {said[0] if said else f'it stopped with code {done.returncode}'}", done.returncode)
     return (done.stdout or b"").decode("utf-8", "replace")
 
 
@@ -439,15 +448,22 @@ def _plist_time(agent: dict[str, Any]) -> str | None:
     return None
 
 
+def _other_home(named: Any) -> str:
+    """The workspace a run opens, when that isn't this one, as after either was moved, or "" when it is."""
+    if not isinstance(named, str) or not named.strip():
+        return ""
+    return "" if Path(named).resolve() == store.ROOT.resolve() else named
+
+
 def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
     found = _read_plist(_agent(run))
     ours = found if found and found.get(LAUNCHD_MARK) is True else None
-    loaded = True
+    loaded, unconfirmed = True, False
     if ours is not None:
         try:
             _launchctl("print", f"{_gui()}/{LAUNCHD_PREFIX}{run['id']}")
-        except ScheduleError:
-            loaded = False
+        except ScheduleError as err:
+            loaded, unconfirmed = False, err.code != LAUNCHD_NOT_LOADED
     elsewhere = []
     folder = _unit_dir()
     for path in sorted(folder.glob("*.plist")) if folder.is_dir() else []:
@@ -459,6 +475,7 @@ def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
             elsewhere.append({"name": path.name, "time": _plist_time(agent)})
     starts = " ".join(str(arg) for arg in (ours or {}).get("ProgramArguments") or [])
     return {"set": ours is not None, "time": _plist_time(ours) if ours else None, "disabled": ours is not None and not loaded,
+            "unconfirmed": unconfirmed, "other_home": _other_home(((ours or {}).get("EnvironmentVariables") or {}).get("PYRITE_HOME")),
             "other_copy": bool(ours and str(store.CODE_ROOT) not in starts), "elsewhere": elsewhere + _crontab(run)}
 
 
@@ -579,11 +596,13 @@ def _systemd_view(run: dict[str, Any]) -> dict[str, Any]:
         if run["same"].search(starts):
             elsewhere.append({"name": path.name, "time": _timer_time(path.with_suffix(".timer"))})
     try:
-        starts = " ".join(_EXEC_START.findall(service.read_text(encoding="utf-8"))) if ours else ""
+        written = service.read_text(encoding="utf-8") if ours else ""
     except (OSError, UnicodeError):
-        starts = ""
+        written = ""
+    starts, home = " ".join(_EXEC_START.findall(written)), _HOME_LINE.search(written)
     return {"set": ours, "time": _timer_time(timer) if ours else None, "disabled": ours and not enabled,
             "other_copy": bool(ours and str(store.CODE_ROOT) not in starts.replace("\\\\", "\\")),
+            "other_home": _other_home(re.sub(r"\\(.)", r"\1", home[1]).replace("%%", "%") if home else ""),
             "elsewhere": elsewhere + _crontab(run)}
 
 

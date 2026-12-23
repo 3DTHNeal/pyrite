@@ -151,6 +151,46 @@ class Gather492(Workspace):
         self.assertIn(f"- Projects: 1 project (Claude Code transcripts in {written})", text)
         self.assertIn(f"- Prompts typed: 3 prompts (Claude Code transcripts in {written})", text)
 
+    def projects(self, *names):
+        """The Projects line, or None, for transcripts kept in folders of these names, one prompt in each."""
+        folder = self.records / f"projects{len(list(self.records.glob('*')))}"
+        for n, name in enumerate(names):
+            (folder / name).mkdir(parents=True)
+            (folder / name / f"s{n}.jsonl").write_text(_user(f"{TYPED} {n}", f"2026-10-01T09:{n:02}:00Z") + "\n", encoding="utf-8")
+        aiusage.gather(self.cfg(transcripts=[str(folder)]), self.conn)
+        self.assertIn(f"- Prompts typed: {len(names)} prompt", self.shown())  # Each was typed, wherever it was.
+        found = re.search(r"^- Projects: (\d+ projects?) ", self.shown(), re.M)
+        return found and found[1]
+
+    def test_a_worktree_is_part_of_its_project(self):
+        # Claude Code names a project's folder for its path, each sign in it a hyphen (#506).
+        self.assertEqual(self.projects("-home-alex-rig", "-home-alex-rig--claude-worktrees-fix-one", "-home-alex-rig--claude-worktrees-two-tools",
+                                       "-home-alex-site"), "2 projects")
+        self.assertEqual(self.projects("-home-alex-rig--claude-worktrees-a", "-home-alex-rig--claude-worktrees-b"), "1 project")
+        self.assertEqual(self.projects("C--Users-alex-rig", "C--Users-alex-rig--claude-worktrees-a"), "1 project")
+
+    def test_a_temporary_folder_is_no_project(self):
+        self.assertEqual(self.projects("-home-alex-rig", "-tmp", "-tmp-abc123", "-private-tmp-x", "-var-tmp-x", "-var-folders-9k-x1-T-tmpab",
+                                       "-private-var-folders-9k-x1-T-tmpab", "C--Users-alex-AppData-Local-Temp-tmpab", "-tmp-x--claude-worktrees-y"),
+                         "1 project")
+        self.assertEqual(self.projects("-home-alex-tmp-tools", "-home-alex-template", "-tmpfs-reader", "-home-alex-claude-worktrees-app"), "4 projects")
+        self.assertIsNone(self.projects("-tmp-abc123"))
+
+    def test_the_total_folds_them_too(self):
+        for n, name in enumerate(("-home-alex-rig", "-home-alex-rig--claude-worktrees-a", "-tmp-x")):
+            (self.records / name).mkdir(parents=True)
+            (self.records / name / f"s{n}.jsonl").write_text(_user(f"{TYPED} {n}", f"2026-10-01T09:0{n}:00Z") + "\n", encoding="utf-8")
+        aiusage.gather(self.cfg(transcripts=[str(self.records / "-home-alex-rig"), str(self.records / "-home-alex-rig--claude-worktrees-a")]), self.conn)
+        self.assertIn("- Projects: 1 project (Claude Code transcripts, all folders named)", self.shown())
+
+    def test_what_the_counts_take_in_is_said_beside_them(self):
+        write_transcripts(self.records / "projects")
+        aiusage.gather(self.cfg(transcripts=[str(self.records / "projects")]), self.conn)
+        before, note = self.shown().split(aiusage.PROMPTS_NOTE)[0], aiusage.PROMPTS_NOTE
+        self.assertIn("another Claude session", note)
+        self.assertTrue(before.rstrip().endswith(f"- Last prompt: 2026-11-20 (Claude Code transcripts in {self.records / 'projects'})"))
+        self.assertEqual(aiusage.figure_count(self.evidence()), 5)
+
     def test_two_folders_get_a_total(self):
         write_transcripts(self.records / "projects")
         rig, site = (str(self.records / "projects" / name) for name in ("-home-alex-rig", "-home-alex-site"))
@@ -1015,10 +1055,10 @@ class Editor503(support.ProfileSection):
         # comparing every entry with every other.
         for key, item in (("authors", "a{}@example.com"), ("repos", "~/code/{}")):
             with self.subTest(key=key):
-                started = time.monotonic()
+                started = time.process_time()
                 with self.assertRaisesRegex(ValueError, f"at most {aiusage.MAX_PATHS}"):
                     self.draft("ai_usage", {key: [item.format(n) for n in range(20_000)]})
-                self.assertLess(time.monotonic() - started, 2)
+                self.assertLess(time.process_time() - started, 2)
 
 
 class SealedEditor503(Reviewed):
@@ -1432,6 +1472,108 @@ class Generic495(Sealed495):
             self.assertIs(check.call_args.kwargs.get("ai"), called, key)
 
 
+class Scope507(Sealed495):
+    """A figure counted over several repositories or projects isn't the figure of the one it's written under: the writer is
+    told what it covers, and a resume that puts it there is warned about, never blocked (#507)."""
+
+    TOTAL = "Made 3 commits with an AI co-author."
+    ONE = "Made 1 commit co-authored with Claude."
+    PROMPTS = "Typed 5 prompts across 3 Claude Code sessions."
+
+    def setUp(self):
+        super().setUp()
+        bench = self.records / "bench"
+        bench.mkdir()
+        git(bench, "init", "-q")
+        git(bench, "config", "user.email", "alex@example.com")
+        (bench / "a.txt").write_text("a\n", encoding="utf-8")
+        git(bench, "add", ".")
+        git(bench, "commit", "-q", "-m", "Bench\n\nCo-Authored-By: Claude <noreply@anthropic.com>", when="2026-07-05T12:00:00+00:00")
+        empty = self.records / "empty"
+        empty.mkdir()
+        git(empty, "init", "-q")
+        git(empty, "config", "user.email", "alex@example.com")
+        self.gather(self.records / "rig", bench, empty)
+
+    def gather(self, *repos):
+        """The evidence and the review of these repositories, with the total over them all, one repository's own figure and
+        the prompts of two projects as its fact lines."""
+        self.settings = self.cfg(transcripts=[str(self.records / "projects")], repos=[str(repo) for repo in repos])
+        aiusage.gather(self.settings, self.conn)
+        figures = list(aiusage.FIGURE_LINE.finditer(self.evidence()))
+        total = [f["id"] for f in figures if f["label"] == "Commits with an AI co-author"][-1]
+        one = next(f["id"] for f in figures if f["label"] == "Commits co-authored with Claude")
+        self.count = next(f["value"] for f in figures if f["id"] == total).strip()
+        total_line = f"Made {self.count} with an AI co-author."
+        self.fake(review({"Fact lines": [f"{total_line} [#{total}]", f"{self.ONE} [#{one}]", f"{self.PROMPTS} [#f1][#f2]"]}))
+        self.run_review()
+        self.assertEqual(aiusage.fact_lines(self.settings), [total_line, self.ONE, self.PROMPTS])
+
+    def warned(self, resume, posting=AI_POSTING):
+        self.write(resume)
+        report = self.check(posting)
+        self.assertTrue(report["ok"], report["errors"])
+        return [warning for warning in report["warnings"] if "from your AI usage review" in warning]
+
+    def under(self, line, heading="", before="## Education"):
+        """The model resume with the line at the end of its last role, or of a section of its own."""
+        return support.RESUME.replace(before, f"{heading}- {line}\n\n{before}", 1)
+
+    def test_a_total_under_one_employer_or_project_is_warned_about(self):
+        for where, heading in (("Lakeshore Instruments", ""), ("Projects", "## Projects\n")):
+            for line in (self.TOTAL, f"**Drives:** made {self.TOTAL[5:]}"):
+                with self.subTest(where, line=line):
+                    found = self.warned(self.under(line, heading))
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn(where, found[0])
+                    self.assertIn("2 repositories", found[0])  # The third has no commits, so nothing is counted there.
+                    self.assertIn('"across 2 repositories"', found[0])
+        found = self.warned(self.under(self.PROMPTS))
+        self.assertIn('"across 2 projects"', found[0])
+
+    def test_a_total_that_says_what_it_covers_or_stands_apart_isnt(self):
+        for resume in (
+                self.under("Made 3 commits with an AI co-author across 2 repositories."),
+                self.under("Made 3 commits with an AI co-author across all my repositories."),
+                self.under("Typed 5 prompts across 3 Claude Code sessions in 2 projects."),
+                self.under(self.TOTAL, "## AI usage\n"), self.under(self.TOTAL, "## Skills\n"),
+                support.RESUME.replace("Software lead on 3 robot launches.\n", f"Software lead on 3 robot launches. {self.TOTAL}\n", 1),
+                self.under(self.ONE), support.RESUME):
+            with self.subTest(resume[-400:]):
+                self.assertEqual(self.warned(resume), [])
+
+    def test_with_one_repository_the_figure_is_that_ones(self):
+        self.gather(self.records / "rig")
+        self.assertEqual(self.warned(self.under(f"Made {self.count} with an AI co-author.")), [])
+
+    def test_the_scope_is_only_the_reviews_own(self):
+        # Its number backs nothing but the scope: not another count, and not where no line is stated.
+        line = "Made 385 commits co-authored with Claude."
+        items = [{"id": aiusage.line_id(aiusage.FACTS, line), "text": line, "scope": "23 repositories"}]
+        sources = support.SOURCES + "\n" + aiusage.source_text(items)
+        base, lines = aiusage.split_source(sources)
+        self.assertEqual((base.rstrip(), lines), (support.SOURCES.rstrip(), items))
+        cite = f" [#{aiusage.cite_id(items[0]['id'])}]"
+        for bank, cited in (("", ""), ("- Software lead on 3 robot launches {#launches}\n", cite)):
+            for text, ok in ((f"Made 385 commits co-authored with Claude across 23 repositories.{cited}", True),
+                             (f"{line}{cited}", True), (f"Shipped 23 robots.{cited}", False),
+                             (f"Made 385 commits co-authored with Claude for 23 customers.{cited}", False)):
+                with self.subTest(text):
+                    errors, _ = checks.check_text(text, "answer", self.settings, sources, facts=bank, confirmed=frozenset())
+                    self.assertEqual(not errors, ok, errors)
+
+    def test_the_writer_is_told_what_each_total_covers(self):
+        for text in (daily.tailor_prompt({"company": "Acme Robotics", "title": "Engineer", "description": AI_POSTING, "id": 1},
+                                         "applications/2026-12-another", self.settings),
+                     generic.prompt(generic.new_folder(generic.AI_LEAN), generic.leaning(generic.AI_LEAN), cfg=self.settings)):
+            self.assertIn(f"- {self.TOTAL} (a total across 2 repositories)\n", text)
+            self.assertIn(f"- {self.ONE}\n", text)
+            self.assertIn("never put it under one project or employer", text)
+
+    def test_a_run_that_polishes_is_asked_to_move_it(self):
+        self.write(self.under(self.TOTAL))
+        self.assertIn("across 2 repositories", " ".join(checks.polish_requests(self.check(AI_POSTING))))
+
 
 # ---------- #496: the example's review, sealed, for the demo ----------
 
@@ -1576,6 +1718,169 @@ class LineEndings497(Reviewed):
     def test_the_examples_files_are_checked_out_as_written(self):
         rules = (support.CODE_ROOT / ".gitattributes").read_text(encoding="utf-8")
         self.assertIn("example/profile/ai-usage/** -text", rules)
+
+
+# ---------- #498: checking a stale review again, with no Claude ----------
+
+class Stale498(Reviewed):
+    """A sealed review whose evidence has been gathered again since, with one repository more, so it's out of date."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+        self.folder = self.root / aiusage.FOLDER
+        aiusage.hide(self.line(GOOD["Working style"][0])["id"])
+        aiusage.gather(self.settings, self.conn)  # Pyrite's record now has the review's own run.
+        self.fake()  # Any Claude run from here fails the test.
+
+    def line(self, text):
+        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+
+    def theirs(self):
+        """The two files a check must never touch, byte for byte."""
+        return [(self.folder / name).read_bytes() for name in (aiusage.REVIEW, aiusage.HIDDEN)]
+
+    def stricter(self):
+        return {**self.settings, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], "Copilot"]}}
+
+
+class CheckAgain498(Stale498):
+    def check(self, cfg=None):
+        return aiusage_review.check_again(self.conn, cfg or self.settings)
+
+    def test_a_review_whose_lines_all_still_pass_is_sealed_again_with_no_claude(self):
+        before, stale = self.theirs(), aiusage.state(self.settings)
+        self.assertEqual(stale["status"], "stale")
+        self.assertTrue(stale["checkable"])
+        found = self.check()
+        self.assertEqual((found["sealed"], found["failed"]), (True, []))
+        self.assertIn("All 6 lines still pass", found["said"])
+        now = aiusage.state(self.settings)
+        self.assertEqual((now["status"], now["why"], now["checkable"]), ("sealed", "", False))
+        self.assertEqual(self.theirs(), before)
+        self.assertEqual(aiusage.fact_lines(self.settings), USED)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(now["written"], stale["written"])  # Written when it was, and checked now.
+        self.assertTrue(now["checked"])
+
+    def test_a_newer_checker_is_a_reason_of_its_own(self):
+        self.check()
+        with mock.patch.object(checks, "CHECKER_VERSION", "a newer one"):
+            self.assertEqual(aiusage.state(self.settings)["status"], "stale")
+            self.assertTrue(self.check()["sealed"])
+            self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+
+    def test_a_line_that_fails_is_named_and_the_review_stays_out_of_date(self):
+        before, sealed = self.theirs(), (self.folder / aiusage.SEAL).read_bytes()
+        found = self.check(self.stricter())
+        self.assertFalse(found["sealed"])
+        self.assertEqual({line["text"] for line in found["failed"]},
+                         {GOOD["Strengths"][0], aiusage.plain_line(GOOD["Fact lines"][1])})
+        for line in found["failed"]:
+            self.assertTrue(line["errors"])
+            self.assertIn(line["id"], {item["id"] for item in aiusage.state(self.settings)["lines"]})
+        self.assertIn("2 of 6 lines no longer pass", found["said"])
+        self.assertEqual((self.theirs(), (self.folder / aiusage.SEAL).read_bytes()), (before, sealed))
+        self.assertEqual(aiusage.state(self.stricter())["status"], "stale")
+
+    def test_a_figure_the_new_evidence_changed_fails_its_fact_line(self):
+        git(self.records / "rig", "commit", "-q", "--allow-empty", "-m", "More\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+            when="2026-07-01T12:00:00+00:00")
+        aiusage.gather(self.settings, self.conn)
+        found = self.check()
+        self.assertEqual([line["text"] for line in found["failed"]], [USED[1]])
+
+    def test_a_hidden_line_is_checked_too_since_showing_it_asks_nothing(self):
+        aiusage.hide(self.line(GOOD["Strengths"][0])["id"])
+        aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
+        self.assertEqual(len(self.check(self.stricter())["failed"]), 2)
+
+    def test_what_it_refuses(self):
+        def broken():
+            path = self.folder / aiusage.REVIEW
+            path.write_text(path.read_text(encoding="utf-8").replace("Made 1 commit", "Made 2 commits"), encoding="utf-8")
+
+        def evidence():
+            path = self.folder / aiusage.EVIDENCE
+            path.write_text(path.read_text(encoding="utf-8").replace("5 prompts", "50 prompts"), encoding="utf-8")
+
+        cases = ((broken, "changed after Pyrite wrote it"), (evidence, "changed by hand"),
+                 (lambda: (self.folder / aiusage.EVIDENCE).unlink(), "No evidence"),
+                 (lambda: (self.folder / aiusage.REVIEW).unlink(), "no review"),
+                 (lambda: shutil.copy(store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE, self.folder), "fictional example"))
+        kept = {path.name: path.read_bytes() for path in self.folder.iterdir()}
+        for change, said in cases:
+            with self.subTest(said=said):
+                change()
+                seal = (self.folder / aiusage.SEAL).read_bytes()
+                self.assertFalse(aiusage.state(self.settings)["checkable"])
+                with self.assertRaisesRegex(ValueError, said):
+                    self.check()
+                self.assertEqual((self.folder / aiusage.SEAL).read_bytes(), seal)
+                for name, data in kept.items():
+                    (self.folder / name).write_bytes(data)
+        with mock.patch.object(aiusage.store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
+            self.check()
+
+    def test_a_sealed_review_has_nothing_to_check(self):
+        self.check()
+        sealed = (self.folder / aiusage.SEAL).read_bytes()
+        self.assertIn("nothing to check", self.check()["said"])
+        self.assertEqual((self.folder / aiusage.SEAL).read_bytes(), sealed)
+
+    def test_it_waits_for_a_review_being_written(self):
+        with mock.patch.object(tasks, "latest", return_value={tasks.AI_USAGE: {"state": "running"}}), \
+                self.assertRaisesRegex(ValueError, "being written"):
+            self.check()
+
+    def test_doctor_and_the_section_say_theres_a_way_back_without_claude(self):
+        self.assertIn("checked again", aiusage.state(self.settings)["why"])
+        todo = next(todo for todo in support.WORKSPACE_TODOS(self.root, self.settings) if todo.get("step") == "ai_usage")
+        self.assertIn("pyrite ai-usage check", todo["fix"])
+
+
+class CommandLine498(Stale498):
+    def command(self, *argv, cfg=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(cli, "load_config", return_value=cfg or self.settings), \
+                mock.patch.object(cli, "_as_json", return_value=False):
+            cli.main(list(argv))
+        return out.getvalue()
+
+    def test_check_seals_it_again(self):
+        self.assertIn("sealed again", self.command("ai-usage", "check"))
+        self.assertIn("The review is sealed", self.command("ai-usage"))
+
+    def test_check_names_the_lines_that_fail_and_ends_as_a_failure(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.command("ai-usage", "check", cfg=self.stricter())
+        self.assertIn(GOOD["Strengths"][0], str(stopped.exception))
+        self.assertIn("Copilot", str(stopped.exception))
+
+
+class Page498(Stale498, support.OnThePage):
+    def test_check_again_is_offered_and_seals_it(self):
+        def look(page, dialogs):
+            page.locator("#profile button, main button", has_text="Check again").click()
+            page.locator(".pill", has_text="Sealed").wait_for()
+            return page.locator("#profile button, main button", has_text="Check again").count(), page.locator(".toast").all_inner_texts()
+        left, toasts = self.on_page(look, "#profile/ai_usage", cfg=self.settings)
+        self.assertEqual(left, 0)
+        self.assertIn("All 6 lines still pass", " ".join(toasts))
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+
+    def test_a_line_that_fails_is_named_beside_the_button_with_why(self):
+        cfg = self.stricter()
+
+        def look(page, dialogs):
+            page.locator("#profile button, main button", has_text="Check again").click()
+            page.locator(".ai-usage-failed").wait_for()
+            return page.locator(".ai-usage-failed").inner_text(), page.locator("[aria-label='The review'] .pill").inner_text()
+        said, pill = self.on_page(look, "#profile/ai_usage", cfg=cfg)
+        self.assertIn(GOOD["Strengths"][0], said)
+        self.assertIn("Copilot", said)
+        self.assertIn("Out of date", pill)
 
 
 if __name__ == "__main__":

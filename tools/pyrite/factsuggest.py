@@ -45,7 +45,8 @@ SHARED_WORDS = 0.5
 CONTENT_WORD = re.compile(r"[a-z][a-z'+#-]{3,}")
 FENCE = re.compile(r"\A\s*(`{3,}|~{3,})[\w-]*[ \t]*\n(?P<body>.*?)\n?\1\s*\Z", re.S)
 SPACE = re.compile(r"\s+")
-REFUSED = "It wasn't in the agreed form, so nothing from this run was shown. Try again"
+# How the answer was wrong is no use to the person who asked, so what to do is said instead (#681).
+REFUSED = "Claude's answer couldn't be read, so there's nothing to show. Try again, or write them by hand in Achievements."
 
 _running = threading.Lock()
 
@@ -245,9 +246,9 @@ def suggest(conn, cfg: dict[str, Any], kind: str, payload: dict[str, Any], claud
             answer = ask(conn, None, KINDS[kind], cmd, text, Path(nowhere), seconds, TIME_LIMIT_MINUTES)
         try:
             return vet(str(answer), source, facts)
-        except claude_code.ClaudeFailed as err:
+        except claude_code.ClaudeFailed:
             claude_code.mark_failed(conn, answer)
-            raise ValueError(f"{err} {REFUSED}.") from None
+            raise ValueError(REFUSED) from None
     except claude_code.ClaudeFailed as err:
         raise ValueError(str(err)) from None
     finally:

@@ -13,7 +13,7 @@ profileStep("offlimits", {
     if (!memo.form) memo.form = { never: blank(), nottrue: blank(), test: "" };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
     const byName = h("div");
     let last = null;
@@ -72,18 +72,6 @@ profileStep("offlimits", {
       }
     };
 
-    const adder = (placeholder, button, onAdd) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        onAdd(value);
-        field.value = "";
-        field.focus();
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
 
     const panel = (kind) => {
       const k = KINDS[kind];
@@ -92,7 +80,7 @@ profileStep("offlimits", {
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, k.title), h("span", { class: "spacer" }), pill(k.tone, k.pill)),
         h("small", { class: "muted" }, k.help),
         panels[kind],
-        adder(k.placeholder, "Block it", (term) => {
+        profileAdder(ctx, k.placeholder, "Block it", (term) => {
           if (!form[kind].add.includes(term)) form[kind].add.push(term);
           draw();
           changed(true);
@@ -102,11 +90,11 @@ profileStep("offlimits", {
     const advancedPanel = (kind) => {
       advanced[kind] = h("div", { class: "profile-chips" });
       return h("div", { class: "stack" }, h("b", {}, `${KINDS[kind].title}: ${KINDS[kind].key} under [guard]`), advanced[kind],
-        adder("A pattern, such as \\bOsprey\\b", "Add pattern", (pattern) => {
+        profileAdder(ctx, "A pattern, such as \\bOsprey\\b", "Add pattern", (pattern) => {
           if (!form[kind].add_patterns.includes(pattern)) form[kind].add_patterns.push(pattern);
           draw();
           changed(true);
-        }));
+        }, { whole: () => false }));
     };
 
     // Names under Do not use with no pattern of their own. The fact check blocks them by name, except any your sources
@@ -134,7 +122,7 @@ profileStep("offlimits", {
     function showTest() {
       const test = last && last.test;
       if (!form.test.trim() || !test) {
-        fill(tested, h("p", { class: "muted" }, "Type a sentence to see it as the fact check does."));
+        profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a sentence to see it as the fact check does."));
         return;
       }
       const parts = [];
@@ -147,7 +135,7 @@ profileStep("offlimits", {
       }
       parts.push(test.text.slice(at));
       const said = { never: "is never to be mentioned", claim: "is claimed here, and you haven't done it", denied: "is allowed here: the sentence says you haven't done it" };
-      fill(tested,
+      profileFillTried(tested, form.test,
         h("p", { class: "profile-testline" }, parts),
         h("p", { class: test.blocked ? "error" : "profile-ok" }, test.blocked ? "A draft with this sentence would be blocked." : "This sentence would pass these checks."),
         test.hits.length ? h("ul", { class: "muted" }, [...new Set(test.hits.map((hit) => `“${test.text.slice(hit.start, hit.end)}” ${said[hit.kind]}.`))].map((line) => h("li", {}, line))) : null);
@@ -186,17 +174,17 @@ profileStep("offlimits", {
       picks.ticked = picks.ticked.filter((line) => waiting.some((row) => row.line === line));
       const mentions = (row) => pill(row.mentions >= 3 ? "warn" : "", row.mentions ? profileCount(row.mentions, "application") : "not in any notes");
       const reason = h("input", { type: "text", value: picks.reason, disabled: off, maxlength: 300,
-        placeholder: "Why, such as: drafts read it from facts.md, and it's too vague for a pattern", "aria-label": "Why you're whitelisting them" });
-      const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Whitelist ticked (${picks.ticked.length})`);
+        placeholder: "Why, such as: drafts read it from facts.md, and it's too vague for a pattern", "aria-label": "Why to stop asking about them" });
+      const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Stop asking about ticked (${picks.ticked.length})`);
       reason.addEventListener("input", () => { picks.reason = reason.value; });
       whitelistTicked.addEventListener("click", (e) => reviewOf({ action: "whitelist", lines: picks.ticked, reason: picks.reason }, e.currentTarget,
-        `Whitelisted ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
+        `Won't ask again about ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
       const rows = waiting.map((row) => {
         const box = h("input", { type: "checkbox", checked: picks.ticked.includes(row.line), disabled: off, "aria-label": `Tick ${row.line}` });
         box.addEventListener("change", () => {
           picks.ticked = box.checked ? [...picks.ticked, row.line] : picks.ticked.filter((line) => line !== row.line);
           whitelistTicked.disabled = off || !picks.ticked.length;
-          whitelistTicked.textContent = `Whitelist ticked (${picks.ticked.length})`;
+          whitelistTicked.textContent = `Stop asking about ticked (${picks.ticked.length})`;
         });
         const adding = form.nottrue.add.includes(row.line);
         return h("li", { class: "row" }, box, h("span", {}, row.line), " ", mentions(row), h("span", { class: "spacer" }),
@@ -210,13 +198,13 @@ profileStep("offlimits", {
           + "not to claim them. Most raised in your applications' notes first. A reason you give goes into facts.md under the line, as a note the "
           + "drafter reads, and your unsent drafts written without it are flagged for rework."),
         waiting.length ? h("ul", { class: "stack" }, rows) : h("p", { class: "muted" }, "Every line has been looked at. A new one will be asked about here."),
-        waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line you whitelist", reason),
+        waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line", reason),
           h("div", { class: "row" }, whitelistTicked,
             h("button", { class: "btn small", type: "button", disabled: off || !unqueued.length, onclick: (e) => reviewOf({ action: "whitelist", lines: unqueued.map((row) => row.line), reason: picks.reason },
-              e.currentTarget, `Whitelisted ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
-            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Whitelist the other ${unqueued.length}` : `Whitelist all ${waiting.length}`))) : null,
+              e.currentTarget, `Won't ask again about ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
+            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Stop asking about the other ${unqueued.length}` : `Stop asking about all ${waiting.length}`))) : null,
         reviewError,
-        done.length ? h("details", {}, h("summary", {}, `Whitelisted (${done.length})`),
+        done.length ? h("details", {}, h("summary", {}, `Not asked again (${done.length})`),
           h("ul", { class: "stack" }, done.map((row) => h("li", {}, h("b", {}, row.line), " ", mentions(row),
             h("span", { class: "muted" }, ` · ${String(row.at || "").slice(0, 10)}: ${row.reason}`), " ",
             h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => reviewOf({ action: "forget", line: row.line }, e.currentTarget,

@@ -4,6 +4,7 @@ says what the earlier tries were blocked for (#524). Nothing here changes a verd
 import contextlib
 import io
 import json
+import re
 import shutil
 import threading
 import unittest
@@ -364,14 +365,11 @@ class BlockedJob(ClaudeRun):
         return found[0]
 
     def test_a_number_not_in_the_fact_bank_is_fixed_by_refreshing_the_resume(self):
-        report = self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
         self.assertEqual(self.detail()["blocked_fix"], "resume")
         item = self.todo()
-        first = report["errors"][0]
-        self.assertTrue(item["detail"].startswith(f"Blocked for: {first}"), item["detail"])
-        self.assertIn("Refresh resume or Edit fixes it now; otherwise the next run tries again.", item["detail"])
-        self.assertNotIn("The next run retries it", item["detail"])
-        self.assertEqual(item["own"], f"Blocked for: {first}. Refresh resume or Edit fixes it now.")
+        # The step comes first, so a line cut short never loses it, then why, in a few words (#636).
+        self.assertEqual(item["detail"], "Refresh resume: 12 isn't in your facts.")
         # It opens the job at Documents, where the verdict and the fix are.
         self.assertEqual(item["drawer"], "documents")
 
@@ -380,15 +378,58 @@ class BlockedJob(ClaudeRun):
         report = self.blocked(RESUME, letter)
         self.assertTrue(all(error.startswith("Cover letter") for error in report["errors"]), report["errors"])
         self.assertEqual(self.detail()["blocked_fix"], "letter")
-        self.assertIn("Refresh cover letter or Edit fixes it now", self.todo()["detail"])
+        self.assertEqual(self.todo()["detail"], "Refresh cover letter: 12 isn't in your facts.")
+
+    def test_a_contact_line_no_rewrite_can_reach_is_fixed_by_editing(self):
+        # Refresh resume leaves the letter as it is, so while the letter has the old contact line it can't pass (#725).
+        def moved(text):
+            return re.sub(r"^@ .*$", "@ Madison, WI | (555) 010-0143 | jordan.ellis@example.com", text, count=1, flags=re.M)
+        number = "\n- Ran 12 services.\n"
+        for name, resume, letter, fix, says in (
+                ("both", moved(RESUME), moved(support.LETTER), "edit", "Edit 2 lines the assay blocked."),
+                ("the letter's, and a number of the resume's", RESUME.rstrip("\n") + number, moved(support.LETTER), "edit", "Edit 2 lines the assay blocked."),
+                ("the letter's alone", RESUME, moved(support.LETTER), "letter", "Refresh cover letter: "),
+                ("the resume's alone", moved(RESUME), support.LETTER, "resume", "Refresh resume: "),
+                ("a number in each", RESUME.rstrip("\n") + number, support.LETTER.rstrip("\n") + "\n\nI ran 14 services.\n", "resume", "Refresh resume: ")):
+            with self.subTest(name):
+                self.blocked(resume, letter)
+                self.assertEqual(self.detail()["blocked_fix"], fix)
+                self.assertTrue(self.todo()["detail"].startswith(says), self.todo()["detail"])
+
+    def test_several_lines_are_counted_as_the_panel_counts_them(self):
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services in 14 regions.\n")
+        self.assertEqual(self.todo()["detail"], "Refresh resume: 12 and 14 aren't in your facts.")
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services in 14 regions.\n- Ran 77 rigs.\n")
+        self.assertEqual(len(self.detail()["blocked_box"]["lines"]), 2)
+        self.assertEqual(self.todo()["detail"], "Refresh resume: 2 lines aren't in your facts.")
+
+    def test_a_block_about_no_line_keeps_the_findings_words_cut_short(self):
+        for errors, said in (
+                (["Resume is missing the Skills section."], "Refresh resume: Resume is missing the Skills section."),
+                (["Resume is missing the Skills section.", "x.pdf is 4 pages; the limit is 2."],
+                 "Refresh resume: Resume is missing the Skills section. 1 other problem."),
+                (["Build failed: the converter stopped"], "Open it to see why its documents couldn't be built, then Check again. "
+                                                          "The daily run leaves it to you."),
+                (["Resume repeats " + "itself " * 60], None), ([], "Refresh resume.")):
+            with self.subTest(errors=[error[:40] for error in errors]):
+                self.conn.execute("UPDATE jobs SET status = 'needs_fix', check_result = ? WHERE id = ?",
+                                  (json.dumps({"ok": False, "errors": errors, "warnings": []}), self.job))
+                self.conn.commit()
+                detail = self.todo()["detail"]
+                if said:
+                    self.assertEqual(detail, said)
+                else:
+                    self.assertTrue(detail.startswith("Refresh resume: Resume repeats itself"), detail)
+                    self.assertLess(len(detail), 150)
 
     def test_a_true_line_blocked_for_its_title_is_fixed_by_confirming_it(self):
         self.blocked(BLOCKED_RESUME)
         job = self.detail()
         self.assertTrue(job["confirmable"], job["check_result"])
         self.assertEqual(job["blocked_fix"], "confirm")
-        # To do doesn't read every line it could confirm, so it names the way out in the panel too.
-        self.assertIn("If the line is true as written, confirm it", self.todo()["detail"])
+        titles = job["confirmable"]["resume"][0]["titles"]
+        self.assertEqual(len(titles), 1)
+        self.assertEqual(self.todo()["detail"], f"Confirm or change 1 line: it gives you the title '{titles[0]}'.")
 
     def test_the_verdict_knows_which_findings_a_line_to_confirm_clears(self):
         # So the panel says each finding once: under the line, with the verdict pointing there (#532).
@@ -412,13 +453,11 @@ class BlockedJob(ClaudeRun):
             with self.subTest(change=change), mock.patch.object(drafts, "confirmable", return_value=entries):
                 fix = self.detail()["blocked_fix"]
                 self.assertEqual(fix, "confirm" if not change else "resume")
-                self.assertIn(server.BLOCKED_FIX_WORDS[fix], self.todo()["detail"])
-                if change:
-                    self.assertNotIn("confirm it", self.todo()["detail"])
+                self.assertTrue(self.todo()["detail"].startswith("Refresh resume: " if change else "Confirm or change 1 line: "))
 
     def test_to_do_reads_the_lines_again_once_the_draft_changes(self):
         self.blocked(BLOCKED_RESUME)
-        self.assertIn("confirm it", self.todo()["detail"])
+        self.assertIn("Confirm or change", self.todo()["detail"])
         with mock.patch.object(drafts, "confirmable", wraps=drafts.confirmable) as read:
             self.todo()
             self.assertEqual(read.call_count, 0)  # Nothing changed: what it read is kept.
@@ -433,7 +472,7 @@ class BlockedJob(ClaudeRun):
         self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(result), self.job))
         self.conn.commit()
         self.assertEqual(self.detail()["blocked_fix"], "resume")
-        self.assertIn(server.BLOCKED_FIX_WORDS["resume"], self.todo()["detail"])
+        self.assertTrue(self.todo()["detail"].startswith("Refresh resume: Build failed: "), self.todo()["detail"])
 
     def test_with_nothing_to_fix_with_here_to_do_names_tailor_this_one_first(self):
         # As in the demo, or while the daily run may be rewriting it: the main button is Tailor this one first.
@@ -441,7 +480,7 @@ class BlockedJob(ClaudeRun):
         with mock.patch.object(drafts, "refusal", return_value="The daily run may be rewriting this draft now."), \
                 mock.patch.object(server.refresh, "REFRESHABLE", ()):
             self.assertIsNone(self.detail()["blocked_fix"])
-            self.assertIn("Tailor this one first", self.todo()["detail"])
+            self.assertEqual(self.todo()["detail"], "Tailor this one first: 12 isn't in your facts.")
 
     def test_a_ready_or_unwritten_draft_has_no_fix_to_name(self):
         self.assertIsNone(self.detail()["blocked_fix"])
@@ -454,16 +493,14 @@ class BlockedJob(ClaudeRun):
             store.set_status(self.conn, self.job, "needs_fix", "Resume has numbers not in the fact bank: 12")
         self.conn.commit()
         detail = self.todo()["detail"]
-        self.assertIn("stopped retrying", detail)
-        self.assertIn("Refresh resume or Edit fixes it now", detail)
-        self.assertNotIn("Tailor this one first", detail)
+        self.assertEqual(detail, "Refresh resume: 12 isn't in your facts. The daily run has stopped retrying it.")
 
     def test_while_its_refreshed_to_do_says_so(self):
         self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
         with mock.patch.object(server.refresh, "states", return_value={self.job: {"state": "running", "which": "resume"}}):
             item = self.todo()
         self.assertIn("Claude is rewriting it now", item["detail"])
-        self.assertNotIn("fixes it now", item["detail"])
+        self.assertNotIn("Refresh resume", item["detail"])
 
     def test_a_hand_edited_draft_blocked_for_a_number_is_fixed_by_editing_not_refreshing(self):
         # A rewrite would throw the edit away, so the main button is Edit, and To do says so (#569).
@@ -475,8 +512,20 @@ class BlockedJob(ClaudeRun):
         job = self.detail()
         self.assertTrue(job["hand_edited"])
         self.assertEqual(job["blocked_fix"], "edit")
-        self.assertIn(server.BLOCKED_FIX_WORDS["edit"], self.todo()["detail"])
-        self.assertNotIn("Refresh resume", self.todo()["detail"])
+        self.assertEqual(self.todo()["detail"], "Edit 1 line: 5, PhD and MSc aren't in your facts. The daily run leaves your edit alone.")
+        # Several lines are said once, whatever each is blocked for (#705).
+        leaves = "The daily run leaves your edit alone."
+        for added, said in ((["- Ran 77 rigs.", "- Ran 88 rigs."], "Edit 2 lines your facts don't back."),
+                            (["- Deputy head of the pump software group.", "- Acting Director of Firmware for the warehouse program."],
+                             "Edit 2 lines your facts don't back."),
+                            (["- Deputy head of the pump software group.", "- Ran 77 rigs.", "- Ran 88 rigs."],
+                             "Edit 3 lines your facts don't back."),
+                            # A link is no fact, so the facts aren't what's wrong with that line.
+                            (["- See example.org/portfolio for the bench rig work.", "- Ran 77 rigs."], "Edit 2 lines the assay blocked.")):
+            with self.subTest(added=added):
+                drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + "\n" + "\n".join(added) + "\n"})
+                self.assertEqual(self.todo()["detail"], f"{said} {leaves}")
+        drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{MENTORED}\n"})
         # A Claude run that wrote nothing that was kept, as one that failed, or a refresh whose every try the assay
         # blocked, which puts the edited files back, leaves the edit as it was (round 3's adversarial review, 2).
         self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'tailor', 0)",
@@ -505,8 +554,7 @@ class BlockedJob(ClaudeRun):
         job = next(job for job in state["jobs"] if job["id"] == self.job)
         self.assertEqual(job["queue_skip"], "edited")
         detail = self.todo()["detail"]
-        self.assertIn("edited it by hand", detail)
-        self.assertNotIn("the next run tries again", detail)
+        self.assertIn("The daily run leaves your edit alone.", detail)
         # Rewritten by Claude since, it's in the line again.
         self.blocked(RESUME.rstrip("\n") + "\n- Ran 14 services.\n")
         self.assertIn(self.job, [job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]])
@@ -605,10 +653,9 @@ class InTheBrowser(Base):
         line = "- Ran the team's Kubernetes deployment for 12 services."
         rows = RESUME.rstrip("\n").split("\n")
         self.assertFalse(self.draft("\n".join([*rows, line]) + "\n")["ok"])
-        said = self.panel(lambda page: page.locator("#drawer .callout.bad .flagged-lines").all_inner_texts())
-        at = len(rows) + 1
-        self.assertIn(f"12 is on resume.md, line {at}: {line}", "\n".join(said))
-        self.assertIn(f"Kubernetes is on resume.md, line {at}: {line}", "\n".join(said))
+        said = self.panel(lambda page: page.locator("#drawer .callout.bad .blocked-line").all_inner_texts())
+        # The line once, with both of what it's blocked for after it (#625).
+        self.assertEqual(said, [f"resume.md, line {len(rows) + 1}: {line[2:]}\nBlocked for: 12, Kubernetes."])
 
     def test_a_draft_that_passed_on_a_retry_says_what_the_first_was_blocked_for(self):
         store.log_event(self.conn, self.job, "needs_fix", f"{FIRST}; {SECOND}")
@@ -690,16 +737,16 @@ class InTheBrowser(Base):
         self.hand_edited()
 
         def look(page):
-            said = page.locator("#drawer .callout.bad .not-sourced").inner_text()
+            said = page.locator("#drawer .callout.bad .not-sourced").text_content()
             page.click("#drawer .not-sourced button:text-is('Add it to your fact bank')")
-            page.wait_for_selector("#profile-view .profile-fact input")
-            added = page.locator("#profile-view .profile-fact input").evaluate_all("(inputs) => inputs.map((i) => i.value)")
+            page.wait_for_selector("#profile-view .profile-fact textarea")
+            added = page.locator("#profile-view .profile-fact textarea").evaluate_all("(inputs) => inputs.map((i) => i.value)")
             focused = page.evaluate("() => document.activeElement && document.activeElement.value")
             return said, added, focused, page.locator("#profile-view .callout.info[role=status]").inner_text()
         said, added, focused, note = self.panel(look)
         self.assertIn("If it's true, add it to your fact bank", said)
-        self.assertIn("write the line as your fact bank does", said)
-        self.assertIn("can't clear a number or a term", said)
+        self.assertIn("in your fact bank as written, so a sum or a rounded figure blocks", said)
+        self.assertIn("honest covers only titles and roles", said)
         self.assertIn("throw away your edit", said)
         self.assertEqual(added.count(MENTORED[2:]), 1, added)
         self.assertEqual(focused, MENTORED[2:])
@@ -717,7 +764,8 @@ class InTheBrowser(Base):
         def look(page):
             asked = []
             page.on("dialog", lambda dialog: asked.append(dialog.message) or dialog.dismiss())
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             page.wait_for_timeout(200)
             return asked
         asked = self.panel(look)
@@ -731,7 +779,7 @@ class InTheBrowser(Base):
             primary = page.locator("#drawer .job-actions .btn.primary")
             said = primary.inner_text()
             primary.click()
-            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines')")
             return said, page.locator("#job-panel-documents").is_visible()
         self.assertEqual(self.panel(look, "Overview"), ("Review the blocked line", True))
 
@@ -760,12 +808,15 @@ class InTheBrowser(Base):
         self.assertIn("Confirmed lines", seen["points"][2])
         self.assertLessEqual(len(" ".join([seen["lead"], *seen["points"]]).split()), 70)
         self.assertFalse(seen["more_open"])
-        # The finding it's blocked for is said once: the verdict points to the line instead of repeating it.
+        # The finding it's blocked for is said once: the verdict points to the line instead of repeating it, or the line
+        # itself, which is quoted right below (#564).
         title_findings = [error for error in report["errors"] if error in report.get("title_role", [])]
         self.assertTrue(title_findings, report)
         for finding in title_findings:
             self.assertNotIn(finding, seen["red"])
-        self.assertIn(f"is blocked for a title or a role: {HONEST[2:]} If it's true as written, confirm it below.", seen["red"])
+        self.assertIn("1 line to confirm, below. It's blocked for a title or a role.", seen["red"])
+        self.assertNotIn(HONEST[2:], seen["red"])
+        self.assertIn(HONEST[2:], seen["block"])
 
     def test_at_150_percent_the_line_and_its_button_are_in_view(self):
         self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])

@@ -1,0 +1,154 @@
+"""On a phone's width each posting on Prospects is a block that says which job it is before it offers to pass on it
+(#633): the title, the company, place and pay, the marks, then its Priority beside Tailor and Pass."""
+import json
+
+import support
+
+import test_announce
+
+assert support  # imported first, for the throwaway workspace
+
+# Each part of the first row by where it's drawn: left, top, right, bottom and its words. None when it isn't.
+PARTS = """() => { const row = document.querySelector("#radar tbody tr[data-id]");
+  const at = (el) => { if (!el || !el.getClientRects().length) return null; const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom, el.innerText.trim()]; };
+  const cells = [...row.children];
+  return { row: at(row), title: at(row.querySelector(".linkish")), company: at(cells[3]), place: at(row.querySelector(".place")), pay: at(row.querySelector(".pay")),
+    marks: at(row.querySelector(".fold-signals")), priority: at(cells[1]), score: at(cells[2]), tick: at(row.querySelector("input")),
+    tailor: at(row.querySelectorAll(".row-actions button")[0]), pass: at(row.querySelectorAll(".row-actions button")[1]),
+    sideways: document.querySelector("#radar").parentElement.scrollWidth - document.querySelector("#radar").parentElement.clientWidth,
+    page: document.documentElement.scrollWidth - innerWidth }; }"""
+
+
+class Seeded(test_announce.InTheBrowser):
+    LONG = "Principal Embedded Firmware Engineer, Motor Control and Functional Safety for Collaborative Robots"
+
+    def setUp(self):
+        super().setUp()
+        for n, (title, comp) in enumerate([("Firmware Engineer", "$140,000 - $175,000"), (self.LONG, None)]):
+            self.add(status="new", source_id=f"p{n}", company=f"Alder Motion {n}", title=title, comp=comp,
+                     description="" if n else "We cannot sponsor visas. You must be able to obtain a security clearance.",
+                     location="Madison, WI", score=80 - n, flags=json.dumps(["No visa sponsorship", "Clearance or citizenship"] if not n else []))
+        self.conn.commit()
+
+
+class Narrow(Seeded):
+    def parts(self, width: int, title: str = "Firmware Engineer") -> dict:
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.evaluate("(title) => document.querySelectorAll('#radar tbody tr').forEach((row) => { if (row.querySelector('.linkish').textContent !== title) row.remove(); })", title)
+            page.wait_for_timeout(150)
+            return page.evaluate(PARTS)
+        return self.browse(look, "#radar", width=width, height=844)
+
+    def block(self, at: dict, width: int) -> None:
+        self.assertLessEqual(at["sideways"], 0)
+        self.assertLessEqual(at["page"], 0)
+        for name in ("title", "company", "place", "priority", "tailor", "pass", "tick"):
+            left, _top, right, _bottom, _text = at[name]
+            self.assertGreaterEqual(left, 0, name)
+            self.assertLessEqual(right, width, name)
+        # Down the block, in order, none over the next.
+        self.assertLessEqual(at["title"][3], at["company"][1] + 1)
+        self.assertLessEqual(at["company"][3], at["pass"][1] + 1)
+        self.assertEqual(at["priority"][4].replace("\n", " "), at["priority"][4])
+        self.assertIsNone(at["score"])
+
+    def test_a_flagged_posting_says_which_job_and_why_above_its_buttons(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                at = self.parts(width)
+                self.block(at, width)
+                self.assertIn("No visa sponsorship", at["marks"][4])
+                self.assertLessEqual(at["marks"][2], width)
+                self.assertLessEqual(at["marks"][3], at["pass"][1] + 1)
+                self.assertLessEqual(at["row"][3] - at["row"][1], 200)
+                self.assertLess(abs(at["company"][1] - at["place"][1]), 60)
+
+    def test_a_very_long_title_with_no_pay_or_marks(self):
+        at = self.parts(390, self.LONG)
+        self.block(at, 390)
+        self.assertEqual(at["title"][4], self.LONG)
+        self.assertLessEqual(at["row"][3] - at["row"][1], 200)
+
+    def test_the_box_over_the_list_says_what_it_does_on_a_phone(self):
+        # In a bar of its own, with no column of ticks under it, it was a box and nothing else.
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            words = page.locator("#radar thead").get_by_text("Select all", exact=True)
+            seen = words.is_visible() if words.count() else False
+            named = page.locator("#radar thead").get_by_role("checkbox", name="Select all").count()
+            if seen:
+                words.click()
+                page.wait_for_function("() => document.querySelector('#radar thead input').checked")
+            return seen, named, page.locator("#radar tbody input:checked").count(), page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        self.assertEqual(self.browse(look, "#radar", width=390, height=844), (True, 1, 2, 0))
+        self.assertEqual(self.browse(look, "#radar", width=1280)[:3], (False, 1, 0))
+
+    def test_a_wider_window_keeps_the_table(self):
+        at = self.parts(1280)
+        self.assertIsNotNone(at["score"])
+        self.assertLess(abs(at["title"][1] - at["pass"][1]), 20)
+
+
+# Where the first job starts, which boxes show, and what the fold says.
+FILTERS = """() => { const seen = (id) => Boolean(document.getElementById(id).getClientRects().length && document.getElementById(id).checkVisibility());
+  const top = (el) => Math.round(el.getBoundingClientRect().top);
+  return { first: top(document.querySelector("#radar tbody tr[data-id]")), fold: document.querySelector("#radar-limits summary").innerText.trim(),
+    line: Math.abs(top(document.querySelector("#radar-sort")) - top(document.querySelector("#radar-limits summary"))) < 6,
+    shown: ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
+    note: document.querySelector(".radar-note").checkVisibility(), order: [...document.querySelectorAll("#view-radar :is(input, select, summary)")]
+      .filter((el) => el.checkVisibility() && !el.closest("table")).map((el) => el.id || el.tagName),
+    page: document.documentElement.scrollWidth - innerWidth }; }"""
+
+
+class Filters(Seeded):
+    """On a phone the first job is near the top: Search, then Sort beside one fold that holds every filter (#691)."""
+
+    def filters(self, steps, width: int = 390):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.wait_for_timeout(150)
+            return steps(page)
+        return self.browse(look, "#radar", width=width, height=844)
+
+    def test_the_first_job_starts_near_the_top(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                at = self.filters(lambda page: page.evaluate(FILTERS), width)
+                self.assertLessEqual(at["first"], 370)
+                self.assertEqual((at["shown"], at["fold"], at["line"], at["note"], at["page"]), (["radar-search", "radar-sort"], "Filters", True, False, 0))
+
+    def test_the_fold_holds_the_rest_and_counts_what_is_set(self):
+        def steps(page):
+            page.click("#radar-limits summary")
+            opened = page.evaluate(FILTERS)
+            page.select_option("#radar-show", "clean")
+            page.fill("#radar-min-score", "10")
+            two = page.evaluate(FILTERS)
+            page.click("#radar-limits-clear")
+            return opened, two, page.evaluate(FILTERS), page.input_value("#radar-show")
+        opened, two, cleared, listing = self.filters(steps)
+        self.assertEqual(opened["order"][:6], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-place", "radar-show"])
+        self.assertTrue(opened["line"])  # Opening it leaves Sort and the fold's own line where they were.
+        self.assertEqual((opened["note"], opened["page"]), (True, 0))
+        self.assertEqual((two["fold"], cleared["fold"], listing), ("Filters (2)", "Filters", ""))
+
+    def test_a_wide_window_is_as_it_was_and_so_is_one_made_wide_again(self):
+        def steps(page):
+            page.fill("#radar-search", "alder")
+            page.click("#radar-limits summary")
+            page.fill("#radar-min-score", "10")
+            wide = page.evaluate(FILTERS)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(200)
+            narrow = page.evaluate(FILTERS)
+            page.set_viewport_size({"width": 1280, "height": 844})
+            page.wait_for_timeout(200)
+            return wide, narrow, page.evaluate(FILTERS)
+        wide, narrow, again = self.filters(steps, 1280)
+        self.assertEqual(wide["order"][:6], ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "SUMMARY"])
+        self.assertEqual((wide["fold"], wide["note"]), ("Filters: score 10+", True))
+        self.assertEqual(narrow["fold"], "Filters (1)")
+        self.assertEqual(again, wide)

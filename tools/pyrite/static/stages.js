@@ -124,6 +124,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     } catch (err) {
       button.disabled = false;
       toast(`${job.company}: ${err.message}`);
+      if (err.status === 409) await refresh();
       return;
     }
     if (done) toast(done);
@@ -136,13 +137,9 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
   return button;
 }
 
-// I applied, which freezes the folder as the record of what was sent, so it asks first, as the panel does.
+// I applied, which freezes the folder as the record of what was sent, so it asks first, in the panel's own words.
 function stageApplied(job, cls = "btn primary") {
-  const changed = job.changed_since_check || [];
-  const ask = changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  return stageAct(job, "I applied", { action: "status", status: "applied", note: "" }, { cls, ask, done: `Applied to ${job.company}. The follow-up reminder is set.` });
+  return stageAct(job, "I applied", appliedAction(job, ""), { cls, ask: appliedQuestion(job), done: `Applied to ${job.company}. The follow-up reminder is set.` });
 }
 
 // Tailor this one first, or Pass, with the toast and its Undo, as Prospects has them.

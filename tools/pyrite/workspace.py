@@ -127,6 +127,8 @@ data/*.db-shm
 data/*.db-journal
 # Copies of it the Profile tab's Workspace and backup section makes. The repository keeps its history already.
 data/backups/
+# How the last copy to your second backup folder went, which is this computer's own.
+data/second-backup.json
 # The code the dashboard is waiting for, which lasts 2 minutes.
 data/confirm-code.json
 # The browser profile `pyrite autofill` uses, which holds your sign-ins to Workday sites.
@@ -146,7 +148,13 @@ data/market/qcew/
 
 
 class Refused(ValueError):
-    """Nothing was made, and the message says why."""
+    """Nothing was made, and the message says why, in a terminal's words. `page` says it for Setup's form, which has no
+    commands or flags, and `workspace` is the folder when it's one already, which the form offers to use (#306)."""
+
+    def __init__(self, message: str, page: str = "", workspace: Path | None = None):
+        super().__init__(message)
+        self.page = page or message
+        self.workspace = workspace
 
 
 def _named(text: str, old: str, name: str) -> str:
@@ -192,6 +200,41 @@ def setting_up(root: Path | None = None) -> bool:
     nothing of yours in it yet for a change to loosen. Only a workspace this file made starts that way, and it ends for
     good once every required Profile section is set, so an existing workspace is never treated as new."""
     return (root or store.ROOT).joinpath(SETTING_UP).is_file() and not store.IS_EXAMPLE
+
+
+def remote_only_said(root: Path | None = None) -> bool:
+    """Whether setup was told you want remote roles only. That changes no setting, since remote alone is how a new
+    workspace starts, so it's kept with setup's own marker and goes with it (#680)."""
+    try:
+        said = json.loads((root or store.ROOT).joinpath(SETTING_UP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("remote_only") is True
+
+
+def say_remote_only(root: Path | None = None) -> None:
+    """Keep that answer, so setup doesn't ask again. Refused once setup is over, when nothing asks."""
+    if not setting_up(root):
+        raise ValueError("Setup is done here, so there's nothing to answer. Change it under Where you'll work.")
+    marker = (root or store.ROOT).joinpath(SETTING_UP)
+    try:
+        said = json.loads(marker.read_text(encoding="utf-8"))
+    except ValueError:
+        said = {}
+    marker.write_text(json.dumps({**(said if isinstance(said, dict) else {}), "remote_only": True}) + "\n", encoding="utf-8")
+
+
+def where_said(cfg: dict[str, Any], root: Path | None = None) -> bool:
+    """Whether search.toml, or an answer given in setup, says where you'll work. Taking remote roles is only an answer
+    once you've said that's all you want: a blank workspace starts that way, and every onsite job in your own town was
+    dropped without a word (#680). A workspace whose setup is done isn't asked."""
+    loc = cfg.get("location")
+    loc = loc if isinstance(loc, dict) else {}
+    reach = loc.get("radius_miles")
+    miles = str(loc.get("home") or "").strip() and isinstance(reach, int | float) and not isinstance(reach, bool)
+    if loc.get("places") or loc.get("local") or loc.get("local_exact") or miles or loc.get("accept_relocation"):
+        return True
+    return bool(loc.get("accept_remote", True)) and (not setting_up(root) or remote_only_said(root))
 
 
 def finish_setup(root: Path | None = None) -> None:
@@ -286,7 +329,7 @@ def set_up_git(folder: Path) -> list[str]:
         told.append("Wrote a .gitignore that leaves out what shouldn't be kept, such as SQLite's working files, the "
                     "backups a save makes and the browser profile autofill signs in with.")
     told.append("data/pyrite.db goes in the repository on purpose. It's everything Pyrite tracks and it can't be "
-                "regenerated, so the repository is its backup. Commit when nothing is running, with no pan, Claude run "
+                "regenerated, so the repository is its backup. Commit when nothing is running, with no board check, Claude run "
                 "or dashboard save under way, so the copy is whole. Then:\n"
                 f'  git -C "{folder}" add -A\n'
                 f'  git -C "{folder}" commit -m "Back up my job search"\n'
@@ -360,25 +403,32 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
 
     # Placeholders copied from the docs as they are. Angle brackets can't be in a Windows folder name either.
     if any(mark in folder_text for mark in "<>"):
-        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}` with your own name in the quotes.")
+        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}` with your own name in the quotes.",
+                      page=f"{folder_text} is a placeholder. Put the folder you want in its place. Nothing was made.")
     name = name.strip()
     if name.strip("<>[]").lower() in PLACEHOLDER_NAMES or any(mark in name for mark in "<>[]"):
-        raise Refused(f'"{name}" is a placeholder. Use your own name, in quotes, such as --name "Sam Doe". Nothing was made.')
+        raise Refused(f'"{name}" is a placeholder. Use your own name, in quotes, such as --name "Sam Doe". Nothing was made.',
+                      page=f"{name} is a placeholder. Use your own name. Nothing was made.")
     folder = Path(folder_text).expanduser().resolve()
     code_root = store.CODE_ROOT
     if folder == code_root or code_root in folder.parents:
         beside = Path("..") / folder.name if folder != code_root else Path("..") / "my-job-search"
         raise Refused(f"{folder} is inside this repository. Make your workspace outside it, so nothing personal can be "
                       f"committed here.\nTo put it beside this repository instead: pyrite init {beside} "
-                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}" + ("" if name else ", with your own name in the quotes"))
+                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}" + ("" if name else ", with your own name in the quotes"),
+                      page=f"{folder} is inside Pyrite's code folder, whose files can be public. Make your workspace outside it, "
+                           f"such as {(code_root / beside).resolve()}. Nothing was made.")
     if git and not shutil.which("git"):
-        raise Refused("--git needs git, which isn't installed or isn't on PATH. Install it, or leave out --git. Nothing was made.")
+        raise Refused("--git needs git, which isn't installed or isn't on PATH. Install it, or leave out --git. Nothing was made.",
+                      page="A private git repository needs git, which isn't installed or isn't on PATH. Install it, or untick that. "
+                           "Nothing was made.")
     if folder.exists() and not folder.is_dir():
         raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}` with your own name in the quotes. "
-                      "Nothing was made.")
+                      "Nothing was made.", page=f"{folder} is a file, not a folder. Name a folder for your workspace. Nothing was made.")
     if use and not (folder / "profile").exists():
         raise Refused(f"{folder} isn't a workspace, since it has no profile/ folder, so nothing was changed. To make one there, "
-                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.')
+                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.',
+                      page=f"{folder} isn't a workspace, since it has no profile folder, so nothing was changed.")
     if (folder / "profile").exists():
         if folder == store.ROOT:
             # Asking again for what's already true isn't an error, so a setup script can run this twice.
@@ -395,8 +445,10 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
         if state != "free":
             raise Refused(f"{said} {how}")
         if (folder / "profile" / "search.toml").is_file():
-            raise Refused(f'{said} To use it, `pyrite init "{folder}" --use` puts its path in {store.HOME_POINTER}.')
-        raise Refused(f"{said} Then `pyrite init \"{folder}\" --use` puts its path in {store.HOME_POINTER}.")
+            raise Refused(f'{said} To use it, `pyrite init "{folder}" --use` puts its path in {store.HOME_POINTER}.',
+                          page=f"{folder} already holds a workspace, so nothing was made. Use it as it is, or name another folder.",
+                          workspace=folder)
+        raise Refused(f"{said} Then `pyrite init \"{folder}\" --use` puts its path in {store.HOME_POINTER}.", page=said)
     if not name:
         # Without it the workspace would carry the fictional candidate's name, which every draft is checked for.
         raise Refused(f"Give your name as it goes on your documents, such as `{INIT_EXAMPLE}` with yours in the quotes. "
@@ -416,11 +468,14 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
     except OSError as err:
         # Half a profile would stop the next try with "already has a profile/ folder", so what this made goes again.
         shutil.rmtree(profile, ignore_errors=True)
-        (folder / SETTING_UP).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # Under a file there's no such folder to look in, which isn't "missing".
+            (folder / SETTING_UP).unlink()
         if made:
             shutil.rmtree(folder, ignore_errors=True)
         raise Refused(f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to, such "
-                      f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.") from None
+                      f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.",
+                      page=f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to. "
+                           "Nothing was made.") from None
     if made and os.name != "nt":
         # Whatever the umask: the database, its backups and the kept sign-ins go in here. Windows has no such modes.
         # Only a folder this made: one you named that was there already is yours to set, and `pyrite doctor` notes

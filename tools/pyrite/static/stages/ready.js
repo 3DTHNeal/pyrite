@@ -58,9 +58,10 @@ function readyDue(job) {
 function readyHolds(job) {
   const holds = [];
   const add = (tone, label, text, kind = "", extra = null) => holds.push({ tone, label, text, kind, extra });
+  if (job.kept_copy) add("warn", "Sent already?", job.kept_copy);
   const days = job.days_to_deadline;
   if (days !== null && days !== undefined && days < 0 && job.deadline_firm !== false) {
-    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next pan passes on it. Check it's still up before you send.`, "deadline");
+    add("bad", "Deadline passed", `The posting's stated deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Check it's still up before you send.`, "deadline");
   }
   if ((job.scam_signs || []).length) {
     add("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't. Check it on the company's own site before you apply, or pass on it.`);
@@ -81,7 +82,7 @@ function readyHolds(job) {
     add("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year.`);
   }
   if (job.unconfirmed) {
-    add("warn", "Not rechecked", "The last pan didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
+    add("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
   }
   if (job.turned_down) add("warn", "Turned you down before", `This employer turned you down ${job.turned_down_reason}. It has already said no to this resume once.`);
   if (job.rework) {
@@ -179,7 +180,7 @@ function readyHead(job) {
       job.applied_here && job.applied_here < job.company_limit
         ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
     h("div", { class: "signals" }, deadlinePill(job),
-      job.fit ? pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, "Claude's read of the fit, when it judged the posting") : null),
+      job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }
 
@@ -284,55 +285,35 @@ function readyWhy(ctx, job, send) {
   // The numbers that decided it, against the second in line, follow (#548).
   const against = job.send_why ? ` ${job.send_why}` : "";
   if (!job.fit) return `First in line, and none of the others closes soon.${against}`;
-  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.${against}`;
+  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.`;
   return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
-}
-
-// Checking again rebuilds the documents, which takes up to a minute each, so it goes one at a time and says how far
-// it's got. The page shows that from the memo, so a refresh while it runs keeps saying so.
-async function readyRecheck(ctx, ids) {
-  for (const [at, id] of ids.entries()) {
-    ctx.memo.checking = { ids, at };
-    ctx.redraw();
-    try {
-      await api(`/api/job/${id}/action`, { action: "recheck" });
-    } catch (err) {
-      const job = ctx.state.jobs.find((j) => j.id === id);
-      toast(`Couldn't check ${job ? job.company : "a draft"} again: ${err.message}`);
-      break;
-    }
-  }
-  ctx.memo.checking = null;
-  await refresh();
 }
 
 // The demo doesn't rebuild documents, so its buttons say so up front rather than being pressed and refused.
 const READY_DEMO_CHECK = "The demo doesn't rebuild documents.";
 
-function readyCheckButton(ctx, ids, label, cls = "btn small") {
-  const checking = ctx.memo.checking;
-  const mine = checking && (ids.length > 1 ? checking.ids.length > 1 : checking.ids[checking.at] === ids[0]);
-  const progress = checking && checking.ids.length > 1 ? `Checking ${checking.at + 1} of ${checking.ids.length}…` : "Checking…";
+function readyCheckButton(ids, label, cls = "btn small") {
+  const checking = checkingNow();
   return h("button", { class: cls, type: "button", disabled: Boolean(checking) || inDemo(),
     title: inDemo() ? READY_DEMO_CHECK : "Rebuilds the documents and runs the assay again. Takes up to a minute each.",
-    onclick: () => readyRecheck(ctx, ids) }, mine ? progress : label);
+    onclick: () => recheckAll(ids) }, checking || label);
 }
 
 // A draft whose files changed after the assay passed it: the pass no longer covers what you'd send, so it goes back
 // in line only once it's checked again.
 // A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
 // the drafts, so it says what will (#364).
-function readyRecheckDesk(ctx, job) {
+function readyRecheckDesk(job) {
   const stale = readyStale(job);
   const said = stale.length
     ? `${stale.join(", and ")}, not as Name and contact has it now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
     : "Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.";
   // Checking it again as it is could only fail, and a failed check counts as one of its tries, so the desk opens the
   // job's panel instead, where Edit is.
-  const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton(ctx, [job.id], "Check again", "btn primary");
+  const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton([job.id], "Check again", "btn primary");
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. ${said}`),
+    h("p", {}, `${job.changed_said} That pass no longer covers what you'd send. ${said}`),
     h("div", { class: "row" }, act, stageTriage(job, "pass", "Pass"))));
 }
 
@@ -341,7 +322,7 @@ function readyDownDesk(job) {
   const href = safeHref(job.url);
   return readyCard(job, h("div", { class: "callout bad ready-held" },
     h("strong", {}, "The posting came down"),
-    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next pan puts the draft back in line. Pass moves it to Closed.`),
+    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Pass moves it to Closed.`),
     h("div", { class: "row" },
       href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
       stageTriage(job, "pass", "Pass"))));
@@ -391,7 +372,7 @@ stagePage("ready", {
   // old name, which checking again can't pass (#383).
   actions(ctx) {
     const able = readyGroups(ctx.jobs).recheck.filter((job) => !readyStale(job).length);
-    return able.length > 1 ? [readyCheckButton(ctx, able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
+    return able.length > 1 ? [readyCheckButton(able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
   },
 
   empty: "Nothing to send. A draft comes here once it passes the assay.",
@@ -406,14 +387,14 @@ stagePage("ready", {
     if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
     const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
     const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
-      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
+      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(desk))
         : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
     const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
     const list = all.length < 2 ? [] : [
       send.length ? stageSection("In line", readyLineNote(),
         h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
       recheck.length ? stageSection("Check again first", "What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an update.",
-        h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
+        h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", job.changed_said), deadlinePill(job)] })))) : null,
       down.length ? stageSection("Posting down", "These can't be sent.",
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);

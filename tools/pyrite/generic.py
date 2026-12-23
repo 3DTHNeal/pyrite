@@ -359,8 +359,9 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     if done["errors"]:
         first = done["errors"][0].rstrip()
         first += "" if first.endswith((".", "!", "?")) else "."
-        return (f"The generic resume {named} was blocked by the assay, so nothing was built: {first} "
-                f"Its draft is in {done['folder']}.")
+        # A run that wrote no resume had its folder taken away again (#499).
+        kept = f"Its draft is in {done['folder']}." if (store.ROOT / done["folder"] / "resume.md").exists() else "No draft was kept."
+        return f"The generic resume {named} was blocked by the assay, so nothing was built: {first} {kept}"
     return f"Time ran out before Claude could write the generic resume {named}."
 
 

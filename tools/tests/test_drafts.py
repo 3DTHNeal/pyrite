@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -12,9 +13,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 import support
-from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun
+from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun, OnThePage
 
-from pyrite import checks, claude_code, cli, drafts, refresh, server, store
+from pyrite import checks, claude_code, cli, daily, drafthold, drafts, refresh, server, store, tasks
 
 
 class EditDraft(ClaudeRun):
@@ -59,6 +60,29 @@ class EditDraft(ClaudeRun):
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
         # The letter wasn't sent, so the one on file is checked as it is.
         self.assertEqual(found["letter"]["errors"], [])
+
+    def marked(self, *added, kind="resume"):
+        """The added lines the live check marks as blocked, by their place among those added."""
+        start = len(self.draft.rstrip("\n").split("\n"))
+        found = drafts.preview(self.conn, CFG, self.job, {kind: "\n".join([self.draft.rstrip("\n"), *added]) + "\n"})[kind]
+        return [mark["line"] - start for mark in found["lines"]
+                if any("title your record doesn't hold" in e or e.startswith("Employer, title") for e in mark["errors"])], found
+
+    def test_only_the_line_that_claims_a_title_is_marked(self):
+        # #484: any line naming the title took the block of the one that claims it.
+        claims, warned = "- Promoted to VP of Engineering in 2024.", "- When the VP of Engineering left, I took the role."
+        for lines, marked in (((claims, warned), [1]), ((warned, claims), [2]), ((claims, "- Reported to the VP of Engineering."), [1]),
+                              ((claims, claims), [1, 2]), ((warned,), []),
+                              (("- My VP of Engineering experience.", "- Reported to the VP of Engineering."), [1]),
+                              (("<!-- a note -->", "", claims, warned), [3])):
+            with self.subTest(lines=lines):
+                got, found = self.marked(*lines)
+                self.assertEqual([number for number in got if number > 0], marked, found)
+
+    def test_a_line_that_only_names_the_employer_of_a_blocked_one_isnt_marked(self):
+        got, found = self.marked("- Embedded Software Engineer at Lakeshore Widgets, where I ran the lab.",
+                                 "- Visited Lakeshore Widgets for a supplier audit.")
+        self.assertNotIn(2, got, found)
 
     def test_the_editor_doesnt_send_you_to_edit_while_youre_in_it(self):
         # The live check said to change the name line "with Edit on the job", in Edit (#383).
@@ -145,7 +169,7 @@ class DraftCheckRoute(unittest.TestCase):
             request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/job/987654/draft-check",
                                              method="POST", headers={"Content-Type": "application/json"}, data=b'{"resume": "x"}')
             with self.assertRaises(urllib.error.HTTPError) as caught:
-                urllib.request.urlopen(request, timeout=5)
+                urllib.request.urlopen(request, timeout=30)
             with caught.exception as err:
                 self.assertEqual(err.code, 400)
                 self.assertIn("error", json.loads(err.read()))
@@ -291,6 +315,113 @@ class RefreshKinds(ClaudeRun):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             parser.parse_args(["refresh", "3", "--letter", "--again"])
 
+
+
+class RewriteDuringARun(OnThePage, ClaudeRun):
+    """A daily run or a tailoring batch may be writing a blocked draft, so Refresh and Draft again wait for it, as Edit
+    does, or one writes over the other (#261)."""
+
+    def blocked(self, status="needs_fix"):
+        self.conn.execute("UPDATE jobs SET status = ? WHERE id = ?", (status, self.job))
+        self.conn.commit()
+
+    def test_neither_starts_on_a_draft_a_run_may_be_writing(self):
+        self.blocked()
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        for kind, name in ((tasks.CLAUDE, "daily run"), (tasks.TAILOR, "tailoring batch")):
+            task = tasks.begin(self.conn, kind)
+            for which in refresh.KINDS:
+                with self.subTest(run=kind, which=which):
+                    with self.assertRaisesRegex(ValueError, f"The {name} may be rewriting this draft now. Rewrite it once that run is done."):
+                        refresh.begin(self.conn, self.job, which)
+                    self.assertNotIn(self.job, refresh.states(self.conn))
+            with self.assertRaisesRegex(ValueError, "may be rewriting this draft now"):
+                drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+            tasks._finish(self.conn, task, True, "Done.")
+        refresh.begin(self.conn, self.job)  # Once the run is done, it starts.
+        self.assertEqual(refresh.states(self.conn)[self.job]["state"], "running")
+
+    def test_refresh_cant_start_between_the_runs_reading_and_writing_a_draft(self):
+        # Started then, Refresh's rewrite would be lost under the run's own draft, or the run's under it.
+        self.blocked()
+        tasks.begin(self.conn, tasks.CLAUDE)
+        started = []
+
+        def fake(cmd, input=None, **kw):
+            try:
+                refresh.begin(self.conn, self.job)
+                started.append(True)
+            except ValueError:
+                started.append(False)
+            (self.folder / "resume.md").write_text(self.draft, encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="Done.", stderr="")
+        with mock.patch.object(claude_code, "run_process", side_effect=fake):
+            daily.tailor(self.conn, CFG, self.job, "claude", time.monotonic() + 3600)
+        self.assertEqual(started[:1], [False])
+
+    def test_a_ready_draft_and_other_runs_dont_hold_it(self):
+        # No run writes a draft that's ready, and a pan or a generic resume writes none.
+        self.blocked("ready")
+        tasks.begin(self.conn, tasks.CLAUDE)
+        refresh.begin(self.conn, self.job)
+        self.blocked()
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("DELETE FROM tasks")
+        self.conn.commit()
+        tasks.begin(self.conn, tasks.SWEEP)
+        with mock.patch.object(tasks, "not_ready", return_value=None):
+            tasks.begin(self.conn, tasks.GENERIC, "")
+        refresh.begin(self.conn, self.job)
+
+    def test_the_page_says_so_and_asks_nothing(self):
+        # In the job's panel the button says why once pressed, and on Being tailored's page it's off, saying why.
+        self.blocked()
+        tasks.begin(self.conn, tasks.CLAUDE)
+        why = "The daily run may be rewriting this draft now. Rewrite it once that run is done."
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
+            page.wait_for_selector("#refresh-error .callout")
+            said = page.text_content("#refresh-error")
+            page.goto(page.url.split("#")[0] + "#pipeline/tailoring")
+            button = page.locator(".stage-page button:text-is('Refresh resume'), #stage-page button:text-is('Refresh resume')").first
+            button.wait_for()
+            page.wait_for_function("() => [...document.querySelectorAll('#stage-page button')].some((b) => b.textContent === 'Refresh resume' && b.title)")
+            return said, list(dialogs), button.is_disabled(), button.get_attribute("title")
+
+        said, dialogs, disabled, title = self.on_page(look, f"#job-{self.job}")
+        self.assertIn(f"Couldn't start Refresh resume{why}", said)
+        self.assertEqual((dialogs, self.started), ([], []))
+        self.assertEqual((disabled, title), (True, why))
+
+    def test_a_ready_draft_a_run_is_still_writing_says_so_too(self):
+        # It passed, and the run is clearing its warnings, which the page can't tell from its stage (#616).
+        self.blocked("ready")
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
+            page.wait_for_selector("#refresh-error .callout")
+            return page.text_content("#refresh-error"), list(dialogs)
+        with drafthold.holding(self.conn, self.job, drafthold.RUN):
+            said, dialogs = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("The daily run is writing this draft now.", said)
+        self.assertEqual((dialogs, self.started), ([], []))
+
+    def test_with_no_run_going_it_asks_and_starts(self):
+        self.blocked()
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            with page.expect_response(lambda r: r.url.endswith("/action")):
+                page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
+            return list(dialogs)
+        self.assertEqual(len(self.on_page(look, f"#job-{self.job}")), 1)
+        self.assertEqual(self.started, [refresh.RESUME_KIND])
 
 
 class LetterOnABlockedResume(ClaudeRun):

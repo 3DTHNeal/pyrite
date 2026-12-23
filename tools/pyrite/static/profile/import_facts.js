@@ -8,10 +8,10 @@ profileStep("import_facts", {
     const memo = profileFactMemo(ctx);
     memo.step = ctx.step.id;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const list = profileSuggestions(ctx, memo, send, off);
-    const status = h("p", { class: memo.said ? "error" : "muted", role: "status" }, memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
+    const status = profileFactStatus(memo);
     const pasted = h("textarea", { rows: 8, disabled: off, placeholder: "Paste a resume or cover letter here", "aria-label": "A resume or letter to import" });
     // While the offer to draft fact lines from a resume you imported stands, its text is here, so the file needn't be
     // picked again (#550). Lines drafted from that text answer the offer; nothing short of that does, so a run that
@@ -31,10 +31,18 @@ profileStep("import_facts", {
       const drafted = await ask({ text });
       const standing = profileData.resume_offer;
       if (drafted && offer && standing && text === offer.text && standing.text === offer.text) {
-        api("/api/profile/resume-offer", { answer: "draft" }).then((data) => { profileData.resume_offer = data.resume_offer; }, () => {});
+        api("/api/profile/resume-offer", { answer: "draft" }).then((data) => {
+          profileData.resume_offer = data.resume_offer;
+          refresh();
+        }, () => {});
       }
     };
     const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: draft }, "Draft facts from this");
+    const refuse = (why) => {
+      status.className = "error profile-asked";
+      status.textContent = why;
+      status.focus();
+    };
     const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt,.md", hidden: true });
     const pick = h("button", { class: "btn", type: "button", disabled: off || memo.asking, onclick: () => picker.click() }, "Pick a file…");
     picker.addEventListener("change", () => {
@@ -42,12 +50,11 @@ profileStep("import_facts", {
       picker.value = "";
       if (!file) return;
       if (file.size > PROFILE_IMPORT_MAX) {
-        status.className = "error";
-        status.textContent = `${file.name} is too big: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`;
+        refuse(`${file.name} is too big: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
         return;
       }
       const reader = new FileReader();
-      reader.onerror = () => { status.className = "error"; status.textContent = `${file.name} couldn't be read from this computer.`; };
+      reader.onerror = () => refuse(`${file.name} couldn't be read from this computer.`);
       reader.onload = () => ask({ name: file.name, data: String(reader.result).replace(/^data:[^,]*,/, "") });
       reader.readAsDataURL(file);
     });
@@ -58,7 +65,7 @@ profileStep("import_facts", {
           pasted, h("div", { class: "row" }, go, pick, picker), status),
         list.box, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
-        h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out, so check the quote against the line before you keep it."),
+        h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out."),
         h("p", {}, "Keep what you could back up in an interview, edit it into your own words, and drop the rest. Nothing is saved until you save."),
         h("p", { class: "muted" }, `${spendShort("fact_import")} Each run is counted on the Claude usage panel. The document isn't kept.`, " ", sendsLine("fact_import"))),
     };

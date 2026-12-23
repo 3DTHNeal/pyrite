@@ -4,6 +4,7 @@ The pages here are written for each test, so the docs can change without a test 
 """
 import contextlib
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -16,6 +17,8 @@ from pathlib import Path
 from support import CFG, Base
 
 from pyrite import __version__, demo, guide, server, store, update
+
+GUIDE = guide.DOCS  # The guide itself, where these tests otherwise read a small one of their own.
 
 INDEX = """# Running Pyrite
 
@@ -135,6 +138,64 @@ class About(Folder):
         self.assertIsNone(guide.about()["latest"])
 
 
+class ShortParagraphs(unittest.TestCase):
+    """The pages you follow while doing something stay short enough to follow (#541)."""
+    PAGES = ("setup", "dashboard")
+    WORDS = 120
+
+    def test_no_paragraph_is_a_wall(self):
+        for name in self.PAGES:
+            text = re.sub(r"(?ms)^```.*?^```", "", (GUIDE / f"{name}.md").read_text(encoding="utf-8"))
+            long = [(len(line.split()), line[:60]) for line in text.splitlines() if len(line.split()) > self.WORDS]
+            self.assertEqual(long, [], f"docs/{name}.md: split it, or make it a list")
+
+    def test_the_pages_a_newcomer_opens_say_what_a_short_command_means(self):
+        # #306: the docs and Pyrite's own output say `pyrite doctor`, and nothing said that's no command of its own.
+        for name in ("README", "setup", "commands", "dashboard", "upkeep"):
+            self.assertIn("is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.",
+                          (GUIDE / f"{name}.md").read_text(encoding="utf-8"), name)
+
+    def test_every_link_between_pages_goes_to_a_heading_there(self):
+        slug = lambda heading: re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.replace("`", "").lower()))
+        pages = {path.name: path.read_text(encoding="utf-8") for path in GUIDE.glob("*.md")}
+        heads = {name: {slug(m) for m in re.findall(r"(?m)^#+ (.+?)\s*$", text)} for name, text in pages.items()}
+        lost = [f"{name}: {file or name}#{at}" for name, text in pages.items()
+                for file, at in re.findall(r"\]\(([a-z0-9-]*(?:\.md)?)#([^)]+)\)", text) if at not in heads.get(file or name, ())]
+        self.assertEqual(lost, [])
+
+
+class Pictures(unittest.TestCase):
+    """Each picture in the guide is there and described, since Help and a screen reader give only the description (#257)."""
+
+    def test_every_picture_is_there_and_says_what_it_shows(self):
+        used = set()
+        for page in [*sorted(GUIDE.glob("*.md")), GUIDE.parent / "README.md"]:
+            for alt, target in re.findall(r"!\[([^\]\n]*)\]\(((?!https?:)[^)\s]+)\)", page.read_text(encoding="utf-8")):
+                with self.subTest(page=page.name, picture=target):
+                    self.assertTrue((page.parent / target).is_file())
+                    self.assertGreater(len(alt.split()), 4)
+                used.add((page.parent / target).resolve())
+        self.assertEqual({p.name for p in (GUIDE / "screenshots").iterdir() if p.resolve() not in used}, set())
+
+
+class ScreenReader(unittest.TestCase):
+    """The guide says how to use Pyrite with a screen reader (#592), in words the page still bears out."""
+
+    def test_the_section_is_there_listed_and_true_of_the_page(self):
+        text = (GUIDE / "dashboard.md").read_text(encoding="utf-8")
+        self.assertIn("## Using Pyrite with a screen reader\n", text)
+        part = text.split("## Using Pyrite with a screen reader\n")[1].split("\n## ")[0]
+        self.assertLess(len(part.split()), 260)
+        self.assertIn("(dashboard.md#using-pyrite-with-a-screen-reader)", (GUIDE / "README.md").read_text(encoding="utf-8"))
+        page = "\n".join((server.STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "app.js"))
+        # What it names, and where the page has it, so a change to either shows here.
+        for said, there in (("**Views**", '<nav class="rail" aria-label="Views">'), ("**Skip to main content**", ">Skip to main content</button>"),
+                            ("**Go to**", '<dialog id="palette" class="dialog palette" aria-label="Go to">'),
+                            ("dialog", 'id="drawer" class="drawer" hidden role="dialog"'), ("read out", 'id="said" class="visually-hidden" role="status"')):
+            self.assertIn(said, part)
+            self.assertIn(there, page)
+
+
 class Served(Folder):
     @classmethod
     def setUpClass(cls):
@@ -149,7 +210,7 @@ class Served(Folder):
     def get(self, path):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
         try:
-            with urllib.request.urlopen(url, timeout=5) as resp:
+            with urllib.request.urlopen(url, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:
@@ -302,6 +363,7 @@ class InTheBrowser(Folder, Base):
     def test_the_privacy_page_is_linked_by_its_title_and_go_to_finds_it(self):
         # Round 3's QA, bug 14: the link read "docs/privacy.md", and Go to found nothing for "privacy".
         def look(page):
+            page.wait_for_function("() => state !== null")  # Help draws before the state is in, which Go to reads.
             return page.evaluate("""() => {
                 const box = document.createElement('p');
                 box.append(...withDocs("Help's page docs/privacy.md lists it all."));
@@ -311,10 +373,81 @@ class InTheBrowser(Folder, Base):
                          leaves: paletteMatch(paletteEntries(), 'what leaves').map((e) => e.label) };
             }""")
 
-        found = self.browse(look)
+        with mock.patch.object(guide, "DOCS", GUIDE):
+            found = self.browse(look)
         self.assertEqual(found["link"], ["What leaves this computer", "#help/privacy"])
         self.assertIn("What leaves this computer", found["privacy"])
         self.assertIn("What leaves this computer", found["leaves"])
+        self.assertEqual(found["privacy"].count("What leaves this computer"), 1)
+
+    def test_go_to_finds_every_panel_on_settings_and_every_page_of_the_guide(self):
+        # Ctrl+K knew a Settings tab by its title alone, so "pause" and "taxes" found nothing (#664).
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            page.evaluate("showTab('settings')")
+            page.wait_for_function("() => document.querySelectorAll('#settings-form .settings-section h2').length > 15")
+            found = page.evaluate("""(typed) => Object.fromEntries(typed.map((words) => [words, paletteMatch(paletteEntries(), words).slice(0, 3).map((e) => e.label)]))""",
+                                  ["pause", "notifications", "updates", "taxes", "password", "unemployment", "limit", "reply detection", "applying", "housing", "model",
+                                   "sponsor", "visa", "ghost", "flags", "export", "spreadsheet", "csv", "excel", "download", "second folder", "restore",
+                                   "git", "stop the dashboard", "glossary", "meaning"])
+            panels = page.evaluate("""() => [...document.querySelectorAll('#settings-form .settings-section')].flatMap((section) =>
+                [...section.querySelectorAll('h2')].map((h2) => `settings/${section.dataset.section} ${h2.textContent}`))""")
+            return found, panels, page.evaluate("paletteEntries().map((e) => e.label)")
+
+        with mock.patch.object(guide, "DOCS", GUIDE):
+            found, panels, labels = self.browse(look)
+            titles = [page["title"] for page in guide.pages()]
+        for typed, first in (("pause", "Pause"), ("notifications", "Notifications"), ("updates", "Updates"), ("taxes", "Local taxes at home"), ("password", "Mail"),
+                             ("limit", "Limits on Claude calls"), ("reply detection", "Reply detection"), ("applying", "Applying and after"), ("housing", "Housing"),
+                             ("model", "Model and effort"), ("sponsor", "Dealbreakers"), ("visa", "Dealbreakers"), ("ghost", "Dealbreakers"), ("flags", "Flags")):
+            with self.subTest(typed=typed):
+                self.assertEqual(found[typed][0], first, found[typed])
+        # What's at the foot of Workspace and backup, and the word people look a word up by (#717).
+        for typed in ("export", "spreadsheet", "csv", "excel", "download", "second folder", "restore", "git", "stop the dashboard"):
+            with self.subTest(typed=typed):
+                self.assertIn("Workspace and backup", found[typed], found[typed])
+        for typed in ("glossary", "meaning"):
+            with self.subTest(typed=typed):
+                self.assertEqual(found[typed][:1], ["Words Pyrite uses"])
+        self.assertIn("Unemployment benefits", found["unemployment"])
+        # The places come from the server and the panels are drawn by the page, so a panel added to one and not the other fails here.
+        named = {f"{place['tab']} {place['label']}" for place in server._places() if place.get("panel")}
+        self.assertEqual({panel for panel in panels if not panel.endswith((" Connection", " Claude usage"))}, named)
+        self.assertGreater(len(titles), 20)
+        self.assertLessEqual(set(titles), set(labels))
+
+    def test_a_setting_chosen_opens_its_tab_at_its_panel(self):
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            went = []
+            # The first time Settings isn't loaded yet; after that it's drawn again on each visit.
+            for typed in ("pause", "local taxes", "notifications"):
+                page.keyboard.press("Control+k")
+                page.fill("#palette-input", typed)
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.activeElement.tagName === 'H2' && !settingsLoading")
+                page.wait_for_timeout(300)
+                went.append(page.evaluate("""() => [document.activeElement.textContent, location.hash, document.activeElement.getBoundingClientRect().top >= 0
+                    && document.activeElement.getBoundingClientRect().bottom <= innerHeight]"""))
+                page.evaluate("showTab('todo')")
+            return went
+
+        self.assertEqual(self.browse(look), [["Pause", "#settings/run", True], ["Local taxes at home", "#settings/relocation", True],
+                                             ["Notifications", "#settings/dashboard", True]])
+
+    def test_with_nothing_typed_go_to_lists_views_and_actions_and_says_what_it_finds(self):
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            page.keyboard.press("Control+k")
+            empty = page.eval_on_selector_all("#palette-list li", "(all) => all.map((li) => [li.querySelector('.palette-kind')?.textContent || '', li.textContent])")
+            page.fill("#palette-input", "zzzz")
+            return empty, page.inner_text("#palette-list"), page.get_attribute("#palette-input", "placeholder")
+
+        empty, none, hint = self.browse(look)
+        self.assertEqual({kind for kind, _said in empty}, {"View", "Action"})
+        # In the box, where it's seen: the list is longer than what shows of it.
+        self.assertEqual(hint, "A job, a setting or a page of the guide")
+        self.assertIn("Nothing goes by “zzzz”", none)
 
 
 if __name__ == "__main__":

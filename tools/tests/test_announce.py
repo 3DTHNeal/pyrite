@@ -3,6 +3,7 @@ for the whole draft (#578), Save and check, Add round and Interview prep saying 
 (#577), and a Claude run's end said once, with focus on what it made (#576). One shared region says each
 result, and what's worked out again as you type only when it has changed. And the single-letter keys can be turned off
 (#581), with the Keys list saying what T does in each case (#565)."""
+import json
 import re
 import threading
 import unittest
@@ -15,6 +16,7 @@ import support
 from support import CFG, LETTER, RESUME, WORKSPACE, Base
 
 from pyrite import daily, options, pipeline, prep, server, store
+from test_job_panel import node
 
 assert support  # imported first, for the throwaway workspace
 
@@ -170,7 +172,7 @@ class CheckSaid(unittest.TestCase):
         plural = APP[APP.index("const plural"):].split("\n", 1)[0]
         code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
                 f"{APP[start:end]}\nconsole.log(draftCheckSaid({json.dumps(found)}));")
-        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
     BLOCK = {"errors": ["Resume has numbers not in the fact bank: 150"], "warnings": [],
              "lines": [{"line": 18, "errors": ["Resume has numbers not in the fact bank: 150"]}]}
@@ -193,39 +195,6 @@ class CheckSaid(unittest.TestCase):
         self.assertEqual(self.say({"resume": self.CLEAN}), "Passes: the resume.")
 
 
-class VerdictSaid(CheckSaid):
-    """Save and check's line: which document each problem is in, and where it sits before its own full stop (r4 QA 8)."""
-
-    def verdict(self, job):
-        import json
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        plural = APP[APP.index("const plural"):].split("\n", 1)[0]
-        start = APP.index("const DRAFT_NAMES")
-        end = APP.index("\nfunction draftEditor(")
-        verdict = APP[APP.index("function verdictSaid("):]
-        verdict = verdict[:verdict.index("\n}\n") + 3]
-        code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
-                f"{APP[start:end]}\n{verdict}\nconsole.log(verdictSaid({json.dumps(job)}));")
-        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
-
-    def test_a_term_finding_with_its_line_reads_as_one_sentence(self):
-        error = "Resume names terms not in your approved sources: Award. Remove them, or add them if they're true."
-        job = {"check_result": {"errors": [error], "warnings": ["a", "b"],
-                                "documents": {"resume.md": {"errors": [error]}, "cover-letter.md": {"errors": []}}},
-               "check_where": {"errors": [{"file": "resume.md", "values": [{"value": "Award", "lines": [{"line": 20}]}]}]}}
-        self.assertEqual(self.verdict(job), "The assay blocked this draft: 1 problem in the resume. Resume names "
-                                            "terms not in your approved sources: Award. Remove them, or add them if they're "
-                                            "true, on resume.md, line 20. 2 things worth a look.")
-        both = {"check_result": {"errors": ["Build failed: x", "Resume a", "Cover letter b"], "warnings": [],
-                                 "documents": {"resume.md": {"errors": ["Resume a"]}, "cover-letter.md": {"errors": ["Cover letter b"]}}}}
-        self.assertTrue(self.verdict(both).startswith(
-            "The assay blocked this draft: 3 problems, 1 in the resume and 1 in the cover letter. Build failed: x."))
-
-
 class SaveAndCheck(InTheBrowser):
     """#577: Save and check puts focus on the verdict and says it in one line."""
 
@@ -246,18 +215,17 @@ class SaveAndCheck(InTheBrowser):
             return self.focused(page), "Saved." + self.said(page).partition("Saved.")[2]
         return self.browse(look, f"#job-{job}")
 
-    def test_a_blocked_save_focuses_the_block_and_says_what_blocked_it(self):
+    def test_a_blocked_save_focuses_the_block_and_counts_its_lines(self):
         focused, said = self.save(BLOCKED_LINE)
         self.assertIn("The assay blocked this draft", focused["text"])
-        self.assertRegex(said, r"^Saved\. The assay blocked this draft: \d+ problems? in the resume\.")
-        self.assertNotIn(".,", said)
-        self.assertIn("12", said)
-        self.assertRegex(said, r"resume\.md, line \d+")
+        # What for is in the box, which has focus (#686).
+        self.assertIn("12", focused["text"])
+        self.assertEqual(said, "Saved. 1 line is blocked.")
 
     def test_a_passing_save_focuses_the_pass(self):
         focused, said = self.save(None)
         self.assertIn("The assay passed this draft", focused["text"])
-        self.assertTrue(said.startswith("Saved. The assay passed this draft."), said)
+        self.assertTrue(said.startswith("Saved. It passes now"), said)
 
 
 class AddRound(InTheBrowser):
@@ -354,6 +322,50 @@ class PrepFromInterviewing(InTheBrowser):
         self.assertIn("Read the brief is here", said)
         self.assertNotIn("Documents", said)
         self.assertEqual(focused["text"], "Read the brief")
+
+
+class OfferSaves(InTheBrowser):
+    """Saving on the Offer page turned the boxes into what was saved without a word, and left the keyboard on another
+    part's Save, where Enter would press it (#707)."""
+
+    def test_terms_and_notes_say_theyre_saved_and_keep_the_keyboard(self):
+        self.add(source_id="first", status="offer", company="Alder Motion", title="Firmware Engineer")
+        job = self.job("offer")
+
+        def look(page):
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            found = []
+            for box, value, save, part in (("input[aria-label^='Base pay from']", "158,000", "Save terms", "terms"),
+                                           ("textarea[aria-label^='Your notes on the offer']", "Four day week.", "Save notes", "notes")):
+                card.locator(box).fill(value)
+                card.get_by_role("button", name=save).focus()
+                page.evaluate("() => { window.saidLog = []; }")
+                page.keyboard.press("Enter")
+                card.locator(f"[data-open={part}]").wait_for()
+                page.wait_for_timeout(300)
+                found.append(page.evaluate("""() => [window.saidLog, document.activeElement.dataset.open || document.activeElement.textContent,
+                  document.activeElement.closest(".offer-card")?.dataset.offer]"""))
+            return found
+        self.assertEqual(self.browse(look, "#pipeline/offer"), [[["Terms saved."], "terms", str(job)], [["Notes saved."], "notes", str(job)]])
+
+    def test_a_box_you_went_on_to_while_it_saved_keeps_the_keyboard(self):
+        job = self.job("offer")
+
+        def look(page):
+            held = []
+            page.route("**/action", lambda route: held.append(route))
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            card.locator("input[aria-label^='Base pay from']").fill("158,000")
+            card.get_by_role("button", name="Save terms").click()
+            card.locator("textarea[aria-label^='Your notes on the offer']").focus()
+            page.keyboard.type("Four")
+            held[0].continue_()
+            # The page isn't drawn again under what you're typing, so what says it's saved is the announcement.
+            page.wait_for_function("() => document.getElementById('said').textContent === 'Terms saved.'")
+            return page.evaluate("() => [document.activeElement.tagName, document.activeElement.value]")
+        self.assertEqual(self.browse(look, "#pipeline/offer"), ["TEXTAREA", "Four"])
 
 
 class UndoPass(InTheBrowser):
@@ -465,20 +477,81 @@ class RunEnds(InTheBrowser):
         self.assertEqual(focused["id"], "briefing")
         self.assertEqual(len(log), 1, log)
 
-    def test_a_tailoring_batch_ending_on_the_pipeline_focuses_ready_to_send(self):
-        self.job("shortlisted")
+    def judged(self, name: str, status: str, at: str | None = None) -> int:
+        """A draft the batch wrote, checked just now."""
+        job = self.add(status=status, source_id=name, company=name, title="Firmware Engineer", description="A posting.")
+        errors = [] if status == "ready" else ["Resume has numbers not in the fact bank: 77"]
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?",
+                          (json.dumps({"ok": not errors, "errors": errors, "warnings": [], "checked_at": at or store.now()}), job))
+        self.conn.commit()
+        return job
+
+    USED = " Used 2 Claude calls, under a minute, about 8k tokens; in the last 7 days, 3 Claude calls."
+
+    def batch(self, drafts: dict[str, str], detail: str, address: str, before=lambda page: None) -> tuple[str, dict, str]:
+        """A Tailoring batch that ends having left those drafts at those stages: what was said, what has focus, the toast."""
+        waiting = self.job("shortlisted")
+        self.judged("Long Ready", "ready", "2026-01-02T08:00:00+00:00")
         task = self.running("tailor")
 
         def look(page):
-            page.wait_for_selector("#board .column")
-            page.evaluate("() => document.activeElement.blur()")
-            self.finish(task, "Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
-            page.wait_for_function("() => document.getElementById('said').textContent.includes('finished')", timeout=20000)
-            return self.said(page), self.focused(page)
+            page.wait_for_function("() => state && state.tasks && state.tasks.tailor")
+            before(page)
+            for name, status in drafts.items():
+                self.judged(name, status)
+            self.conn.execute("DELETE FROM jobs WHERE id = ?", (waiting,))
+            self.finish(task, detail + self.USED)
+            page.wait_for_function("() => document.getElementById('said').textContent", timeout=20000)
+            page.wait_for_timeout(200)
+            return self.said(page), self.focused(page), page.locator("#toast").inner_text()
+        return self.browse(look, address)
 
-        said, focused = self.browse(look, "#pipeline")
-        self.assertEqual(said, "Tailoring batch finished: Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
+    def test_a_tailoring_batch_ending_on_the_pipeline_focuses_ready_to_send(self):
+        said, focused, toast = self.batch({"Acme Robotics": "ready"}, "Tailored 1 of 1 waiting draft: 1 ready.", "#pipeline",
+                                          lambda page: page.evaluate("() => document.activeElement.blur()"))
+        self.assertEqual((said, toast), ("Acme Robotics is ready to send.",) * 2)
         self.assertIn("Ready to send", focused["text"])
+
+    def test_on_being_tailored_the_way_on_is_there_and_has_focus(self):
+        # The page emptied to "Nothing is waiting to be written", and nothing said the draft was ready (#684).
+        said, focused, _toast = self.batch({"Acme Robotics": "ready"}, "Tailored 1 of 1 waiting draft: 1 ready.", "#pipeline/tailoring")
+        self.assertEqual(said, "Acme Robotics is ready to send.")
+        self.assertEqual((focused["tag"], focused["text"]), ("BUTTON", "Ready to send"))
+
+
+class BatchSaid(unittest.TestCase):
+    """What a tailoring batch made, in the drafts' own terms and with no usage figures (#684)."""
+    START = "2026-01-05T09:00:00+00:00"
+    DETAIL = "Tailored {} of {} waiting drafts: as counted. Used 5 Claude calls, 40k tokens."
+
+    def said(self, drafts, made=None, of=None):
+        jobs = [{"company": name, "status": status, "check_result": {"checked_at": at}} for name, status, at in drafts]
+        count = len(drafts) if made is None else made
+        task = {"started_at": self.START, "detail": self.DETAIL.format(count, count if of is None else of)}
+        return node(["plural", "toDate", "batchSaid"], f"((batch) => batch)(batchSaid({json.dumps(task)}, {json.dumps(jobs)}))")
+
+    def test_each_mix(self):
+        during, before = "2026-01-05T09:05:00+00:00", "2026-01-05T08:00:00+00:00"
+        ready = [(f"R{n}", "ready", during) for n in range(3)]
+        blocked = [(f"B{n}", "needs_fix", during) for n in range(2)]
+        for drafts, rest, said in (
+            (ready[:1], {}, "R0 is ready to send."),
+            (blocked[:1], {}, "B0's draft is blocked by the fact check."),
+            (ready, {}, "3 drafts are ready to send."),
+            (ready + blocked[:1], {}, "3 drafts are ready to send, 1 is blocked."),
+            (ready[:1] + blocked, {}, "1 draft is ready to send, 2 are blocked."),
+            (blocked, {}, "2 drafts are blocked by the fact check."),
+            # A draft from before the batch isn't its own.
+            ([*ready[:1], ("Old", "ready", before)], {"made": 1}, "R0 is ready to send."),
+            # What it didn't get to, or Claude failed on, isn't left out.
+            (ready[:1], {"of": 3}, "R0 is ready to send. 2 drafts weren't written; Sources says why."),
+            (ready[:1], {"of": 2}, "R0 is ready to send. 1 draft wasn't written; Sources says why."),
+            # None written: the run's own words.
+            ([("Old", "ready", before)], {"made": 0}, ""),
+            ([], {}, ""),
+        ):
+            with self.subTest(drafts=drafts, rest=rest):
+                self.assertEqual(self.said(drafts, **rest), said)
 
 
 class Headline(unittest.TestCase):

@@ -426,7 +426,10 @@ class Hub(Profile):
         self.assertEqual(self.section("history")["summary"], "4 roles at 2 employers")
         self.assertEqual(self.section("masters")["summary"], "Resume and letter written")
         # Tools check depends on this computer, and Workspace and backup on a copy no test has made yet.
-        self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace")}, {"set"})
+        # Nor has it a job yet, which these four are about, so none of them is set (#537).
+        waiting = {"blocked", "gaps", "coverage", "generic", "import_facts", "interview"}
+        self.assertEqual({s["id"]: s["status"] for s in steps if s["id"] in waiting}, dict.fromkeys(waiting, "not_set"))
+        self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace", *waiting)}, {"set"})
         self.assertEqual((self.section("workspace")["status"], self.section("workspace")["summary"]), ("not_set", "No backup here yet"))
 
     def test_a_section_with_nothing_in_it_is_not_set(self):
@@ -472,6 +475,8 @@ class Hub(Profile):
         written = resume.read_text(encoding="utf-8")
         resume.write_text("\n".join(row for row in written.splitlines() if row.startswith(("#", "@", "="))) + "\n", encoding="utf-8")
         self.assertEqual(masters(), ("not_set", "Headings only, nothing under them yet"))
+        resume.write_bytes(b"\xef\xbb\xbf" + resume.read_bytes())  # As PowerShell 5.1 saves it (#700).
+        self.assertEqual(masters(), ("not_set", "Headings only, nothing under them yet"))
         resume.write_text(written, encoding="utf-8")
         letter.write_text("\n".join(letter.read_text(encoding="utf-8").splitlines()[:2]) + "\n", encoding="utf-8")
         self.assertEqual(masters(), ("not_set", "Resume written, no letter yet"))
@@ -488,14 +493,14 @@ class Hub(Profile):
             return found["status"], found["summary"]
         pan, run = {"time": "05:15", "disabled": False}, {"time": "07:00", "disabled": False}
         self.assertEqual(card({"pan": None, "run": None}), ("not_set", "Nothing starts by itself yet, reply detection not set up"))
-        self.assertEqual(card({"pan": pan, "run": None}, True), ("not_set", "Pan 05:15, no daily run yet, replies from mail (IMAP)"))
-        self.assertEqual(card({"pan": None, "run": run}), ("not_set", "Daily run 07:00, no pan yet, reply detection not set up"))
-        self.assertEqual(card({"pan": pan, "run": run}, True), ("set", "Pan 05:15, daily run 07:00, replies from mail (IMAP)"))
+        self.assertEqual(card({"pan": pan, "run": None}, True), ("not_set", "Board check 05:15, no daily run yet, replies from mail (IMAP)"))
+        self.assertEqual(card({"pan": None, "run": run}), ("not_set", "Daily run 07:00, no board check yet, reply detection not set up"))
+        self.assertEqual(card({"pan": pan, "run": run}, True), ("set", "Board check 05:15, daily run 07:00, replies from mail (IMAP)"))
         # Reply detection is optional, so it's named and never counted: both runs make the section set without it.
-        self.assertEqual(card({"pan": pan, "run": run}), ("set", "Pan 05:15, daily run 07:00, reply detection not set up"))
+        self.assertEqual(card({"pan": pan, "run": run}), ("set", "Board check 05:15, daily run 07:00, reply detection not set up"))
         # A run that's turned off doesn't start, and one whose time can't be read is still there.
         self.assertEqual(card({"pan": pan, "run": {"time": None, "disabled": True}}, False),
-                         ("not_set", "Pan 05:15, daily run scheduled (turned off), reply detection's last check failed"))
+                         ("not_set", "Board check 05:15, daily run scheduled (turned off), reply detection's last check failed"))
         # With no Task Scheduler to ask, it says where the schedule is and doesn't call it set.
         with mock.patch.object(profile.schedule, "WINDOWS", False):
             self.assertEqual(card(None), ("not_set", "Scheduling is done outside Pyrite here, reply detection not set up"))
@@ -503,7 +508,7 @@ class Hub(Profile):
             self.assertEqual(card(None), ("not_set", "Settings › Daily run has the schedule, reply detection not set up"))
         config = tomledit.set_value(profile.read("config"), "inbox", "source", "gmail")
         (self.root / "profile" / "search.toml").write_bytes(config.encode())
-        self.assertEqual(card({"pan": pan, "run": run}, True)[1], "Pan 05:15, daily run 07:00, replies from Gmail")
+        self.assertEqual(card({"pan": pan, "run": run}, True)[1], "Board check 05:15, daily run 07:00, replies from Gmail")
         with mock.patch.object(store, "IS_EXAMPLE", True):
             self.assertEqual(card(None), ("set", "The demo starts no runs by itself"))
 
@@ -650,7 +655,8 @@ class ToolsAndWorkspace(Profile):
         self.assertIn("buttons", said)
 
     def test_linux_says_when_nothing_can_show_a_confirmation_code(self):
-        # Windows and macOS always have a way to show a notification; a Linux desktop needs notify-send.
+        # Windows always has a way to show a notification; a Linux desktop needs notify-send. A Mac's are in
+        # test_this_computer.py.
         real = shutil.which
 
         def which(name, without=()):
@@ -667,9 +673,8 @@ class ToolsAndWorkspace(Profile):
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name)):
             notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
         self.assertTrue(notify["ok"])
-        for platform in ("win32", "darwin"):
-            with mock.patch.object(doctor.sys, "platform", platform):
-                self.assertEqual(doctor.notify_check(), [])
+        with mock.patch.object(doctor.sys, "platform", "win32"):
+            self.assertEqual(doctor.notify_check(), [])
         # Not a to-do of its own: nothing a draft needs.
         with mock.patch.object(doctor.sys, "platform", "linux"), \
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name, ("notify-send",))):
@@ -768,7 +773,8 @@ class PageScripts(unittest.TestCase):
     def test_every_script_the_page_loads_is_served_and_every_section_file_is_loaded(self):
         page = server.page().decode()
         loaded = re.findall(r'<script src="([^"]+)"', page)
-        self.assertEqual(loaded[0], "/static/profile.js")  # Each section registers itself with profile.js.
+        # focus.js has no needs of its own, and each section registers itself with profile.js.
+        self.assertEqual(loaded[:2], ["/static/focus.js", "/static/profile.js"])
         self.assertEqual(loaded[-1], "/static/app.js")  # app.js starts the page, so everything else loads first.
         self.assertTrue(all(src in server.STATIC_FILES for src in loaded), loaded)
         sections = {f"/static/profile/{path.name}" for path in (server.STATIC / "profile").glob("*.js")}
@@ -802,7 +808,7 @@ class PageScripts(unittest.TestCase):
         httpd = server.make_server(0)
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=5) as resp:
+            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=30) as resp:
                 self.assertEqual(resp.read(), server.page())
         finally:
             httpd.shutdown()

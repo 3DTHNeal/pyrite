@@ -8,9 +8,9 @@ import unittest.mock as mock
 from datetime import date
 from pathlib import Path
 
-from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
+from support import CFG, Base, ClaudeRun, OnThePage  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import dealbreakers, pipeline, profile, server, settings, store, words
+from pyrite import daily, dealbreakers, pipeline, profile, server, settings, store, words
 
 
 def with_rules(**rules):
@@ -315,7 +315,56 @@ class Saving(unittest.TestCase):
         self.assertIs(server.PROFILE_WRITES["/api/settings/dealbreakers/preview"], server._preview_dealbreakers)
         page = server._save_dealbreakers(self.body(contract=True))
         self.assertTrue(page["dealbreakers"]["values"]["contract"])
-        self.assertIn({"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}, server._places())
+        self.assertIn(("Dealbreakers", "Settings", "settings/dealbreakers"), [(place["label"], place["where"], place["tab"]) for place in server._places()])
+
+
+class FieldReport(OnThePage, ClaudeRun):
+    """The daily run's report says what your dealbreakers held back, with each one's job a press away (#606)."""
+    CFG = with_rules(words=["unable to sponsor"], contract=True)
+
+    def hold(self, name: str, **fields) -> int:
+        job = self.add(source_id=name, company=name,
+                       **{"title": "Controls Engineer", "description": "We are unable to sponsor visas.", **fields})
+        self.conn.commit()
+        return job
+
+    def report(self) -> str:
+        return daily.run(self.conn, self.CFG, claude="claude")
+
+    def test_one_held_back_is_named_with_why(self):
+        self.hold("Tern Logistics Robotics")
+        self.assertIn(" Held back 1 by your dealbreakers: Tern Logistics Robotics (says “unable to sponsor”). ", self.report())
+
+    def test_several_are_counted_and_the_newest_three_named(self):
+        self.hold("Halcyon Instruments", status="shortlisted")
+        for name in ("Quill Robotics", "Kestrel Controls"):
+            self.hold(name)
+        self.hold("Tern Logistics Robotics", title="Contract Controls Engineer", description="A posting.")
+        said = "Held back 4 by your dealbreakers: Tern Logistics Robotics (contract or part-time: “Contract”), Kestrel Controls (says “unable to sponsor”), " \
+               "Quill Robotics (says “unable to sponsor”) and 1 more."
+        self.assertIn(said, self.report())
+
+    def test_none_held_back_says_nothing_of_them(self):
+        self.hold("Tern Logistics Robotics", priority=1, status="passed")
+        self.assertNotIn("dealbreaker", self.report())
+
+    def test_each_named_opens_its_job(self):
+        jobs = [self.hold(name) for name in ("Quill Robotics", "Tern Logistics Robotics")]
+        report = self.report()
+
+        def look(page, dialogs):
+            links = page.locator("#briefing button.linkish")
+            names = links.all_inner_texts()
+            text = page.inner_text("#briefing")
+            links.first.focus()
+            page.evaluate("refresh()")  # Drawn again as it is every minute, and focus stays.
+            kept = page.evaluate("document.activeElement.textContent")
+            links.first.click()
+            page.wait_for_selector("#drawer:not([hidden])")
+            return names, text, kept, page.evaluate("openJobId")
+        names, text, kept, opened = self.on_page(look, cfg=self.CFG)
+        self.assertEqual((names, kept, opened), (["Tern Logistics Robotics", "Quill Robotics"], "Tern Logistics Robotics", jobs[1]))
+        self.assertIn(report, text)
 
 
 if __name__ == "__main__":

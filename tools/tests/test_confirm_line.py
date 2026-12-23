@@ -366,6 +366,36 @@ class TheCheck(unittest.TestCase):
             with self.subTest(line):
                 self.assertTrue(confirmed.title_only(line))
 
+    def test_a_title_with_an_amount_a_count_or_a_project_is_more_than_a_title(self):
+        # #570: "3-year research grant" was read as an employer's name, so a line blocked for its title was refused with a
+        # reason that describes another line.
+        for line in ("Principal investigator on a $450K, 3-year research grant.", "Principal Investigator, $450K grant",
+                     "- Principal investigator, a research grant", "Firmware lead, 3 robot launches", "Firmware lead | 28-bed test bench",
+                     "Firmware lead, 40% less overshoot", "Firmware lead (the conveyor project)", "Firmware lead: 12 field trials",
+                     "Firmware lead, €2M programme"):
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+                self.assertIsNone(confirmed.refusal(line))
+        # A title with an employer, a place, a department or dates is still only a title.
+        for line in ("Principal Engineer, Brightwater Motion", "Principal Engineer, Brightwater Motion, 2019 – 2021",
+                     "Principal Engineer, 3 years", "Principal Engineer (interim, 9 months)", "Principal Engineer, 3+ years, remote",
+                     "Principal Engineer, 5 yrs northbridge", "Principal Engineer at 42 robotics", "Principal Engineer, 3m company",
+                     "Principal Engineer, northbridge robotics 2019", "Principal Engineer, 2019 northbridge robotics",
+                     "Principal Engineer, jan 2019 to mar 2021", "Principal Engineer, 12 mar 2019 to 4 apr 2021",
+                     "Principal Engineer, special projects", "Principal Engineer, clinical trials", "Principal Engineer, ward 7",
+                     "Principal Engineer, 53703 madison", "Principal Engineer, 1st shift", "Principal Engineer, 2 of 2"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+                self.assertIn("only a title", confirmed.refusal(line) or "")
+
+    def test_the_panel_gives_a_title_with_a_claim_the_reason_that_fits_it(self):
+        line = "- Principal investigator on a $450K, 3-year research grant."
+        entry, = offered(RESUME + f"\n{line}\n")
+        self.assertEqual(entry["text"], line)
+        self.assertTrue(any("450000" in error for error in entry["still"]), entry)  # What goes on blocking it, said with it.
+        named = "- Principal investigator on a $450K, 3-year Bluebird grant."
+        self.assertIn("Do not use", refused(RESUME + f"\n{named}\n")[named])
+
     def test_a_line_that_says_what_you_did_after_a_title_is_no_bare_title(self):
         # #434 read any one other part of up to 3 lowercase words as an employer, even after a comma, so these were
         # refused, and dropped from the fact bank where they were confirmed already (#452). An employer's name has no
@@ -847,6 +877,42 @@ class InTheBrowser(Dashboard):
         self.assertIn("4 more lines are blocked for a title or a role", notes[0])
         self.assertIn("resume.md, lines ", notes[0])
         self.assertNotIn(f"first {checks.CONFIRMABLE_LINES} such lines", text)
+
+    def test_each_files_note_of_more_lines_comes_right_after_its_own(self):
+        # #484: one note for both files came after the letter's paragraphs, far below the resume's lines it's about.
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        lead = "Firmware lead for the test rig, stage "
+        (self.folder / "resume.md").write_text(RESUME + "".join(f"\n- {lead}{chr(ord('a') + n)}." for n in range(13)), encoding="utf-8")
+        letter = support.LETTER.replace("\nSincerely", "".join(
+            f"\nI was the firmware lead for the test rig, stage {chr(ord('a') + n)}.\n" for n in range(11)) + "\nSincerely")
+        self.assertNotEqual(letter, support.LETTER)
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                page.click("#drawer [role=tab]:text-is('Documents')")
+                page.locator("#drawer .confirm-lines").wait_for()
+                items = page.locator("#drawer .confirm-list > li").evaluate_all(
+                    "(all) => all.map((li) => [li.classList.contains('confirm-later'), li.innerText])")
+            finally:
+                browser.close()
+        notes = [at for at, (later, _text) in enumerate(items) if later]
+        files = ["cover-letter.md" if "cover-letter.md, line" in text else "resume.md" for _later, text in items]
+        self.assertEqual(len(notes), 2, items)
+        self.assertEqual(files, sorted(files, reverse=True))
+        self.assertEqual(notes, [files.index("cover-letter.md") - 1, len(items) - 1])
+        self.assertIn("3 more lines are blocked", items[notes[0]][1])
+        self.assertIn("1 more line is blocked", items[notes[1]][1])
 
 
 class PassedVerdict(Dashboard):

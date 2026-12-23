@@ -243,9 +243,15 @@ keywords = [
   ['robot', 4], ['motion control', 5], ['actuator|motor|sensor', 3], ['hardware', 3],
   ['cross-functional', 1], ['manag\w+ (a |the )?(team|engineers)', 2], ['technical (leadership|direction|strategy)', 2],
 ]
-# Flagged on the card and docked points. Not grounds to drop: you decide.
+# Flagged on the card, with the sentence that says so, and docked points. Not grounds to drop: you decide.
+# Each is a label, a pattern and the points it takes off. '@clearance' is a pattern Pyrite keeps: a security clearance,
+# U.S. citizenship, "U.S. persons", green card holders, ITAR and export control, and not one said not to be needed.
+# '@clearance|polygraph' adds a word of your own to it. '@no-sponsorship' is a posting that won't sponsor a work visa, and
+# '@sponsors' one that says it does. Both start at 0, a mark and nothing else. Points below 0, such as -10, add to the Score.
 flags = [
-  ['Clearance or citizenship', 'security clearance|\bts/sci\b|top secret|active clearance|must be (a )?u\.?s\.? citizen', 8],
+  ['Clearance or citizenship', '@clearance', 8],
+  ['No visa sponsorship', '@no-sponsorship', 0],
+  ['Says it sponsors', '@sponsors', 0],
   ['PhD required', 'ph\.?d\.?\s+(is\s+)?required|requires? a ph\.?d', 10],
   ['Relocation expected', 'must (relocate|be willing to relocate)|relocation (is )?required', 10],
 ]

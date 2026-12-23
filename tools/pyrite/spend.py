@@ -13,9 +13,10 @@ run's, by its job, from the event that started it.
 from dataclasses import dataclass
 from typing import Any
 
-from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, prep, refresh, skillage, tasks, worksearch
+from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, outreach, prep, refresh, skillage, tasks, worksearch
 from .calllimit import calls
 from .daily import ATTEMPTS, RUN_KINDS
+from .pipeline import queue
 
 # A first try at a draft, up to two fixes when the assay blocks it, and one pass to clear the warnings of one that passed.
 PER_DRAFT = ATTEMPTS + 1
@@ -47,6 +48,7 @@ ACTIONS: dict[str, Action] = {
     "prep": Action(("prep",), prep.ATTEMPTS, f"a brief, and {_AGAIN}", started=(prep.STARTED,)),
     "answers": Action((answers.USAGE,), answers.ATTEMPTS, "one for all the questions, and up to two more for answers the assay blocks",
                       started=(answers.STARTED,)),
+    "note": Action((outreach.USAGE,), outreach.ATTEMPTS, "one, to pick them", started=(outreach.STARTED,)),
     "generic": Action(("generic",), ATTEMPTS, f"a draft, and {_AGAIN}", task=tasks.GENERIC),
     "ai_usage": Action((aiusage_review.KIND,), aiusage_review.ATTEMPTS,
                        "a review, and up to two more for lines the evidence doesn't bear out", task=tasks.AI_USAGE),
@@ -138,11 +140,12 @@ def _history(last: dict[str, Any] | None, none: str = "No earlier run to go by."
     return f"The last run's drafting: {used(last)}." if last.get("drafting") else f"Last time: {used(last)}."
 
 
-def _short(low: int, high: int, last: dict[str, Any] | None) -> str:
-    """The estimate in a line, for beside a button that starts its run without a question, such as a web search."""
-    if high == 1:
-        return "One Claude call" + (f" (last time {_size(last)})." if last else ".")
-    return f"{_range(low, high)}" + (f"; last time {used(last)}." if last else ".")
+def _short(low: int, high: int, last: dict[str, Any] | None, passing: str = "") -> str:
+    """The estimate in a line, for beside a button that starts its run without a question, such as a web search, with
+    `passing`, the sentence that it passes your weekly limit, when it does (#586)."""
+    said = (("One Claude call" + (f" (last time {_size(last)})." if last else ".")) if high == 1
+            else f"{_range(low, high)}" + (f"; last time {used(last)}." if last else "."))
+    return f"{said} {passing}".rstrip()
 
 
 def _size(totals: dict[str, Any]) -> str:
@@ -174,14 +177,14 @@ def _daily(cfg: dict[str, Any], judge: int, in_line: int) -> tuple[int, int, str
     return judging + now, judging + most * PER_DRAFT + looks, ", ".join(parts)
 
 
-def _limit_said(room: int | None, which: str, high: int) -> tuple[str, str]:
+def _limit_said(room: int | None, which: str, high: int, when: str = "") -> tuple[str, str]:
     """For a run your limits hold, whether one would cut it short (#562): a sentence that goes with the estimate when
     one would, since it changes the number you decide on (#574), and the estimate's last sentence otherwise. One of
-    the two is always empty."""
+    the two is always empty. `when` is about when the week's limit lifts (#586)."""
     if room is None:
         return "", f"An estimate: nothing stops a run at it unless you set a limit under {calllimit.WHERE}."
     if room == 0:
-        return f"{which[0].upper() + which[1:]}, so it would make none. {calllimit.WHERE} sets the limit.", ""
+        return f"{which[0].upper() + which[1:]}, so it would make none{f' {when}' if when else ''}. {calllimit.WHERE} sets the limit.", ""
     if high > room:
         return f"Your limit stops it at {calls(room)}, between one call and the next.", ""
     return "", f"An estimate, within your limit for a {which}."
@@ -190,25 +193,30 @@ def _limit_said(room: int | None, which: str, high: int) -> tuple[str, str]:
 def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch: int = 0) -> dict[str, Any]:
     """What each Claude button would spend, for the dashboard: by run, its calls low and high and `said`, the sentences
     its question adds. `lead` is the first of them, the estimate with any limit that would stop the run, which the
-    question puts straight after itself, and `more` the rest, what the last run used and the week's, which follow what
-    the run does (#574). `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find
+    question puts straight after itself, and `more` what follows what the run does: what the last run used and the
+    week's (#574), or on a run on one job the week's alone. `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find
     in line, and `batch` how many Tailor these now would write."""
     week = week_said(conn)
     found: dict[str, Any] = {}
 
     room, which = calllimit.room(conn, cfg)
+    when = calllimit.until(conn, cfg)
 
     def keep(key: str, low: int, high: int, what: str) -> None:
         last = last_run(conn, key)
         head = f"{_range(low, high)}: {what}." if high else "Nothing is waiting, so it should make no Claude calls."
-        stops, tail = _limit_said(room, which, high) if key in LIMITED else ("", ESTIMATE)
+        # A run your limits don't hold still says when it passes the week's, which you set to see it coming (#586).
+        passing = "" if key in LIMITED else calllimit.passing(conn, cfg, high, "one-job run" if ACTIONS[key].started else "run")
+        stops, tail = _limit_said(room, which, high, when) if key in LIMITED else (passing, ESTIMATE)
         # A run of one job's is one of many kinds, so "no earlier run" says of its own kind, not as if Pyrite never ran.
         none = ("No earlier Tailor these now to go by." if key == tasks.TAILOR else "No earlier run to go by." if key == tasks.CLAUDE
                 else "No earlier run of this kind to go by.")
         lead = " ".join(part for part in (head, stops) if part)
-        more = " ".join(part for part in (_history(last, none), week, tail) if part)
-        found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {more}",
-                      "short": _short(low, high, last), **({"room": room} if key in LIMITED else {})}
+        rest = " ".join(part for part in (_history(last, none), week, tail) if part)
+        # A one-job run is small and asked for often, so its question has the week's use alone (#608).
+        more = week if key in ACTIONS and ACTIONS[key].started else rest
+        found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {rest}",
+                      "short": _short(low, high, last, passing), **({"room": room} if key in LIMITED else {})}
 
     keep(tasks.CLAUDE, *_daily(cfg, judge, in_line))
     keep(tasks.TAILOR, batch, batch * PER_DRAFT, f"{batch} draft{'' if batch == 1 else 's'} at up to {PER_DRAFT} calls each")
@@ -218,9 +226,18 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
     return {
         "runs": found,
         "week": week,
+        # Why the daily run and Tailor these now would make no call, and until about when, for their buttons (#586).
+        "held": calllimit.held(conn, cfg),
         # Settings › Daily run works its worst case out again as you type, from these.
         "daily": {"per_draft": PER_DRAFT, "worst": worst_case(cfg), "last": f"The last run made {used(last)}." if last else ""},
     }
+
+
+def daily_said(conn, cfg: dict[str, Any]) -> str:
+    """What a daily run started now may spend, for `pyrite run`: the sentence Run Claude now's question leads with (#563)."""
+    waiting = queue(conn, cfg)
+    found = estimates(conn, cfg, judge=len(waiting["to_triage"]), in_line=len(waiting["to_tailor"]))
+    return str(found["runs"][tasks.CLAUDE]["lead"])
 
 
 def run_said(conn, since: str, kinds: tuple[str, ...] = RUN_KINDS) -> str:

@@ -25,7 +25,7 @@ profileStep("coverage", {
     };
     return {
       main: h("div", { class: "stack profile-form" },
-        h("p", { class: "muted" }, "What each kind of role's postings ask for, read with the skill terms under Roles you want, and how many lines of your fact bank speak to each. The share is weighted by how many postings ask."),
+        h("p", { class: "muted" }, "The share is weighted by how many postings ask."),
         found.tracks.length ? found.tracks.map(track) : h("p", { class: "muted" }, "No kinds of role yet. Add them under Roles you want.")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Filling a thin spot"),
         h("p", {}, `A term backed by ${profileCount(found.thin, "fact")} or none is thin. If you've done it, add a fact under Achievements, in your own words with a number if there is one.`),

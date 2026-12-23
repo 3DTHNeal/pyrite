@@ -10,14 +10,13 @@ import sqlite3
 import sys
 import textwrap
 import threading
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, store, util, words, worksearch, workspace
+from . import __version__, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -69,12 +68,15 @@ def _print_json(data) -> None:
 def _as_json(args: argparse.Namespace) -> bool:
     """Whether a command prints JSON: when asked to with --json, and whenever its output goes to a pipe or a file, as it
     does for the daily run, a scheduled task and any script. A person at a terminal gets words."""
-    if getattr(args, "json", False):
-        return True
+    return bool(getattr(args, "json", False)) or not _on_terminal()
+
+
+def _on_terminal() -> bool:
+    """Whether a person reads the output as it's printed."""
     try:
-        return not sys.stdout.isatty()
+        return sys.stdout.isatty()
     except (AttributeError, ValueError):  # No stdout at all under pythonw, or one already closed.
-        return True
+        return False
 
 
 @_with_db
@@ -172,6 +174,7 @@ def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
     job = job_dict(get_job(conn, args.id), include_description=True)
     description = job.pop("description", "")
+    job["flags"] = score.flags_now(job["flags"], job["title"], description, load_config())
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.
@@ -217,10 +220,18 @@ def cmd_folder(args, conn):
 @_with_db
 def cmd_finish(args, conn):
     """Build the documents, run the fact checker, and only then mark a job ready."""
+    from . import refresh
+
     folder = get_job(conn, args.id)["app_folder"]
     if not folder:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
-    report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
+    cfg = load_config()
+    try:  # A verdict now would be of text that's about to change (#616).
+        with drafthold.holding(conn, args.id, drafthold.CHECK,
+                               lambda: refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)):
+            report = pipeline.finish_job(conn, cfg, args.id, say_building=True)
+    except drafthold.Held as err:
+        sys.exit(str(err))
     if _as_json(args):
         _print_json(report)
     else:
@@ -272,17 +283,28 @@ def cmd_answers(args, conn):
         for item in items:
             said = item["answer"] if item.get("ok") else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
             print(f"## {item['question']}\n\n{said}\n")
+            _worth_a_look(item)
         return
     if not args.worker:
         try:
-            answers.save_questions(conn, args.id, "\n".join(args.questions))
-            answers.begin(conn, args.id)
+            answers.begin(conn, args.id, "\n".join(args.questions))
         except ValueError as err:
             sys.exit(str(err))
     ok = answers.run(conn, load_config(), args.id)
     print(answers.states(conn)[args.id]["detail"])
+    for item in answers.load(folder)["questions"]:
+        if item.get("ok") and item.get("warnings"):
+            print(f"\n## {item['question']}\n")
+            _worth_a_look(item)
     if not ok:
         sys.exit(1)
+
+
+def _worth_a_look(item: dict[str, Any]) -> None:
+    """What the assay warned about in an answer that passed, as the page lists it under the answer (#623)."""
+    warnings = item.get("warnings") if item.get("ok") else None
+    if warnings:
+        print("\n".join(f"Worth a look: {warning}" for warning in warnings) + "\n")
 
 
 @_with_db
@@ -418,6 +440,27 @@ def cmd_skills(args, conn):
 
 
 @_with_db
+def cmd_note(args, conn):
+    """Print the note an application is due. With --facts, Claude first picks facts for it, which the dashboard's button
+    runs with --worker."""
+    from . import outreach
+
+    if args.facts:
+        try:
+            outreach.begin(conn, args.id)
+        except ValueError as err:
+            sys.exit(str(err))
+    cfg = load_config()
+    ok = outreach.run(conn, cfg, args.id) if args.facts or args.worker else True
+    found = outreach.panel(conn, get_job(conn, args.id), cfg)
+    if found is None:
+        sys.exit(outreach.NOT_DUE)
+    print("\n\n".join(part for part in (found["blocked"], found["text"], found["said"]) if part))
+    if not ok:
+        sys.exit(outreach.states(conn)[args.id]["detail"])
+
+
+@_with_db
 def cmd_prep(args, conn):
     """Have Claude write an interview prep brief. The dashboard's button runs this in the background with --worker."""
     from . import prep
@@ -488,8 +531,13 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
                     if not store.busy(err):
                         raise
                 sys.exit(why)
+        if kind == tasks.CLAUDE and _on_terminal():
+            from . import spend
+
+            # Someone at a terminal sees what it may spend, as the dashboard's question says it, in time to stop it (#563).
+            print(spend.daily_said(conn, load_config()), flush=True)
         try:
-            task_id = tasks.begin(conn, kind, args)
+            task_id = tasks.begin(conn, kind, args, here=True)
         except ValueError as err:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
@@ -503,7 +551,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
                 tasks.record_refusal(conn, kind, store.busy_said())
             sys.exit(store.busy_said())
         try:
-            ok = tasks.run(conn, load_config(), task_id)
+            ok = tasks.run_claimed(conn, load_config, task_id)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
         except tasks.Unrecorded as err:
@@ -578,14 +626,14 @@ def cmd_gaps(args):
                 return
             if args.dismiss:
                 if not (args.reason or "").strip():
-                    sys.exit('Say why with --reason "...": it\'s kept with the whitelisted gap for reference.')
+                    sys.exit('Say why with --reason "...": it\'s kept with the gap for reference.')
                 gaps.dismiss(found, args.id, args.reason, conn)
-                print(f"Whitelisted “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
+                print(f"Stopped asking about “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
                       f"`pyrite gaps forget {args.id}` asks it again.")
                 return
             answer = "yes" if args.yes is not None else "no" if args.no is not None else None
             if args.reason:
-                sys.exit("--reason goes with --dismiss: it's why you're whitelisting the gap.")
+                sys.exit("--reason goes with --dismiss: it's why to stop asking about the gap.")
             if answer is None:
                 sys.exit('Answer with --yes "what you did" --section "Section", with --no, or with --dismiss.')
             text = args.yes if answer == "yes" else (args.no or match["label"])
@@ -616,7 +664,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
     would, so a long pause doesn't leave the workspace without a recent copy. `limits` says the run is one your limits on
     Claude calls hold, which --anyway doesn't lift (#562)."""
-    from . import backup, interviews
+    from . import backup, interviews, secondcopy
 
     if getattr(args, "anyway", False):
         return False
@@ -641,6 +689,7 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
                 backup.daily(store.ROOT)
         except (OSError, ValueError, sqlite3.Error):
             pass  # As after a pan that ran: the Workspace section says when the newest copy was made.
+        secondcopy.send(store.ROOT, secondcopy.config(), wait=secondcopy.PAN_SECONDS)
     return True
 
 
@@ -651,7 +700,17 @@ def cmd_sweep(args):
 
 
 def cmd_run(args):
-    """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
+    """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does. With
+    --estimate, only say what a run may spend, paused or not."""
+    if args.estimate:
+        from . import spend, tasks
+
+        why = tasks.not_ready(tasks.CLAUDE)
+        if why:
+            sys.exit(why)
+        with closing(_open_db()) as conn:
+            print(spend.daily_said(conn, load_config()))
+        return
     if not _held(args, limits=True):
         _run_task("claude", wait=True)
 
@@ -707,7 +766,7 @@ def cmd_task(args, conn):
                  "start one here.")
     with stop_on_signals():
         try:
-            ok = tasks.run(conn, load_config(), args.id)
+            ok = tasks.run_claimed(conn, load_config, args.id)
         except tasks.Unrecorded as err:
             sys.exit(str(err))
         if not ok:
@@ -753,6 +812,24 @@ def cmd_ai_usage(args):
         else:
             print(aiusage.gathered_said(found))
         return
+    if args.action == "check":
+        from . import aiusage_review
+
+        with closing(_open_db()) as conn:
+            try:
+                checked = aiusage_review.check_again(conn, load_config())
+            except ValueError as err:
+                sys.exit(str(err))
+        if _as_json(args):
+            _print_json(checked)
+            if not checked["sealed"]:
+                sys.exit(1)
+        elif checked["sealed"]:
+            print(checked["said"])
+        else:
+            sys.exit("\n".join([checked["said"], *(f"\n{line['section']}: {line['text']}\n" + "\n".join(
+                f"  - {error}" for error in line["errors"]) for line in checked["failed"])]))
+        return
     if args.action in ("hide", "show"):
         if not args.line:
             sys.exit(f"Say which line to {args.action}, by the id `pyrite ai-usage` lists it with.")
@@ -790,7 +867,7 @@ def _application_folder(text: str) -> Path:
 
 def cmd_check(args):
     cfg = load_config()
-    company, title, posting = args.company, args.title, {}
+    company, title, posting, job = args.company, args.title, {}, None
     # Whether a built document under another name is one left from before a change: only for a job's own employer,
     # and only while its documents can still be rebuilt. A folder named by path brings no employer of its own.
     names = False
@@ -823,7 +900,8 @@ def cmd_check(args):
     # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
-    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
+    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean,
+                                      sent=bool(job["applied_at"]) if job else None)
     _check_said(args, report, folder)
 
 
@@ -854,7 +932,7 @@ def cmd_fill(args):
     """Write a job's fill sheet: the Workday paste sheet with this application's tailored role text."""
     if not args.job.isdigit():
         folder = _application_folder(args.job)
-        if store.sent_copies(folder):
+        if store.holds_record(folder, store.sent_folders()):
             sys.exit(f"{folder} has a copy of what was sent in {store.SENT_FOLDER}/, so it's a record and gets no new fill "
                      f"sheet. {SECOND_APPLICATION}")
         # A bare folder names no job, so there's no assay verdict to look up and the sheet says so.
@@ -936,6 +1014,10 @@ def cmd_autofill(args, conn):
     print(report.summary())
 
 
+# What a command that can't tell which copy was sent says to add.
+WHICH_SENT = "Add --keep draft for the draft in the folder, or --keep sent for the copy already in sent/. Nothing is deleted either way."
+
+
 @_with_db
 def cmd_sent(args, conn):
     job = get_job(conn, args.id)
@@ -944,16 +1026,31 @@ def cmd_sent(args, conn):
     source = (ROOT / job["app_folder"] / args.source) if args.source else None
     if source and not source.is_dir():
         sys.exit(f"No folder {source}.")
-    kept = store.freeze_sent(conn, args.id, source)
+    # Sent already, so a copy in sent/ with nothing on record is what went, unless you name another.
+    keep = args.keep or ("sent" if not job["sent_files"] and not source and job["app_folder"]
+                         and store.sent_copies(ROOT / job["app_folder"]) else None)
+    drafthold.free(conn, lambda: None)
+    try:
+        kept = store.freeze_sent(conn, args.id, source, keep)
+    except store.WhichSent as err:
+        sys.exit(f"{err} {WHICH_SENT}")
+    except ValueError as err:
+        sys.exit(f"{err} If what's in {store.SENT_FOLDER}/ is what you sent, `pyrite sent {args.id} --keep sent` records that.")
     conn.commit()
-    print(f"{len(kept)} files on record in {job['app_folder']}/{store.SENT_FOLDER}/: {', '.join(sorted(kept)) or 'none'}")
+    print(f"{words.plural(len(kept), 'file')} on record in {job['app_folder']}/{store.SENT_FOLDER}/: {', '.join(sorted(kept)) or 'none'}")
 
 
 @_with_db
 def cmd_status(args, conn):
+    from . import refresh
+
     cfg = load_config()
+    if args.status == "applied":
+        # Nothing can start on these drafts between the look below and the copy kept as sent (#645).
+        drafthold.free(conn, lambda: None)
     # Every job is checked before any moves, so a typo in one number leaves them all as they were.
     before = {}
+    uncovered = {}  # What a ready draft's pass doesn't cover, said with what was kept.
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
         if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
@@ -965,6 +1062,12 @@ def cmd_status(args, conn):
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
             sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+        if args.status == "applied" and not job["applied_at"]:
+            held = refresh.unsettled(conn, job, "Mark it applied")
+            if held:
+                sys.exit(f"Job {job_id}: {held}")
+            if job["app_folder"]:
+                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"])
     if args.status == ACCEPTED:
         # One offer taken at a time, as Accept this offer has it, so the one you took stays on the Offer page.
         taking = [job_id for job_id in dict.fromkeys(args.id) if before[job_id]["status"] != ACCEPTED]
@@ -978,25 +1081,41 @@ def cmd_status(args, conn):
     there = {job_id for job_id, job in before.items() if job["status"] == args.status}
     for job_id in dict.fromkeys(args.id):
         if job_id not in there:
-            set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
+            try:
+                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
+            except store.WhichSent as err:
+                sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
+            except ValueError as err:
+                sys.exit(f"Job {job_id}: {err}")
     conn.commit()
     for job_id in dict.fromkeys(args.id):
         job = before[job_id]
         unsaved = " The note went with no move, so it wasn't saved." if args.note else ""
         print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status).lower()}. "
-              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job))
+              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job, uncovered.get(job_id, "")))
 
 
-def _status_said(conn, status: str, job) -> str:
-    """What `pyrite status` says it did to one job, given the job as it was before."""
+def _sent_copy_said(conn, job_id: int) -> str:
+    """The timeline's own words for the copy just kept, which say where one it replaced went."""
+    return conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'sent_copy' ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()[0]
+
+
+def _status_said(conn, status: str, job, uncovered: str = "") -> str:
+    """What `pyrite status` says it did to one job, given the job as it was before and, for one marked applied, why the
+    assay's pass doesn't cover the documents it kept, if it doesn't."""
     after = get_job(conn, job["id"])
     said = f"{job['id']} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(status, status)}."
     if status == "applied" and not job["applied_at"]:
         # The first applied keeps a copy of what was sent, as I applied does, or finds nothing to keep.
         kept = json.loads(after["sent_files"] or "{}")
-        said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
+        said += (f" {_sent_copy_said(conn, job['id'])}." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
+        day = _local_day(after["applied_at"])
+        if day != _local_day(store.now()):
+            said += f" Recorded as sent on {day}, the day that copy was made."
+        if kept and uncovered:
+            said += f" {uncovered}"
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
     return said
@@ -1219,30 +1338,80 @@ def cmd_stop(args):
 
 
 def cmd_backup(args):
-    """Copy data/pyrite.db into data/backups, as Back up now does."""
-    from . import backup
+    """Copy data/pyrite.db into data/backups, as Back up now does, and to the second folder if one is named."""
+    from . import backup, secondcopy
 
     try:
         made = backup.make(store.ROOT)
     except ValueError as err:
         sys.exit(str(err))
-    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.")
+    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
+    second = secondcopy.send(store.ROOT, secondcopy.config())
+    if second["state"] == "failed":
+        print(f"Your second folder: {second['said']}", file=sys.stderr)
+    elif second["said"]:
+        print(second["said"])
+
+
+def cmd_export(args, conn):
+    """Save your applications as a spreadsheet, in a new file: one that's there may have your own notes in it."""
+    from . import export
+    from .secondcopy import _holds
+
+    path = Path(args.file).expanduser()
+    if store.CODE_ROOT in path.resolve().parents:
+        sys.exit(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
+    inside = next((name for name in ("profile", "data", "applications") if _holds(store.ROOT / name, path)), "")
+    if inside:
+        sys.exit(f"{path} is in your workspace's {inside} folder, which Pyrite reads. Give a path outside it.")
+    if path.is_dir():
+        sys.exit(f"{path} is a folder. Give another name, for a new file.")
+    try:
+        found = export.rows(conn, *export.days(args.first, args.last))
+    except ValueError as err:
+        sys.exit(str(err))
+    text, begun = export.as_csv(found), False
+    try:
+        with path.open("x", encoding="utf-8-sig", newline="") as file:
+            begun = True
+            file.write(text)
+    except FileExistsError:
+        sys.exit(f"{path} is there already, and Pyrite won't write over it. Give another name.")
+    except OSError as err:
+        if begun:  # Half a file, which would refuse the next try.
+            with suppress(OSError):
+                path.unlink()
+        sys.exit(f"{path} couldn't be written: {err.strerror or err}.")
+    print(f"Saved {util.plural(len(found), 'application')} to {path}.")
 
 
 def cmd_restore(args):
-    """Put a copy from data/backups back, or list them."""
-    from . import backup
+    """Put a copy from data/backups, or the second folder, back, or list them."""
+    from . import backup, secondcopy
 
     if not args.name:
         copies = backup.copies(store.ROOT)
+        elsewhere, trouble = [], ""
+        try:
+            here = {copy["name"] for copy in copies}
+            elsewhere = [copy for copy in secondcopy.there(secondcopy.config()) if copy["name"] not in here]
+        except ValueError as err:
+            trouble = f"Your second folder couldn't be read. {err}"
         if not copies:
             print(f"There are no copies in {backup.FOLDER.as_posix()} yet. `pyrite backup` makes one.")
-            return
-        print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
+        else:
+            print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
         for copy in copies:
             print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB")
+        if elsewhere:
+            print("Only in your second folder, put back the same way:")
+        for copy in elsewhere:
+            print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB  from {copy['workspace']}")
+        if trouble:
+            print(trouble, file=sys.stderr)
         return
     try:
+        secondcopy.fetch(store.ROOT, secondcopy.config(), args.name)
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
@@ -1343,9 +1512,14 @@ def cmd_import_resume(args):
     except resumeimport.Refused as err:
         sys.exit(str(err))
     told = [f"Check: {note}" for note in found.notes]
-    if found.problems:
-        told.append(f"It still has {doctor._and(found.problems)}, which the assay needs. "
-                    f"Add {'them' if len(found.problems) > 1 else 'it'} before drafting from it.")
+    other = "" if store.IS_EXAMPLE else doctor.other_name(found.text, name)
+    problems = [problem for problem in found.problems if not other or problem != f"no '# {name}' line"]
+    if other:
+        told.append(f"It opens with {other}, and your name in Pyrite is {name}. No draft passes until they match, letter "
+                    "for letter: change its first line, or [candidate] name in profile/search.toml.")
+    if problems:
+        told.append(f"It still has {doctor._and(problems)}, which the assay needs. "
+                    f"Add {'them' if len(problems) > 1 else 'it'} before drafting from it.")
     told.append("Every claim in it must also be in profile/facts.md, or the assay blocks drafts that use it.")
     if not args.save:
         print(found.text, end="")
@@ -1392,8 +1566,10 @@ def cmd_seed(args, conn):
     if doctor.seed_still_example(ROOT):
         sys.exit(f"{seed_path} is still the fictional example's, so its applications aren't yours and nothing was imported.\n"
                  "List the applications you made before Pyrite there, or delete it.")
-    with seed_path.open("rb") as handle:
-        seeds = tomllib.load(handle).get("application", [])
+    try:
+        seeds = doctor.read_seed(ROOT)
+    except store.ConfigError as err:
+        sys.exit(str(err))
     added, skipped = 0, []
     for seed in seeds:
         company, title = seed["company"], seed["title"]
@@ -1483,7 +1659,7 @@ def cmd_health(args):
 
 def cmd_doctor(args):
     """What's left to set up: example files still in place, sources that point nowhere, and missing programs."""
-    from . import doctor
+    from . import calllimit, doctor, spend
 
     print(f"Workspace: {ROOT}")
     try:
@@ -1507,7 +1683,16 @@ def cmd_doctor(args):
         link = tool.get("link")  # The dashboard shows it as a link. Here it's the address.
         fix = f"{tool['fix']}\n{link['label']}: {link['href']}" if link else tool["fix"]
         print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
-    left = len(todos) + sum(tool["ok"] is False for tool in tools)
+    scheduled = doctor.schedule_checks()
+    if scheduled:
+        print("Scheduled runs:")
+    for check in scheduled:
+        print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[check["ok"]], check["what"], check["fix"]))
+    if cfg is not None:
+        limits = calllimit.check(cfg, spend.worst_case(cfg))
+        print("Claude calls:")
+        print(_doctor_line("ok   " if limits["ok"] else "note ", limits["what"], limits["fix"]))
+    left = len(todos) + sum(check["ok"] is False for check in (*tools, *scheduled))
     if left:
         print(f"\n{util.plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "
               "to see what's left.")
@@ -1654,6 +1839,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_answers)
 
+    p = command("note", "print the note, follow-up or thank-you an application is due, for you to send")
+    p.add_argument("id", type=int, help=JOB_ID)
+    p.add_argument("--facts", action="store_true", help="first have Claude pick up to two of your facts for a first note, which uses your Claude plan")
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_note)
+
     p = command("prep", "have Claude write an interview prep brief, kept only if it passes the assay")
     p.add_argument("id", type=int, help=JOB_ID)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -1708,8 +1899,8 @@ def build_parser() -> argparse.ArgumentParser:
     said.add_argument("--yes", metavar="FACT", help="you've done it: the fact to add, in words a draft could use")
     said.add_argument("--no", nargs="?", const="", metavar="TEXT", help="you haven't: added under Unsupported, in these words or the gap's")
     said.add_argument("--dismiss", action="store_true",
-                      help="whitelist it, with --reason: stop asking and keep it, with why, among the reviewed gaps")
-    p.add_argument("--reason", help="with --dismiss: why it's whitelisted, kept with it for reference")
+                      help="stop asking about it, with --reason: drafts still can't claim it")
+    p.add_argument("--reason", help="with --dismiss: why, kept with it for reference")
     p.add_argument("--section", help="with --yes: the section of facts.md it goes in, made if it isn't there")
     _json_flag(p)
     p.set_defaults(func=cmd_gaps)
@@ -1729,6 +1920,7 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.")
     p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused. "
                                                          "Your Claude call limits still hold: change them there")
+    p.add_argument("--estimate", action="store_true", help="say about how many Claude calls a run would make now, and run nothing")
     p.set_defaults(func=cmd_run)
 
     p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
@@ -1752,9 +1944,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
                             "the evidence supports, in profile/ai-usage/review.md.",
                 epilog="See docs/profile.md under AI usage review.")
-    p.add_argument("action", nargs="?", choices=("gather", "review", "hide", "show"),
-                   help="gather the evidence, run the review, or hide or show one of its lines. Left out, shows the "
-                        "review, each line with its id, and whether it's sealed")
+    p.add_argument("action", nargs="?", choices=("gather", "review", "check", "hide", "show"),
+                   help="gather the evidence, run the review, check an out of date one again with no Claude, or hide or "
+                        "show one of its lines. Left out, shows the review, each line with its id, and whether it's sealed")
     p.add_argument("line", nargs="?", help="hide and show: the line's id, as `pyrite ai-usage` lists it")
     _json_flag(p)
     p.set_defaults(func=cmd_ai_usage)
@@ -1797,6 +1989,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("sent", "keep a read-only copy of what was sent for a job you've applied to, if none exists yet")
     p.add_argument("id", type=int, help=JOB_ID)
     p.add_argument("--from", dest="source", default="", help="a subfolder of the job's folder to copy from, for applications made before this existed")
+    p.add_argument("--keep", choices=("draft", "sent"), help="which was sent, where sent/ already holds another copy")
     p.set_defaults(func=cmd_sent)
 
     p = command("status", "move a job, or several, to a status. Ready and needs_fix come only from `finish`")
@@ -1805,6 +1998,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
                         + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
     p.add_argument("--note", default="", help="a note for the job's timeline, in quotes")
+    p.add_argument("--keep", choices=("draft", "sent"),
+                   help="with applied: which was sent, the draft or a copy already in the job's sent/")
     p.set_defaults(func=cmd_status)
 
     p = command("outreach", "log reaching out about an application you've sent, such as a note to the hiring manager")
@@ -1855,6 +2050,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
     p.set_defaults(func=cmd_restore)
 
+    p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")
+    p.add_argument("file", help="the new file to save it in, such as ~/applications.csv. One that's there is never written over")
+    p.add_argument("--from", dest="first", metavar="DAY", help="only those sent on this day or later, as YYYY-MM-DD")
+    p.add_argument("--to", dest="last", metavar="DAY", help="only those sent on this day or earlier, as YYYY-MM-DD")
+    p.set_defaults(func=_with_db(cmd_export))
     command("seed", "import applications listed in profile/seed.toml",
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "
                         "entries first. Running this again skips applications already in the workspace.",
@@ -1919,7 +2119,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                        "tab's History so Put back can restore it")
     p.set_defaults(func=cmd_import_resume)
     p = command("health", "check that Pyrite's own runs, boards, backups and disk are working",
-                description="Check Pyrite itself: whether the scheduled pan and daily run are running, whether calls to "
+                description="Check Pyrite itself: whether the scheduled board check and daily run are running, whether calls to "
                             "Claude and the job boards work, and whether backups, disk space and the database are sound. "
                             "Exits 0 when all is well, 1 for a warning, 2 for a failure and 3 when it couldn't check.",
                 epilog="See \"Pyrite's own health\" in docs/upkeep.md.")

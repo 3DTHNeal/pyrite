@@ -16,7 +16,7 @@ const genericHref = (file) => `/files/${file.split("/").map(encodeURIComponent).
 profileStep("generic", {
   readOnly: true,
   render(ctx) {
-    const box = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Loading…"));
+    const box = h("div", { class: "stack" }, h("p", { class: "muted" }, "Loading…"));
     let timer = null;
 
     const load = () => api("/api/generic").then(draw, (err) => fill(box, h("p", { class: "error", role: "alert" }, err.message)));

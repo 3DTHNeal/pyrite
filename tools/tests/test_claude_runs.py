@@ -110,6 +110,38 @@ class RefreshResume(ClaudeRun):
         self.claude(dashed, self.draft + "\n- When the Test Engineering Manager left, I took the role.\n")
         self.assertTrue(self.run_refresh())
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
+        self.assertEqual(self.polished(), ["A pass to clear the assay's warnings added a title to check, so the rewrite that "
+                                           "passed is back."])
+
+    def polished(self):
+        return [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'polished' "
+                                                           "ORDER BY id", (self.job,))]
+
+    def test_the_timeline_says_what_a_polish_cleared(self):
+        # #484: the timeline said only "Rewrite kept", with no word that a second pass ran.
+        self.claude(self.draft + "\n- Cut the build — and the wait.\n", self.draft + "\n- Cut the build and the wait.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual(len(self.polished()), 1)
+        self.assertIn("one more pass cleared what it could: Resume uses an em dash", self.polished()[0])
+        self.assertNotIn("no longer asks", self.polished()[0])
+
+    def test_the_timeline_says_a_polish_failed_the_assay(self):
+        self.claude(self.draft + "\n- Cut the build — and the wait.\n", self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual(self.polished(), ["A pass to clear the assay's warnings failed it instead, so the rewrite that passed is back."])
+
+    def test_a_polish_that_only_rewords_a_warned_sentence_is_kept(self):
+        # #484: the warning quotes its sentence, so taking the dash out of it read as a new title.
+        polished = self.draft + "\n- When the Test Engineering Manager left suddenly, I took the role.\n"
+        self.claude(self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n", polished)
+        self.assertTrue(self.run_refresh())
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), polished)
+
+    def test_a_title_warning_a_polish_clears_is_on_the_timeline(self):
+        self.claude(self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n",
+                    self.draft + "\n- Took on more of the lab.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertIn("The assay no longer asks about 'Test Engineering Manager' in the resume", self.polished()[-1])
 
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
         unsure = "\n- When the Test Engineering Manager left, I took the role.\n"
@@ -701,6 +733,7 @@ class ClaudeUsage(ClaudeRun):
 
     def test_an_older_database_gains_the_table(self):
         self.conn.execute("DROP TABLE claude_runs")
+        self.conn.execute("PRAGMA user_version = 0")
         self.conn.commit()
         conn = store.connect(Path(self.tmp.name) / "t.db")
         self.assertEqual(claude_code.usage(conn)["all"]["runs"], 0)
@@ -1005,6 +1038,20 @@ class RunClaudeNow(ClaudeRun):
         self.run_it()
         self.assertEqual(self.resume_on_disk(), self.draft + self.UNSURE)
 
+    def test_a_polish_that_only_rewords_a_warned_sentence_is_kept(self):
+        # #484: the warning quotes its sentence, so taking the dash out of it read as a new title.
+        polished = self.draft + "\n- When the Test Engineering Manager left suddenly, I took the role.\n"
+        self.claude_says(drafts=[self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n", polished])
+        self.run_it()
+        self.assertEqual(self.resume_on_disk(), polished)
+
+    def test_a_title_warning_a_polish_clears_is_on_the_timeline(self):
+        dashed = self.draft + self.UNSURE + "- Cut the build — and the wait.\n"
+        self.claude_says(drafts=[dashed, self.draft + "\n- Took on more of the lab.\n"])
+        self.run_it()
+        said = [r["detail"] for r in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'polished'", (self.posting,))]
+        self.assertIn("The assay no longer asks about 'Test Engineering Manager' in the resume", said[-1])
+
     def test_the_briefing_names_a_ready_draft_with_a_title_to_check(self):
         self.claude_says(drafts=[self.draft + self.UNSURE])
         said = self.run_it()
@@ -1019,7 +1066,7 @@ class RunClaudeNow(ClaudeRun):
     def test_send_first_is_picked_from_every_ready_draft_not_only_this_runs(self):
         # #526: the second run's report said to send its own stretch first, ahead of a strong draft still waiting.
         self.claude_says()
-        self.assertIn(f"Send {self.posting_name()} first.", self.run_it())
+        self.assertIn(f"Send {self.posting_name()} first (read its 1 thing worth a look first).", self.run_it())
         strong = self.posting_name()
         # A posting you picked is written even as a stretch, as one added by hand is.
         self.posting = self.add(source_id="later", company="Fenwick", title="Director of Embedded Software", score=95,
@@ -1047,7 +1094,7 @@ class RunClaudeNow(ClaudeRun):
         self.conn.commit()
         self.claude_says(verdict='{"fit": "good", "reason": "Embedded work."}')
         said = self.run_it()
-        self.assertIn(f"Send {self.posting_name()} first.", said)
+        self.assertIn(f"Send {self.posting_name()} first (read its 1 thing worth a look first).", said)
         self.assertNotIn(f"Send {old}", said)
 
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
@@ -1188,7 +1235,7 @@ class RunClaudeNow(ClaudeRun):
         with mock.patch.object(daily, "find_claude", return_value="claude"):
             self.assertFalse(tasks.run(self.conn, CFG, signed_out))
         self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["state"], "failed")
-        self.assertIsNone(tasks.latest(self.conn)[tasks.CLAUDE]["problem"])
+        self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["problem"]["kind"], "claude_failed")
         with self.assertRaisesRegex(ValueError, "isn't showing any more"):
             tasks.accept_profile_change(self.conn, signed_out)  # Any other failure stays until a run gets past it.
         with self.assertRaisesRegex(ValueError, "isn't showing any more"):
@@ -1337,7 +1384,8 @@ class RunClaudeNow(ClaudeRun):
         said = self.briefing_left()
         self.assertNotIn("Nothing was waiting to be tailored", said)
         self.assertIn("Couldn't tailor Acme (Principal Firmware Engineer), since Claude failed.", said)
-        self.assertIn(self.OVERLOADED, said)
+        # The report opens with the cause (#622), and the timeline keeps what Claude said, whole.
+        self.assertTrue(said.startswith("1 draft couldn't be written: Claude was overloaded."), said)
         self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["detail"], said)
         self.assertIn(self.OVERLOADED, self.events("tailor_failed")[0])
 
@@ -1592,7 +1640,7 @@ class RunsYouStart(Base):
         self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))
         # One started after the pan ended is another's, such as `pyrite discover`'s, and still counts.
         self.conn.execute("UPDATE tasks SET finished_at = '2026-01-01T00:00:00+00:00', ok = 1 WHERE id = ?", (task,))
-        self.assertEqual(tasks.going(self.conn), "pan")
+        self.assertEqual(tasks.going(self.conn), "board check")
 
     def test_the_buttons_start_a_background_worker(self):
         with mock.patch.object(claude_code.subprocess, "Popen") as popen, \
@@ -1752,7 +1800,7 @@ class TheScheduledRun(Base):
 
     def test_a_wait_whose_process_has_ended_isnt_shown(self):
         # As when the computer restarted while it waited, or it was killed outright: nothing cleared its note.
-        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
         self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
         with mock.patch.object(tasks.launch, "process_started", return_value=None):
             self.assertEqual(tasks.waiting(self.conn), {})
@@ -1760,7 +1808,7 @@ class TheScheduledRun(Base):
         self.assertEqual(tasks.waiting(self.conn), {})
         # One from a process that couldn't say when it started counts while its id is in use, as a run's does.
         with mock.patch.object(tasks.launch, "process_started", return_value=None):
-            tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+            tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
             self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
             with mock.patch.object(tasks, "_alive", return_value=False):
                 self.assertEqual(tasks.waiting(self.conn), {})
@@ -1769,9 +1817,9 @@ class TheScheduledRun(Base):
     def test_a_second_run_waiting_beside_the_first_keeps_showing_once_the_first_stops(self):
         # As a run started by hand beside the timer's: each notes and clears its own wait.
         self.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{tasks.WAITING}{tasks.CLAUDE}:{os.getpid() + 1}",
-                          json.dumps({"behind": "pan", "since": store.now(), "pid": os.getpid(),
+                          json.dumps({"behind": "board check", "since": store.now(), "pid": os.getpid(),
                                       "pid_started": launch.process_started(os.getpid())})))
-        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        tasks._note_wait(self.conn, tasks.CLAUDE, "board check")
         tasks._note_wait(self.conn, tasks.CLAUDE, None)
         self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
 

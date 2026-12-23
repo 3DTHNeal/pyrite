@@ -23,8 +23,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import launch
-from .store import CODE_ROOT, get_job, log_event, now
+from . import drafthold, launch, whyfailed
+from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -57,8 +57,8 @@ def _model_in(cmd: list[str]) -> str:
 
 def failure(cmd: list[str], message: str, returncode: int) -> str:
     """What to tell you about a run that stopped with an error: in Pyrite's words where Claude Code's would mislead."""
-    if "not logged in" in message.lower():
-        return sign_in_help(cmd[0])
+    if whyfailed.cause(message) == "signin":
+        return sign_in_help(cmd[0])  # Whatever the wording: an expired sign-in needs the same command (#600).
     if NO_SUCH_MODEL.search(message):
         model = _model_in(cmd)
         return (f"Claude Code doesn't know the model{f' “{model}”' if model else ''}, or your plan can't use it. "
@@ -88,14 +88,15 @@ def model_problem(name: str, conn=None) -> str | None:
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
     if conn is not None:
-        record(conn, None, "model", result, time.monotonic() - began, ok=not failed)
+        record(conn, None, "model", result, time.monotonic() - began, ok=not failed, said=message)
     if failed and NO_SUCH_MODEL.search(f"{message}\n{out.stderr or ''}"):
         return f"Claude Code doesn't know a model called “{name}”, or your plan can't use it."
     return None
 
 
 KIND_LABELS = {"refresh": "Refresh resume", "refresh_letter": "Refresh cover letter", "redraft": "Draft again",
-               "answers": "Application questions",               "prep": "Interview prep", "triage": "Judging postings", "tailor": "Tailoring resumes",
+               "answers": "Application questions", "note": "Facts for a first note", "prep": "Interview prep",
+               "triage": "Judging postings", "tailor": "Tailoring resumes",
                "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "skills": "Skill ages",
                "localtax": "Local tax research", "worksearch": "Work search rules", "model": "Checking a model's name",
                "fact_import": "Importing facts", "fact_interview": "Interview me", "generic": "Generic resumes",
@@ -442,11 +443,34 @@ def profile_section(root: Path, paths: tuple[str, ...]) -> str:
     return "\n## The files\n\nEach file below is given in full, under its path. Any file that isn't here doesn't exist.\n\n" + "\n".join(blocks)
 
 
+# Which process has a run on one job, by job and the kind of its started event, so a run whose process is gone says so at
+# once rather than when its time is up (#650).
+RUN_PROCESS = "run_process:"
+
+
+def note_process(conn, job_id: int, started: str, pid: int | None = None) -> None:
+    """Note that process `pid`, by default this one, has the job's latest run of the kind `started` starts."""
+    event = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = ?", (job_id, started)).fetchone()[0]
+    pid = os.getpid() if pid is None else pid
+    set_meta(conn, f"{RUN_PROCESS}{job_id}:{started}",
+             json.dumps({"event": event, "pid": pid, "pid_started": launch.process_started(pid), "since": now()}))
+    conn.commit()
+
+
+def _process_gone(conn, row) -> bool:
+    """Whether the process noted for the run a started event began is gone. A run that noted none may be going."""
+    try:
+        note = json.loads(get_meta(conn, f"{RUN_PROCESS}{row['job_id']}:{row['kind']}") or "null")
+        return bool(note) and note["event"] == row["id"] and not drafthold._going(note)
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
 def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -> dict[int, dict[str, Any]]:
     """Each job's latest run of one kind, by job id. `names` maps that kind's events to running, done and failed."""
     kinds = tuple(names)
     rows = conn.execute(
-        f"""SELECT job_id, ts, kind, detail FROM events WHERE id IN (
+        f"""SELECT id, job_id, ts, kind, detail FROM events WHERE id IN (
                 SELECT MAX(id) FROM events WHERE kind IN ({", ".join("?" * len(kinds))}) GROUP BY job_id)""",
         kinds,
     ).fetchall()
@@ -454,8 +478,8 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     for row in rows:
         state, detail = names[row["kind"]], row["detail"]
         minutes = (datetime.now(UTC) - datetime.fromisoformat(row["ts"])).total_seconds() / 60
-        # Past this a run must have died, for instance when the PC went to sleep or restarted.
-        if state == "running" and minutes > stale_minutes:
+        # Past this a run must have died, for instance when the PC went to sleep, whatever its process says.
+        if state == "running" and (minutes > stale_minutes or _process_gone(conn, row)):
             state, detail = "failed", stale_detail
         found[row["job_id"]] = {"state": state, "at": row["ts"], "detail": detail}
     return found
@@ -486,13 +510,14 @@ def detached(argv: list[str]) -> list[str]:
     return [*_scope(), *argv]
 
 
-def spawn_worker(*argv: object, cwd: Path) -> None:
-    """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through."""
-    subprocess.Popen(
+def spawn_worker(*argv: object, cwd: Path) -> int:
+    """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through.
+    Returns the process's id."""
+    return subprocess.Popen(
         detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"]),
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=NO_WINDOW | NEW_GROUP,
-    )
+    ).pid
 
 
 # Why a run on one job can't start now, or None when it can. Given the connection and the job's row.
@@ -530,11 +555,14 @@ def start_run(conn, job_id: int, worker: str, *, refusal: Refusal, begin: Callab
         raise ValueError(sign_in_help(claude))
     begin(conn, job_id)
     try:
-        spawn_worker(worker, job_id, cwd=cwd)
+        pid = spawn_worker(worker, job_id, cwd=cwd)
     except OSError as err:
         log_event(conn, job_id, failed, f"Couldn't start: {err}")
         conn.commit()
         raise ValueError(f"Couldn't start {name}: {err}") from err
+    started = conn.execute("SELECT kind FROM events WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    if started and isinstance(pid, int):  # The worker notes itself too, once it's up.
+        note_process(conn, job_id, started["kind"], pid)
 
 
 STREAM_EVENTS = {"system", "assistant", "user"}
@@ -604,16 +632,18 @@ def cut_short(output: str | bytes | None) -> dict[str, Any]:
     return {"usage": {key: sum(_count(each.get(key)) or 0 for each in used.values()) for key in (*INPUT_KEYS, "output_tokens")}}
 
 
-def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds: float, ok: bool) -> int:
-    """Keep what one run used, and return its row. Committed straight away, so a run that fails and rolls back is still counted."""
+def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds: float, ok: bool, said: str = "") -> int:
+    """Keep what one run used, and return its row. `said` is what Claude Code said of one that failed, kept only as its
+    cause and the step that fits it, since it can quote a posting. Committed straight away, so a run that fails and rolls back is still counted."""
     raw_usage = result.get("usage")
     usage = raw_usage if isinstance(raw_usage, dict) else {}
     tokens_in = [count for count in (_count(usage.get(key)) for key in INPUT_KEYS) if count is not None]
     row = conn.execute(
-        """INSERT INTO claude_runs (job_id, ts, kind, ok, seconds, turns, input_tokens, output_tokens, cost_usd)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO claude_runs (job_id, ts, kind, ok, seconds, turns, input_tokens, output_tokens, cost_usd, why)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (job_id, now(), kind, int(ok), round(seconds, 1), _count(result.get("num_turns")),
-         sum(tokens_in) if tokens_in else None, _count(usage.get("output_tokens")), _count(result.get("total_cost_usd"))),
+         sum(tokens_in) if tokens_in else None, _count(usage.get("output_tokens")), _count(result.get("total_cost_usd")),
+         whyfailed.one_call(said) if said and not ok else None),
     ).lastrowid
     conn.commit()
     return row
@@ -634,7 +664,7 @@ def mark_failed(conn, answer: str) -> None:
     """
     run_id = getattr(answer, "run_id", None)
     if run_id is not None:
-        conn.execute("UPDATE claude_runs SET ok = 0 WHERE id = ?", (run_id,))
+        conn.execute("UPDATE claude_runs SET ok = 0, why = ? WHERE id = ?", (whyfailed.NO_USE, run_id))
         conn.commit()
 
 
@@ -691,15 +721,17 @@ def ask(conn, job_id: int | None, kind: str, cmd: list[str], text: str, cwd: Pat
     try:
         out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
     except subprocess.TimeoutExpired as err:
-        record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False)
-        raise ClaudeFailed(f"Claude hadn't finished after {limit_minutes} minutes.") from err
+        slow = f"Claude hadn't finished after {limit_minutes} minutes."
+        record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)
+        raise ClaudeFailed(slow) from err
     except OSError as err:
         raise ClaudeFailed(f"Couldn't run Claude Code: {err}") from err
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
-    run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed)
+    said = failure(cmd, message or (out.stderr or "").strip(), out.returncode) if failed else ""
+    run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed, said=said)
     if failed:
-        raise ClaudeFailed(failure(cmd, message or (out.stderr or "").strip(), out.returncode))
+        raise ClaudeFailed(said)
     answer = Answer(message)
     answer.run_id = run_id
     answer.init = startup(out.stdout or "")
@@ -775,8 +807,8 @@ _SUMS = """COUNT(*) AS runs, SUM(ok = 0) AS failed, SUM(seconds) AS seconds, SUM
 WEEK_DAYS = 7
 
 
-def week_start() -> str:
-    return (datetime.now(UTC) - timedelta(days=WEEK_DAYS)).isoformat(timespec="seconds")
+def week_start(now: datetime | None = None) -> str:
+    return ((now or datetime.now(UTC)) - timedelta(days=WEEK_DAYS)).isoformat(timespec="seconds")
 
 
 def usage(conn) -> dict[str, Any]:

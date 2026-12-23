@@ -7,14 +7,16 @@ from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
 
-from . import nearby, quality
+from . import nearby, phrases, quality
 
 # Which scoring the postings in a database were scored with. Raise it by one in any change that alters what `evaluate`,
 # `quality.rejection` or `discover.gate` returns for a posting already stored: its score, reasons, flags, track, or whether
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 8
+VERSION = 10
+# The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
+TOWN_ALONE_VERSION = 10
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -620,6 +622,41 @@ def your_place(location: str, cfg: dict[str, Any], description: str = "", link: 
     return matched_place(matchers, raw, *_readings(raw, description, link, cfg))
 
 
+@lru_cache(maxsize=64)
+def _your_towns(places: tuple[str, ...]) -> dict[str, list[tuple[str, str]]]:
+    """Each town in these places that has its state with it, by its name as it's compared: as written, and the state."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for place in places:
+        for town, state in nearby.towns_and_states(place)[:1]:
+            found.setdefault(nearby._town_name(town), []).append((town, state))
+    return found
+
+
+def names_your_town(location: str, loc_cfg: dict[str, Any], description: str = "", link: str = "") -> bool:
+    """Whether a posting's place is only your town, with no state, as "Boston" or "Boston HQ" is when "Boston, MA" is a
+    place of yours, or your home with miles set. It could be another Boston, so it's no more than a place Pyrite isn't
+    sure of, and not even that where something says it's another: a town better known abroad, as Dublin is to someone in
+    Dublin, OH; the posting's link or pay, as in `deadline.state_or_country`; or the town written with another state's
+    code in the posting, and never with yours."""
+    from . import deadline  # Imported here, as it imports this module.
+    home = [str(loc_cfg["home"])] if loc_cfg.get("home") and nearby.radius(loc_cfg) is not None else []
+    yours = _your_towns((*_plain(loc_cfg.get("places")), *home))
+    towns = nearby.towns_alone(location) if yours else ()
+    if not towns or any(town not in yours for town in towns):
+        return False
+    if _foreign(location) or any(town in known for town in towns for known in deadline._TOWNS_ABROAD_BY_CODE.values()):
+        return False
+    pays = deadline._pay_currencies(description)
+    if deadline.link_country(link) not in (None, "US") or (pays and "USD" not in pays):
+        return False
+    for town in towns:
+        states = {found[1] for name, _ in yours[town]
+                  for found in re.finditer(rf"(?<!\w)(?i:{_words(_place_words(name))})\s?,\s?({'|'.join(US_STATES)})\b", description)}
+        if states and not states & {state for _, state in yours[town]}:
+            return False
+    return True
+
+
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
     """Return local, remote, unknown or out. A code a US state shares with a country is read by the posting's pay
     (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
@@ -658,6 +695,8 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
             _all_foreign(place) or (STATE_LIMITED.search(place) and not _open_from_home(place, state)) for place in places) else "remote"
 
     if not text.strip() or MULTI_LOCATION.match(text):
+        return "unknown"
+    if not is_remote and names_your_town(raw, loc_cfg, description, link):
         return "unknown"
     return "unknown" if loc_cfg.get("accept_relocation") else "out"
 
@@ -762,7 +801,7 @@ def _setting_patterns(cfg: dict[str, Any]) -> list[tuple[str, str, str]]:
     found += [("scoring", f"{key} under [scoring]", rf"\b(?:{p})\b") for key in ("exclude_titles", "level_top", "level_mid")
               for p in scoring.get(key) or []]
     found += [("scoring", "keywords under [scoring]", entry[0]) for entry in scoring.get("keywords") or [] if entry]
-    found += [("scoring", "flags under [scoring]", entry[1]) for entry in scoring.get("flags") or [] if len(entry) > 1]
+    found += [("scoring", "flags under [scoring]", phrases.expand(str(entry[1]))) for entry in scoring.get("flags") or [] if len(entry) > 1]
     found += [("promote", "cities under [promote]", city["match"]) for city in _tables(promote.get("cities")) if city.get("match")]
     for industry in _tables(promote.get("industry")):
         found += [("promote", f"terms of the [[promote.industry]] named {industry.get('name', '?')}", p)
@@ -773,7 +812,9 @@ def _setting_patterns(cfg: dict[str, Any]) -> list[tuple[str, str, str]]:
 def bad_patterns(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """Each pattern in search.toml that isn't a valid regular expression, as (its table, such as "location", and a
     sentence naming its setting)."""
-    problems = []
+    problems = [("scoring", f"flags under [scoring] in profile/search.toml has '{entry[1]}', and Pyrite keeps no phrases by that "
+                            f"name. It has {', '.join(f'@{name}' for name in phrases.FAMILIES)}.")
+                for entry in (cfg.get("scoring") or {}).get("flags") or [] if len(entry) > 1 and phrases.unknown(str(entry[1]))]
     for table, where, pattern in _setting_patterns(cfg):
         try:
             re.compile(str(pattern))
@@ -801,6 +842,97 @@ def _matched_words(found: re.Match[str]) -> str:
     while end < len(text) and text[end].isalnum():
         end += 1
     return " ".join(text[start:end].split()).lower()[:40]
+
+
+# The longest a flag's quote runs, before it's cut around the words that matched.
+QUOTE_LIMIT = 160
+_SENTENCE_END = re.compile(r"\n|" + phrases.SENTENCE_STOP)
+_LIST_MARK = re.compile(r"^[\s\-*•·–—]+")
+
+
+def _sentence(found: re.Match[str]) -> str:
+    """The sentence a match is in, on one line, cut around the match when it's longer than QUOTE_LIMIT."""
+    text, room = found.string, QUOTE_LIMIT * 4
+    before, after = text[max(0, found.start() - room):found.start()], text[found.end():found.end() + room]
+    ends = [end.end() for end in _SENTENCE_END.finditer(before + found.group(0)[:1]) if end.end() <= len(before)]
+    start, stop = ends[-1] if ends else 0, _SENTENCE_END.search(after)
+    lead = _LIST_MARK.sub("", " ".join(before[start:].split()) + (" " if before[-1:].isspace() else ""))
+    said = " ".join(found.group(0).split())
+    tail = (" " if after[:1].isspace() else "") + " ".join(after[:stop.end() if stop else None].split())
+    if len(lead) + len(said) + len(tail) <= QUOTE_LIMIT:
+        return (lead + said + tail).strip()
+    each = max(0, QUOTE_LIMIT - len(said)) // 2
+    if len(lead) > each:
+        lead = "…" + lead[len(lead) - each:].partition(" ")[2]
+    if len(tail) > each:
+        tail = tail[:each].rpartition(" ")[0] + "…"
+    return (lead + said[:QUOTE_LIMIT] + tail).strip()
+
+
+# How many postings' flags are kept once read, by the posting's words and the flags' patterns: a load of the dashboard asks
+# about every posting, and a changed one, or a changed pattern, isn't the one kept.
+FLAGS_KEPT = 10_000
+_flags_read: dict[tuple[tuple[tuple[str, str], ...], bytes], dict[str, str | None]] = {}
+
+
+def _flags_in(title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str | None]:
+    """Each flag a posting has as your settings stand now, by label, with the sentence it's from. None is a pattern that
+    won't compile, which says nothing either way: doctor names it."""
+    rows = tuple((str(entry[0]), str(entry[1])) for entry in (cfg.get("scoring") or {}).get("flags") or [] if len(entry) > 1)
+    body = f"{title or ''}\n{description or ''}"
+    key = (rows, hashlib.blake2b(body.encode("utf-8", "surrogatepass"), digest_size=16).digest())
+    kept = _flags_read.get(key)
+    if kept is not None:
+        return kept
+    read: dict[str, str | None] = {}
+    for label, pattern in rows:
+        if read.get(label) is not None:
+            continue
+        try:
+            found = phrases.search(pattern, body)
+        except re.error:
+            read[label] = None
+            continue
+        if found:
+            read[label] = _sentence(found) if found.group(0).strip() else ""
+    if len(_flags_read) >= FLAGS_KEPT:
+        _flags_read.clear()
+    _flags_read[key] = read
+    return read
+
+
+def flags_now(stored: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> list[str]:
+    """A job's flags as your settings stand now, whatever they were when it was scored, so a flag you add marks and holds
+    back the postings already here (#621). Its score waits for a rescore. `stored` is what it was scored with: Outside
+    your area stays from it, and so does a flag the posting can't be read for, with no text kept or a broken pattern."""
+    if not (description or "").strip():
+        return stored
+    found = _flags_in(title, description, cfg)
+    return ([ELSEWHERE_FLAG] if ELSEWHERE_FLAG in stored else []) + [
+        label for label, quote in found.items() if quote is not None or label in stored]
+
+
+def flag_quotes(labels: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str]:
+    """The sentence each of a job's flags is from, by its label, read from the posting as it is now. A flag the settings
+    no longer have, or no longer find there, has none."""
+    if not labels:
+        return {}
+    return {label: quote for label, quote in _flags_in(title, description, cfg).items() if quote and label in labels}
+
+
+def flag_points(labels: list[str], cfg: dict[str, Any]) -> dict[str, float]:
+    """The points each of a job's flags takes off, by its label: 0 for a mark alone, below 0 for one that adds."""
+    return {entry[0]: entry[2] for entry in (cfg.get("scoring") or {}).get("flags") or [] if entry[0] in labels}
+
+
+def quoted_reasons(reasons: list[str], quotes: dict[str, str]) -> list[str]:
+    """The Score's reasons with each flag's quote after its points, and nothing else changed."""
+    said = {label.lower(): quote for label, quote in quotes.items()}
+    out = []
+    for reason in reasons:
+        label = re.sub(r" [+-]\d+(?:\.\d+)?$", "", reason) if isinstance(reason, str) else ""
+        out.append(f"{reason}: “{said[label]}”" if label != reason and label in said else reason)
+    return out
 
 
 # The location kind of a posting kept though it's outside your area: one in an industry kept anywhere, or one you added.
@@ -859,10 +991,10 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     for label, pattern, penalty in cfg["scoring"]["flags"]:
-        if re.search(pattern, body, re.I):
+        if phrases.search(pattern, body):
             flags.append(label)
             score -= penalty
-            reasons.append(f"{label.lower()} -{penalty}")
+            reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
     score = max(0, min(100, score))
     if score < cfg["run"]["min_score"] and not added:
@@ -872,7 +1004,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
 def reach(cfg: dict[str, Any]) -> tuple[int, int]:
     """The least and the most a posting with a title and place you asked for can score, before any flag takes points
-    off, as (a plain match, the best match).
+    off, as (a plain match, the best match). A flag with points below 0 adds them to the best.
 
     A plain match has no skill in it, no senior word unless every role type needs one, and the place worth fewest
     points among those you take. The best has a top-level title, your best place and every skill. `doctor` holds
@@ -886,8 +1018,9 @@ def reach(cfg: dict[str, Any]) -> tuple[int, int]:
     tracks = [track for track in cfg.get("track") or [] if isinstance(track, dict)]
     needs_level = bool(tracks) and all(track.get("needs_level") for track in tracks)
     skills = sum(weight for _pattern, weight in scoring.get("keywords") or [] if weight > 0)
+    liked = sum(-entry[2] for entry in scoring.get("flags") or [] if entry[2] < 0)
     return (TITLE_POINTS + min(places) + (min(levels) if needs_level and levels else 0),
-            TITLE_POINTS + max(places) + max(levels, default=0) + min(KEYWORD_CAP, skills))
+            min(100, TITLE_POINTS + max(places) + max(levels, default=0) + min(KEYWORD_CAP, skills) + liked))
 
 
 def settings_key(cfg: dict[str, Any]) -> str:

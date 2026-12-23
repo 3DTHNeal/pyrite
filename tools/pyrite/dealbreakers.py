@@ -26,7 +26,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Any
 
-from . import confirm, pay, score, settings, signals, store, tomledit, util
+from . import confirm, pay, phrases, score, settings, signals, store, tomledit, util
 
 TABLE = "dealbreakers"
 LISTS = ("places", "companies", "words")
@@ -41,6 +41,8 @@ MAX_ITEMS = 100
 MAX_TEXT = 120
 # How many held-back jobs a preview names. It counts them all.
 PREVIEW_NAMED = 40
+# How many a run's field report names, the newest first. It counts them all.
+REPORT_NAMED = 3
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # A title that says the role is for a while or part of the week. "Contract" before a word that makes it someone who
@@ -105,12 +107,12 @@ def _quoted(text: str) -> str:
     return f"“{' '.join(text.split())[:60]}”"
 
 
-def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = None) -> list[dict[str, str]]:
-    """Each dealbreaker a job has, as {"rule", "label"}, with the label a short phrase for the page. `job` is as the
+def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = None) -> list[dict[str, Any]]:
+    """Each dealbreaker a job has, as {"rule", "label"}, with the label a short phrase for the page, and for flags which ones, as "flags". `job` is as the
     dashboard and the queue have it, with its age, ghost marking, pay and flags worked out. `description` is the
     posting's text, which the dashboard doesn't keep on a job."""
     found = rules(cfg)
-    hits: list[dict[str, str]] = []
+    hits: list[dict[str, Any]] = []
     title, company = job.get("title") or "", job.get("company") or ""
     body = description if description is not None else job.get("description") or ""
     text = f"{title}\n{body}"
@@ -152,13 +154,34 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
     if found["flags"]:
         flagged = [flag for flag in job.get("flags") or [] if flag in found["flags"]]
         if flagged:
-            hits.append({"rule": "flags", "label": f"Flagged: {', '.join(flagged)}"})
+            quotes = score.flag_quotes(flagged, title, body, cfg)
+            shown = "; ".join(f"{flag}, “{quotes[flag]}”" if flag in quotes else flag for flag in flagged)
+            # The job's Overview quotes each in Before you apply, so its line there is the names alone.
+            hits.append({"rule": "flags", "label": f"Flagged: {shown}", "short": f"Flagged: {'; '.join(flagged)}", "flags": flagged})
     return hits
 
 
 def holds(job: dict[str, Any]) -> bool:
     """Whether a job's dealbreakers keep it from a run: it has one, and you haven't picked it."""
     return bool(job.get("dealbreakers")) and not job.get("priority")
+
+
+def held_said(jobs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What a run's field report says it left alone for your dealbreakers (#606), newest first, as `line`, with the
+    `jobs` it names, each `id` and `name` in the order they come, for the page to link. None when it's none. Each job
+    has its hits, from check(), under "dealbreakers"."""
+    if not jobs:
+        return None
+    named = sorted(jobs, key=lambda job: -job["id"])[:REPORT_NAMED]
+    each = []
+    for job in named:
+        why = "; ".join(hit.get("short") or hit["label"] for hit in job["dealbreakers"])
+        each.append(f"{job['company']} ({why[:1].lower()}{why[1:]})")
+    if len(jobs) > len(named):
+        each.append(f"{len(jobs) - len(named)} more")
+    listed = each[0] if len(each) == 1 else f"{', '.join(each[:-1])} and {each[-1]}"
+    return {"line": f"Held back {len(jobs)} by your dealbreakers: {listed}.",
+            "jobs": [{"id": job["id"], "name": job["company"]} for job in named]}
 
 
 # ---------- search.toml ----------
@@ -196,6 +219,23 @@ def flag_labels(cfg: dict[str, Any]) -> list[str]:
             if isinstance(entry, list) and entry and isinstance(entry[0], str)]
 
 
+def offered(cfg: dict[str, Any]) -> list[str]:
+    """The flags Settings › Dealbreakers lists: all but good news, which nobody rules a job out for, and which one wrong
+    tick beside No visa sponsorship would (#639). Good news is a flag that adds points, or an offer of sponsorship at no
+    cost. One you've already ticked is listed whatever it is, so you can untick it."""
+    ticked = rules(cfg)["flags"]
+    good = {str(entry[0]) for entry in (cfg.get("scoring") or {}).get("flags") or [] if isinstance(entry, list) and len(entry) > 2
+            and isinstance(entry[2], int | float) and (entry[2] < 0 or entry[2] == 0 and phrases.names(str(entry[1])) == {"sponsors"})}
+    return [label for label in flag_labels(cfg) if label not in good or label in ticked]
+
+
+def warning_flags(labels: list[str], cfg: dict[str, Any]) -> list[str]:
+    """Which of a job's flags you've said matter against it: one that costs points, or is a dealbreaker. Those are
+    coloured as warnings and quoted in Before you apply, and the rest are marks alone (#627)."""
+    points, ruled_out = score.flag_points(labels, cfg), rules(cfg)["flags"]
+    return [label for label in labels if points.get(label, 0) > 0 or label in ruled_out]
+
+
 def _held(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the file holds under [dealbreakers], key by key, or None for a key it doesn't have."""
     raw = cfg.get(TABLE)
@@ -213,7 +253,7 @@ def view() -> dict[str, Any]:
     cfg = tomllib.loads(settings._read())
     found = rules(cfg)
     values = {key: list(found[key]) if isinstance(found[key], tuple) else found[key] for key in KEYS}
-    return {"version": _version(cfg), "editable": not store.IS_EXAMPLE, "values": values, "flags": flag_labels(cfg),
+    return {"version": _version(cfg), "editable": not store.IS_EXAMPLE, "values": values, "flags": offered(cfg),
             "currency": pay.settings(cfg)["currency"], "problems": problems(cfg)}
 
 
@@ -327,6 +367,7 @@ def _as_shown(row, cfg: dict[str, Any], today: date) -> dict[str, Any]:
     pay range and its flags. Pay is read without comparing it with other postings, which no check needs."""
     job = store.job_dict(row, include_description=True)
     job.update(score.freshness(dict(row), cfg, today))
+    job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
     found = pay.parse(signals.comp_for(dict(row)))
     job["pay_high"], job["pay_currency"] = (round(found.high), found.currency) if found else (None, None)
     return job

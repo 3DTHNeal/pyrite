@@ -17,6 +17,7 @@ from contextlib import closing
 from typing import Any
 
 from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit, util
+from .secondcopy import SETTING as SECOND_FOLDER
 
 CLAUDE_DEFAULT = "Claude Code's default"
 # Claude Code is asked whether it's signed in at most this often, since asking starts it.
@@ -58,7 +59,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           "fields": (
               _model("inbox.model", "Reading mail", "Used when replies are read through Gmail.", mail.DEFAULT_MODEL),
               _model("market.model", "Industry outlooks", "Researches an outlook when you ask for one.", outlook.DEFAULT_MODEL),
-              _model("skills.model", "Skill ages", "Used when research = true under [skills].", outlook.DEFAULT_MODEL),
+              _model("skills.model", "Skill ages", "Used when Look up how long a skill has existed is on, under Daily run.", outlook.DEFAULT_MODEL),
               _model("culture.model", "Employer research", "Researches how an employer works when you ask, from a job's panel.", outlook.DEFAULT_MODEL),
               _model("relocation.model", "Local tax research", "Looks up the local taxes where you live, from Settings › Relocation.",
                      outlook.DEFAULT_MODEL),
@@ -87,7 +88,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      "notes": ("Employers whose mail comes from another domain are listed under [inbox.domains] in profile/search.toml. "
                "docs/mail.md covers setting up either way of reading.",)},
     {"id": "run", "label": "Daily run", "status": None,
-     "intro": "When the pan and the morning Claude run start, and how much the run does.",
+     "intro": "When the board check and the daily run start, and how much the run does.",
      "panels": (
          {"title": "Each morning", "hint": "",
           "fields": (
@@ -101,7 +102,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("run.cover_letters", "switch", "Write a cover letter with each resume", default=True),
               _field("skills.research", "switch", "Look up how long a skill has existed",
                      "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
-                     "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
+                     "keeping only a dated answer with a source.", default=False),
           )},
          {"title": "Limits on Claude calls",
           "hint": "Off unless you set them. A run stops between calls, never halfway through checking a draft, and its "
@@ -131,7 +132,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "0 turns it off.", default=discover.DEFAULT_GHOST_AFTER_DOWN_DAYS,
                      unset=str(discover.DEFAULT_GHOST_AFTER_DOWN_DAYS), min=0, max=365),
               _field("run.decide_days", "number", "Closing soon within",
-                     "Days before a deadline. The job goes on the to-do list, and the run does it first.",
+                     "Days before a deadline. The job goes on the to-do list, the run does it first, and a draft ready to send goes first.",
                      default=deadline.DECIDE_DAYS, unset=str(deadline.DECIDE_DAYS), min=1, max=60),
               _field("dashboard.reach_out", "switch", "Remind me to reach out after applying",
                      "One to-do item, a day to three after you apply, to write to the hiring manager.", default=True),
@@ -145,7 +146,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("dashboard.notify_mail", "switch", "When mail looks like a reply or a scam",
                      "After each mail check that finds one.", default=False),
               _field("dashboard.notify_closing", "switch", "When a job closes within two days",
-                     "Jobs you've shortlisted, drafted or are fixing, once a day after the pan.", default=False),
+                     "Jobs you've shortlisted, drafted or are fixing, once a day after the board check.", default=False),
               _field("dashboard.notify_health", "switch", "When Pyrite itself needs a look",
                      "When a scheduled run is overdue or failed, Claude calls keep failing, no job board can be read, "
                      "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "
@@ -209,6 +210,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                "the workspace.",)},
 )
 FIELDS: dict[str, dict[str, Any]] = {field["id"]: field for section in SECTIONS for panel in section["panels"] for field in panel["fields"]}
+# Named on the Profile tab, under Workspace and backup, so it's in no section here. secondcopy.save() checks it first.
+FIELDS[SECOND_FOLDER] = _field(SECOND_FOLDER, "folder", "Second folder")
 
 
 def _held(cfg: dict[str, Any], field: dict[str, Any]) -> Any:
@@ -267,6 +270,10 @@ def _clean(field: dict[str, Any], raw: Any) -> Any:
         return raw
     if empty:
         return None
+    if kind == "folder":
+        if not isinstance(raw, str):
+            raise ValueError(f"{label} needs a folder's path.")
+        return raw
     if not isinstance(raw, str) or not store.MODEL_NAME.fullmatch(raw.strip()):
         raise ValueError(f"{label}: that isn't a model's name. Use one such as sonnet or claude-sonnet-5-5.")
     return raw.strip()
@@ -286,8 +293,9 @@ def _check_models(cleaned: dict[str, Any], current: dict[str, Any]) -> None:
                              "Nothing was saved.")
 
 
-def save(body: dict[str, Any]) -> dict[str, Any]:
-    """Set the settings named in `values`, each by its id, and leave every other line of search.toml as it was."""
+def save(body: dict[str, Any], where: str = "on the Settings tab") -> dict[str, Any]:
+    """Set the settings named in `values`, each by its id, and leave every other line of search.toml as it was. `where`
+    is where the save was made, for History."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so settings can't be saved. Point PYRITE_HOME at your own workspace to change them.")
     values = body.get("values")
@@ -321,7 +329,7 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
         problems = store.config_problems(tomllib.loads(updated))
         if problems:
             raise ValueError(f"{problems[0]} Nothing was saved.")
-        profile.keep({"config": text}, "Changed on the Settings tab")
+        profile.keep({"config": text}, f"Changed {where}")
         settings._write(store.CONFIG_PATH, updated)
     return view()
 

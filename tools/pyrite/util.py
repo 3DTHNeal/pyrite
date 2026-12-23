@@ -6,6 +6,7 @@ import re
 import stat
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,34 @@ def plural(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+# What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.
+_FORMULA = tuple("=+-@＝＋－＠")
+
+
+def sheet_cell(value: Any) -> str:
+    """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @. Where a
+    comma is the decimal point, Excel splits a CSV file at semicolons instead, and a line break ends its row there, so
+    what follows either is held to the same (#699)."""
+    text = str(value or "")
+    first, *rest = re.split(r"([;\r\n])", text)
+    if text[:1] in ("\t", "\r", "\n") or text.lstrip().startswith(_FORMULA):
+        first = f"'{first}"
+    # A quote is passed over, since one that starts a cell is read as quoting it.
+    return first + "".join(f"'{part}" if part.replace('"', "").lstrip().startswith(_FORMULA) else part for part in rest)
+
+
 class Busy(PermissionError):
     """The file couldn't be replaced because something else has it open, as Windows refuses while a reader has it."""
+
+
+def read_edited(path: Path) -> str:
+    """The text of a file you edit, with its own line endings, so a save doesn't rewrite every line. A byte-order mark,
+    which Windows PowerShell 5.1 writes, is skipped, since TOML can't read one. Each line is ended once: a program that
+    reads \\r\\n and writes it back as text on Windows leaves \\r\\r\\n, which every editor shows as an ordinary line and
+    TOML refuses. The stray \\r reads as part of that line's end, and goes with the next save."""
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        text = handle.read()
+    return re.sub(r"\r+\n|\r", lambda end: "\r\n" if "\n" in end.group() else "\n", text) if "\r" in text else text
 
 
 def _mode_for(path: Path) -> int:
@@ -67,3 +94,13 @@ def plain_metro_name(name: str) -> str:
     """A metro area's name as the BLS, BEA and Census lists can all be matched on: lower case, single-spaced, and
     without the 'MSA' or 'Metropolitan Statistical Area' each list writes after it in its own way."""
     return _METRO_SUFFIX.sub("", " ".join(name.lower().split()))
+
+
+def clock(at: datetime) -> str:
+    """"7:00 AM", for a time on this computer's clock."""
+    return at.strftime("%I:%M %p").lstrip("0")
+
+
+def day(at: datetime) -> str:
+    """"Tue Dec 22". strftime has no day of the month without its zero that works on every system."""
+    return f"{at:%a %b} {at.day}"

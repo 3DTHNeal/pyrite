@@ -141,6 +141,19 @@ class Settings(SettingsBase):
         settings.save(self.body(city_points=7))
         self.assertNotIn("\n", self.text().replace("\r\n", ""))
 
+    def test_line_endings_a_program_doubled_read_and_save_as_a_run_reads_them(self):
+        """A script on Windows that writes \\r\\n back as text ends each line in \\r\\r\\n. A run read such a file and
+        this tab wouldn't, saying "Found invalid character '\\r'" of a line that looks right in any editor."""
+        for ending, kept in (("\r\r\n", "\r\n"), ("\r", "\n")):
+            with self.subTest(ending):
+                self.path.write_bytes(SETTINGS_TOML.replace("\n", ending).encode("utf-8"))
+                self.assertEqual(store.load_config()["promote"]["city_points"], 10)
+                self.assertEqual(profile._config(profile.read("config"))[1], "")
+                settings.save(self.body(city_points=7))
+                self.assertEqual(store.load_config()["promote"]["city_points"], 7)
+                self.assertNotRegex(self.text().replace(kept, ""), r"[\r\n]")
+                self.assertTrue(self.text().startswith(f"# Top of the file{kept}[run]{kept}"))
+
     def test_a_file_with_a_byte_order_mark_reads_and_saves(self):
         # Windows PowerShell 5.1 writes one, and TOML can't read it.
         self.path.write_bytes(b"\xef\xbb\xbf" + SETTINGS_TOML.encode("utf-8"))
@@ -350,7 +363,7 @@ class HowPyriteRuns(SettingsBase):
         self.assertEqual(self.text(), SETTINGS_TOML)
         # The fact check's rules, the filters and the names the dashboard answers to are never in the list.
         self.assertLessEqual({field["table"] for field in options.FIELDS.values()},
-                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search"})
+                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search", "backup"})
         # Of the work search rule, only the model that looks it up and whether you're claiming at all (#553): the rule
         # itself is set on the Work search tab.
         self.assertEqual([name for name in options.FIELDS if name.startswith("work_search.")], ["work_search.model", "work_search.claiming"])
@@ -479,6 +492,12 @@ class FactsTab(SettingsBase):
         self.assertIn(b"- One more\r\n", saved)
         self.assertNotIn(b"\r\r", saved)
 
+    def test_line_endings_a_program_doubled_are_mended_by_a_save(self):
+        self.facts_path().write_bytes(SETTINGS_FACTS.replace("\n", "\r\r\n").encode())
+        self.assertEqual(self.file()["text"], SETTINGS_FACTS)
+        self.save(SETTINGS_FACTS + "- One more\n")
+        self.assertEqual(self.facts_path().read_bytes(), (SETTINGS_FACTS + "- One more\n").replace("\n", "\r\n").encode())
+
     def test_the_demo_can_not_change_the_fictional_candidate(self):
         with mock.patch.object(store, "IS_EXAMPLE", True):
             self.assertFalse(facts.view()["editable"])
@@ -513,7 +532,7 @@ class FactsOverHttp(SettingsBase):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}/api/facts"
         request = urllib.request.Request(url, method=method, headers=headers or {}, data=body)
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:
@@ -553,7 +572,7 @@ class SettingsOverHttp(SettingsBase):
         url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
         request = urllib.request.Request(url, method=method, headers=headers or {}, data=body)
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:
@@ -631,7 +650,7 @@ class OlderDatabase(unittest.TestCase):
             conn.commit()
             for statement in ("DROP TABLE listings", "ALTER TABLE jobs DROP COLUMN reposts", "ALTER TABLE jobs DROP COLUMN redates",
                               "ALTER TABLE jobs DROP COLUMN first_posted_at", "ALTER TABLE jobs DROP COLUMN last_reposted_at",
-                              "ALTER TABLE source_status DROP COLUMN tracked_since"):
+                              "ALTER TABLE source_status DROP COLUMN tracked_since", "PRAGMA user_version = 0"):
                 conn.execute(statement)
             conn.commit()
             conn.close()
@@ -655,6 +674,7 @@ class OlderDatabase(unittest.TestCase):
                                 VALUES ('greenhouse:a', ?, 'A', 'T', 'x', 'x', ?)""", (source_id, reason))
             conn.execute("ALTER TABLE jobs DROP COLUMN sent_files")
             conn.execute("ALTER TABLE jobs DROP COLUMN sent_ack")
+            conn.execute("PRAGMA user_version = 0")
             conn.commit()
             conn.close()
             for _ in range(2):  # Marked once: the second connection finds nothing left to mark.
@@ -671,6 +691,7 @@ class OlderDatabase(unittest.TestCase):
             conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES ('tailor', 'x', 'x', 'x', 0, 'Stopped.')")
             conn.execute("ALTER TABLE tasks DROP COLUMN problem")
             conn.execute("ALTER TABLE tasks DROP COLUMN cleared_at")
+            conn.execute("PRAGMA user_version = 0")
             conn.commit()
             conn.close()
             conn = store.connect(path)

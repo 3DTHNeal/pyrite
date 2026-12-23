@@ -50,6 +50,23 @@ class Achievements(support.ProfileSection):
         notes = self.draft("achievements", {"sections": sections})["notes"]
         self.assertTrue(any("Never mention" in note for note in notes), notes)
 
+    def test_a_line_from_a_blocked_draft_says_which_fact_it_disagrees_with(self):
+        for text, facts in (("Hired 9 engineers", ["Hired 4 engineers; 2 promoted"]), ("Hired 4 engineers", []),
+                            ("Cut test time 60%", []), ("Hired 9 engineers and cut motion-controller boot time from 42 s to 5 s",
+                                                        ["Hired 4 engineers; 2 promoted", "Cut motion-controller boot time from 42 s to 9 s"])):
+            with self.subTest(text=text):
+                sections = self.fact_sections()
+                sections[1]["items"].append({"line": None, "text": text, "blocked": True})
+                self.assertEqual(self.draft("achievements", {"sections": sections})["preview"]["clashes"],
+                                 [{"text": text, "facts": facts}] if facts else [])
+        # A fact you add yourself isn't asked about, nor is one the save takes off.
+        sections = self.fact_sections()
+        sections[1]["items"].append({"line": None, "text": "Hired 9 engineers"})
+        self.assertEqual(self.draft("achievements", {"sections": sections})["preview"]["clashes"], [])
+        sections[1]["items"] = [item for item in sections[1]["items"] if not item["text"].startswith("Hired 4")]
+        sections[1]["items"][-1]["blocked"] = True
+        self.assertEqual(self.draft("achievements", {"sections": sections})["preview"]["clashes"], [])
+
     def test_the_builder_writes_one_line_and_its_wording_rule(self):
         built = achievements_section.compose({"did": "Cut nightly regression time", "before": "6 hours", "after": "50 minutes",
                                "where": "on the shared CI farm", "role": "Senior Firmware Engineer"})

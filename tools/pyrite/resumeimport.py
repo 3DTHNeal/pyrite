@@ -353,7 +353,7 @@ def _pdf_text(path: Path) -> str:
     though, and that reads better in the default order, a column at a time.
     """
     if not shutil.which("pdftotext"):
-        raise Refused("Reading a PDF needs poppler's pdftotext, which Git for Windows includes. "
+        raise Refused(f"Reading a PDF needs poppler's pdftotext. {doctor.PDFTOTEXT_HELP} "
                       "Or save the resume as .docx or .txt and import that.")
     text = _pdftotext(path, "-layout")
     if _two_columns(text):
@@ -526,6 +526,16 @@ def _fields(text: str) -> list[str]:
         else:
             parts.append(part)
     return parts
+
+
+# An entry under Education, Certifications and the like: its fields come apart at a bar, a dot, a tab or a wide gap, and a
+# spaced dash stays, since it's as often part of the name, as in "Solutions Architect – Associate" (#306).
+ENTRY_SEP = re.compile(r"\s*(?:\||\t+| {3,})\s*|\s+[•·●◦]\s+")
+
+
+def _entry_fields(text: str) -> list[str]:
+    # A dash left at either end stood between the entry and its dates, which are out of it by now.
+    return [part for part in (_trim(re.sub(r"^\s*[–—-]\s|\s[–—-]\s*$", "", piece)) for piece in ENTRY_SEP.split(text)) if part]
 
 
 COMPANY_ENDINGS = re.compile(r"^(?:inc|llc|ltd|plc|corp|co|gmbh|lp|llp|pc|sa|ag|bv)\.?$", re.I)
@@ -817,7 +827,7 @@ def convert(lines: list[Line], name: str = "") -> Draft:
         if i == named:
             first, *rest = [p for p in re.split(r"\s*(?:\||\t+| {3,})\s*", line.text) if p] or [""]
             first = first.strip()
-            if name and first.lower() == name.lower():
+            if name and " ".join(first.split()).casefold() == " ".join(name.split()).casefold():
                 first = name  # The name as search.toml spells it, which the assay looks for.
             elif first.isupper():
                 first = first.title()
@@ -867,10 +877,26 @@ def convert(lines: list[Line], name: str = "") -> Draft:
                 entry = line.text
                 if not line.bullet:
                     dates, remainder = _dates(entry)
-                    entry = ", ".join(_fields(remainder) + [dates]) if dates else ", ".join(_fields(entry))
+                    entry = ", ".join([*_entry_fields(remainder), *([dates] if dates else [])])
                 out.append(f"- {entry}")
     text = "\n".join(out).strip() + "\n"
     return Draft(text, notes, doctor.master_problems(text, "resume", name))
+
+
+# Words a resume may open with that are nobody's name.
+NOT_A_NAME = {"curriculum", "vitae", "resume", "résumé", "cv"}
+
+
+def with_name(text: str, name: str) -> str:
+    """The resume with its name line, the first "# " one, changed to `name`."""
+    return re.sub(r"(?m)^# .*$", lambda _: f"# {name}", text, count=1)
+
+
+def likely_same(found: str, name: str) -> bool:
+    """Whether two names look like one person's, as "Jordan A. Ellis" and "Jordan Ellis" do, rather than a title or a
+    heading read as a name. It only decides which of the two is picked to start with."""
+    one, two = ({word.casefold() for word in re.findall(r"[^\W\d_]{2,}", part)} for part in (found, name))
+    return bool(one & two) and not one & NOT_A_NAME
 
 
 def draft(path: Path, name: str = "") -> Draft:

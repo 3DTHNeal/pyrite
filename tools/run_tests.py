@@ -1,0 +1,288 @@
+"""Runs the test suite in parallel, one process to a module, and holds the run to every test discover would run.
+
+    python tools/run_tests.py                        the whole suite, as CI runs it
+    python tools/run_tests.py test_todo test_flags   only these modules
+    python tools/run_tests.py -j 2                   at most two processes at once
+    python tools/run_tests.py --coverage             measured too: `python -m coverage report` then reads the total
+
+`python -m unittest discover -s tools/tests` runs the same tests in one process, which takes over twice as long. The
+standard library only, as the suite is.
+
+First a process of its own asks discover for every test's id. Then each module runs in a process of its own, and the
+few long ones in several, each taking its share of the tests. A worker writes down every test it ran, and the run fails
+unless that's exactly discover's list. It also fails for a failed test, a worker that crashed, was stopped or ended with
+an error after its tests, and a module with no tests. A failed worker's whole output is printed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tools" / "tests"
+# Modules far longer than the rest, and how many processes share each. A run can't be shorter than its longest process.
+SPLIT = {"test_assay_gaps": 8, "test_title_corpus": 4, "test_autofill": 4, "test_confirm_line": 3, "test_job_panel": 3,
+         "test_announce": 2}
+# support.py stops a test that hangs. This is for a process that hangs outside one, and is under CI's limit for the job.
+WORKER_LIMIT_SECONDS = 20 * 60
+
+
+def flat(suite: unittest.TestSuite) -> Iterator[Any]:
+    """Each test in a suite, in the order the suite would run them."""
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from flat(item)
+        else:
+            yield item
+
+
+def found(folder: str, pattern: str) -> list[Any]:
+    return list(flat(unittest.TestLoader().discover(folder, pattern=pattern)))
+
+
+def write_list(folder: str, out: Path) -> None:
+    """Every test's id: as discover finds them all, and by module. A module that doesn't import is one failing test."""
+    out.write_text(json.dumps({
+        "all": [test.id() for test in found(folder, "test*.py")],
+        "modules": {path.stem: [test.id() for test in found(folder, path.name)] for path in Path(folder).glob("test*.py")},
+    }), encoding="utf-8")
+
+
+class Recorder(unittest.TextTestResult):
+    """Writes down each test the run came to, those it skipped among them."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.waiting: list[Any] = []
+        self.ran: list[str] = []
+        self.reasons: list[str] = []
+
+    def came_to(self, test: Any) -> bool:
+        """Whether this is the first word of a test."""
+        for at, other in enumerate(self.waiting):
+            if other is test:
+                self.ran.append(self.waiting.pop(at).id())
+                return True
+        return False
+
+    def startTest(self, test: Any) -> None:
+        self.came_to(test)
+        super().startTest(test)
+
+    def addSkip(self, test: Any, reason: str) -> None:
+        # A class or module that skips in its set-up says so once, and its tests never start.
+        whole = re.fullmatch(r"setUp(Class|Module) \((.+)\)", test.id())
+        if whole:
+            for other in list(self.waiting):
+                kind = type(other)
+                if whole[2] == (f"{kind.__module__}.{kind.__qualname__}" if whole[1] == "Class" else kind.__module__):
+                    self.came_to(other)
+                    self.reasons.append(reason)
+        else:
+            self.came_to(test)
+            self.reasons.append(reason)
+        super().addSkip(test, reason)
+
+
+def work(folder: str, module: str, part: int, parts: int, out: Path) -> int:
+    """Runs one module's tests, or one part's share of them, as `python -m unittest` would."""
+    tests = found(folder, f"{module}.py")[part - 1::parts]
+    kept: list[Recorder] = []
+
+    def recorder(*args: Any, **kwargs: Any) -> Recorder:
+        kept.append(Recorder(*args, **kwargs))
+        kept[0].waiting = list(tests)
+        return kept[0]
+
+    # The warnings unittest's own command line shows. support.py counts what's left open from them.
+    runner = unittest.TextTestRunner(resultclass=recorder, warnings=None if sys.warnoptions else "default")
+    passed = runner.run(unittest.TestSuite(tests)).wasSuccessful()
+    result = kept[0]
+    failed = [test.id() for test, _ in result.failures + result.errors] + [test.id() for test in result.unexpectedSuccesses]
+    out.write_text(json.dumps({"ran": result.ran, "skipped": result.reasons, "failed": failed}), encoding="utf-8")
+    return 0 if passed else 1
+
+
+class Worker:
+    """A process running one module, or one part of it."""
+
+    def __init__(self, module: str, part: int, parts: int, ids: list[str], scratch: Path, coverage: bool):
+        self.label = module if parts == 1 else f"{module} {part}/{parts}"
+        self.ids = ids
+        self.log, self.out = scratch / f"{module}.{part}.log", scratch / f"{module}.{part}.json"
+        # Kept apart from any data already in the folder, and combined at the end.
+        measured = ["-m", "coverage", "run", "--parallel-mode", f"--data-file={scratch / 'coverage'}"] if coverage else []
+        self.command = [sys.executable, *measured, str(Path(__file__).resolve()), "--worker", str(TESTS), module, str(part), str(parts),
+                        str(self.out)]
+        self.ran: list[str] = []
+        self.skipped: list[str] = []
+        self.failed: list[str] = []
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        self.started = time.monotonic()
+        # Into a file, not a pipe: a browser a crashed test left behind can't then keep this waiting.
+        with self.log.open("wb") as log:
+            self.process = subprocess.Popen(self.command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+
+    def stop(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+
+    def problem(self) -> str | None:
+        """What went wrong, once it has ended, or "" for nothing. None while it runs."""
+        assert self.process
+        code = self.process.poll()
+        self.seconds = time.monotonic() - self.started
+        if code is None:
+            if self.seconds < WORKER_LIMIT_SECONDS:
+                return None
+            self.stop()
+            return f"stopped after {WORKER_LIMIT_SECONDS} seconds"
+        if not self.out.exists():
+            return f"ended before its tests did, with exit code {code}"
+        said = json.loads(self.out.read_text(encoding="utf-8"))
+        self.ran, self.skipped, self.failed = said["ran"], said["skipped"], said["failed"]
+        if self.failed:
+            return f"{len(self.failed)} failed"
+        if code:
+            return f"its tests passed, then it ended with exit code {code}"
+        if not self.ids:
+            return "has no tests"
+        return unlike(self.ids, self.ran, "It was given", "It ran")
+
+
+def unlike(wanted: list[str], got: list[str], these: str, those: str) -> str:
+    """How two lists of tests differ, or "" when they hold the same ones the same number of times."""
+    left, right = Counter(wanted), Counter(got)
+    if left == right:
+        return ""
+    lines = [f"{these} {count(len(wanted))}. {those} {count(len(got))}."]
+    for only, name in ((left - right, these), (right - left, those)):
+        ids = sorted(only.elements())
+        lines += [f"  Only in the {'first' if name == these else 'second'}: {test}" for test in ids[:20]]
+        if len(ids) > 20:
+            lines.append(f"  and {len(ids) - 20} more")
+    return "\n".join(lines)
+
+
+def count(number: int) -> str:
+    return f"{number:,} test{'' if number == 1 else 's'}"
+
+
+def say(text: str) -> None:
+    """Prints whatever the console can show, now rather than when a buffer fills."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(text.encode(encoding, "replace").decode(encoding), flush=True)
+
+
+def show(log: Path) -> None:
+    """A worker's output, byte for byte: it was written in this computer's own encoding, whichever that is."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(log.read_bytes().rstrip() + b"\n\n")
+    sys.stdout.flush()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the test suite in parallel.")
+    parser.add_argument("modules", nargs="*", metavar="module", help="run only these, such as test_todo")
+    # Browsers take memory as well as a core each, so a computer with many cores still runs eight.
+    parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8), help="processes at once (default: %(default)s)")
+    parser.add_argument("--coverage", action="store_true", help="measure coverage into .coverage")
+    args = parser.parse_args(argv)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="pyrite-tests-", ignore_cleanup_errors=True) as tmp:
+        return run(args.modules, max(1, args.jobs), args.coverage, Path(tmp), started)
+
+
+def run(chosen: list[str], jobs: int, coverage: bool, scratch: Path, started: float) -> int:
+    listed = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--list", str(TESTS), str(scratch / "list.json")], cwd=ROOT,
+                            stdin=subprocess.DEVNULL)
+    if listed.returncode:
+        say(f"FAILED: the tests couldn't be listed (exit code {listed.returncode}).")
+        return 1
+    tests = json.loads((scratch / "list.json").read_text(encoding="utf-8"))
+    modules: dict[str, list[str]] = tests["modules"]
+    chosen = [name.removesuffix(".py") for name in chosen]
+    unknown = [name for name in chosen if name not in modules]
+    if unknown or not modules:
+        say(f"No such test module in {TESTS}: {', '.join(unknown)}" if unknown else f"No test modules in {TESTS}")
+        return 2
+    apart = unlike(tests["all"], [test for ids in modules.values() for test in ids], "discover finds", "The modules here hold")
+    if apart:
+        say(f"FAILED: this wouldn't run what discover does.\n{apart}")
+        return 1
+
+    # The longest first, so none is left running alone at the end: the split ones, then by the size of the file.
+    names = sorted(set(chosen) or modules, key=lambda name: (name not in SPLIT, -(TESTS / f"{name}.py").stat().st_size, name))
+    waiting = []
+    for name in names:
+        parts = max(1, min(SPLIT.get(name, 1), len(modules[name])))
+        waiting += [Worker(name, part, parts, modules[name][part - 1::parts], scratch, coverage) for part in range(1, parts + 1)]
+    wide = max(len(worker.label) for worker in waiting)
+    running: list[Worker] = []
+    done: list[Worker] = []
+    bad: list[tuple[Worker, str]] = []
+    try:
+        while waiting or running:
+            while waiting and len(running) < jobs:
+                running.append(waiting.pop(0))
+                running[-1].start()
+            time.sleep(0.05)
+            for worker in list(running):
+                problem = worker.problem()
+                if problem is None:
+                    continue
+                running.remove(worker)
+                done.append(worker)
+                say(f"{'FAILED' if problem else 'ok':6} {worker.label:{wide}} {count(len(worker.ran)):>10} {worker.seconds:4.0f} s")
+                if problem:
+                    bad.append((worker, problem))
+                    say(problem)
+                    show(worker.log)
+    finally:
+        for worker in running:
+            worker.stop()
+
+    skipped = Counter(reason for worker in done for reason in worker.skipped)
+    ran = [test for worker in done for test in worker.ran]
+    wanted = [test for name in names for test in modules[name]]
+    # Each worker was held to its share, so this only fails if the shares themselves were cut wrong.
+    apart = "" if bad else unlike(wanted, ran, "discover finds", "This ran")
+    every = "" if bad or apart else f", {'every one discover finds' if not chosen else 'every one in the modules named'}"
+    say(f"\nRan {count(len(ran))}{every}, in {time.monotonic() - started:.0f} s with {jobs} at a time.")
+    for reason, times in skipped.most_common():
+        say(f"  {times} skipped: {reason}")
+    for worker, problem in bad:
+        say(f"FAILED {worker.label}: {problem}")
+        for test in worker.failed:
+            say(f"  {test}")
+    if bad or apart:
+        say(apart or f"FAILED: {len(bad)} of {len(done)} processes. The output of each is above.")
+    combined = 0
+    if coverage:
+        # Named one by one: given the folder, combine looks only for files named as the result will be.
+        data = [str(path) for path in sorted(scratch.glob("coverage.*"))]
+        combined = subprocess.run([sys.executable, "-m", "coverage", "combine", "--quiet", *data], cwd=ROOT).returncode
+    return 1 if bad or apart else combined
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--list"]:
+        write_list(sys.argv[2], Path(sys.argv[3]))
+    elif sys.argv[1:2] == ["--worker"]:
+        sys.exit(work(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), Path(sys.argv[6])))
+    else:
+        sys.exit(main())

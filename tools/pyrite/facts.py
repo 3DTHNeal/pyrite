@@ -26,11 +26,7 @@ def _path(key: str):
 
 def _read(key: str) -> str:
     path = _path(key)
-    if not path.exists():
-        return ""
-    # newline="" keeps the file's own line endings, so the version matches what's on disk.
-    with open(path, encoding="utf-8", newline="") as handle:
-        return handle.read()
+    return util.read_edited(path) if path.exists() else ""
 
 
 def _version(text: str) -> str:

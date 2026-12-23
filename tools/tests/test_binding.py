@@ -170,7 +170,7 @@ class Binding(unittest.TestCase):
         for line in wrong:
             with self.subTest(line):
                 self.assertTrue(resume_errors(cite_all(RESUME) + line + "\n"), line)
-        # The one it still misses: the right numbers in another unit. A number keeps its value and scale, not its unit.
+        # The right numbers in another unit only warn (test_units): a number keeps its value and scale, not its unit.
         self.assertEqual(resume_errors(cite_all(RESUME) + "- Cut motion-controller boot time from 42 ms to 9 ms. [#boot]\n"), [])
 
     def test_an_id_given_twice_is_named(self):

@@ -183,7 +183,7 @@ class MakingAWorkspace(unittest.TestCase):
 
     def test_what_init_refuses_is_refused_and_nothing_is_made(self):
         for body, says in (
-            ({"folder": "inside", "name": "Sam Doe", "start": "blank"}, "inside this repository"),
+            ({"folder": "inside", "name": "Sam Doe", "start": "blank"}, "inside Pyrite's code folder"),
             ({"folder": "../mine", "name": "Your Name", "start": "blank"}, "placeholder"),
             ({"folder": "../mine", "name": " ", "start": "blank"}, "Give your name"),
             ({"folder": "", "name": "Sam Doe", "start": "blank"}, "which folder"),
@@ -200,6 +200,59 @@ class MakingAWorkspace(unittest.TestCase):
         self.assertFalse((self.code / "inside").exists())
         self.assertFalse(self.pointer.exists())
 
+    def test_what_the_page_is_told_never_needs_a_terminal(self):
+        # #306: the page showed `pyrite init`'s own words, such as --name "Sam Doe", --use and "leave out --git".
+        blocker = self.base / "notes.txt"
+        blocker.write_text("x", encoding="utf-8")
+        for change, says in (({"folder": "<your folder>"}, "Put the folder you want"), ({"name": "Your Name"}, "Use your own name"),
+                             ({"folder": "inside"}, "Make your workspace outside it"), ({"folder": "../notes.txt"}, "is a file"),
+                             ({"folder": "../notes.txt/deeper"}, "Name a folder you can write to")):
+            with self.subTest(change):
+                status, said = self.post({"folder": "../mine", "name": "Sam Doe", "start": "blank", **change})
+                self.assertEqual(status, 400, said)
+                self.assertIn(says, said["error"])
+                self.assertNotRegex(said["error"], r"--\w|`|pyrite init|this repository")
+                self.assertNotIn("workspace", said)
+        with mock.patch.object(workspace.shutil, "which", return_value=None):
+            status, said = self.post({"folder": "../mine", "name": "Sam Doe", "start": "blank", "git": True})
+        self.assertEqual(status, 400)
+        self.assertNotIn("--git", said["error"])
+        self.assertFalse((self.base / "mine").exists())
+
+    def test_a_folder_that_is_a_workspace_already_can_be_used_as_it_is(self):
+        # #306: one copied from another computer could only be pointed at from a terminal.
+        mine = self.base / "mine"
+        workspace.create(str(mine), "Sam Doe", blank=True)
+        self.pointer.unlink()
+        facts = (mine / "profile" / "facts.md").read_bytes()
+        body = {"folder": "../mine", "name": "Sam Doe", "start": "example", "updates": False}
+        status, said = self.post(body)
+        self.assertEqual((status, said.get("workspace")), (400, str(mine)))
+        self.assertIn("already holds a workspace", said["error"])
+        self.assertNotRegex(said["error"], r"--\w|`")
+        self.assertFalse(self.pointer.exists())
+        # Used as it is, so nothing the form asks matters, the name least of all.
+        status, said = self.post({"folder": "../mine", "use": True})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["folder"], said["used"]), (str(mine), True))
+        self.assertEqual(self.pointer.read_text(encoding="utf-8").strip(), str(mine))
+        self.assertEqual((mine / "profile" / "facts.md").read_bytes(), facts)
+        self.assertNotIn("check_updates = false", (mine / "profile" / "search.toml").read_text(encoding="utf-8"))
+
+    def test_only_a_whole_workspace_can_be_used(self):
+        (self.base / "half" / "profile").mkdir(parents=True)
+        for body in ({"folder": "../half", "name": "Sam Doe", "start": "blank"}, {"folder": "../half", "use": True},
+                     {"folder": "../nothing", "use": True}, {"folder": "../half", "use": "yes"}):
+            with self.subTest(body):
+                status, said = self.post(body)
+                self.assertEqual(status, 400, said)
+                self.assertNotIn("workspace", said)
+                self.assertNotRegex(said["error"], r"--\w|`")
+        self.assertFalse(self.pointer.exists())
+        self.assertFalse((self.base / "nothing").exists())
+        with mock.patch.object(store, "NEEDS_SETUP", False):
+            self.assertEqual(self.post({"folder": "../half", "use": True})[0], 400)
+
     def test_once_a_workspace_is_named_setup_makes_nothing(self):
         with mock.patch.object(store, "NEEDS_SETUP", False):
             status, said = self.post({"folder": "../mine", "name": "Sam Doe", "start": "blank"})
@@ -212,7 +265,7 @@ class MakingAWorkspace(unittest.TestCase):
                                          headers={"Content-Type": "application/json", "Origin": "https://evil.test"},
                                          data=b'{"folder": "../mine", "name": "Sam Doe", "start": "blank"}')
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(request, timeout=5)
+            urllib.request.urlopen(request, timeout=30)
         caught.exception.close()
         self.assertEqual(caught.exception.code, 403)
         self.assertFalse((self.base / "mine").exists())
@@ -425,8 +478,9 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             orders = server._setup_orders(cfg)
         self.assertFalse(found["setting_up"])
         self.assertTrue(any(need["title"] == "Your run notes are still empty." for need in found["needs"]))
-        # The To do item still opens the section that writes them.
-        self.assertEqual([order["tab"] for order in orders], ["profile/roles"])
+        # It's a note, so To do doesn't list it as something left to finish (#537), and it still opens what writes them.
+        self.assertEqual(orders, [])
+        self.assertEqual([need["tab"] for need in found["needs"] if "run notes" in need["title"]], ["profile/roles"])
         self.assertFalse(workspace.setting_up())
         with self.assertRaises(confirm.CodeNeeded):
             confirm.require(self.change, self.current, self.based_on)

@@ -134,7 +134,8 @@ def refusal(conn, job) -> str | None:
 
 
 def save_questions(conn, job_id: int, text: Any) -> list[dict[str, Any]]:
-    """Save the questions for a job, keeping an answer already drafted for a question asked the same way."""
+    """Save the questions for a job, keeping an answer already drafted for a question asked the same way. A run is
+    started with `begin` or `start` instead, which save them as part of its claim."""
     job = get_job(conn, job_id)
     problem = refusal(conn, job)
     if problem:
@@ -157,13 +158,29 @@ def states(conn) -> dict[int, dict[str, Any]]:
     return claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, "The run stopped without finishing. The answers that passed before it are kept.")
 
 
-def begin(conn, job_id: int) -> None:
-    claude_code.claim(conn, job_id, refusal, STARTED)
+def begin(conn, job_id: int, questions: Any = None) -> None:
+    """Claim the job for one run, with the questions pasted for it, if any. They're saved while the claim is held, so of
+    two posts together, the one that's refused never writes its questions over those the other's run reads (#261)."""
+    if questions is not None:
+        parse_questions(questions)  # Refused here, before anything is held.
+
+    def refused(conn, job) -> str | None:
+        problem = refusal(conn, job)
+        if problem is None and questions is not None:
+            save_questions(conn, job_id, questions)
+        return problem
+    try:
+        claude_code.claim(conn, job_id, refused, STARTED)
+    except BaseException:
+        conn.rollback()  # A save that failed, as on a full disk, mustn't leave the database held.
+        raise
 
 
-def start(conn, job_id: int) -> None:
-    claude_code.start_run(conn, job_id, "answers", refusal=refusal, begin=begin, failed=FAILED, find=find_claude, cwd=ROOT,
-                          cannot="the answers can't be drafted", name="drafting the answers")
+def start(conn, job_id: int, questions: Any = None) -> None:
+    if questions is not None:
+        parse_questions(questions)  # First, so a question that's too long is said before anything about Claude.
+    claude_code.start_run(conn, job_id, "answers", refusal=refusal, begin=lambda conn, job_id: begin(conn, job_id, questions),
+                          failed=FAILED, find=find_claude, cwd=ROOT, cannot="the answers can't be drafted", name="drafting the answers")
 
 
 def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: dict[int, list[str]],
@@ -207,6 +224,7 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
     """Draft an answer to every question that has none that passed. Returns whether every question has one now."""
+    claude_code.note_process(conn, job_id, STARTED)
     job = get_job(conn, job_id)
     folder_rel = job["app_folder"]
     folder = ROOT / folder_rel

@@ -133,7 +133,7 @@ class ScheduledRuns(Health):
     def test_a_run_waiting_its_turn_isnt_overdue(self):
         self.healthy_runs(NOON - timedelta(days=1))
         self.task(tasks.SWEEP, NOON.replace(hour=5, minute=20))
-        with mock.patch.object(health.tasks, "waiting", return_value={tasks.CLAUDE: {"behind": "pan"}}):
+        with mock.patch.object(health.tasks, "waiting", return_value={tasks.CLAUDE: {"behind": "board check"}}):
             self.assertEqual(self.check("run")["state"], health.OK)
 
     def test_a_pause_that_ended_today_doesnt_make_runs_overdue(self):

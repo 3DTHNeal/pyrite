@@ -23,7 +23,7 @@ profileStep("companies", {
     const form = memo.form;
     const off = !ctx.editable;
     const known = Object.fromEntries(data.boards.map((b) => [b.was, b]));
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const pasted = h("div", { class: "stack", "aria-live": "polite" });
     let lastPasted = null;
     const send = profileDrafter(ctx, (result, err) => {
@@ -112,7 +112,9 @@ profileStep("companies", {
         draw();
         showPasted();
         changed(true);
+        pasteField.focus();
       } }, "Add to the watchlist");
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); add.click(); } });
       fill(pasted, h("div", { class: "profile-board-found" },
         h("div", { class: "row" }, pill("info", kinds[board.kind]), h("b", {}, where(board))),
         profileField("Company name", name),
@@ -247,7 +249,7 @@ profileStep("companies", {
           pasteField, pasted),
         h("section", { class: "panel stack", "aria-label": "Watched boards" },
           heading,
-          h("small", { class: "muted" }, "Read every morning. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site."),
+          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site."),
           list),
         h("section", { class: "panel stack", "aria-label": "Check by hand" },
           h("h3", { class: "profile-sub" }, "Check by hand"),

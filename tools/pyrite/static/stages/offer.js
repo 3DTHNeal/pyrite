@@ -82,6 +82,16 @@ function offerCloseEditor(ctx, job, part, fields) {
   if (button) button.focus();
 }
 
+// Once one part is saved, the page drawn again with it, saying so, and focus on the button that opens it again: the
+// nearest thing to the Save that's gone is another part's (#707). Focus you moved on while it saved stays where it is.
+async function offerSaved(job, part, save, said) {
+  const here = focusLost() || document.activeElement === save;
+  await refresh();
+  announce(said);
+  const button = here && $("stage-page").querySelector(`.offer-card[data-offer="${job.id}"] [data-open="${part}"]`);
+  if (button) focusPut(button);
+}
+
 // Where a job still in play stands, in a few words.
 const offerWhen = (job) => (job.status === "offer" ? `Offer ${shortDate(job.offer_at || job.status_changed_at)}`
   : job.status === "interviewing" ? `Interviewing since ${shortDate(job.interview_at || job.status_changed_at)}`
@@ -302,7 +312,7 @@ function offerTermsForm(job, ctx) {
     }
     forgetDraft(job.id, [...Object.values(OFFER_TERM_DRAFTS), "terms"]);
     delete (ctx.memo.terms || {})[job.id];
-    await refresh();
+    await offerSaved(job, "terms", save, "Terms saved.");
   } }, "Save terms");
   const field = (label, ...controls) => h("div", { class: "offer-field" }, h("span", { class: "offer-field-label" }, label), h("div", { class: "row" }, ...controls));
   return h("div", { class: "offer-terms-form" },
@@ -341,7 +351,7 @@ function offerNotes(job, ctx) {
     }
     forgetDraft(job.id, ["notes"]);
     delete open[job.id];
-    await refresh();
+    await offerSaved(job, "notes", save, "Notes saved.");
   } }, "Save notes");
   return [job.notes ? null : h("p", { class: "muted" }, "The figures go under Terms. Anything else they offered goes here."),
     box,
@@ -403,7 +413,7 @@ function offerMoving(job, detail) {
 
 function offerFit(job) {
   if (!job.fit) return h("p", { class: "muted" }, "Not judged.");
-  return h("p", {}, pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`), " ",
+  return h("p", {}, fitPill(job), " ",
     job.fit_reason ? h("span", { title: job.fit_reason.length > 240 ? job.fit_reason : null }, clip(job.fit_reason, 240)) : null);
 }
 

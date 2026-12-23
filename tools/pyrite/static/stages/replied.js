@@ -257,10 +257,10 @@ function repliedSent(job, detail) {
 function repliedPrepRun(job, detail) {
   if (!detail || !detail.can_prep) return null;
   const running = Boolean(job.prep && job.prep.state === "running");
-  const replaces = detail.prep_file ? " The brief you have now stays unless the new one passes." : "";
+  const kept = detail.prep_file ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
   const button = stageAct(job, running ? "Writing interview prep…" : detail.prep_file ? "Redo interview prep" : "Interview prep",
     { action: "interview_prep" }, { cls: "btn small", title: demoTitle(),
-      ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`,
+      ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`,
       done: `Claude is writing the interview prep for ${job.company}.` });
   button.disabled = running || inDemo() || Boolean(detail.prep_blocked);
   if (detail.prep_blocked) button.title = detail.prep_blocked;
@@ -302,7 +302,7 @@ function repliedPrep(ctx, job, detail) {
   const pay = (job.comp || "").trim();
   const short = shortPay(pay);
   const facts = [
-    job.fit ? repliedBlock("Fit", h("p", {}, pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`),
+    job.fit ? repliedBlock("Fit", h("p", {}, fitPill(job),
       job.fit_reason ? [" ", job.fit_reason] : null)) : null,
     repliedBlock("Pay", pay ? h("p", { class: "replied-pay" }, short) : h("p", { class: "muted" }, "The posting gives none. They may ask what you expect, so have a number ready."),
       pay && short !== pay ? h("p", { class: "muted" }, pay) : null),

@@ -24,15 +24,19 @@ profileStep("where", {
       elsewhere: ["", "kept, industry anywhere"], out: ["bad", "dropped"],
     };
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
-    const counted = h("div", { "aria-live": "polite" });
+    const counted = h("div", {});
     const around = h("div", { "aria-live": "polite" });
-    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack" });
     let last = null;
+    let refused = "";
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
+      refused = err ? err.message : "";
       if (result) {
+        // Remote only is how a new workspace starts, so the answer is saved though it may change no file.
+        if (memo.remoteOnly) ctx.change(result.changes, Math.max(result.count, 1), { remote_only: true });
         last = result.preview;
         showTest();
         showProspects();
@@ -41,10 +45,10 @@ profileStep("where", {
         linkPromoted(result);
       }
     });
-    const changed = (now) => send({
+    const changed = (now, test = form.test) => send({
       places: form.places, local: form.local, local_exact: form.local_exact,
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,
-      accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test: form.test,
+      accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test,
       home: form.home, radius_miles: form.radius_miles === "" ? null : Number(form.radius_miles),
     }, now);
 
@@ -88,20 +92,11 @@ profileStep("where", {
       callout.append(h("p", {}, h("a", { href: "#settings/ranking" }, "Settings › Cities and industries")));
     }
 
-    const adder = (placeholder, button, list) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
-        field.value = "";
-        field.focus();
-        draw();
-        changed(true);
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
+    const adder = (placeholder, button, list) => profileAdder(ctx, placeholder, button, (value) => {
+      if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
+      draw();
+      changed(true);
+    }, { whole: () => list === form.places });
 
     const toggle = (key, label) => {
       const box = h("input", { type: "checkbox", checked: form[key], disabled: off });
@@ -115,10 +110,10 @@ profileStep("where", {
     function showTest() {
       const test = last && last.test;
       if (!form.test.trim() || !test) {
-        fill(tested, h("p", { class: "muted" }, "Type a location to see how the filters would judge it."));
+        profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a location to see how the filters would judge it."));
         return;
       }
-      fill(tested,
+      profileFillTried(tested, form.test,
         h("p", { class: "row" }, kindPill(test.after),
           test.now !== test.after ? h("span", { class: "muted" }, "Before this change: ", kindPill(test.now)) : null),
         h("p", { class: "muted" }, test.why));
@@ -163,9 +158,69 @@ profileStep("where", {
     milesInput.addEventListener("input", () => { form.radius_miles = milesInput.value.trim(); changed(); });
     // The town in Name and contact, offered while an onsite job there wouldn't count as local, so the jobs nearest you
     // aren't the ones dropped. It's taken as a place, or as home with the miles around it.
-    const townOffer = h("div", { "aria-live": "polite" });
+    const townOffer = h("div", { "aria-live": data.ask ? null : "polite" });
     const town = data.contact_place;
+    // Setup's question (#680). Each answer sets the form, has the server judge a job in that town with it, saves, and
+    // goes on. One that wouldn't keep that job is undone and says why, so no answer looks taken that isn't.
+    const answer = async (asked, where, near) => {
+      const was = { places: [...form.places], home: form.home, radius_miles: form.radius_miles, accept_remote: form.accept_remote };
+      if (!where) {
+        form.accept_remote = true;
+        memo.remoteOnly = true;
+      } else if (near) Object.assign(form, { home: where, radius_miles: "25" });
+      else form.places.push(where);
+      const buttons = asked.querySelectorAll("button");
+      const pressed = document.activeElement;
+      buttons.forEach((b) => { b.disabled = true; });
+      changed(true, where || form.test);
+      const good = await profileSettled();
+      if (!asked.isConnected) return;
+      if (good && (!where || (last.test && last.test.after === "local"))) {
+        ctx.onward();
+        return;
+      }
+      form.places.splice(0, form.places.length, ...was.places);
+      Object.assign(form, { home: was.home, radius_miles: was.radius_miles, accept_remote: was.accept_remote });
+      memo.remoteOnly = false;
+      buttons.forEach((b) => { b.disabled = false; });
+      pressed.focus();
+      asked.querySelector("[role=alert]").textContent = refused || (near
+        ? `Pyrite can't measure miles from “${where}”. Write a US town and its state, or press the button for that place only.`
+        : `Pyrite can't match a posting to “${where}”. Write a town and its state.`);
+      changed(true);
+    };
+    const ask = () => {
+      const field = town ? null : h("input", { type: "text", maxlength: "100", autocomplete: "off", disabled: off,
+        "aria-label": "Town and state", placeholder: "Springfield, IL" });
+      const short = town ? town.split(",")[0] : "";
+      const box = h("section", { class: "callout info stack profile-where-ask", "aria-label": "Onsite jobs" });
+      const go = (near) => {
+        const where = town || field.value.trim();
+        if (where && !/^[\d\s-]+$/.test(where)) {
+          answer(box, where, near);
+          return;
+        }
+        box.querySelector("[role=alert]").textContent = "Write a town and its state first, such as Springfield, IL.";
+        field.focus();
+      };
+      if (field) field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(true); } });
+      const button = (text, press, first) => h("button", { class: `btn${first ? " primary" : ""}`, type: "button", disabled: off, onclick: press }, text);
+      return fill(box,
+        h("b", {}, town ? `Do you want onsite jobs in ${town}?` : "Where do you want onsite jobs?"), field,
+        h("div", { class: "row" },
+          !town || data.measurable ? button(town ? "Yes, and towns nearby" : "There, and towns nearby", () => go(true), true) : null,
+          button(town ? `Only ${short}` : "Only there", () => go(false), town && !data.measurable),
+          button("No, remote only", () => answer(box, "", false))),
+        h("small", { class: "muted" }, "Nearby is within 25 miles. You can change any of this later."),
+        h("p", { class: "error", role: "alert" }));
+    };
     const drawTownOffer = () => {
+      if (data.ask) {
+        const said = form.places.length || form.local.length || form.local_exact.length || form.home.trim() || form.accept_relocation;
+        if (said) fill(townOffer);
+        else if (!townOffer.firstChild) fill(townOffer, ask());
+        return;
+      }
       const taken = !town || form.places.some((p) => p.toLowerCase() === town.toLowerCase()) || form.home.trim();
       fill(townOffer, taken ? null : h("div", { class: "callout info stack profile-town" },
         h("b", {}, `Onsite jobs in ${town}, where Name and contact says you live, aren't kept yet.`),
@@ -193,13 +248,13 @@ profileStep("where", {
       const near = last && last.where ? last.where.nearby : data.nearby;
       const reach = last && last.where ? last.where.radius_miles : data.radius_miles;
       if (!form.home.trim()) {
-        fill(around, h("small", { class: "muted" }, "Set where you live and how many miles count, and every town that close counts as local, without listing each one."));
+        profileFillLive(around, h("small", { class: "muted" }, "Set where you live and how many miles count, and every town that close counts as local, without listing each one."));
         return;
       }
       if (!near || !near.found) {
         // With the miles set too, the list is downloaded when you set them here or at the next check of the boards. Only
         // a try that failed says so: miles copied by init or written by hand haven't been tried yet.
-        fill(around, h("small", { class: "muted" }, near && near.unmeasured && near.failed
+        profileFillLive(around, h("small", { class: "muted" }, near && near.unmeasured && near.failed
           ? "Pyrite finds home on the Census Bureau's list of places, which couldn't be downloaded. The next check of the boards tries again."
           : near && near.unmeasured
             ? "Pyrite finds home on the Census Bureau's list of places, which the next check of the boards downloads."
@@ -209,7 +264,7 @@ profileStep("where", {
         return;
       }
       const towns = near.near ? near.near.towns : [];
-      fill(around,
+      profileFillLive(around,
         h("p", {}, "Home is ", h("b", {}, near.label), "."),
         reach && near.near ? h("p", { class: "muted" }, `${profileCount(near.near.count, "other place")} on the Census list ${near.near.count === 1 ? "is" : "are"} within ${reach} miles of home`,
           towns.length ? [", nearest first: ", towns.map((t) => `${t.name} (${t.miles} mi)`).join(", "), near.near.count > towns.length ? ", and more." : "."] : ".")

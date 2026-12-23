@@ -12,6 +12,7 @@ three steps and never raises, so a check that breaks can't stop the run that cal
 fifteen minutes, and each run when it ends, so the pan and the daily run watch each other; `pyrite health` lets
 anything else watch too.
 """
+import json
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, notify, schedule, store, tasks
+from . import backup, doctor, inbox, interviews, notify, schedule, secondcopy, store, tasks, whyfailed
 from .discover import BOARD_KINDS
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -52,7 +53,7 @@ DISK_WARN = 1024 * 2**20
 DISK_FAIL = 256 * 2**20
 UNCHECKED = "unchecked"
 # For an alert: what's wrong, in a few words a lock screen can show.
-SAID = {"pan": {"overdue": "the pan is overdue", "failed": "the pan failed", "died": "the pan failed"},
+SAID = {"pan": {"overdue": "the board check is overdue", "failed": "the board check failed", "died": "the board check failed"},
         "run": {"overdue": "the daily run is overdue", "failed": "the daily run failed", "died": "the daily run failed"},
         "claude": "calls to Claude keep failing", "boards": "no job board can be read", "disk": "disk space is low",
         "database": "the database check failed", "mail": "mail isn't being read", "backup": "backups are behind"}
@@ -100,7 +101,7 @@ def _found(check_id: str, label: str, state: str, detail: str, cause: str = "", 
 
 # ---- the checks ----
 
-RUN_LABELS = {"pan": "Pan", "run": "Daily run"}
+RUN_LABELS = {"pan": "Board check", "run": "Daily run"}
 RUN_KINDS = {"pan": tasks.SWEEP, "run": tasks.CLAUDE}
 
 
@@ -160,7 +161,7 @@ def _pause_ended(conn) -> datetime | None:
 
 def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused: dict[str, Any] | None) -> dict[str, Any]:
     label = RUN_LABELS[check_id]
-    name = "pan" if check_id == "pan" else "daily run"
+    name = "board check" if check_id == "pan" else "daily run"
     kind = RUN_KINDS[check_id]
     if paused is not None:
         until = f"until {paused['until']}" if paused.get("until") else "until you start them again"
@@ -209,8 +210,22 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
 
 
+def _why_failing(conn, call: sqlite3.Row) -> tuple[str, int | None]:
+    """The cause and next step of a failed call, so an overloaded Claude isn't put down to a sign-in (#600), and the failed
+    daily run or batch that made it, by its id in `tasks`, or None for any other call, even one while a run went (#618)."""
+    from .daily import RUN_KINDS  # Here, since the daily run ends by asking this module for a report.
+
+    if call["kind"] in RUN_KINDS:
+        row = conn.execute("SELECT id, problem FROM tasks WHERE ok = 0 AND started_at <= ? AND finished_at >= ? AND problem IS NOT "
+                           "NULL ORDER BY id DESC LIMIT 1", (call["ts"], call["ts"])).fetchone()
+        problem = json.loads(row["problem"]) if row else {}
+        if problem.get("kind") == whyfailed.KIND:
+            return whyfailed.short(problem), row["id"]
+    return call["why"] or "", None
+
+
 def _claude(conn, now: datetime) -> dict[str, Any]:
-    rows = conn.execute("SELECT ts, ok FROM claude_runs WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 20",
+    rows = conn.execute("SELECT ts, ok, kind, why FROM claude_runs WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 20",
                         (_iso(now - CLAUDE_WINDOW),)).fetchall()
     failing = 0
     for row in rows:
@@ -220,12 +235,13 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
     if not rows:
         # Nothing to judge by, which isn't the same as working again: a problem stays open until a call works.
         return _found("claude", "Claude calls", OFF, "No calls in the last three days.", UNCHECKED)
-    if failing >= CLAUDE_FAILS:
-        return _found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed. Settings › Claude Code "
-                                                      "says whether it's signed in.", "failing")
     if failing:
-        return _found("claude", "Claude calls", WARN, f"The last {'call' if failing == 1 else f'{failing} calls'} to "
-                                                      "Claude failed.", "failing")
+        known, task = _why_failing(conn, rows[0])
+        if failing >= CLAUDE_FAILS:
+            return {**_found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed" + (
+                f": {known}" if known else ". Settings › Claude Code says whether it's signed in."), "failing"), "task": task}
+        return {**_found("claude", "Claude calls", WARN, f"The last {'call' if failing == 1 else f'{failing} calls'} to "
+                                                      f"Claude failed{f': {known}' if known else '.'}", "failing"), "task": task}
     return _found("claude", "Claude calls", OK, f"The last call worked, {_when(_at(rows[0]['ts']), now)}.")
 
 
@@ -265,7 +281,7 @@ def _mail(conn, cfg: dict[str, Any], now: datetime, paused: dict[str, Any] | Non
     return _found("mail", "Mail", WARN, said, "unread", trouble)
 
 
-def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[str, Any]:
+def _backup(root: Path, now: datetime, paused: dict[str, Any] | None, cfg: dict[str, Any]) -> dict[str, Any]:
     failed = backup.daily_failed(root)
     if failed:
         return _found("backup", "Backups", WARN, f"The last daily backup failed: {failed}", "failed")
@@ -275,6 +291,9 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[st
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
     if now - made > timedelta(days=days):
         return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
+    second = secondcopy.behind(root, cfg, now)
+    if second:
+        return _found("backup", "Backups", WARN, second, "second")
     return _found("backup", "Backups", OK, f"The newest is from {_since(made, now)}.")
 
 
@@ -316,7 +335,7 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
         "claude": lambda: _claude(conn, now),
         "boards": lambda: _boards(conn, now),
         "mail": lambda: _mail(conn, cfg, now, paused),
-        "backup": lambda: _backup(root, now, paused),
+        "backup": lambda: _backup(root, now, paused, cfg),
         "disk": lambda: _disk(root),
         "database": lambda: _database(conn, deep),
     }

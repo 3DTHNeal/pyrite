@@ -52,7 +52,7 @@ def _ago(hours: float) -> str:
 
 
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
-    """A pan in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
+    """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
     if stats.get("partial"):
         read += " picked with --only"
@@ -124,7 +124,7 @@ def _queue_line(job: dict[str, Any]) -> str:
     if job.get("ghost_risk"):
         said.append(f"possible ghost: {plain(job['ghost_reason'])}")
     if job.get("unconfirmed"):
-        said.append("not rechecked by the latest pan")
+        said.append("not rechecked by the latest board check")
     if job.get("scam_signs"):
         said.append(f"scam signs: {plain(', '.join(job['scam_signs']))}")
     if job.get("dealbreakers"):
@@ -136,8 +136,8 @@ def _queue_line(job: dict[str, Any]) -> str:
 def queue(data: dict[str, Any]) -> str:
     """`pyrite queue` for a person: when the boards were last read, then each list, best first."""
     hours = data["hours_since_sweep"]
-    lines = [f"The last full pan finished {_ago(hours)}." if hours is not None
-             else "No full pan has finished yet. `pyrite sweep` runs one."]
+    lines = [f"The last full board check finished {_ago(hours)}." if hours is not None
+             else "No full board check has finished yet. `pyrite sweep` runs one."]
     failing = data["failing_sources"]
     if failing:
         names = ", ".join(plain(source["company"]) for source in failing)
@@ -179,10 +179,12 @@ EVENT_NAMES = {
     "draft_again_started": "Draft again started", "refresh_done": "Rewrite finished", "refresh_failed": "Rewrite failed",
     "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest", "answers_started": "Drafting answers to the form's questions",
     "answers_done": "Answers to the form's questions drafted", "answers_failed": "Answers to the form's questions failed",
+    "note_started": "Picking facts for a note", "note_done": "Facts picked for a note", "note_failed": "Picking facts for a note failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "terms_blocked": "The assay blocked terms", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
     "edited": "Edited", "undone": "Undone", "round_added": "Interview round added", "round_removed": "Interview round taken off",
+    "round_moved": "Interview round moved",
     "person_added": "Person added", "person_removed": "Person taken off",
 }
 

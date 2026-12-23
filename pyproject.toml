@@ -94,7 +94,7 @@ ignore = [
 "tools/drillcore/**" = ["RUF100"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["pyrite", "assay", "drillcore", "check_public", "build_resume", "changelog"]
+known-first-party = ["pyrite", "assay", "drillcore", "check_public", "build_resume", "changelog", "run_tests"]
 split-on-trailing-comma = false
 # The tests' support module points PYRITE_HOME at a throwaway workspace, so it has to load before anything from pyrite.
 section-order = ["future", "standard-library", "third-party", "test-support", "first-party", "local-folder"]
@@ -105,7 +105,7 @@ test-support = ["support"]
 [tool.mypy]
 python_version = "3.11"
 files = ["tools/pyrite", "tools/assay", "tools/drillcore", "tools/check_public.py", "tools/build_resume.py", "tools/changelog.py",
-         "tools/seal_example_review.py"]
+         "tools/run_tests.py", "tools/seal_example_review.py"]
 mypy_path = "tools"
 ignore_missing_imports = true
 # Without this, mypy skips the body of every function that has no annotations, which is most of the commands.

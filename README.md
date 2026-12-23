@@ -14,7 +14,7 @@ Pyrite is fool's gold. The name covers both halves of the job: telling real open
 
 The interesting problem isn't generating a resume. It's that a language model will happily write a confident, plausible, false one. So the model isn't trusted to police itself. A deterministic fact checker stands between every draft and "ready to send", and it can't be talked out of its answer. Pyrite calls it the assay, after the test that tells gold from fool's gold.
 
-![The dashboard: the rail of views with a count at each stage, the status line, and the to-do list with the key numbers beside it](docs/screenshots/dashboard.png)
+![The dashboard: the rail of views with a count at each stage, the status line, the key numbers, and the to-do list under the field report](docs/screenshots/dashboard.png)
 
 *Everything in this screenshot is fictional. See [Keeping my data out of this repo](#keeping-my-data-out-of-this-repo).*
 
@@ -72,7 +72,7 @@ It has limits that I don't paper over. It works from patterns, so it can't catch
 
 ```mermaid
 flowchart LR
-    boards[Job boards] --> sweep["Pan and rank<br/>(plain code)"]
+    boards[Job boards] --> sweep["Board check and rank<br/>(plain code)"]
     sweep --> triage["Triage and tailor<br/>(Claude)"]
     facts[(Fact bank)] --> triage
     triage --> check{"Assay<br/>(plain code)"}
@@ -85,7 +85,7 @@ flowchart LR
 
 | When | What | Uses AI? |
 |---|---|---|
-| Early morning | The morning pan reads the boards, filters and ranks postings, then checks for replies | No |
+| Early morning | The morning board check reads the boards, filters and ranks postings, then checks for replies | No |
 | After that | The [daily run](tools/pyrite/daily.py) judges new postings, tailors documents and leaves a field report | Yes |
 | Whenever | You read each draft, apply on the company's site and log what comes back | No |
 
@@ -132,7 +132,7 @@ This project runs on my real job search, and it has to be public without showing
 | What | For | Where to get it |
 |---|---|---|
 | Python 3.11 or newer | Everything | [python.org](https://www.python.org/downloads/) |
-| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume | [git-scm.com](https://git-scm.com/downloads) |
+| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume; elsewhere it's `brew install poppler` or `sudo apt install poppler-utils` | [git-scm.com](https://git-scm.com/downloads) |
 | Claude Code, signed in | Judging postings and writing the drafts. Without it, finding, scoring and the fact check still work | [Claude Code](https://code.claude.com/docs/en/setup) |
 | Word or LibreOffice | Building each resume and letter as a `.docx` and the PDF you send | [LibreOffice](https://www.libreoffice.org/download/) is free |
 
@@ -175,14 +175,14 @@ Your resumes, fact bank and database live in a workspace folder outside this rep
 `init --blank` starts the profile files empty, with a comment on what goes where, instead of from the example, `import-resume <file>` drafts your master resume in Pyrite's form from a `.docx`, PDF or `.txt` you already have, and `init --git` makes the workspace a private git repository of its own. `doctor` lists what's still the example's or still blank, anything in your master resume or letter that would fail every draft, and which programs are missing. `tools/pyrite.py open` starts the dashboard and opens it in your browser, and double-clicking `Pyrite.cmd`, `Pyrite.command` or `Pyrite.desktop` does the same. It shows the workspace items at the top of its to-do list until they're done. [The guide in docs/](docs/README.md) covers the workspace's files, the form the documents are written in, scheduling, reply detection and the commands. To run the tests:
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tools/tests
+.venv/Scripts/python.exe tools/run_tests.py
 ```
 
 Tests that need an optional package skip without it and say which. CI runs them on Linux and Windows with Python 3.11 and 3.14, and fails if coverage of the code drops below 80% (84% at this release). It also lints with ruff, type-checks with mypy, and runs the demo with nothing installed (`pip install -r tools/requirements-dev.txt` for the same tools). `pip install -e .` gives you a `pyrite` command in place of `python tools/pyrite.py`. Building the `.docx`, `.pdf` and paste-ready `.txt` files needs LibreOffice or Word as well as `tools/requirements.txt`. The experimental Workday autofill also needs `tools/requirements-autofill.txt`. [docs/resume-playbook.md](docs/resume-playbook.md) has the evidence behind how the documents are shaped and written, and what each application system does with an upload.
 
 ## Limits
 
-- macOS isn't officially supported. GitHub's hosted macOS runners too often couldn't take a CI job, so nothing tests Pyrite on a Mac. It runs there the way it does on Linux, with `python3` and `.venv/bin/python`, but a problem only a Mac has won't be caught before a release.
+- macOS isn't officially supported. GitHub's hosted macOS runners too often couldn't take a CI job, so nothing tests Pyrite on a Mac. It runs there the way it does on Linux, with `python3` and `.venv/bin/python`, but a problem only a Mac has won't be caught before a release. `pyrite doctor` says what it couldn't confirm there.
 - It reads Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable and Workday boards. Each reads only the listing an employer publishes for the public, checked against the board's terms in December 2026:
   - Greenhouse, Lever and Ashby publish job board feeds for this.
   - SmartRecruiters' Posting API lists a company's public postings without a key. Its candidate terms bar automated access to other users' data, not to postings.

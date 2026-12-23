@@ -18,6 +18,7 @@ import unittest.mock as mock
 import warnings
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 
 # A file, socket or database left open fails the run. Python reports one only as a warning, often from the garbage
@@ -50,7 +51,7 @@ atexit.register(_fail_on_leaks)  # Registered before the workspace's cleanup bel
 
 # A test that waits forever for a thread, a server or a worker would otherwise run until CI cancels the whole job, with
 # nothing in the log to say where. So each test gets a time limit, far over what any test takes and far under the job's
-# 20 minutes. Past it, faulthandler prints "Timeout" and every thread's stack, the hung test's frame among them, and ends
+# limit. Past it, faulthandler prints "Timeout" and every thread's stack, the hung test's frame among them, and ends
 # the run as failed. It's re-armed as each test starts and ends, so a class's setUpClass or tearDownClass is held to it
 # too. Its watchdog is a thread of faulthandler's own, so it fires even while every Python thread is stuck.
 # PYRITE_TEST_LIMIT sets the seconds, and 0 turns it off, as for a session paused in a debugger.
@@ -135,6 +136,7 @@ from pyrite import (  # noqa: E402
     doctor,
     drafts,
     nearby,
+    outreach,
     pipeline,
     prep,
     profile,
@@ -161,7 +163,9 @@ nearby._download = _no_download
 # The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
 # without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a
 # server that asks for it.
-dashkey.PATH = Path(tempfile.mkdtemp(prefix="pyrite-key-")) / "dashboard-key"
+_keys = tempfile.TemporaryDirectory(prefix="pyrite-key-", ignore_cleanup_errors=True)
+atexit.register(_keys.cleanup)
+dashkey.PATH = Path(_keys.name) / "dashboard-key"
 server.Handler.require_key = False
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
@@ -177,6 +181,9 @@ doctor.program_todos = lambda: []
 # Nor is what this computer's Task Scheduler holds, which the Profile tab's Schedule and mail card asks about each time
 # it's drawn. Here both runs are set up, as in a finished workspace, and no test reaches Task Scheduler.
 OWN_TASKS = schedule.own_tasks
+# `pyrite doctor` would ask it too, more slowly, and say what this computer has.
+SCHEDULE_CHECKS = doctor.schedule_checks
+doctor.schedule_checks = lambda: []
 schedule.own_tasks = lambda: {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": False}}
 # Nor whether a model's name exists, which only a request to Claude can say, and a save of a model asks. Here no name
 # is refused, and no test reaches Claude Code. The tests of the check call the original kept here.
@@ -222,6 +229,15 @@ def local_noon(day: date | str) -> str:
     so a fixture stamped that way only stays on its day where the tests run in UTC. test_support runs some far from it."""
     day = date.fromisoformat(day) if isinstance(day, str) else day
     return datetime.combine(day, time(12)).astimezone(UTC).isoformat(timespec="seconds")
+
+
+def called_soon(called: mock.Mock, seconds: float = 10) -> mock.Mock:
+    """The mock once it has been called, or after `seconds` whether it has or not. For what the dashboard does once it has
+    answered, such as restarting: it happens on the server's thread, so the answer can arrive before the call."""
+    deadline = monotonic() + seconds
+    while not called.called and monotonic() < deadline:
+        sleep(0.01)
+    return called
 
 
 def lf(result: dict[str, Any], key: str) -> str:
@@ -317,7 +333,7 @@ class ClaudeRun(Base):
         self.job = self.add(status="ready", app_folder=self.rel, description="A posting.")
         self.conn.commit()
         for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT"),
-                             (drafts, "ROOT"), (answers, "ROOT")):
+                             (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -346,6 +362,52 @@ class ClaudeRun(Base):
         patcher = mock.patch.object(claude_code, "run_process", side_effect=fake)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+
+class OnThePage:
+    """For a ClaudeRun test that opens the dashboard on its workspace in Chromium, as a person would, so the page's own
+    code is what's tested. Skips without Playwright. Nothing it presses starts a run: what it asked for is in `started`."""
+
+    def on_page(self, look, where="", cfg=None, accept=True):
+        """What `look(page, dialogs)` returns, on the page at `where`, such as "#pipeline". `dialogs` gathers each
+        question asked. `cfg` stands in for search.toml."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        from pyrite import tasks
+        self.started = []
+        self.conn.commit()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with (mock.patch.object(store, "DB_PATH", self.root / "t.db"), mock.patch.object(server, "load_config", return_value=cfg or CFG),
+                  mock.patch.object(server, "update_state", return_value={"available": False, "off": True}),
+                  mock.patch.object(tasks, "not_ready", return_value=None),
+                  mock.patch.object(tasks, "start", side_effect=lambda conn, kind, args=None: self.started.append(kind)),
+                  mock.patch.object(refresh, "start", side_effect=lambda conn, job, which, ask=None: self.started.append(which)),
+                  sync_playwright() as pw):
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1400, "height": 1000})
+                    dialogs, broke = [], []
+                    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
+                    page.on("pageerror", lambda err: broke.append(str(err)))
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{where}")
+                    page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
+                    seen = look(page, dialogs)
+                    self.assertEqual(broke, [], "The page's own code failed, which it wouldn't have said (#708).")
+                    return seen
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 BRIEF = "# Interview prep: Acme, Staff Firmware Engineer\n\n## The role in two sentences\n\nThey need someone to own firmware quality.\n"

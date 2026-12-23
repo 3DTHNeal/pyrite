@@ -303,19 +303,60 @@ class Keywords(Stretch):
     def keywords_said(self, reasons):
         return next(reason for reason in reasons if reason.startswith(scoring.KEYWORDS_SAID))
 
-    def test_a_keyword_the_fact_bank_doesnt_hold_is_marked(self):
+    def missing(self, reasons):
+        lead = "not found as written in your fact bank: "
+        self.assertEqual(sum(reason.count(lead) for reason in reasons), 1, reasons)
+        self.assertTrue(reasons[-1].startswith(lead), reasons)
+        return reasons[-1].removeprefix(lead).split(", ")
+
+    def test_the_keywords_the_fact_bank_doesnt_hold_are_listed_once(self):
+        # Not after each keyword, where the same words came four times in one line (#638).
         verdict, shown = self.scored()
-        said = self.keywords_said(shown["score_reasons"])
-        self.assertIn("digital twin (not in your fact bank)", said)
-        self.assertIn("firmware,", said)
-        self.assertNotIn("firmware (not", said)
+        self.assertEqual(self.keywords_said(shown["score_reasons"]), self.keywords_said(verdict.reasons))  # As scored.
+        missing = self.missing(shown["score_reasons"])
+        self.assertIn("digital twin", missing)
+        self.assertNotIn("firmware", missing)
         self.assertEqual(shown["score"], verdict.score)
-        self.assertEqual(said.split(":")[0], self.keywords_said(verdict.reasons).split(":")[0])  # Same points.
+
+    def test_with_every_keyword_held_nothing_is_added(self):
+        reasons = [f"{scoring.KEYWORDS_SAID} +5: firmware", "local +15"]
+        self.assertEqual(stretch.marked_reasons(reasons, set()), reasons)
+        self.assertEqual(stretch.marked_reasons(reasons, {"cobol"}), reasons)  # One no reason lists isn't said.
 
     def test_one_held_only_under_unsupported_counts_as_not_held(self):
         cfg = {**CFG, "scoring": {**CFG["scoring"], "keywords": [*CFG["scoring"]["keywords"], ["safety certifi\\w+|iso 26262", 2]]}}
         _, shown = self.scored(cfg)
-        self.assertIn("iso 26262 (not in your fact bank)", self.keywords_said(shown["score_reasons"]))
+        self.assertIn("iso 26262", self.missing(shown["score_reasons"]))
+
+    def unheld(self, pattern, posting, record):
+        cfg = {**CFG, "scoring": {**CFG["scoring"], "keywords": [[pattern, 4]]}}
+        with mock.patch.object(stretch, "_facts", return_value=f"# Facts\n\n## Work\n- {record}\n"):
+            return stretch.unheld_keywords({"title": "Engineer", "description": posting}, cfg)
+
+    def test_a_keyword_held_in_the_singular_or_plural_is_held(self):
+        # Marking a controls engineer's own skill as missing invites padding the fact bank with plurals (#601).
+        for pattern, posting, record in (
+                ("controls", "Controls for motors.", "Motor control and firmware"), ("controls?", "A control job.", "Controls bench"),
+                ("motion controllers?", "Tune motion controllers.", "Wrote a motion controller"), ("controllers", "Controllers.", "One line-controller"),
+                ("controller\\b", "The controller.", "Two controllers"), ("control loops", "Tune control loops.", "Closed the control loop."),
+                ("batteries", "Batteries.", "A battery pack"), ("battery", "A battery.", "Batteries tested"), ("switches", "Switches.", "A switch"),
+                ("process", "A process.", "Processes"), ("plcs", "PLCs.", "Programmed a PLC"), ("motor-controls", "Motor-controls.", "Motor control")):
+            with self.subTest(pattern=pattern, record=record):
+                self.assertEqual(self.unheld(pattern, posting, record), set())
+
+    def test_a_different_word_is_still_marked(self):
+        for pattern, posting, record in (
+                ("controls", "Controls.", "Firmware"), ("motion control", "Motion control.", "Motor control"),
+                ("controls", "Controls.", "Uncontrolled growth"), ("aws", "AWS.", "Aw shucks"), ("ros", "ROS.", "A ro"),
+                ("customers?", "Customers.", "Custom boards"), ("news", "News.", "New boards"), ("c\\+\\+", "C++.", "C and Python"),
+                ("control loops", "Control loops.", "Control of the loop"), ("analysis", "Analysis.", "Analyst"), ("bus", "Bus.", "Bu")):
+            with self.subTest(pattern=pattern, record=record):
+                self.assertEqual(len(self.unheld(pattern, posting, record)), 1)
+
+    def test_a_form_held_only_as_unsupported_is_not_held(self):
+        with mock.patch.object(stretch, "_facts", return_value="# Facts\n\n## Work\n- Firmware\n\n## Unsupported\n- Motor control\n"):
+            cfg = {**CFG, "scoring": {**CFG["scoring"], "keywords": [["controls", 4]]}}
+            self.assertEqual(stretch.unheld_keywords({"title": "Controls Engineer", "description": ""}, cfg), {"controls"})
 
     def test_the_cards_reasons_stay_as_scored(self):
         verdict, _ = self.scored()
@@ -324,7 +365,7 @@ class Keywords(Stretch):
 
     def test_help_says_so(self):
         text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
-        self.assertIn("not in your fact bank", text)
+        self.assertIn("not found as written in your fact bank", text)
 
 
 if __name__ == "__main__":

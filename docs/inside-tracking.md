@@ -32,7 +32,7 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 
 `store.ACTIVE` is the open ones. Moving to any other stamps `closed_out_at` and clears the next step.
 
-Nearly every move goes through `store.set_status()`; the exception is a pan closing a prospect whose posting has gone, and reopening it, which write the status directly. `set_status()` writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
+Nearly every move goes through `store.set_status()`; the exception is a board check closing a prospect whose posting has gone, and reopening it, which write the status directly. `set_status()` writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
 
 | Who | What they can set |
 |---|---|
@@ -40,7 +40,7 @@ Nearly every move goes through `store.set_status()`; the exception is a pan clos
 | You, at a terminal | `pyrite status`, any status but the assay's two (`cli.SETTABLE`) |
 | The assay | `ready` and `needs_fix`, through `pipeline.finish_job()`. These are `store.CHECKER_ONLY`, so Ready always means the draft on disk passed |
 | A triage verdict | `new` to `shortlisted`, or `passed` for a skip, in `pipeline.apply_triage()`, which refuses any job ever sent |
-| A pan | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
+| A board check | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
 The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
@@ -49,7 +49,7 @@ The last row is deliberate: a match only adds a `reply_detected` line to the job
 
 Three things move a job backwards, each narrower than the last:
 
-- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** removes the `sent/` copies it made, but not any you put there by hand, and is refused once the job has rounds or people.
+- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** leaves `sent/` as it was before the press. It commits first and deletes the copies after (#701), since until then they may be the only copy of what you sent; one a stop leaves behind has nothing on record, as [below](#when-sent-and-the-database-disagree). It's refused once the job has rounds or people.
 - **Back a stage** (`back_a_stage()`) works only from Replied, Interviewing or Offer, and goes to the stage the timeline says came before.
 - **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, an accepted offer to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
 
@@ -59,18 +59,34 @@ Going back to an earlier open stage clears the stamps it undoes (`store.undone_m
 
 A job's `events` are its history in plain words, shown newest first. A status move writes a line whose kind is the status; everything else has its own kind, such as `sent_copy`, `reached_out`, `reply_detected` or `posting_down`, named for the page in `words.EVENT_NAMES`. The detail says why: a triage reason, the assay's errors, or your note.
 
-Lines are added, not rewritten, except that Undo removes the lines of the move it takes back and an application recorded for an earlier day has its line dated that day. The timeline is also data: Undo pass reads the status before the pass, a pan tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
+Lines are added, not rewritten, except that Undo removes the lines of the move it takes back and an application recorded for an earlier day has its line dated that day. The timeline is also data: Undo pass reads the status before the pass, a board check tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
 
 ## What "I applied" does
 
-You send the application yourself, on the employer's site, then press **I applied**. The first time a job is marked sent, `set_status(..., "applied")`:
+You send the application yourself, on the employer's site, then press **I applied**. What it keeps has to be the draft you saw pass, so the first time, before anything is recorded (#645):
+
+- It's refused while anything is writing or building the draft (`refresh.unsettled()`): a rewrite, a run, or a check. The question is asked inside a write transaction that lasts until the copy is recorded (`drafthold.free()`), so nothing can start on the draft in between. `pyrite status <id> applied` asks the same.
+- The page sends which files the pass it showed you covered, by hash. If a file or a source has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`). It also sends the verdict it showed (`verdict`, from `server._verdict_key()`), so a draft a check has blocked since, or found something new in, is refused too. An open panel follows on the page's next look (`look()` in `app.js`), keeping what you're typing and where.
+
+Then `set_status(..., "applied")`:
 
 1. Stamps `applied_at` and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
-2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
+2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
-From then on the job is frozen: `finish_job()` won't rebuild it, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
+From then on the job is frozen: `finish_job()` won't rebuild it, or move it for a verdict that was still being reached when it was sent, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again. Picking **The copy in sent/** as what you sent does the same (#703), since the draft in the folder is then known not to be it.
 
 Documents become a record the moment they leave: if Globex calls in three weeks, you need the resume they're holding, not one a later run rewrote. So `applied_at` is permanent: a job that has one stays sent, and **Reopen** puts it back to Waiting to hear, never earlier. A second application to the same company is a new job with its own folder.
+
+### When `sent/` and the database disagree
+
+The database holds the fingerprints of what was sent and `sent/` holds the files, so a stop between the two, Undo, an older database put back or a file changed by hand can part them. One rule in `store.freeze_sent()` settles every case (#670, #673, #694):
+
+- **What the database has on record is what was sent.** When `sent/` isn't that, `store.sent_drift()` says so on the job's Documents tab, with a button that puts the files back from wherever ones with those fingerprints still are: `sent/`, the folder or a copy set aside. If they're nowhere, only you can say that what's there now is what you sent.
+- **With nothing on record, a copy in `sent/` may be what you sent, whoever made it**: after an older database is put back, or a stop as **I applied** was being recorded, only you know (#694). To do, the Ready to send page and the job all say it's there and from which day (`store.kept_copy()`), so you don't apply twice. When it's the same as the draft, nothing is asked. When it isn't, **I applied** raises `store.WhichSent` and the page asks which you sent, as `--keep draft` or `--keep sent` says on the command line. When Pyrite's own copy is what's recorded, the day on record is the one its files give, not today (`_kept_at()`, #721), and the question says which. A copy made by hand can keep the day it was written, so that one is recorded as sent today, as the draft is.
+- **Pyrite knows its own copies.** `.sent-by-pyrite.json` (`store.MADE`) lists the fingerprint of every file Pyrite has put in `sent/`. It's written before the copy takes its place and only ever added to, so a stop can't leave a copy it doesn't know. It's how the job says "Pyrite kept a copy", and how one recorded as applied to without a draft doesn't show Pyrite's old copy as what went.
+- **What's kept is one draft, whole.** The copy that gives way is moved to `sent-set-aside-<date>/`, never deleted, and the timeline names the folder. Undo moves it back.
+
+An unsent job's old `sent/` doesn't make its folder a record: a check judges it as the draft it is (`checks.check_application()`'s `sent`).
 
 ### Applications made outside Pyrite
 
@@ -103,21 +119,21 @@ It matters because the reply rate divides by applications, and one application c
 
 ## Job numbers are never reused
 
-`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A pan, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
+`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A board check, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
 
-Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a pan and the dashboard adding at the same moment can't take the same number.
+Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a board check and the dashboard adding at the same moment can't take the same number.
 
 ## When a posting comes down after you applied
 
-Each pan checks which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
+Each board check looks at which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
 
-`settle_gone()` marks a sent application **ghosted** once its posting has been down `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off), and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `_ghosted_by_sweep()` knows the pan made that call. If the posting returns, `_reopen_if_closed()` puts a job the pan ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
+`settle_gone()` marks a sent application **ghosted** once its posting has been down `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off), and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `_ghosted_by_sweep()` knows the board check made that call. If the posting returns, `_reopen_if_closed()` puts a job the board check ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
 
 ## Deadlines
 
 Boards have no closing-date field, so [`deadline.py`](../tools/pyrite/deadline.py) `for_job()` works one out, in this order: a closing date you set on the panel (`closes_on`, always firm), else the `**Deadline:**` line a tailoring run wrote in `notes.md` after reading the whole posting, else the posting's own words. A deadline is firm unless it's worded as a floor, as in "accepted at least until", which says how long a posting stays up rather than when it comes down. [Applying and after](applying.md#deadlines-and-what-to-check-before-applying) lists the phrasings.
 
-Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a pan from storing a posting already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job.
+Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a board check from storing a posting already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job.
 
 ## Interview rounds, people and calendar files
 
@@ -161,7 +177,7 @@ Most US states ask people claiming unemployment benefits for a weekly record of 
 
 Alex Rivera, the fictional candidate in `example/`, follows one posting from first sight to an offer. Call it job 42.
 
-1. **Nov 4.** A pan finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Say the posting closes on Nov 20: a firm deadline, shown as **Apply by Nov 20**.
+1. **Nov 4.** A board check finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Say the posting closes on Nov 20: a firm deadline, shown as **Apply by Nov 20**.
 2. **Nov 5.** Triage calls it a strong fit (`shortlisted`). Tailoring writes the folder, `finish_job()` builds the documents and the assay passes them (`ready`).
 3. **Nov 9.** Alex applies on Globex's site and presses **I applied**. `applied_at` is stamped, **Follow up** is set for Nov 16, `sent/` gets read-only copies of the resume, the letter and their built documents, and the work search log gains `applied-42`. The deadline no longer matters.
 4. **Nov 11.** Alex writes to the hiring manager and logs **Reached out**. The follow-up moves to Nov 18, a week after the last contact, and the log gains a contact with an employer.
@@ -171,4 +187,4 @@ Alex Rivera, the fictional candidate in `example/`, follows one posting from fir
 8. **Dec 10.** Alex presses **Offer** and writes down a base of `158000` a year, answer by Dec 18, which becomes the next step **Answer the offer**.
 9. **Dec 15.** Alex presses **Accept this offer**: job 42 is `accepted`, and its work search result reads **Hired**. An Acme Robotics application is still Waiting to hear, so **Wrap up** stays on the to-do list until Alex tells Acme and presses **Withdraw** beside it.
 
-Had Globex taken the posting down after step 3 with nothing heard, a pan would have marked job 42 ghosted 14 days later, and put it back if the posting returned. If Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.
+Had Globex taken the posting down after step 3 with nothing heard, a board check would have marked job 42 ghosted 14 days later, and put it back if the posting returned. If Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.

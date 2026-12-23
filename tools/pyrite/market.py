@@ -47,6 +47,10 @@ def cache_dir() -> Path:
     return ROOT / "data" / "market"
 
 
+# Said on Industries, whose cards leave the numbers out until there are some.
+NO_LIST = "The official numbers can't be downloaded right now. Reload tries again."
+
+
 class Unavailable(Exception):
     """The numbers couldn't be read, with the reason in words."""
 
@@ -87,7 +91,7 @@ def _titles(url: str, name: str, key: str) -> dict[str, str]:
         if body:
             _write(path, body.decode("utf-8-sig", errors="replace"))
     if not path.exists():
-        raise Unavailable("Couldn't get the BLS list of area and industry names.")
+        raise Unavailable(NO_LIST)
     with path.open(encoding="utf-8") as handle:
         return {row[key]: row[next(k for k in row if k != key)] for row in csv.DictReader(handle)}
 

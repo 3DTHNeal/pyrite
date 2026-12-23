@@ -1,4 +1,5 @@
 """SQLite storage and the application state machine."""
+import errno
 import json
 import os
 import re
@@ -8,7 +9,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import tomllib
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -165,10 +168,14 @@ REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
 # scam or reply, an interview today or tomorrow and an interview's or offer's next step, then anything closing within
 # two days. Then the drafts to send, the morning's main action, then the week's interviews and the rounds just over
-# (#558), then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then
-# what needs fixing or a decision, and last what can wait.
-TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(9)
+# (#558), then blocked drafts, which one edit can make today's to send, and what closes within `decide_days` (#589),
+# then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what else
+# needs fixing or a decision, and last what can wait.
+(TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_BLOCKED, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX,
+ TODO_LATER) = range(10)
 
+# What a new database is made with, and the first step an older one takes. A change after it is a step of its own under
+# MIGRATIONS, below, and never an edit here: a database already past the first step wouldn't get the edit.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
@@ -279,7 +286,8 @@ CREATE TABLE IF NOT EXISTS claude_runs (
     turns INTEGER,
     input_tokens INTEGER,
     output_tokens INTEGER,
-    cost_usd REAL
+    cost_usd REAL,
+    why TEXT
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY,
@@ -487,9 +495,9 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
         if "titles" in track and not (isinstance(track["titles"], str) or _is_strings(track["titles"])):
             problems.append(_not_a_list(f"titles under the [[track]] named {name}", "titles", track["titles"]))
     # Here, so this module still loads before every other one of Pyrite's, as it always has.
-    from . import aiusage, dealbreakers, nearby, relocate, worksearch
+    from . import aiusage, dealbreakers, nearby, relocate, secondcopy, worksearch
     problems += (relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg) + dealbreakers.problems(cfg)
-                 + aiusage.problems(cfg))
+                 + aiusage.problems(cfg) + secondcopy.problems(cfg))
     return problems
 
 
@@ -585,8 +593,13 @@ class Unusable(sqlite3.DatabaseError):
     """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
 
 
+class Newer(Unusable):
+    """A database that code after this copy's has moved on, which this copy might misread."""
+
+
 # How long a connection waits on another's write before SQLite gives up with "database is locked".
 BUSY_SECONDS = 30
+WAL_SECONDS = 2
 # Less room than this on the disk makes a "disk I/O error" a full disk rather than a damaged file: SQLite says only
 # that when the disk fills while it writes its journal.
 FULL_BYTES = 64 * 1024 * 1024
@@ -601,7 +614,7 @@ def busy(err: BaseException) -> bool:
 def busy_said(path: Path | None = None) -> str:
     """What to say when another write held the database past the wait."""
     return (f"The database, {path or DB_PATH}, was busy with another write for over {BUSY_SECONDS} seconds, as with "
-            "a long pan or another program that has it open, so this stopped. Try again in a few minutes.")
+            "a long board check or another program that has it open, so this stopped. Try again in a few minutes.")
 
 
 def disk_full(err: BaseException, path: Path | None = None) -> bool:
@@ -634,7 +647,25 @@ def reader(path: Path | None = None) -> sqlite3.Connection | None:
     return conn
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
+def _use_wal(conn) -> None:
+    """Put the database in WAL mode, which it then stays in. While it isn't yet, SQLite says "locked" at once if another
+    process is writing, as when two open a new database together, so it's asked again for WAL_SECONDS. Not for longer:
+    a database that can't have WAL, as on a network share, is asked on every open."""
+    deadline = time.monotonic() + WAL_SECONDS
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as err:
+            if not busy(err) or time.monotonic() > deadline:
+                raise
+        time.sleep(0.05)
+
+
+def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connection:
+    """The database, opened to read and write, once it's brought up to date with this code. One that newer code has
+    moved on raises Newer. `newer_ok` opens that one too, for what must work even then: updating Pyrite, and putting a
+    copy back."""
     path = path or DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not os.access(path, os.W_OK):
@@ -644,12 +675,15 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=BUSY_SECONDS)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        # On every connection, since Put back can place an older database under a dashboard that's still open, and a run
+        # on newer code can move this one on. First, so a newer one is refused before anything in it changes.
+        if not (newer_ok and version(conn) > DB_VERSION):
+            _migrate(conn, path)
+        _use_wal(conn)
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.executescript(SCHEMA)
-        _migrate(conn)
-        _stamp_scoring(conn)
-        _unpick_added(conn)
+    except Unusable:
+        conn.close()
+        raise
     except sqlite3.DatabaseError as err:
         conn.close()
         if busy(err):
@@ -689,7 +723,6 @@ def _unpick_added(conn) -> None:
                     AND NOT EXISTS (SELECT 1 FROM events WHERE events.job_id = jobs.id AND events.kind = ?)""",
                  (TAILOR_REQUESTED,))
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ADDED_UNPICKED, "1"))
-    conn.commit()
 
 
 def _stamp_scoring(conn) -> None:
@@ -701,20 +734,41 @@ def _stamp_scoring(conn) -> None:
 
     empty = conn.execute("SELECT 1 FROM jobs LIMIT 1").fetchone() is None
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (SCORING_VERSION, str(score.VERSION if empty else 0)))
-    conn.commit()
 
 
 def scoring_version(conn) -> int:
     return int(get_meta(conn, SCORING_VERSION) or 0)
 
 
-def _migrate(conn) -> None:
-    """Bring an older database up to date. Its listing history starts from what it already knows."""
+def _statements(script: str) -> Iterator[str]:
+    """A script's statements, one at a time, since executescript() would commit the transaction it's run in."""
+    part = ""
+    for line in script.splitlines(keepends=True):
+        part += line
+        if sqlite3.complete_statement(part):
+            yield part
+            part = ""
+
+
+def _up_to_versions(conn) -> None:
+    """The first step: a new database's tables, or what an older one lacks. Versions weren't kept before it, so it reads
+    what's there, and an older database may have any of it."""
+    for statement in _statements(SCHEMA):
+        conn.execute(statement)
+    _add_columns(conn)
+    _mark_cut_reasons(conn)
+    _stamp_scoring(conn)
+    _unpick_added(conn)
+
+
+def _add_columns(conn) -> None:
+    """Bring an older database's tables up to SCHEMA. Its listing history starts from what it already knows."""
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     task_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
     rejected_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rejected)")}
+    call_columns = {row["name"] for row in conn.execute("PRAGMA table_info(claude_runs)")}
     briefing_columns = {row["name"] for row in conn.execute("PRAGMA table_info(briefings)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
@@ -724,29 +778,18 @@ def _migrate(conn) -> None:
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
     # Then what a run was asked for, such as the lean a generic resume takes (tasks.py). Then the jobs a field report
     # names, as they stood, and its pick to send first (daily.save_briefing). Then what a stretch's judging run said of
-    # its gap and the honest material for it (stretch.py).
+    # its gap and the honest material for it (stretch.py). Then why a call to Claude failed (health.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
                                 ("jobs", "fit_advice", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
-                                ("briefings", "named", briefing_columns),
+                                ("briefings", "named", briefing_columns), ("claude_runs", "why", call_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
-            try:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-            except sqlite3.OperationalError as err:
-                if "duplicate column" not in str(err):
-                    raise
-                # Another process added it first.
-            conn.commit()
-    _mark_cut_reasons(conn)
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     if "reposts" in columns:
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    if "reposts" in {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}:
-        conn.rollback()  # Another process got here first.
         return
     for table, column, kind in (
         ("jobs", "first_posted_at", "TEXT"), ("jobs", "reposts", "INTEGER DEFAULT 0"),
@@ -760,7 +803,96 @@ def _migrate(conn) -> None:
            SELECT source_key, source_id, id, location, first_seen, last_seen, posted_at FROM jobs
            WHERE source_key NOT IN ('seed', 'manual')"""
     )
-    conn.commit()
+
+
+# The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
+# file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
+# database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
+# none commits: they all go in one transaction.
+MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions),)
+# On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
+DB_VERSION = 1
+
+
+def version(conn) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate(conn, path: Path | None = None) -> None:
+    """Take a database behind this code through the steps it hasn't had, all of them or none, so one that's stopped
+    partway is as it was. One that's up to date is only looked at, and one ahead of this code is refused."""
+    found = version(conn)
+    if found < DB_VERSION:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            found = version(conn)  # Again, now that nothing else can write: another process may have got here first.
+            if found < DB_VERSION and path:  # As connect() always gives it.
+                _copy_first(conn, path)
+            for number, step in MIGRATIONS:
+                if number > found:
+                    step(conn)
+            if found < DB_VERSION:
+                conn.execute(f"PRAGMA user_version = {DB_VERSION}")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+    if found > DB_VERSION:
+        raise Newer(_newer_said(path or DB_PATH, found))
+
+
+def _copy_first(conn, path: Path) -> None:
+    """A copy in data/backups of a workspace's database, before the steps change it, so there's one to go back to (#702).
+    While it can't be made, they don't run. Called with the database held for writing, which still lets it be read: the
+    copy has every write before them, and of two processes one makes it. A new database, the demo's, and one that isn't
+    where a workspace keeps its own have none."""
+    root = path.absolute().parents[1]
+    if (path.parent.name, path.name) != ("data", "pyrite.db") or root.resolve() == EXAMPLE_ROOT:
+        return
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone() is None:
+        return
+    from . import backup  # Here, since it's built on this module.
+
+    folder = root / backup.FOLDER
+    try:
+        backup.make(root, "auto", updating=True)
+        return
+    except (OSError, ValueError, sqlite3.Error) as err:
+        cause = err.__cause__ if isinstance(err.__cause__, sqlite3.Error) else err
+        if busy(cause):
+            raise cause from None
+        code = (getattr(cause, "sqlite_errorcode", 0) or 0) & 0xFF
+        if getattr(err, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) or disk_full(cause, path):
+            why = ("The disk is full. Free some space on it, such as by emptying the recycle bin or deleting old downloads, "
+                   "then try again.")
+        elif getattr(err, "errno", None) in (errno.EACCES, errno.EPERM, errno.EROFS) or code in (
+                sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM):
+            why = f"Pyrite can't write in {folder}. Make it a folder you can write in, then try again."
+        elif isinstance(err, OSError):
+            why = f"{folder} couldn't be used: {err.strerror or type(err).__name__}."
+        else:
+            why = str(err) if err.__cause__ else f"{err} `pyrite restore` lists them."  # Damaged.
+        raise Unusable("Pyrite was updated and has to change its database to match. It copies the database first, and couldn't, "
+                       f"so the change waits. {why} The database is {path}. Nothing was changed.") from err
+
+
+def _code_on_disk() -> int:
+    """The database version of the code in Pyrite's folder now, which this process may have started before."""
+    try:
+        said = re.search(r"^DB_VERSION = (\d+)$", Path(__file__).read_text(encoding="utf-8"), re.M)
+    except (OSError, UnicodeDecodeError):
+        said = None
+    return int(said[1]) if said else DB_VERSION
+
+
+def _newer_said(path: Path, found: int) -> str:
+    if _code_on_disk() >= found:
+        return ("Pyrite needs a restart: it was updated while this was running, and its database with it. Press Restart "
+                "to update, or Update available, at the top of the dashboard, or run `pyrite stop` and then "
+                "`pyrite open`. Nothing was changed.")
+    return (f"A newer Pyrite has used this database, {path}, and this copy is too old to read it safely. Update this "
+            f"copy: run `git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before: "
+            "`pyrite restore` lists them. Nothing was changed.")
 
 
 # Early versions cut a triage reason at 300 characters, often through a word and with nothing to say so.
@@ -772,7 +904,6 @@ def _mark_cut_reasons(conn) -> None:
     a character longer and never matches again, so this writes only while there's something left to mark."""
     if conn.execute(f"SELECT 1 FROM jobs WHERE {CUT_REASON} LIMIT 1").fetchone():
         conn.execute(f"UPDATE jobs SET fit_reason = fit_reason || '…' WHERE {CUT_REASON}")
-        conn.commit()
 
 
 def shorten(text: str, limit: int) -> str:
@@ -813,76 +944,374 @@ def _remove_folder(folder: Path) -> None:
         if path.is_dir():
             shutil.rmtree(path)
         else:
-            os.chmod(path, stat.S_IWRITE)
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
             path.unlink()
     folder.rmdir()
 
 
-def freeze_sent(conn, job_id: int, source: Path | None = None) -> dict[str, str]:
-    """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show.
+# ---- What was sent, one record in two places ----
+#
+# The database holds the fingerprints of what was sent, and sent/ the files. They can come apart: a stop between the copy
+# and the commit, Undo, an older database put back, a file changed by hand. One rule settles them all (#645, #670, #673):
+# - What the database has on record is what was sent. A sent/ that isn't that is said (`sent_drift`), and put right from
+#   wherever files with those fingerprints still are.
+# - With nothing on record, a copy there may be what went or may not, whoever made it: you may have applied before you put
+#   an older database back. A draft ready to send says it's there (`kept_copy`), and if it isn't the draft's, you say which
+#   was sent (#694). MADE says which copies are Pyrite's own.
+# - What's kept is one draft whole, never some of each, and a copy that gives way is set aside, never deleted.
 
-    Copies resume.md, cover-letter.md and the built documents into the folder's `sent/`, read-only, the
-    first time a job is marked applied. A copy that already exists is left alone: the first application
-    is the one that was sent, and a second application is a new job. `source` names another folder to
-    copy from, for applications made before this existed. The fictional example is never written to.
+# Beside sent/: the fingerprints of every file Pyrite has put there, by name. It's written before a copy takes its place
+# and never taken from, so no stop, and no database put back, leaves a copy of its own that it doesn't know.
+MADE = f".{SENT_FOLDER}-by-pyrite.json"
+ASIDE = f"{SENT_FOLDER}-set-aside-"
+KEEP_DRAFT, KEEP_SENT = "draft", "sent"
 
-    The copy is made in a folder of its own and put in place only once every file is in it, so a copy that
-    fails part-way, as one does when Word holds a lock on a document, leaves no `sent/` to pass for the record.
-    A `sent/` with no fingerprints on record is such a leftover, or a copy made by hand: its files are kept as they
-    are, and the documents it lacks are added.
-    """
+
+class WhichSent(ValueError):
+    """A copy in sent/ that nothing recorded isn't the draft's, so only the person knows which was sent. `files` are
+    those there, `day` the one it's recorded as sent on if it's what you sent, where that isn't today, and `str()` says
+    which differ."""
+    day = ""
+
+    def __init__(self, files: list[str], differs: list[str]):
+        super().__init__(f"{SENT_FOLDER}/ in this job's folder already holds a copy that isn't this draft, in "
+                         f"{_and(differs)}, and nothing on record says it was sent. "
+                         "Which did you send? Nothing was recorded.")
+        self.files = files
+
+
+def _and(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
+
+
+def _fingerprint(path: Path) -> str:
     import hashlib
-    import shutil
-    import stat
 
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _held(folder: Path) -> dict[str, str]:
+    """The documents in sent/, whatever they're called there, each with its fingerprint, or "" for one that can't be read
+    now, as while another program has it."""
+    held = {}
+    for path in sent_copies(folder):
+        if path.suffix.lower() in SENT_SUFFIXES:
+            try:
+                held[path.name] = _fingerprint(path)
+            except OSError:
+                held[path.name] = ""
+    return held
+
+
+def _made(folder: Path) -> dict[str, list[str]]:
+    """What MADE says. One that can't be read says nothing, so a copy there is asked about."""
+    try:
+        made = json.loads((folder / MADE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {name: prints for name, prints in made.items() if isinstance(prints, list)} if isinstance(made, dict) else {}
+
+
+def _note_made(folder: Path, files: dict[str, str]) -> None:
+    made = _made(folder)
+    for name, print_ in files.items():
+        made[name] = sorted({*made.get(name, []), print_})
+    fresh = folder / f"{MADE}.new"
+    fresh.write_text(json.dumps(made), encoding="utf-8")
+    os.replace(fresh, folder / MADE)
+
+
+def _yours(folder: Path, held: dict[str, str]) -> list[str]:
+    """The documents in sent/ that Pyrite didn't put there."""
+    made = _made(folder)
+    return [name for name, print_ in held.items() if print_ not in made.get(name, [])]
+
+
+def sent_on_record(job) -> list[Path]:
+    """The files in sent/ that are the record of a sent job: all of them, once the database has it, or what you put there
+    yourself. A copy Pyrite made that nothing recorded isn't, as on a job recorded as applied to without a draft."""
+    if not job["app_folder"]:
+        return []
+    folder = ROOT / job["app_folder"]
+    copies = sent_copies(folder)
+    if not copies or _recorded(job, "sent_files"):
+        return copies
+    yours = _yours(folder, _held(folder))
+    return [path for path in copies if path.name in yours]
+
+
+def kept_copy(job) -> str:
+    """What a draft ready to send says of a copy already in its sent/, or "". Nothing recorded it as sent, as after an older
+    database is put back or a stop as I applied was recorded, so you may have applied already, and only you know (#694)."""
+    if IS_EXAMPLE or job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
+        return ""
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    if not held:
+        return ""
+    at = _dated(folder, held)
+    day = "" if at is None else f"{at:%B} {at.day}" + (f", {at.year}" if at.year != datetime.now().astimezone().year else "")
+    said = (f"There's a copy in {SENT_FOLDER}/ in this job's folder" + (f" from {day}" if day else "") if _yours(folder, held)
+            else "Pyrite kept a copy to send" + (f" on {day}" if day else ""))
+    return f"{said}. If you sent it, press I applied."
+
+
+def _dated(folder: Path, held: dict[str, str]) -> datetime | None:
+    """When a copy in sent/ was made, which is its files' own date: copying a document stamps it anew."""
+    try:
+        return datetime.fromtimestamp(max((folder / SENT_FOLDER / name).stat().st_mtime for name in held)).astimezone()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _kept_at(job) -> datetime | None:
+    """When Pyrite kept the copy in sent/ that nothing recorded, so the day I applied puts on record is that one (#721).
+    None for one of today, one with a date that can't be right, and one Pyrite didn't make, since a file copied by hand can
+    keep the day it was written."""
+    if IS_EXAMPLE or job["applied_at"] or not job["app_folder"] or _recorded(job, "sent_files"):
+        return None
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    at = _dated(folder, held) if held and not _yours(folder, held) else None
+    return at if at and local_day(job["first_seen"]) <= at.date() < local_day(now()) else None
+
+
+def kept_on(job) -> str:
+    """The day I applied will record in place of today, as YYYY-MM-DD, or "": the copy's own, when it's this draft."""
+    at = _kept_at(job)
+    folder = ROOT / (job["app_folder"] or "")
+    try:
+        return at.date().isoformat() if at and not _differing(_documents(folder), _held(folder)) else ""
+    except OSError:  # A draft another program has open. I applied says so when it's pressed.
+        return ""
+
+
+def sent_folders() -> dict[str, bool]:
+    """Every job's application folder, with whether any job on it was sent, as the database has it now. Empty when it
+    can't be read."""
+    from contextlib import closing
+
+    try:
+        with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            return {str(folder): bool(sent) for folder, sent in conn.execute(
+                "SELECT app_folder, MAX(applied_at IS NOT NULL) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+    except (sqlite3.Error, OSError):
+        return {}
+
+
+def holds_record(folder: Path, known: dict[str, bool]) -> bool:
+    """Whether a folder is the record of what was sent, rather than a draft. `known` is sent_folders(): the database says,
+    since a draft's folder can hold an old copy. A folder no job has goes by its sent/."""
+    try:
+        name = folder.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        name = ""
+    return known.get(name, bool(sent_copies(folder)))
+
+
+def set_aside(folder: Path) -> list[Path]:
+    """The copies that gave way to another, oldest first."""
+    return sorted((path for path in folder.iterdir() if path.is_dir() and path.name.startswith(ASIDE)),
+                  key=lambda path: (path.name[:len(ASIDE) + 10], len(path.name), path.name)) if folder.is_dir() else []
+
+
+def _on_file(folder: Path, recorded: dict[str, str]) -> dict[str, Path] | None:
+    """Where each file on record still is, by its fingerprint: in sent/, in the folder, or in a copy set aside. None when
+    any is nowhere."""
+    found: dict[str, Path] = {}
+    for name, print_ in recorded.items():
+        for place in (folder / SENT_FOLDER, folder, *reversed(set_aside(folder))):
+            try:
+                if _fingerprint(place / name) == print_:
+                    found[name] = place / name
+                    break
+            except OSError:
+                continue
+        else:
+            return None
+    return found
+
+
+def sent_drift(job) -> dict[str, Any] | None:
+    """How sent/ isn't what the database recorded as sent: files `missing` from it, and those that `differs`; whether
+    every one on record was `found` somewhere, to be put back; and the documents it has instead, `held`. None when they
+    agree or nothing's on record."""
+    recorded = _recorded(job, "sent_files")
+    if not recorded or not job["app_folder"] or IS_EXAMPLE:
+        return None
+    folder = ROOT / job["app_folder"]
+    held = _held(folder)
+    missing = sorted(name for name in recorded if name not in held)
+    differs = sorted(name for name, print_ in held.items() if print_ and recorded.get(name, print_) != print_)
+    if not missing and not differs:
+        return None
+    return {"missing": missing, "differs": differs, "found": _on_file(folder, recorded) is not None, "held": sorted(held)}
+
+
+def _documents(source: Path) -> dict[str, Path]:
+    """A draft's documents, by name."""
+    return {path.name: path for path in sorted(source.iterdir()) if path.is_file() and is_sent_document(path)} if source.is_dir() else {}
+
+
+def _differing(here: dict[str, Path], held: dict[str, str]) -> list[str]:
+    """The files in sent/ that aren't the same in the draft."""
+    return [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
+
+
+def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None = None) -> dict[str, str]:
+    """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show, by the rule above.
+
+    Copies resume.md, cover-letter.md, answers.md and the built documents into the folder's `sent/`, read-only, the
+    first time a job is marked applied: a second application is a new job. `source` names another folder to copy from,
+    for applications made before this existed. Once there's a record, this only puts sent/ right by it, and raises
+    ValueError when the files it names are nowhere. `keep` says which was sent, KEEP_DRAFT or KEEP_SENT, where only the
+    person knows: without it, that raises WhichSent. The fictional example is never written to.
+
+    The copy is made in a folder of its own and put in place only once every file is in it, so a copy that fails
+    part-way, as one does when Word holds a lock on a document, leaves no `sent/` to pass for the record."""
+    if keep not in (None, KEEP_DRAFT, KEEP_SENT):
+        raise ValueError(f"Say which copy to keep as {KEEP_DRAFT} or {KEEP_SENT}.")
     job = get_job(conn, job_id)
     if IS_EXAMPLE or not job["app_folder"] or not (ROOT / job["app_folder"]).is_dir():
         return {}
     folder = ROOT / job["app_folder"]
-    sent = folder / SENT_FOLDER
-    recorded = json.loads(job["sent_files"] or "{}")
-    if recorded and sent_copies(folder):
-        return recorded
-    source = source or folder
-    if not source.is_dir():
-        return {}
-    wanted = [p for p in sorted(source.iterdir()) if p.is_file() and is_sent_document(p)]
-    if not wanted:
-        return {}
-    staging, aside = folder / f".{SENT_FOLDER}-copying", folder / f".{SENT_FOLDER}-replaced"
+    _tidy_copies(folder)
+    recorded, held = _recorded(job, "sent_files"), _held(folder)
+    for name in [name for name, print_ in held.items() if not print_]:
+        held[name] = _fingerprint(folder / SENT_FOLDER / name)  # Read again, to say what's wrong with it.
+    if recorded and not keep:
+        drift = sent_drift(job)
+        if not drift:
+            return recorded
+        files = _on_file(folder, recorded)
+        if files is None:
+            raise ValueError(f"{SENT_FOLDER}/ isn't what was recorded when you applied: {_and(drift['missing'] + drift['differs'])}. "
+                             "No file that matches the record is in the job's folder, so nothing was changed.")
+        return _copy_in(conn, job_id, folder, files, held, "Put back the")
+    here = _documents(source or folder)
+    differs = _differing(here, held)
+    if keep == KEEP_SENT and not held:
+        raise ValueError(f"There's no copy in {SENT_FOLDER}/ to keep.")
+    if keep == KEEP_SENT or (held and not here):
+        import stat
+
+        for name in held:
+            os.chmod(folder / SENT_FOLDER / name, stat.S_IREAD)
+        _record_copy(conn, job_id, held, f"Kept the {_files(held)} already in {SENT_FOLDER}/ as what you sent")
+        # The folder isn't it, which is what you were just asked about, so that's no change since (#703).
+        conn.execute("UPDATE jobs SET sent_ack = ? WHERE id = ?", (json.dumps(_folder_fingerprints(job, held)), job_id))
+        return held
+    if differs and not keep:
+        raise WhichSent(sorted(held), sorted(differs))
+    return _copy_in(conn, job_id, folder, here, held, "Kept a read-only copy of") if here else {}
+
+
+def _files(names) -> str:
+    return f"{len(names)} sent file{'' if len(names) == 1 else 's'}"
+
+
+def _record_copy(conn, job_id: int, files: dict[str, str], said: str) -> None:
+    # What you said of the folder's changes since was about the copy on record, so it goes with that.
+    conn.execute("UPDATE jobs SET sent_ack = CASE WHEN sent_files = :files THEN sent_ack END, sent_files = :files WHERE id = :id",
+                 {"files": json.dumps(files), "id": job_id})
+    log_event(conn, job_id, "sent_copy", said)
+
+
+def _tidy_copies(folder: Path) -> None:
+    """Clear what a copy that was stopped left behind. One replaced by a copy that never took its place is put back."""
+    staging, replaced = folder / f".{SENT_FOLDER}-copying", folder / f".{SENT_FOLDER}-replaced"
     if staging.is_dir():
         _remove_folder(staging)
-    if aside.is_dir():
-        # Set aside by a run that stopped before the new copy took its place, so it's still the only copy.
-        if sent.exists():
-            _remove_folder(aside)
+    if replaced.is_dir():
+        if (folder / SENT_FOLDER).exists():
+            _remove_folder(replaced)
         else:
-            os.replace(aside, sent)
+            os.replace(replaced, folder / SENT_FOLDER)
+
+
+def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict[str, str], said: str) -> dict[str, str]:
+    """Make sent/ hold exactly these documents, and record them. A sent/ that held any other is set aside whole."""
+    import stat
+
+    sent, staging = folder / SENT_FOLDER, folder / f".{SENT_FOLDER}-copying"
     staging.mkdir()
-    fingerprints = {}
     try:
-        for path in wanted:
-            earlier = sent / path.name
-            copy = staging / path.name
-            # A copy made before is what was sent, even if the folder's file has changed since.
-            shutil.copyfile(earlier if earlier.is_file() else path, copy)
-            fingerprints[path.name] = hashlib.sha256(copy.read_bytes()).hexdigest()
-        for earlier in sent_copies(folder):
-            if earlier.name not in fingerprints:
-                shutil.copyfile(earlier, staging / earlier.name)  # Not one of the documents, but not this code's to delete.
+        for name, path in files.items():
+            shutil.copyfile(path, staging / name)
+        prints = {name: _fingerprint(staging / name) for name in files}
+        for name, print_ in prints.items():
+            if held.get(name) == print_:  # The same file keeps the day it was first kept, for after an Undo (#721).
+                was_at = (sent / name).stat()
+                os.utime(staging / name, ns=(was_at.st_atime_ns, was_at.st_mtime_ns))
+        other = any(prints.get(name) != print_ for name, print_ in held.items())
+        if not other:
+            for path in sent_copies(folder):
+                if path.name not in prints:
+                    shutil.copyfile(path, staging / path.name)  # Not a document, but not this code's to delete.
+        _note_made(folder, {name: print_ for name, print_ in prints.items() if held.get(name) != print_})
+        was = _aside_name(folder) if other else folder / f".{SENT_FOLDER}-replaced"
+        if sent.exists():
+            os.replace(sent, was)
+        try:
+            os.replace(staging, sent)
+        except OSError:
+            if was.exists():
+                os.replace(was, sent)
+            raise
     except BaseException:
-        _remove_folder(staging)
+        if staging.is_dir():
+            _remove_folder(staging)
         raise
-    if sent.exists():
-        os.replace(sent, aside)
-    os.replace(staging, sent)
-    if aside.exists():
-        _remove_folder(aside)
+    if not other and was.exists():
+        _remove_folder(was)
     for path in sent_copies(folder):
         os.chmod(path, stat.S_IREAD)
-    conn.execute("UPDATE jobs SET sent_files = ? WHERE id = ?", (json.dumps(fingerprints), job_id))
-    log_event(conn, job_id, "sent_copy", f"Kept a read-only copy of {len(fingerprints)} sent files in {SENT_FOLDER}/")
-    return fingerprints
+    _record_copy(conn, job_id, prints, f"{said} {_files(prints)} in {SENT_FOLDER}/"
+                 + (f". The copy that was there is in {was.name}/" if other else ""))
+    return prints
+
+
+def _aside_name(folder: Path) -> Path:
+    name = f"{ASIDE}{today_plus(0)}"
+    path, n = folder / name, 2
+    while path.exists():
+        path, n = folder / f"{name}-{n}", n + 1
+    return path
+
+
+def sent_before(job) -> dict[str, Any]:
+    """What sent/ holds as I applied is pressed, for Undo to put it back by: see `sent_after`."""
+    folder = ROOT / job["app_folder"] if job["app_folder"] else None
+    return {"held": _held(folder), "aside": [path.name for path in set_aside(folder)]} if folder else {"held": {}, "aside": []}
+
+
+def sent_after(job, before: dict[str, Any]) -> dict[str, Any]:
+    """What I applied put in sent/, each file with its fingerprint, and what it set aside to do it."""
+    after = sent_before(job)
+    aside = next((name for name in after["aside"] if name not in before["aside"]), "")
+    return {"put": {name: print_ for name, print_ in after["held"].items() if aside or before["held"].get(name) != print_},
+            "aside": aside}
+
+
+def take_back_sent(job, put: dict[str, str], aside: str) -> None:
+    """Undo of I applied: take away the files it put in sent/, while they're still those, and put back the copy it set
+    aside. Whatever else is there was there before. One that can't be deleted, such as one open in Word, stays: it's
+    Pyrite's own, so it's never taken for what was sent."""
+    import stat
+    from contextlib import suppress
+
+    folder = ROOT / job["app_folder"]
+    sent = folder / SENT_FOLDER
+    for name, print_ in put.items():
+        with suppress(OSError):
+            if _fingerprint(sent / name) == print_:
+                os.chmod(sent / name, stat.S_IREAD | stat.S_IWRITE)  # Still readable, if it stops here.
+                (sent / name).unlink()
+    with suppress(OSError):  # One that isn't empty has something else in it.
+        sent.rmdir()
+    if aside and not sent.exists() and (folder / aside).is_dir():
+        with suppress(OSError):
+            os.replace(folder / aside, sent)
 
 
 def _recorded(job, column: str) -> dict[str, Any]:
@@ -905,7 +1334,8 @@ def _folder_fingerprints(job, names) -> dict[str, str | None]:
 
 def sent_changes(job) -> tuple[list[str], bool]:
     """Files in the folder that no longer match the sent copy, and whether you've said that's fine for the folder as
-    it is now. A change after that shows again. Nothing changed when nothing was recorded."""
+    it is now, by Got it or by picking the copy in sent/ over it as what you sent. A change after that shows again. Nothing
+    changed when nothing was recorded."""
     recorded = _recorded(job, "sent_files")
     if not recorded or not job["app_folder"]:
         return [], False
@@ -1000,12 +1430,15 @@ def undone_milestones(was: str, status: str) -> list[str]:
     return [stamp for stamp, stage in MILESTONES if back_to < ACTIVE.index(stage) <= back_from]
 
 
-def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7) -> None:
-    """Move a job to a status, stamping the funnel dates it has now reached."""
+def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None) -> None:
+    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. Applied
+    is dated today, or the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
-    ts = now()
+    # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
+    kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
+    ts = kept.astimezone(UTC).isoformat(timespec="seconds") if kept else now()
     fields: dict[str, Any] = {"status": status, "status_changed_at": ts}
 
     if status == "ready" and not job["ready_at"]:
@@ -1013,7 +1446,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "applied":
         fields["applied_at"] = job["applied_at"] or ts
         fields["next_action"] = "Follow up"
-        fields["next_action_date"] = today_plus(follow_up_days)
+        fields["next_action_date"] = (kept.date() + timedelta(days=follow_up_days)).isoformat() if kept else today_plus(follow_up_days)
     if status in ("responded", "interviewing", "offer", "accepted"):
         fields["response_at"] = job["response_at"] or ts
         if job["next_action"] == "Follow up":
@@ -1038,9 +1471,19 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
+    if kept:
+        conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
-        freeze_sent(conn, job_id)
+        try:
+            freeze_sent(conn, job_id, keep=keep)
+        except WhichSent as err:
+            err.day = kept.date().isoformat() if kept else ""
+            raise
+        except OSError as err:
+            name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
+            raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "
+                             f"program, then try again. ({err.strerror or err})") from err
 
 
 def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", follow_up_days: int = 7) -> None:

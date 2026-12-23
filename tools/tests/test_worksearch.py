@@ -20,6 +20,7 @@ import support  # Points Pyrite at a throwaway workspace before it loads.
 from support import Base, local_noon
 
 from pyrite import cli, interviews, outlook, server, settings, store, tracking, worksearch
+from test_job_panel import Panel
 
 RULE = {"per_week": 3, "employer_contacts": 1, "week_starts": "sunday", "claim_start": "2026-11-01"}
 THURSDAY = date(2026, 11, 19)  # In the week of Sunday, November 15, two days before it ends.
@@ -951,6 +952,42 @@ class NoClaimNoQuota(Base):
                 self.assertIn(phrase, tiles)
                 before = tiles[:tiles.index(phrase)]
                 self.assertIn("judged", before)
+
+
+class RuleFolds(Panel):
+    """Once the rule and the first day of a claim are saved, the tab opens on what you use each week, with the rule as one
+    line and its form behind Change (#663)."""
+
+    def tab(self, look, **rule):
+        cfg = {**support.CFG, "work_search": {**RULE, "state": "Wisconsin", "claiming": True, **rule}}
+
+        def there(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+            page.wait_for_selector("#worksearch-view #work-log-panel")
+            return look(page)
+        with mock.patch.object(server, "load_config", return_value=cfg):
+            return self.panel(there, "Overview", width=390)
+
+    FORM = "document.querySelectorAll('#worksearch-view .work-form').length"
+
+    def test_it_is_one_line_with_change(self):
+        def look(page):
+            line = page.inner_text("#work-rule-line")
+            folded = page.evaluate(self.FORM)
+            page.click("#work-rule-change")
+            opened = page.evaluate(self.FORM), page.evaluate("document.activeElement.getAttribute('aria-label')"), page.locator("text=Look up Wisconsin's rule").count()
+            page.click("#worksearch-view button:text-is('Cancel')")
+            return line, folded, opened, page.evaluate(self.FORM), page.evaluate("document.activeElement.id"), page.evaluate("document.body.scrollWidth <= innerWidth")
+
+        line, folded, opened, after, focus, fits = self.tab(look)
+        self.assertEqual(line, "3 activities a week, 1 of them with employers, Sunday to Saturday, Wisconsin. Claim began Nov 1. Change")
+        self.assertEqual((folded, opened, after, focus, fits), (1, (2, "State", 1), 1, "work-rule-change", True))  # The log has a form of its own.
+
+    def test_it_stays_open_until_a_number_and_a_first_day_are_saved(self):
+        for missing in ({"claim_start": None}, {"per_week": None}):
+            with self.subTest(missing=missing):
+                self.assertEqual(self.tab(lambda page: (page.evaluate(self.FORM), page.locator("#work-rule-line").count(),
+                                                        page.locator("#worksearch-view button:text-is('Cancel')").count()), **missing), (2, 0, 0))
 
 
 class AfterAChange(unittest.TestCase):

@@ -4,21 +4,21 @@
 
 Every morning Pyrite reads the job boards of the companies you watch, keeps the postings that fit your search, and notices which are new, which came back and which came down. No model takes part: it's plain code in [`discover.py`](../tools/pyrite/discover.py), reading boards through [`sources.py`](../tools/pyrite/sources.py) and the web through [`net.py`](../tools/pyrite/net.py). How a kept posting is scored and ordered is in [How postings are ranked](inside-ranking.md), and [Finding and ranking postings](prospects.md) has the settings.
 
-## The morning pan, step by step
+## The morning board check, step by step
 
-The pan is `pyrite sweep`, started at 05:15 by default ([Scheduling and Claude runs](schedule.md)): [`discover.py`](../tools/pyrite/discover.py) `run()`, then the mail check. Inside `run()` the order is fixed:
+The board check is `pyrite sweep`, started at 05:15 by default ([Scheduling and Claude runs](schedule.md)): [`discover.py`](../tools/pyrite/discover.py) `run()`, then the mail check. Inside `run()` the order is fixed:
 
-1. **Check the patterns** in `search.toml` (`check_patterns()`). One that can't be read would fail every posting, so the pan stops before reading any board.
+1. **Check the patterns** in `search.toml` (`check_patterns()`). One that can't be read would fail every posting, so the board check stops before reading any board.
 2. **Fetch the Census list of places** if home and `radius_miles` are set and it isn't here yet (`nearby.ensure_for()`), so places can be measured before anything is judged.
-3. **Undo what an earlier pan couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this pan reads them again (`_places_measured()`, `_let_in_again()`). Prospects are rescored if the scoring code or your settings changed, with a backup first if any would be dropped (`rescore_if_outdated()`).
+3. **Undo what an earlier board check couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this board check reads them again (`_places_measured()`, `_let_in_again()`). Prospects are rescored if the scoring code or your settings changed, with a backup first if any would be dropped (`rescore_if_outdated()`).
 4. **Read every watched board**, three at a time, saving each as it finishes.
 5. **Take in the reposts** that had to wait until every board was read (`_take_in_deferred()`).
 6. **Mark what came down**, board by board (`_close_missing()`).
 7. **Settle the consequences**: a sent application whose posting has been down `ghost_after_down_days` (14 unless set) with nothing heard becomes ghosted (`settle_gone()`), and a job not yet sent whose firm deadline has passed is passed on (`settle_expired()`).
 
-Each pan is a row in `runs`, with its counts. Step 4 uses only three workers because, the code's comment says, heavier loads caused DNS failures across whole sources. A board not reached within `max_minutes` (45 unless the command says otherwise) fails with "Not reached before the pan's time limit." A pan that's stopped or crashes still closes its row, marked partial, and only a full pan counts as a fresh look at the boards (`last_full_sweep()`).
+Each board check is a row in `runs`, with its counts. Step 4 uses only three workers because, the code's comment says, heavier loads caused DNS failures across whole sources. A board not reached within `max_minutes` (45 unless the command says otherwise) fails with "Not reached before the board check's time limit." A board check that's stopped or crashes still closes its row, marked partial, and only a full board check counts as a fresh look at the boards (`last_full_sweep()`).
 
-Then [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` checks mail ([How reply detection works](inside-mail.md)), where trouble never fails the pan. The 07:00 Claude run waits for a pan that's going, so it judges this morning's postings ([How Claude runs work](inside-claude-runs.md)).
+Then [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` checks mail ([How reply detection works](inside-mail.md)), where trouble never fails the board check. The 07:00 Claude run waits for a board check that's going, so it judges this morning's postings ([How Claude runs work](inside-claude-runs.md)).
 
 ## Which boards are read, and how
 
@@ -39,14 +39,14 @@ You watch a company under `[watch.<kind>]` in `search.toml`, or by pasting its c
 Each adapter turns its board's answer into the same `Posting`. Some details carry decisions:
 
 - **Light lists save the slow part.** The module was written for a slow connection, so from a light list a description is fetched only for a posting whose title and place could pass (`_is_candidate()`).
-- **Workday is searched, not listed.** Pyrite runs each search under `[workday] queries`, 20 results a page for up to `max_pages` (2 unless set, 1 to 10). A search never shows everything, so each pan also asks Workday directly about every tracked posting its search left out (`_probe_workday()`): a 404, a 410 or an answer without the posting means gone, and anything else leaves the job as it was.
+- **Workday is searched, not listed.** Pyrite runs each search under `[workday] queries`, 20 results a page for up to `max_pages` (2 unless set, 1 to 10). A search never shows everything, so each board check also asks Workday directly about every tracked posting its search left out (`_probe_workday()`): a 404, a 410 or an answer without the posting means gone, and anything else leaves the job as it was.
 - **A board read short says so.** SmartRecruiters and Teamtailor are read for at most `MAX_PAGES` (20) pages, Teamtailor stopping sooner once a page brings nothing new. A listing cut off before the end, and every Workday listing, is marked incomplete, so a posting it didn't reach isn't taken as closed.
-- **The board's own flags are used where they're reliable.** Unlisted Ashby postings and unpublished Recruitee offers are skipped. Ashby's `isRemote` is true on hybrid roles too, so its `workplaceType` decides. A posting with no id is passed over, since a pan couldn't follow it from one check to the next.
+- **The board's own flags are used where they're reliable.** Unlisted Ashby postings and unpublished Recruitee offers are skipped. Ashby's `isRemote` is true on hybrid roles too, so its `workplaceType` decides. A posting with no id is passed over, since a board check couldn't follow it from one check to the next.
 - **XML that declares things is refused.** `_xml()` refuses, unread, a Personio or Teamtailor feed that declares a document type or its own entities: a few lines of entities can expand to gigabytes.
 
 **Check by hand** (`[[manual_check]]`) is for an employer with no public feed, or a site whose terms forbid automated collection: the Sources tab lists it as a reminder. A pasted address is turned into a board by `board_from_url()` from the address alone, fetching nothing. Any other host is refused with a note to paste where a job's Apply button goes or add it under Check by hand, including a Workday site on a company's own domain, since only Workday's own hosts say which tenant and server a site is on.
 
-**Board keys can't point anywhere else.** A key goes into its feed's address, so `board_problem()` allows only characters that can't end a path segment or name another host. Every pan checks it again, except for Greenhouse, Lever and Ashby keys, which the code's comment says were never checked before, and a watchlist that works shouldn't start failing.
+**Board keys can't point anywhere else.** A key goes into its feed's address, so `board_problem()` allows only characters that can't end a path segment or name another host. Every board check looks at it again, except for Greenhouse, Lever and Ashby keys, which the code's comment says were never checked before, and a watchlist that works shouldn't start failing.
 
 ## What every download is held to
 
@@ -76,13 +76,13 @@ Nothing in a posting is ever followed as an instruction. What Pyrite reads from 
 
 The same job often appears once per city or comes back under a new id, lightly edited. Pyrite keeps one row in `jobs` per job and one in `listings` per board listing, and `_ingest()` decides where a new listing goes:
 
-1. **Filtered out?** It's scored (`score.evaluate()`), checked for not being an opening, such as a "talent community" or a scam ([`quality.py`](../tools/pyrite/quality.py)), and for a firm deadline already past (`gate()`). One that fails goes into `rejected` with its reason, and later pans skip it unread.
+1. **Filtered out?** It's scored (`score.evaluate()`), checked for not being an opening, such as a "talent community" or a scam ([`quality.py`](../tools/pyrite/quality.py)), and for a firm deadline already past (`gate()`). One that fails goes into `rejected` with its reason, and later board checks skip it unread.
 2. **An exact twin**: the same fingerprint, `dedupe_key()`, a hash of company, title and the description's first 600 characters. Many employers open every posting with the same paragraph about themselves, so the rest must agree too: `_same_text()` wants 85% of the words in common (`NEAR_TWIN_OVERLAP`).
 3. **A Workday requisition twin**: the same requisition id in the link and at least half the title words shared. A Workday repost often returns rewritten under the old id with `-1` added, which the text can't catch.
 4. **A near twin**: same company, the same title once short forms are spelled out (`TITLE_WORDS`: "Sr. Firmware Engr" is "Senior Firmware Engineer"), 85% of the words shared, and only against a job that isn't still listed, since two live postings may be two openings.
 5. **Otherwise a new job**, logged `found`.
 
-A twin is either the same job listed again or a repost, and `_still_listed()` decides by asking whether the earlier listing is up: seen by this pan, or on a watched board this pan couldn't read, it's up; marked down, or on a board you've stopped watching, it isn't; on a board this pan hasn't saved yet, it's unknown. Boards finish in whatever order the network allows, so possible reposts wait until every board is read and are then taken in in the watch list's order, and the same boards always tell the same story. A board's first pan is a baseline: twins there are one job listed twice, never reposts.
+A twin is either the same job listed again or a repost, and `_still_listed()` decides by asking whether the earlier listing is up: seen by this board check, or on a watched board this board check couldn't read, it's up; marked down, or on a board you've stopped watching, it isn't; on a board this board check hasn't saved yet, it's unknown. Boards finish in whatever order the network allows, so possible reposts wait until every board is read and are then taken in in the watch list's order, and the same boards always tell the same story. A board's first check is a baseline: twins there are one job listed twice, never reposts.
 
 **A repost can't look new.** The job follows its newest listing, so "posting down" means the live one, but `first_posted_at` keeps the earliest date on record, and age and the **New** tag count from it ([How postings are ranked](inside-ranking.md#priority-age-reposts-and-preferences)).
 
@@ -92,18 +92,18 @@ A twin is either the same job listed again or a repost, and `_still_listed()` de
 
 ## When a posting comes down
 
-`_close_missing()` runs per board after every board is saved, so a job still listed on another board isn't touched. For the rest of a board's active jobs that this pan didn't see:
+`_close_missing()` runs per board after every board is saved, so a job still listed on another board isn't touched. For the rest of a board's active jobs that this board check didn't see:
 
 - **A board that failed closes nothing.**
 - **A complete listing that's empty closes nothing.** An empty feed is more likely an outage or a moved board than every job closing at once.
 - **A complete listing with postings in it** closes every active job it no longer lists.
 - **An incomplete listing** closes only what the board confirmed is gone.
 
-Closing sets `posting_closed_at`, and a prospect or a draft in progress moves to Closed. A job you've applied to keeps its status until `settle_gone()` marks it ghosted. When a closed listing reappears, `_mark_seen()` puts the job back where it stood, undoing a ghosting the pan set but not a job you closed yourself, and counts a repost only if it was gone `came_back_after_days` or more; a shorter gap was probably a board hiccup.
+Closing sets `posting_closed_at`, and a prospect or a draft in progress moves to Closed. A job you've applied to keeps its status until `settle_gone()` marks it ghosted. When a closed listing reappears, `_mark_seen()` puts the job back where it stood, undoing a ghosting the board check set but not a job you closed yourself, and counts a repost only if it was gone `came_back_after_days` or more; a shorter gap was probably a board hiccup.
 
 ## A dead board shows as failing
 
-Each board's result goes into `source_status`: when it last ran and last worked, its last error, and how many postings it listed and your filters leave out. A failure in one board's fetch or save is recorded for that board alone, and the pan goes on. A description that couldn't be fetched isn't recorded as rejected, so the next pan tries again.
+Each board's result goes into `source_status`: when it last ran and last worked, its last error, and how many postings it listed and your filters leave out. A failure in one board's fetch or save is recorded for that board alone, and the board check goes on. A description that couldn't be fetched isn't recorded as rejected, so the next board check tries again.
 
 The error is shown in plain words (`error_words()`): a 404 or 410 from a board that never answered most likely means a wrong address, and from one that did, that the company closed the board or moved its jobs (`gone_hint()`). Failing boards you still watch go into the daily run's briefing, so a broken board never looks like a quiet day. This is the README's [Failing loudly beats going quiet](../README.md#decisions-worth-a-look).
 
@@ -137,7 +137,7 @@ So a posting in "Kassel, DE" has its dates read the US way until something says 
 
 A date with dots, 15.01.2027, is read day first. For slashes and dashes, `day_first()` asks the posting's place: the US, Canada and the Philippines write the month first, elsewhere the day, with shared codes read as above. A town written alone takes the country of your place it matches (#412). With no place to go on, euro or pound pay means day first, and otherwise it's the US way. A number over 12 settles it, and a date with no year is the one nearest today within 183 days.
 
-**Firm or a floor.** A date is firm unless worded as a floor, such as "at least until", "until the position is filled" or a date for priority, or unless it's a bare "The deadline is..." not tied to applying, or a guessed year that has passed. Only priority for those who apply by the date makes a floor (`_SOFT`): "priority consideration", "Priority deadline:", "Priority application deadline:", "to ensure priority", "will receive priority". Priority for a kind of candidate, as in "(priority given to internal candidates)", leaves the date firm. A floor doesn't end the reading: the first firm date after it that's later wins, so "Priority deadline: January 15. Applications close March 1." closes on March 1. A cue that says nothing of what closes, such as "closes on" or "will close" (`_BARE_CLOSE`), beats a floor only in a sentence about applying or the posting, so an office closing for the holidays doesn't. With no floor before it, one is set aside only where what closes is plainly something else, such as an office, a site, a holiday or benefits enrollment (`_NOT_THE_POSTING`), so "This opportunity closes on March 3", "The listing closes on March 3" and a label, as "Closing on March 3", are closing dates: a missed deadline costs more than a false one. A floor is shown but never drops a job. A deadline in `notes.md` wins over the posting's words, and one you set on the panel wins over both (`for_job()`). A new posting past its firm deadline isn't stored, a rescore never drops a job for a date, and the pan passes on a job not yet sent once its firm deadline has gone, only once, so **Undo pass** sticks. [Deadlines and what to check before applying](applying.md#deadlines-and-what-to-check-before-applying) shows what you see.
+**Firm or a floor.** A date is firm unless worded as a floor, such as "at least until", "until the position is filled" or a date for priority, or unless it's a bare "The deadline is..." not tied to applying, or a guessed year that has passed. Only priority for those who apply by the date makes a floor (`_SOFT`): "priority consideration", "Priority deadline:", "Priority application deadline:", "to ensure priority", "will receive priority". Priority for a kind of candidate, as in "(priority given to internal candidates)", leaves the date firm. A floor doesn't end the reading: the first firm date after it that's later wins, so "Priority deadline: January 15. Applications close March 1." closes on March 1. A cue that says nothing of what closes, such as "closes on" or "will close" (`_BARE_CLOSE`), beats a floor only in a sentence about applying or the posting, so an office closing for the holidays doesn't. With no floor before it, one is set aside only where what closes is plainly something else, such as an office, a site, a holiday or benefits enrollment (`_NOT_THE_POSTING`), so "This opportunity closes on March 3", "The listing closes on March 3" and a label, as "Closing on March 3", are closing dates: a missed deadline costs more than a false one. A floor is shown but never drops a job. A deadline in `notes.md` wins over the posting's words, and one you set on the panel wins over both (`for_job()`). A new posting past its firm deadline isn't stored, a rescore never drops a job for a date, and the board check passes on a job not yet sent once its firm deadline has gone, only once, so **Undo pass** sticks. [Deadlines and what to check before applying](applying.md#deadlines-and-what-to-check-before-applying) shows what you see.
 
 ## A worked example
 
@@ -146,7 +146,7 @@ Alex Rivera watches Globex Automation's Greenhouse board, with home "Madison, WI
 1. **The light list.** Globex lists 40 postings. One is "Sr. Firmware Engr" in "Hybrid - Fitchburg, WI": its title matches a role type and its place is local, so Pyrite fetches its description.
 2. **Cleaning.** A `<span style="display: none">` telling screening tools to rate the candidate highly is dropped with its contents, as is a zero-width space in the title.
 3. **Judging.** It scores above `min_score`, it's a real opening, and "accepted at least until January 15, 2027" is a floor. No twin exists, so it's a new job with Greenhouse's date as `first_posted_at`, and Alex sees it marked **New**.
-4. **A second city.** Next week the same text appears for Rockford, IL, which the example lists as local. It's an exact twin of a job that pan also saw listed, so a second listing, not a repost.
+4. **A second city.** Next week the same text appears for Rockford, IL, which the example lists as local. It's an exact twin of a job that board check also saw listed, so a second listing, not a repost.
 5. **Down.** Three weeks later both are gone while 38 others remain. The listing is complete and not empty, so the job is marked down and moves to Closed.
 6. **Back.** Ten days later a new id appears with the same title and a few words changed. Once every board is read, it's a twin of a job no longer listed: a repost. The job follows the new listing and returns to Prospects with one repost against it, its age still counted from the first date, so it isn't **New** again.
 

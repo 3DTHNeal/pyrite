@@ -10,7 +10,7 @@ profileStep("blocked", {
     if (!memo.form) memo.form = { approve: [] };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const error = h("p", { class: "error", role: "alert" });
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const changed = () => send({ approve: form.approve }, true);
@@ -55,7 +55,6 @@ profileStep("blocked", {
 
     return {
       main: h("div", { class: "stack profile-form" },
-        h("p", { class: "muted" }, "Words the fact check blocked in your resumes because no source has them, the ones blocked most often first."),
         list, error, kept, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Before you approve one"),
         h("p", {}, "An approved word may appear in any later draft, so approve only what you could talk about in an interview."),

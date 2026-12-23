@@ -66,6 +66,55 @@ class Seed(unittest.TestCase):
         self.assertIn("fictional example's", str(caught.exception.code))
         self.assertEqual(self.statuses(), {})
 
+    def seed_said(self, data):
+        """What `pyrite seed` and `pyrite doctor` say of a seed.toml that's these bytes."""
+        (self.root / "profile" / "seed.toml").write_bytes(data)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                cli.main(["seed"])
+                said = out.getvalue().strip()
+            except SystemExit as stop:
+                said = str(stop.code)
+        return said, [todo["what"] for todo in doctor._seed_todos(self.root)]
+
+    def test_a_seed_saved_by_a_windows_program_is_read(self):
+        # #700: a byte-order mark, as Windows PowerShell 5.1 writes, or \r\r\n ended in a traceback.
+        plain = SEED.replace("\r\n", "\n").encode()
+        for name, data in (("a byte-order mark", b"\xef\xbb\xbf" + plain.replace(b"\n", b"\r\n")),
+                           ("doubled line endings", plain.replace(b"\n", b"\r\r\n"))):
+            with self.subTest(name):
+                said, todos = self.seed_said(data)
+                self.assertRegex(said, r"^Added \d existing applications?\.$")
+                self.assertEqual(todos, [])
+                self.assertEqual(self.statuses(), {"Acme Robotics": "applied", "Hooli": "shortlisted"})
+                with contextlib.closing(store.connect(self.path)) as conn:
+                    conn.execute("DELETE FROM events")
+                    conn.execute("DELETE FROM jobs")
+                    conn.commit()
+
+    def test_a_seed_that_cant_be_read_says_why_in_a_sentence_naming_it(self):
+        one = b'[[application]]\ncompany = "Initech"\ntitle = "Engineer"\n'
+        for name, data, why in (
+            ("not TOML", b"[[application]]\ncompany Initech\n", "profile/seed.toml line 2: "),
+            ("left open", b'[[application]]\ncompany = """Initech\n', "profile/seed.toml: "),
+            ("UTF-16, as a redirect in PowerShell 5.1 saves", one.decode().encode("utf-16"), "profile/seed.toml isn't saved as UTF-8"),
+            ("no title", one + b'[[application]]\ncompany = "Hooli"\n', "Application 2 in profile/seed.toml has no title"),
+            ("a blank company", b'[[application]]\ncompany = " "\ntitle = "Engineer"\n', "Application 1 in profile/seed.toml has no company"),
+            ("a day that isn't one", one + b'applied_on = "last May"\n', "applied_on for Initech in profile/seed.toml is 'last May'"),
+            ("a number for a link", one + b"url = 4\n", "url for Initech in profile/seed.toml "),
+            ("one table, not a list", b'[application]\ncompany = "Initech"\ntitle = "Engineer"\n', "profile/seed.toml needs [[application]]"),
+        ):
+            with self.subTest(name):
+                said, todos = self.seed_said(data)
+                self.assertTrue(said.startswith(why), said)
+                self.assertNotIn("\n", said)
+                self.assertEqual(todos, [said])
+                self.assertEqual(self.statuses(), {})  # None of it is imported, not the ones above the fault either.
+
+    def test_a_day_written_without_quotes_is_a_day(self):
+        said, todos = self.seed_said(b'[[application]]\ncompany = "Initech"\ntitle = "Engineer"\napplied_on = 2026-11-02\n')
+        self.assertEqual((said, todos, self.statuses()), ("Added 1 existing application.", [], {"Initech": "applied"}))
+
     def test_a_folder_that_isnt_there_is_skipped_and_named_not_a_crash(self):
         (self.root / "profile" / "seed.toml").write_text(
             '[[application]]\ncompany = "Initech"\ntitle = "Engineer"\nfolder = "applications/gone"\n\n'
@@ -478,9 +527,9 @@ class NewWorkspace(unittest.TestCase):
         self.assertEqual([todo["what"] for todo in todos], [
             "No posting can score 55, the least the daily run writes a draft for (tailor_min_score): with your settings the "
             "most one can score is 50. So no draft is written unless you pick the job yourself.",
-            "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a pan "
-            "keeps (min_score). So a pan drops it."])
-        self.assertIn("lower the least a draft is written for, under Score limits there (tailor_min_score under [run]", todos[0]["fix"])
+            "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a board check "
+            "keeps (min_score). So it's dropped."])
+        self.assertIn("lower the least a draft is written for, in Score limits, under Advanced there (tailor_min_score under [run]", todos[0]["fix"])
         self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[1]["fix"])
         # Limits a title and place can reach are left alone, with skills or without.
         cfg["run"].update(min_score=25, tailor_min_score=35)
@@ -489,8 +538,8 @@ class NewWorkspace(unittest.TestCase):
         cfg["run"].update(min_score=60, tailor_min_score=70)
         bad = [todo for todo in WORKSPACE_TODOS(self.root, cfg) if "can score" in todo["what"]]
         self.assertEqual([(todo["severity"], todo["what"]) for todo in bad],
-                         [("bad", "No posting can score 60, the least a pan keeps (min_score): with your settings the most "
-                                  "one can score is 50. So a pan keeps none.")])
+                         [("bad", "No posting can score 60, the least a board check keeps (min_score): with your settings the most "
+                                  "one can score is 50. So a board check keeps none.")])
         # No role types yet, or a limit that isn't a number, is named as that and not as this.
         cfg["run"]["min_score"] = "sixty"
         self.assertFalse([todo for todo in WORKSPACE_TODOS(self.root, cfg) if "can score" in todo["what"]])
@@ -590,6 +639,20 @@ class NewWorkspace(unittest.TestCase):
     def test_a_guard_source_that_isnt_there_is_named(self):
         self.edit_config("heading_source = 'profile/resume.md'", "heading_source = 'profile/master.md'")
         self.assertTrue(any("heading_source" in what and "profile/master.md" in what for what in self.todos()))
+
+    def test_a_master_saved_with_a_mark_or_doubled_endings_reads_as_it_did(self):
+        # #700: a byte-order mark hid the name on the first line, so doctor and To do said it was missing.
+        for rel in ("resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            was = path.read_bytes()
+            path.write_bytes(was.replace(b"\r\n", b"\n") + b"\n")
+            before = self.todos()
+            plain = path.read_bytes()
+            for data in (b"\xef\xbb\xbf" + plain.replace(b"\n", b"\r\n"), plain.replace(b"\n", b"\r\r\n")):
+                with self.subTest(file=rel, start=data[:3]):
+                    path.write_bytes(data)
+                    self.assertEqual(self.todos(), before)
+            path.write_bytes(was)
 
     def test_a_seed_folder_that_isnt_there_is_named(self):
         (self.root / "profile" / "seed.toml").write_text(
@@ -998,16 +1061,17 @@ class Init(unittest.TestCase):
         self.assertIn("\ncurrent_pay = 90000  # a year's base pay now, before tax.", saved)
 
     def test_doctor_says_when_miles_from_home_cannot_be_measured(self):
-        # #333: Profile's Needs you lists it, under Where you'll work, while the Census list is missing.
+        # #333: Profile's Needs you lists it, under Where you'll work, while the Census list is missing. It opens that
+        # section without that section waiting on it, or setup would never end while the list can't be had (#680).
         self.init("--name", "Sam Doe")
         cfg = self.cfg()
         cfg["location"] = {**cfg.get("location", {}), "home": "Springfield, IL", "radius_miles": 25}
         with tempfile.TemporaryDirectory() as empty, mock.patch.object(doctor.nearby, "folder", lambda: Path(empty)):
-            found = [todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("step") == "where"]
+            found = [todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("tab") == "profile/where"]
             self.assertEqual([todo["title"] for todo in found], ["Miles from home can't be measured yet, so only the towns "
                                                                  "you name and your home town count as local."])
             cfg["location"]["radius_miles"] = None
-            self.assertFalse([todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("step") == "where"])
+            self.assertFalse([todo for todo in WORKSPACE_TODOS(self.folder, cfg) if todo.get("tab") == "profile/where"])
 
     def test_doctor_reports_what_a_blank_workspace_leaves_empty(self):
         self.init("--name", "Sam Doe", "--blank")
@@ -1015,9 +1079,11 @@ class Init(unittest.TestCase):
         whats = [todo["what"] for todo in todos]
         self.assertIn("profile/facts.md, run-notes.md, resume.md and cover-letter.md are still blank.", whats)
         blank = next(todo for todo in todos if "still blank" in todo["what"])
-        self.assertEqual((blank["step"], blank["tab"]), ("basics", "profile/basics"))
-        self.assertIn("profile/search.toml lists no roles under [[track]], so a pan keeps no postings.", whats)
-        self.assertIn("profile/search.toml watches no companies, so a pan reads no job boards.", whats)
+        # It leads with the one step that fills most of setup (#634).
+        self.assertIs(blank, todos[0])
+        self.assertEqual((blank["title"], blank["step"], blank["action"]), ("Start with your resume", "masters", "pick-resume"))
+        self.assertIn("profile/search.toml lists no roles under [[track]], so a board check keeps no postings.", whats)
+        self.assertIn("profile/search.toml watches no companies, so a board check reads no job boards.", whats)
         # Named as blank, so not again as masters the assay can't read, or as the example's.
         self.assertFalse([what for what in whats if "can pass the assay" in what or "example's" in what or "Do not use" in what])
         # Filling in a file takes it off. A label with nothing after it, or a comment, is still blank.
@@ -1025,6 +1091,17 @@ class Init(unittest.TestCase):
         self.assertIn("profile/run-notes.md", doctor.still_blank(self.folder))
         notes.write_text(notes.read_text(encoding="utf-8").replace("- **Who:**", "- **Who:** Sam Doe, open to remote roles."), encoding="utf-8")
         self.assertNotIn("profile/run-notes.md", doctor.still_blank(self.folder))
+
+    def test_once_theres_a_resume_or_facts_starting_with_one_isnt_the_step(self):
+        for rel, said in (("facts.md", "master resume"), ("resume.md", "facts")):
+            with self.subTest(rel=rel):
+                self.init("--name", "Sam Doe", "--blank")
+                path = self.folder / "profile" / rel
+                path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+                todos = WORKSPACE_TODOS(self.folder, self.cfg())
+                self.assertFalse([todo for todo in todos if todo.get("action") == "pick-resume"])
+                self.assertTrue([todo for todo in todos if said in todo.get("title", "") and "empty" in todo["title"]])
+                shutil.rmtree(self.folder)
 
     def test_a_blank_file_with_a_plural_name_is_said_to_be_empty_in_good_grammar(self):
         self.init("--name", "Sam Doe", "--blank")
@@ -1081,6 +1158,14 @@ class Init(unittest.TestCase):
             facts.write_text(started.replace("## Achievements\n", "## Achievements\n- Cut build time from 40 to 9 minutes.\n"),
                              encoding="utf-8")
             self.assertIn("profile/resume.md is still blank", tasks.not_ready(tasks.CLAUDE))
+            # One that's still the example's isn't empty, so it's said as that (#501).
+            resume, blank = self.folder / "profile" / "resume.md", (self.folder / "profile" / "resume.md").read_bytes()
+            shutil.copyfile(store.EXAMPLE_ROOT / "profile" / "resume.md", resume)
+            self.assertIn("profile/resume.md is still the fictional example's, so every draft's employers", tasks.not_ready(tasks.CLAUDE))
+            unwritten = doctor.not_written_yet(self.folder, self.cfg())
+            self.assertIn("Your master resume is still the fictional example's", unwritten["title"])
+            self.assertNotRegex(" ".join(unwritten.values()), "blank|empty|Fill in")
+            resume.write_bytes(blank)
             self.assertFalse(any("no achievements" in todo["what"] for todo in WORKSPACE_TODOS(self.folder, self.cfg())))
             resume = self.folder / "profile" / "resume.md"
             resume.write_text(resume.read_text(encoding="utf-8").replace(
@@ -1206,6 +1291,15 @@ class Open(unittest.TestCase):
         self.start.assert_called_once_with(8790)
         self.assertEqual(self.opened, [dashkey.link("http://127.0.0.1:8790/")])
         self.assertIn("keeps running", out)
+
+    def test_with_no_browser_to_open_it_says_so_and_how_to_get_in(self):
+        # #306: it said "Pyrite is open" over SSH or on a server, where nothing had opened.
+        with mock.patch.object(launch, "answering", return_value=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            launch.open_dashboard(8790, browse=lambda link: False)
+        self.assertNotIn("Pyrite is open", out.getvalue())
+        self.assertIn("no browser", out.getvalue())
+        self.assertIn("`pyrite key`", out.getvalue())
+        self.assertNotIn(dashkey.link("http://127.0.0.1:8790/"), out.getvalue())
 
     def test_a_hung_dashboard_is_replaced(self):
         self.listener.return_value = 4321

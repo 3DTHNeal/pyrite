@@ -16,7 +16,7 @@ A workspace made before there was a switch has no `claiming` line, and keeps Wor
 
 ## The rule
 
-The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets:
+The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets. Once a weekly number and the first day of your claim are saved, the panel is one line, and **Change** opens it and the lookup again:
 
 ```toml
 [work_search]
@@ -74,7 +74,7 @@ Two to-do items keep a short week from slipping by:
 
 ## Saving the record
 
-**Save as a spreadsheet** downloads every week's activities, oldest first, as a CSV file a spreadsheet opens: the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it.
+**Save as a spreadsheet** downloads every week's activities, oldest first, as a CSV file a spreadsheet opens: the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it, and so is text after a semicolon or a line break, where some spreadsheets start a new cell.
 
 ## The command
 

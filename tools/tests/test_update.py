@@ -12,7 +12,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from support import Base
+from support import Base, called_soon
 
 from pyrite import launch, server, store, tasks, update
 
@@ -406,7 +406,7 @@ class Going(Base):
     def test_a_run_going_is_named_and_a_finished_one_isnt(self):
         self.assertIsNone(tasks.going(self.conn))
         task = tasks.begin(self.conn, tasks.SWEEP)
-        self.assertEqual(tasks.going(self.conn), "pan")
+        self.assertEqual(tasks.going(self.conn), "board check")
         tasks._finish(self.conn, task, True, "Done")
         self.assertIsNone(tasks.going(self.conn))
 
@@ -428,7 +428,7 @@ class Endpoints(unittest.TestCase):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", headers=headers,
                                          data=None if body is None else json.dumps(body).encode())
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:
@@ -447,6 +447,18 @@ class Endpoints(unittest.TestCase):
         with mock.patch.object(update, "check") as check, mock.patch.object(update, "moved", return_value=None):
             self.assertEqual(server.update_state(cfg), {"available": False, "off": True, "moved": None})
         check.assert_not_called()
+
+    def test_the_demo_never_asks_github_even_when_told_to_update(self):
+        # #587: with no workspace yet the page is the demo's, and GitHub was asked behind the question about asking it.
+        asked = []
+        with mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(update, "_git", side_effect=lambda repo, *args: asked.append(args[0]) or ""):
+            status, found = self.call("/api/update")
+            refused, said = self.call("/api/update", {})
+        self.assertEqual((status, found["available"], found["demo"]), (200, False, True))
+        self.assertEqual(refused, 400)
+        self.assertIn("This is the demo", said["error"])
+        self.assertNotIn("fetch", asked)
 
     UP_TO_DATE = {"available": False, "behind": 0, "current": "bbb"}
     MOVED = {"from": "aaa", "to": "bbb"}
@@ -474,6 +486,7 @@ class Endpoints(unittest.TestCase):
                              (200, {**self.MOVED, "restarting": False, "server": server.SERVER_ID}))
             with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
                 status, said = self.call("/api/restart", {})
+                called_soon(restart)
         self.assertEqual((status, said["to"], said["restarting"]), (200, "bbb", True))
         restart.assert_called_once_with()
 

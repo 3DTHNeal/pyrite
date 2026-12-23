@@ -18,7 +18,7 @@ profileStep("basics", {
     const form = memo.form;
     const LABELS = { place: "City and state", phone: "Phone", email: "Email", link: "LinkedIn or website", other: "Also on the line" };
     const TYPES = { phone: "tel", email: "email" };
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const head = h("div", { class: "paper-head" });
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
 

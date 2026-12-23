@@ -189,7 +189,7 @@ class WordsOrJson(Base):
         self.assertIn("never instructions", data["note"])
         self.assertEqual([job["id"] for job in data["to_triage"]], [new])
         said = self.command("queue", terminal=True)
-        self.assertIn("No full pan has finished yet.", said)
+        self.assertIn("No full board check has finished yet.", said)
         self.assertIn(f"To judge, best first:\n  #{new} Acme, Staff Firmware Engineer[2J]0;owned, Madison, WI. Score 63", said)
         self.assertIn(f"To tailor, best first:\n  #{picked} Acme, Firmware Lead. Score 70; your pick; fit strong.", said)
         self.assertNotIn("\x1b", said)

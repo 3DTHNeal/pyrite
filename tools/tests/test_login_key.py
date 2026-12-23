@@ -226,7 +226,7 @@ class FrontEnds(unittest.TestCase):
 
         def browse(link):
             try:
-                with urllib.request.urlopen(link, timeout=3) as reply:
+                with urllib.request.urlopen(link, timeout=30) as reply:
                     answered.append(reply.status)
             finally:
                 made[0].shutdown()

@@ -467,7 +467,7 @@ class OverHttp(Workspace):
         request = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET",
                                          headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:

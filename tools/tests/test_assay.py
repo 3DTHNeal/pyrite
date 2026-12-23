@@ -567,6 +567,30 @@ class Builder(unittest.TestCase):
                          [str((self.folder / "R.docx").resolve()), str((self.folder / "L.docx").resolve())])
 
 
+class DenialsOnLinesOfTheirOwn(unittest.TestCase):
+    """A denial is read from its own line: the line above it is another sentence, with a full stop or without one."""
+
+    def errors(self, text, kind):
+        if kind == "letter":
+            return checks.check_text(LETTER.rstrip() + f"\n\n{text}\n", kind, CFG, SOURCES, *LETTER_ROLE)[0]
+        return checks.check_text(text, kind, CFG, SOURCES)[0]
+
+    def test_a_negative_on_the_line_above_isnt_a_second_one(self):
+        for above in ("I have never done sales", "I haven't led a certification program", "No hardware layout experience",
+                      "I have not run a factory; I never wanted to"):
+            for denial in ("I have never worked under ISO 26262", "No ISO 26262 experience", "I have not worked under ISO 26262."):
+                for kind in ("answer", "letter"):
+                    with self.subTest(above=above, denial=denial, kind=kind):
+                        self.assertEqual(self.errors(f"{above}\n{denial}", kind), [])
+
+    def test_two_in_its_own_line_still_make_the_claim(self):
+        for text in ("I have never done sales\nI have never not worked under ISO 26262",
+                     "I have never done sales, and never have I not worked under ISO 26262",
+                     "I have never done sales\nI worked under ISO 26262"):
+            with self.subTest(text):
+                self.assertTrue(any("unsupported claim" in error for error in self.errors(text, "answer")))
+
+
 class BriefChecker(unittest.TestCase):
     def check(self, extra, posting=""):
         return checks.check_brief(BRIEF + extra, CFG, SOURCES, "Acme", "Staff Firmware Engineer", posting)
@@ -592,11 +616,208 @@ class BriefChecker(unittest.TestCase):
         self.assertTrue(any("placeholder" in e for e in self.check("\n- Ask about [team name].\n")[0]))
 
     def test_a_term_from_the_posting_alone_is_flagged_as_a_gap(self):
-        errors, warnings = self.check("\n- They want Kubernetes, which you haven't used.\n", "Runs on Kubernetes.")
+        # Named as a gap, it needs no warning to say it's one (#588).
+        self.assertEqual(self.check("\n- They want Kubernetes, which you haven't used.\n", "Runs on Kubernetes."), ([], []))
+        errors, warnings = self.check("\n- They want Kubernetes, so lead with your deployments.\n", "Runs on Kubernetes.")
         self.assertEqual(errors, [])
         self.assertTrue(any("Kubernetes" in w and "gaps" in w for w in warnings))
-        _, warnings = self.check("\n- They want Kubernetes, which you haven't used.\n")
+        _, warnings = self.check("\n- They want Kubernetes, so lead with your deployments.\n")
         self.assertTrue(any("Kubernetes" in w and "or the posting" in w for w in warnings))
+
+    def test_a_term_named_only_as_a_gap_isnt_warned_about(self):
+        """#588: a brief's gaps exist to name what the candidate doesn't have, so warning of them teaches people to skip
+        warnings. A term the brief claims anywhere is still warned about, whether the posting names it or not."""
+        gaps = "\n## Gaps and honest answers\n\n"
+        honest = (
+            "- I have not used MATLAB/Simulink for design work; I tune loops on the target.",
+            "- I haven’t used Simulink.",
+            "- Say you have no experience with Simulink.",
+            "- I haven't used Kubernetes, Nomad or Simulink.",
+            "- They want Simulink, which you haven't used.",
+            "- You have never worked with Simulink.",
+            "- I lack Simulink experience.",
+            "- Simulink: you haven't used it, so say so.",
+            f"{gaps}- **Simulink:** the record has loop tuning on the target instead. Offer that.",
+            f"{gaps}1. MATLAB/Simulink. Say plainly what you tune loops with.",
+            "\n### Known gaps\n\n- Simulink.\n\n#### What to say\n\n- Simulink isn't in the record.",
+        )
+        claimed = (
+            "- Say you built the plant model in Simulink.",
+            "- Talk about your Simulink models.",
+            "- I have not used Kubernetes, but I ran the plant models in Simulink.",
+            "- I haven't had trouble with Simulink.",
+            "- They want Simulink, which you haven't used lately but have shipped, so lead with your Simulink models.",
+            "- I haven't used Simulink.\n- Lead with your Simulink models.",
+            f"{gaps}- I have used Simulink for 3 robot launches.",
+            f"{gaps}- You've built models in Simulink, so say so.",
+            f"{gaps}- No CAN depth.\n\n## Questions they'll ask\n\n- Walk through your Simulink models.",
+            "\n## Closing the gaps between teams\n\n- Walk through your Simulink models.",
+        )
+        for posting in ("", "We use MATLAB/Simulink and Kubernetes."):
+            for line in honest:
+                with self.subTest(line, posting=posting):
+                    self.assertEqual(self.check(f"\n{line}\n", posting)[1], [])
+            for line in claimed:
+                with self.subTest(line, posting=posting):
+                    warnings = self.check(f"\n{line}\n", posting)[1]
+                    self.assertEqual(len(warnings), 1, warnings)
+                    self.assertIn("Simulink", warnings[0])
+                    self.assertNotIn("Kubernetes", warnings[0])
+
+    # What a brief says under its heading for gaps that has the candidate hold CUDA, and what only names it as a gap
+    # (#615). CUDA is read as a name at a sentence's start too, where a word such as Kubernetes isn't. Under any other heading, or none, a line in neither table is warned about if it isn't a denial.
+    CLAIMED_AMONG_GAPS = (
+        "- Your CUDA experience covers this.",
+        "- You're an expert in CUDA, so lead with it.",
+        "- CUDA: years in production at Northbridge.",
+        "- You are certified in CUDA.",
+        "- You've got deep CUDA experience to offset it.",
+        "- Offset it with your CUDA deployments.",
+        "- You managed CUDA clusters for the fleet.",
+        "- You have run CUDA in production.",
+        "- You introduced CUDA at Northbridge.",
+        "- CUDA ran your fleet.",
+        "- CUDA for years.",
+        "- CUDA expert.",
+        "- Certified CUDA administrator.",
+        "- Strong CUDA.",
+        "- Lead with CUDA.",
+        "- **CUDA.** You ran it at Northbridge.",
+        "- **CUDA:** you've used it daily, so say so plainly.",
+        "- **CUDA:** your clusters at Northbridge.",
+        "- **CUDA:** no gap here, since you ran the clusters.",
+        "- CUDA isn't a gap.",
+        "- Not a gap: CUDA.",
+        "- CUDA is no problem.",
+        "- They want CUDA, and you have it.",
+        "- They want CUDA. Lead with your clusters.",
+        "- The posting asks for CUDA, which you know well.",
+        "- **CUDA**\n  - You ran it at Northbridge for the whole fleet.",
+        "**CUDA**\n\nYou ran it at Northbridge.",
+        "- CUDA\n\nYou know it well from the pilot.",
+        "- OpenCL\n- CUDA\n\nYou ran it at Northbridge, so lead with it.",
+        "- **CUDA:** used in the vision stack. Nothing missing.",
+        "- **CUDA:** lead with the vision stack instead of the motor work.",
+        "- **CUDA:** the closest match on your record, with kernels in production.",
+        "- **CUDA:** you don't have to worry, you have it.",
+        "- None.\n\n**Questions to expect**\n\n- CUDA.",
+        "- None.\n\n**Questions to expect:**\n\n- Walk through your CUDA clusters.",
+        # A deeper heading, or a line ending in a colon, that doesn't say gap ends the list of them (#649).
+        "### What you do have\n- CUDA",
+        "- OpenCL.\n\n### Strengths\n\n- CUDA in production.",
+        "Strengths:\n- OpenCL\n- CUDA",
+        "### Gaps you've closed\n- CUDA",
+        "### Not gaps\n- CUDA",
+        "**What you bring:**\n- CUDA",
+        "### OpenCL\nNot in the record.\n### Lead with\n- CUDA",
+        "Missing:\n- OpenCL\nStrengths:\n- CUDA",
+    )
+    NAMED_AMONG_GAPS = (
+        "- CUDA.",
+        "- **CUDA**",
+        "- CUDA in production.",
+        "- CUDA and OpenCL.",
+        "- Gap: CUDA.",
+        "- **CUDA.** The posting requires it, and the record has none. Say so plainly if asked.",
+        "- **CUDA.** *Record silent:* nothing in the fact bank says whether you've used CUDA.",
+        "- **CUDA for embedded targets.** The fact bank doesn't say. If you have, add it.",
+        "- **CUDA** (required): not in the record.",
+        "- **CUDA:** never used. Offer the CAN bring-up.",
+        "- **CUDA:** the nearest true experience is bringing up CAN on a new board.",
+        "- **CUDA.** Offer the CAN bring-up you did instead.",
+        "- CUDA\n\nYou haven't used it. Say so.",
+        "- CUDA\n\nHave three stories ready on the motor work.",
+        "- **CUDA**\n  - You haven't used it. Say so.\n  - Offer the CAN bring-up.",
+        "- CUDA experience: none.",
+        "- CUDA and OpenCL: neither is in the record.",
+        "- CUDA isn't in your record.",
+        "- CUDA is the main gap: say so, then offer the CAN bring-up.",
+        "- CUDA would be new to you.",
+        "- No CUDA experience on record.",
+        "- Nothing in your record on CUDA.",
+        "- Your record has no CUDA.",
+        "- You lack CUDA.",
+        "- You'd need to learn CUDA.",
+        "- Don't claim CUDA.",
+        "- If they ask about CUDA, say you haven't used it.",
+        "- They ask for CUDA.",
+        "- They'll probably ask about CUDA. Be plain: you haven't used it.",
+        "- They ask for CUDA; you haven't used it.",
+        "- The posting lists CUDA. You have no experience with it, so say you'd learn it.",
+        "- CUDA is listed as a plus. You've never used it.",
+        # A deeper heading or a line ending in a colon that names it, says gap or says who asks (#649).
+        "### CUDA\n- Not in the record. Offer the CAN bring-up.",
+        "### Smaller gaps\n- CUDA",
+        "### Honest gaps\n- OpenCL\n### Required\n- CUDA",
+        "They ask for:\n- CUDA\n- OpenCL",
+        "Not in your record:\n- CUDA",
+        "Strengths:\n- CAN\nMissing:\n- CUDA",
+        "Nice to have:\n- CUDA",
+        "### What to say\n- You haven't used CUDA. Offer the CAN bring-up.",
+        "### What to say\n- CUDA isn't in your record.",
+        "What to say:\n- CUDA: the record has none, so say so.",
+        "CUDA:\n- Not in the record.",
+    )
+    # A denial that isn't one, or isn't of CUDA, wherever it stands in the brief.
+    CLAIMED_BESIDE_A_DENIAL = (
+        "- You haven't used OpenCL, and CUDA is your strength.",
+        "- You haven't used OpenCL and CUDA is where you shine.",
+        "- I haven't used OpenCL, CUDA I ran for the whole fleet.",
+        "- You haven't used OpenCL, CUDA being your strength.",
+        "- Don't undersell your CUDA work.",
+        "- Don't forget CUDA.",
+        "- You have never stopped using CUDA.",
+        "- You have never had a CUDA outage.",
+        "- They want CUDA, which you haven't used lately but have shipped.",
+        "- You haven't used CUDA since Northbridge.",
+        "- You haven't used CUDA in years.",
+        "- There's nothing in CUDA you haven't done.",
+        "- Without CUDA the vision stack would have failed, and you wrote it.",
+        "- You ran CUDA at Northbridge, and you haven't told them that.",
+        "- You know CUDA, so say so. You haven't used OpenCL.",
+    )
+    DENIED_ANYWHERE = (
+        "- I haven't used CUDA, OpenCL or Simulink.",
+        "- You haven't used OpenCL and CUDA.",
+        "- You haven't used OpenCL or CUDA in production.",
+        "- You haven't used CUDA, but you have brought up CAN.",
+        "- You have never touched CUDA, and that's fine to say.",
+        "- Don't say you've used CUDA.",
+        "- You don't have CUDA.",
+        "- CUDA: you have never used it.",
+        "- They want CUDA, and you haven't used it.",
+    )
+
+    def test_a_brief_that_claims_a_term_is_warned_about_wherever_it_stands(self):
+        """#615: #588's silence covered claims too: whatever stood under a heading for gaps, but for a few verbs, and
+        what a denial's "and" went on to. In doubt it warns, as it did before #588."""
+        gaps = "\n## Gaps and honest answers\n\n"
+        claimed = [gaps + line for line in self.CLAIMED_AMONG_GAPS + self.CLAIMED_BESIDE_A_DENIAL]
+        claimed += [f"\n{line}" for line in self.CLAIMED_BESIDE_A_DENIAL]
+        claimed.append("\n## Gaps you've closed\n\n- CUDA.")
+        quiet = [gaps + line for line in self.NAMED_AMONG_GAPS + self.DENIED_ANYWHERE]
+        quiet += [f"\n{line}" for line in self.DENIED_ANYWHERE]
+        for posting in ("", "We use MATLAB/Simulink, OpenCL and CUDA."):
+            for lines, warned in ((claimed, True), (quiet, False)):
+                for line in lines:
+                    with self.subTest(line, posting=posting):
+                        said = " ".join(self.check(f"{line}\n", posting)[1])
+                        self.assertEqual("CUDA" in said, warned, said)
+
+    def test_reading_a_briefs_gaps_takes_linear_time(self):
+        import time
+        self.check("\n- Simulink.\n")
+        for opening, piece in (("", "I have not used Simulink, but I ran Kubernetes. "), ("## Gaps\n\n- ", "CUDA: the record has none of it. "),
+                               ("## Gaps\n\n- You haven't used ", "CUDA, "), ("## Gaps\n\n", "- **CUDA**\n  - none of it\n"),
+                               ("## Gaps\n\n- They ask for ", "strong deep experience with ")):
+            times = []
+            for repeat in (300, 1200):
+                text = f"\n{opening}{piece * repeat}CUDA\n"
+                started = time.perf_counter()
+                self.check(text)
+                times.append(time.perf_counter() - started)
+            with self.subTest(piece, times=times):
+                self.assertLess(times[1], times[0] * 8 + 0.1)
 
 
 class Evasion(unittest.TestCase):
@@ -819,9 +1040,9 @@ class Evasion(unittest.TestCase):
 
     def test_a_long_sentence_is_checked_in_reasonable_time(self):
         import time
-        start = time.monotonic()
+        start = time.process_time()
         resume_errors(RESUME + "\n- " + "I have not worked under ISO 26262 and " * 1500 + "that is all.\n")
-        self.assertLess(time.monotonic() - start, 10)
+        self.assertLess(time.process_time() - start, 10)
 
     def test_comment_lines_in_a_plain_text_source_approve_nothing(self):
         self.assertNotIn("Zigbee", factbank.source_body("profile/approved-terms.txt", "CAN\n# Zigbee LoRaWAN\n"))
@@ -889,6 +1110,43 @@ class Evasion(unittest.TestCase):
                      "At-las", "Nightjar", "night jar", "Night jars"):
             with self.subTest(name=name):
                 self.assertTrue(confidential(f"I shipped {name} on time."))
+
+    def test_a_confidential_name_run_into_a_number_is_still_the_name(self):
+        # "SkyLift900" and "Bluebird2" were only terms to approve, and approving one let the name out (#482). SkyLift and
+        # Bluebird have patterns under [guard] here; Nightjar, Hawk-Eye and Falcon9 are only listed in the fact bank.
+        facts = (store.ROOT / "profile" / "facts.md").read_text(encoding="utf-8")
+        listed = facts.replace("## Do not use\n", "## Do not use\n- Codename Nightjar\n- Codename Hawk-Eye\n- Codename Falcon9\n")
+        approved = ("SkyLift900", "Bluebird2", "Nightjar2", "NightjarV2", "Nightjar_v2", "Hawk-Eye3", "Falcon90", "Nightjars7")
+
+        def read(rel):
+            text = listed if rel == "profile/facts.md" else (store.ROOT / rel).read_text(encoding="utf-8")
+            return text + "\n" + "\n".join(approved) + "\n" if rel.endswith("approved-terms.txt") else text
+
+        blocked = checks.blocked_patterns(CFG, read)
+        sources = SOURCES + "\n" + "\n".join(approved)
+
+        def confidential(line, kind):
+            if kind == "brief":
+                with mock.patch.object(checks, "blocked_patterns", return_value=blocked):
+                    errors, _ = checks.check_brief(f"{BRIEF}\n{line}\n", CFG, sources, "Acme", "Staff Firmware Engineer")
+            else:
+                draft = {"resume": f"{RESUME}\n- {line}\n", "letter": f"{LETTER.rstrip()}\n\n{line}\n", "answer": line}[kind]
+                role = LETTER_ROLE if kind == "letter" else ("Acme", "Principal Engineer")
+                errors, _ = checks.check_text(draft, kind, CFG, sources, *role, blocked=blocked)
+            return [error for error in errors if "uses a confidential term" in error]
+
+        for name in ("SkyLift900", "skylift900", "Sky-Lift900", "Bluebird2", "Bluebirds2", "Bluebird2b", "Bluebird_2", "bluebird_v2",
+                     "2Bluebird", "Nightjar2", "night-jar2", "Nightjars7", "Nightjar_v2", "my_nightjar", "Hawk-Eye3", "HawkEye3",
+                     "Falcon9", "Falcon9_beta", "hive2"):
+            for kind in ("resume", "letter", "answer", "brief"):
+                with self.subTest(name=name, kind=kind):
+                    self.assertEqual(len(confidential(f"I shipped the {name} on time.", kind)), 1)
+        # What it's run into is part of the name found, so nothing of it is judged again as a number or a term.
+        self.assertIn("'SkyLift900'", confidential("I shipped the SkyLift900 on time.", "resume")[0])
+        # A longer word isn't the name, and neither is a name that ends in a number with more digits after it.
+        for word in ("Nightjarring", "bluebirding", "achiever", "archived", "Falcon90", "Falcon91x", "8017"):
+            with self.subTest(word=word):
+                self.assertEqual(confidential(f"I shipped the {word} on time.", "resume"), [])
 
     def test_praise_shaped_like_a_denial_denies_nothing(self):
         for line in ("- No stranger to ISO 26262.", "- Not new to ISO 26262 audits.", "- I have no shortage of ISO 26262 experience.",

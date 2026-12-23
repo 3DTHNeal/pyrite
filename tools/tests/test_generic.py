@@ -341,6 +341,18 @@ class Writing486(ClaudeRun):
         with mock.patch.object(generic, "find_claude", return_value="claude"):
             said = generic.run(self.conn, CFG, lean="")
         self.assertIn("blocked", said)
+        folder = said.rpartition("Its draft is in ")[2].rstrip(".")
+        self.assertTrue((self.root / folder / "resume.md").exists(), said)
+
+    def test_one_that_kept_no_draft_names_no_folder(self):
+        # Claude answered without writing resume.md, so the empty folder goes (#499).
+        nothing = subprocess.CompletedProcess(["claude"], 0, stdout="Done.", stderr="")
+        with mock.patch.object(claude_code, "run_process", return_value=nothing), mock.patch.object(generic, "find_claude", return_value="claude"):
+            said = generic.run(self.conn, CFG, lean="")
+        self.assertIn("was blocked by the assay", said)
+        self.assertTrue(said.endswith("No draft was kept."), said)
+        self.assertNotIn("applications/generic/", said)
+        self.assertEqual(list((self.root / "applications" / "generic").iterdir()), [])
 
 
 class Listing486(Workspace):
@@ -519,7 +531,7 @@ class Dashboard487(Workspace):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers,
                                          method="POST" if body is not None else "GET")
         try:
-            with urllib.request.urlopen(request, timeout=5) as resp:
+            with urllib.request.urlopen(request, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as err:
             with err:

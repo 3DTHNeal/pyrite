@@ -7,11 +7,11 @@ const PROFILE_TOOL_TONES = { true: ["good", "found"], false: ["bad", "missing"],
 profileStep("tools", {
   readOnly: true,
   render() {
-    const list = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Checking…"));
+    const list = h("div", { class: "stack" }, h("p", { class: "muted" }, "Checking…"));
     const again = h("button", { class: "btn small", type: "button" }, "Check again");
 
     const row = (tool) => {
-      const [tone, label] = PROFILE_TOOL_TONES[String(tool.ok)] || ["", "unknown"];
+      const [tone, label] = tool.unconfirmed ? ["warn", "not confirmed"] : PROFILE_TOOL_TONES[String(tool.ok)] || ["", "unknown"];
       const where = tool.settings ? h("button", { class: "btn small", type: "button", onclick: () => showTab(tool.settings) },
         `Set up on the Settings tab`) : null;
       return h("section", { class: "panel stack profile-tool", "aria-label": tool.name },
@@ -21,7 +21,7 @@ profileStep("tools", {
         h("dl", { class: "profile-facts" },
           h("dt", {}, "What it's for"), h("dd", {}, tool.for),
           h("dt", {}, "Without it"), h("dd", {}, tool.without),
-          tool.fix ? [h("dt", {}, tool.ok === true ? "Note" : "How to get it"), h("dd", { class: "profile-fix" }, withCode(tool.fix))] : null),
+          tool.fix ? [h("dt", {}, tool.ok === true || tool.unconfirmed ? "Note" : "How to get it"), h("dd", { class: "profile-fix" }, withCode(tool.fix))] : null),
         outsideLink(tool.link), where);
     };
 
@@ -31,6 +31,8 @@ profileStep("tools", {
       try {
         const found = await api(`/api/profile/tools${fresh ? "?fresh=1" : ""}`);
         fill(list, found.tools.map(row));
+        const missing = found.tools.filter((tool) => tool.ok === false).length;
+        if (fresh) announce(`Checked again. ${missing || "Nothing"} missing.`);
       } catch (err) {
         fill(list, h("p", { class: "error", role: "alert" }, err.message));
       }

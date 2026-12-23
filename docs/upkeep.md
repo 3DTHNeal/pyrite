@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · Inside: [How the dashboard is built and guarded](inside-dashboard.md)
 
-Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`. A command written short, as `pyrite open`, here or in what Pyrite says, is `.venv/Scripts/python.exe tools/pyrite.py open`, run in Pyrite's folder.
 
 ## Stopping the dashboard
 
@@ -20,9 +20,9 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 
 ## Backups, and putting one back
 
-`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day, and Pyrite makes one itself before a change it can't otherwise undo: before Put back, and before a pan's rescore drops prospects. Pyrite keeps the newest 10 you made, the newest 7 daily ones and the newest 10 it made itself, each counted apart, so its own copies never push out yours, and putting a copy back never deletes that copy. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and when it's the pan's daily copy that fails, the **Workspace and backup** section says so until a copy is made. That's the time to put one back.
+`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The board check also makes a copy once a day, and Pyrite makes one itself before a change it can't otherwise undo: before Put back, before a board check's rescore drops prospects, and before an updated Pyrite changes the database to match. If that last copy can't be made, as on a full disk, the database isn't changed, and Pyrite says why and doesn't open until it can. Pyrite keeps the newest 10 you made, the newest 7 daily ones and the newest 10 it made itself, each counted apart, so its own copies never push out yours, and putting a copy back never deletes that copy. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and when it's the board check's daily copy that fails, the **Workspace and backup** section says so until a copy is made. That's the time to put one back.
 
-**Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going, and restarts the dashboard on the copy. A database so damaged it won't open, or that fails SQLite's own check, is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. One that's only busy with a write is left as it is, and Put back says to try again. In a terminal:
+**Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going or a draft is being rewritten or checked, and restarts the dashboard on the copy. A database so damaged it won't open, or that fails SQLite's own check, is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. One that's only busy with a write is left as it is, and Put back says to try again. A copy made by a newer Pyrite than this one isn't put back until you update. In a terminal:
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py backup              # make a copy
@@ -30,19 +30,36 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 .venv/Scripts/python.exe tools/pyrite.py restore <name>      # put one back
 ```
 
-A copy on this computer is lost with it. Copy `data/backups/` somewhere else from time to time, such as a USB drive or a private cloud folder. The backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
+### A second folder
+
+A copy on this computer is lost with it. Under **A second folder** in the same section, name one on another drive, such as a USB stick, and each backup you or the board check makes is copied there too, with `profile/` and `applications/` in a zip beside it. It's off until you name one, which sets `second_folder` under `[backup]` in `search.toml`. A synced folder, such as a cloud drive's, works as well, and then your data leaves this computer.
+
+- The copies go in a folder of their own there, `pyrite-backups-` and your workspace's name. It keeps as many backups as `data/backups/` does, less the ones Pyrite makes before a change, and the newest 3 zips. The newest zip with your fact bank in it is never deleted, however many without it come after, and neither is the newest with the files of any job you sent, or with anything of `applications/`. A zip leaves out any `.env` file, since that holds a login, and the `*.previous.*` copies a save keeps. Nothing else in the folder is touched, so two workspaces can share it.
+- The section says when the newest copy there was made, and why the last try failed: the folder isn't there, is full, can't be written to, or didn't answer. It also names a file or folder the zip had to leave out, says when `profile/facts.md`, or what you sent for a job, wasn't there to put in it, and gives the day of the last whole zip. The backup on this computer is made either way. The next backup tries again, and [Pyrite's own health](#pyrites-own-health) warns once nothing has got there for two weeks, or no whole zip has.
+- When a drive is unplugged, some systems leave an empty folder where it goes. If your earlier copies aren't in it, Pyrite writes nothing there and says so. If you did move them, save the folder again to start over.
+- **Show what's there** lists its copies with **Put back**, and so does `pyrite restore`. After a lost disk, make a new workspace, name the same folder, and put the old workspace's newest copy back. Put back restores the database alone: stop the dashboard, unzip the newest `pyrite-…-files.zip` that has `profile/facts.md` and `applications/` in it into the new workspace over its `profile/` and `applications/`, and start it again.
+
+Without a second folder, the backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
 
 ## Moving to another computer
 
 1. Stop the dashboard and wait for any run to finish.
 2. Copy the whole workspace folder, the one `pyrite where` names, to the new computer.
-3. Get Pyrite on the new computer as [Setting up](setup.md) says, and point it at the copied folder: put the folder's path in `.pyrite-home` in Pyrite's folder, or set `PYRITE_HOME`.
+3. Get Pyrite on the new computer as [Setting up](setup.md) says, and point it at the copied folder: open Pyrite, name that folder in **Make your workspace** and press **Use that workspace**. By hand, put its path in `.pyrite-home` in Pyrite's folder, or set `PYRITE_HOME`.
 4. If reply detection uses IMAP, copy `~/.config/pyrite/imap.env` too, and keep it private to you. If it uses the Gmail connector, sign in to Claude Code on the new computer.
 5. Set up the runs again under **Settings › Daily run**, and take them away on the old computer.
 6. Workday autofill signs in with a browser profile of its own, which doesn't move. Sign in again the first time it asks.
-7. Run `pyrite doctor`, which says what's still missing, such as LibreOffice or Claude Code.
+7. Run `pyrite doctor`, which says what's still missing: LibreOffice or Claude Code, the IMAP login file, or a run that isn't set up here or still opens the old folder. It can't tell whether autofill's sign-ins came along.
 
 ## Taking your data out
+
+**Your applications**, in the Profile tab's **Workspace and backup** section, saves every application you sent as a spreadsheet: the employer, position and place, the days it was sent, a reply was recorded, its first interview round was on, and it was offered and closed, its status, what came of it, and its link. Give a first or last day to take only those sent then. In a terminal:
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py export ~/applications.csv --from 2026-01-01 --to 2026-06-30
+```
+
+It makes a new file, and never writes over one that's there. It's a CSV file, which Excel, LibreOffice and Google Sheets open with accented names as written. A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe before it, so an employer's text can't run as a formula. So does text after a semicolon or a line break, since a spreadsheet set up for a decimal comma splits the file there. Your resumes and letters are files already, under `applications/`.
 
 The **Work search** tab saves the applications, contacts and interviews of each week as a spreadsheet, for your own records or the log an unemployment office asks for ([Work search](work-search.md)). The database itself is SQLite, which any SQLite tool can open: work on a copy from `data/backups/`, not the live file.
 
@@ -64,19 +81,19 @@ Pyrite watches job boards and Claude, and it watches itself too. Eight checks sa
 
 | Check | Fails or warns when |
 |---|---|
-| Pan, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
+| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
 | Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
 | Job boards | A board still tried hasn't been read for three days (a warning), or none has (a failure). |
 | Mail | Reply detection is set up and hasn't read mail for two days. |
-| Backups | There's none, the newest is over three days old (eight while paused), or the pan's daily copy failed. |
+| Backups | There's none, the newest is over three days old (eight while paused), the board check's daily copy failed, or nothing has reached your second folder for two weeks. |
 | Disk | Under 1 GB is free where the workspace is (a warning), or under 256 MB (a failure). |
 | Database | SQLite's quick check finds damage. It reads the whole file, so only `pyrite health --deep` runs it. |
 
 A check that warns or fails shows in the status pop-up at the top of the dashboard, and a failure counts as a problem on the status line. Each problem is kept as an incident, from when a check first goes wrong until it's right again, so `pyrite health --history` says how often each part broke and for how long.
 
-**Alerts.** When a check first fails, a notification says which part of Pyrite needs a look, and when it's fixed, one more says so. An overdue run is told only once it has stayed overdue for ten minutes, since a computer that wakes after a run's time starts the run itself. Never again for the same incident, never for a warning, not when a pause or a schedule taken away turns a check off, and never naming an employer or why. A run failure that **When a run finishes or fails** already announced isn't announced twice. **Settings › Notifications › When Pyrite itself needs a look** turns them off; it's on unless you do.
+**Alerts.** When a check first fails, a notification says which part of Pyrite needs a look, and when it's fixed, one more says so. An overdue run is told only once it has stayed overdue for ten minutes, since a computer that wakes after a run's time starts the run itself. Never again for the same incident, never for a warning, not when a pause or a schedule taken away turns a check off, and never naming an employer or why. A run failure that **When a run finishes or fails** already announced isn't announced twice. **When Pyrite itself needs a look**, in the Notifications panel of **Settings › Dashboard**, turns them off; it's on unless you do.
 
-**What checks.** The dashboard checks every 15 minutes while it runs, and each pan and daily run checks as it ends, so each notices when the other stops. Nothing inside Pyrite is running when the dashboard is closed and both scheduled runs have stopped, so then nothing can notice: the dashboard says so as soon as it opens. To watch from outside, have any scheduler run
+**What checks.** The dashboard checks every 15 minutes while it runs, and each board check and daily run checks as it ends, so each notices when the other stops. Nothing inside Pyrite is running when the dashboard is closed and both scheduled runs have stopped, so then nothing can notice: the dashboard says so as soon as it opens. To watch from outside, have any scheduler run
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py health
@@ -86,7 +103,7 @@ It prints each check and exits 0 when all is well, 1 for a warning, 2 for a fail
 
 ## When something goes wrong
 
-**This morning's run didn't happen.** The pan and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:
+**This morning's run didn't happen.** The board check and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:
 
 - Windows: open Task Scheduler, find **Pyrite pan** or **Pyrite daily run** in the top folder, and read **Last Run Result** and the **History** tab.
 - Mac: read `~/Library/Logs/Pyrite/pan.log` or `run.log`.
@@ -95,6 +112,8 @@ It prints each check and exits 0 when all is well, 1 for a warning, 2 for a fail
 The computer must be on at the time. A run missed while it was asleep starts when it wakes, and on Windows and Linux one missed while it was off starts once it's back.
 
 **The dashboard won't open.** `pyrite open` replaces a dashboard that holds its port but has stopped answering, and says when it does: "The dashboard on port 8787 stopped answering, so it's being replaced." If it says the port is in use by another program, close that program, or set `port` under `[dashboard]` in `profile/search.toml`. If it starts and stops at once, it runs again in the window so you can read why.
+
+**It says a newer Pyrite has used this database.** Two copies of Pyrite share the workspace, or this one went back to older code. Update this copy, or put back a backup from before the update. Nothing in the database was changed.
 
 **No draft gets a PDF.** On Windows, Word may be waiting on a dialog nobody can see, such as a sign-in or a licence prompt: open Word once, deal with it, and close it. Pyrite stops a conversion that hangs. On a Mac or Linux, install LibreOffice, as [Setting up](setup.md) says. The Profile tab's **Tools** check says which one it found.
 

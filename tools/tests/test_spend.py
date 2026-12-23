@@ -153,8 +153,8 @@ class OnTheDashboard(Spend):
         run = state["spend"]["runs"]["claude"]
         self.assertEqual(run["low"], 3)
         item = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertTrue(item["detail"].startswith(f"Uses your Claude plan: about 3 to {run['high']} Claude calls by Pyrite's "
-                                                  "estimate, and can take a while."), item["detail"])
+        self.assertTrue(item["detail"].startswith(f"Claude judges them and drafts the best: about 3 to {run['high']} calls on your plan."),
+                        item["detail"])
         self.assertEqual(state["spend"]["daily"]["worst"], spend.worst_case(CFG))
 
     def test_every_claude_question_on_the_page_carries_its_estimate(self):
@@ -163,7 +163,7 @@ class OnTheDashboard(Spend):
         self.assertTrue("function spendSaid(" in app)
         questions = app[app.index("const RUN_QUESTIONS"):app.index("// A writing run stops when")]
         self.assertTrue("spendSaid(" in questions)
-        for path, key in (("app.js", '"prep"'), ("app.js", '"answers"'), ("stages/tailoring.js", '"refresh"'),
+        for path, key in (("app.js", '"prep"'), ("app.js", '"answers"'), ("stages/tailoring.js", "kind.spend"),
                           ("stages/interviewing.js", '"prep"'), ("stages/replied.js", '"prep"')):
             with self.subTest(path=path, key=key):
                 self.assertTrue(f"spendSaid({key}" in (static / path).read_text(encoding="utf-8"))
@@ -205,6 +205,11 @@ class Words(unittest.TestCase):
                 self.assertTrue(set(action.kinds) <= set(claude_code.KIND_LABELS), action.kinds)
                 self.assertGreaterEqual(action.most, 1)
         self.assertIn(skillage.KIND, spend.RUN_KINDS)
+
+    def test_sources_says_every_run_counts_with_no_list_to_keep(self):
+        # A list went out of date with each new kind of run, and the table under it names each kind that has run (#655).
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn('const counted = "Every Claude run Pyrite starts is counted. A Claude Code session of your own isn\'t.";', app)
 
 
 if __name__ == "__main__":

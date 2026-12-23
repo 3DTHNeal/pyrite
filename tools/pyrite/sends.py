@@ -42,6 +42,8 @@ SENDS: dict[str, str] = {
     "prep": ("the posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and "
              "your notes from earlier interview rounds at this employer"),
     "answers": f"the questions you pasted, the posting, {_PROFILE}, this job's resume, cover letter and notes, and {_AI}",
+    "note": ("the posting, and your fact bank's lines about your work. Nothing you recorded on the job goes: not its people, "
+             "your interview notes or what you've sent"),
     "generic": (f"{_PROFILE}, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean "
                 "towards AI. The run can also open the files in its own folder"),
     "ai_usage": ("the evidence Pyrite counted for it: each figure with the folder or repository it came from, as you "
@@ -62,11 +64,19 @@ SENDS: dict[str, str] = {
 # What a question says a run sends, in one short sentence, where the whole of it is long (#574). The estimate is what
 # you decide on every time, so it comes first, and these follow it; Help's page and test_sends keep the full list above,
 # which the question points to. Each names only what its full sentence names, and ends "and more", so it never reads as
-# all of it. The other runs' sentences are short enough to say whole.
+# all of it. The same for the runs on one job (#608). The other runs'
+# sentences are short enough to say whole.
 BRIEF: dict[str, str] = {
     "claude": ("each posting it judges, with your fact bank, run notes and how your recent applications went; then for "
                "each draft it writes, the posting, your profile files and more"),
     "tailor": "for each draft it writes, the posting, your fact bank and run notes, this job's drafts so far, and more",
+    "refresh": "the posting, your fact bank and run notes, this job's resume and notes, the line you typed for it if any, and more",
+    "refresh_letter": ("the posting, your fact bank and run notes, this job's resume, cover letter and notes, the line you typed for it "
+                       "if any, and more"),
+    "redraft": "the posting, your fact bank and run notes, the line you typed for it if any, and more",
+    "prep": ("the posting, your fact bank, this job's resume, cover letter and notes, your notes from earlier interview rounds at this "
+             "employer, and more"),
+    "answers": "the questions you pasted, the posting, your fact bank and run notes, this job's resume, cover letter and notes, and more",
 }
 # Said only where the run can happen: the mail step runs Claude only with Gmail as the source.
 GMAIL_ONLY = frozenset({"mail"})

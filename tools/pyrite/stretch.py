@@ -14,9 +14,10 @@ doesn't hold, a term only the posting holds only where the sentence denies it, n
 unless it's denied, no name under "Do not use", no link. One that fails isn't shown, and the page says which was held
 back.
 
-It also marks a keyword you listed under [scoring] that the fact bank doesn't hold, as "manage a team (not in your fact
-bank)", in Why it ranks here. Score is what you asked for, so its arithmetic doesn't change: this only shows which of its
-points your record doesn't back.
+It also lists the keywords under [scoring] that the fact bank doesn't hold, as "not found as written in your fact bank:
+manage a team", in Why it ranks here. A singular counts for its plural, and a plural for its singular.
+Score is what you asked for, so its arithmetic doesn't change: this only shows which of its points your record doesn't
+back.
 """
 import json
 import re
@@ -37,7 +38,7 @@ MOST_LINES = 3
 UNSAFE_TEXT = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 BULLET = re.compile(r"^\s*[-*+•]\s+")
 BOLD = re.compile(r"\*\*(.+?)\*\*")
-NOT_HELD = "not in your fact bank"
+NOT_HELD = "not found as written in your fact bank"
 
 
 def _text(value: Any) -> str:
@@ -127,9 +128,40 @@ def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[st
     return {**shown, "held_back": bool(held), "held": held}
 
 
+# Words that end in s and aren't a plural, so taking it off makes another word: "news", "process", "bus", "analysis".
+_NOT_A_PLURAL = re.compile(r"(?:ss|us|is|os)$|^news$")
+
+
+def _forms(word: str) -> set[str]:
+    """A word with its singular and its plural, so far as its spelling says. A form that isn't a word matches nothing."""
+    forms = {word, f"{word}s"}
+    if re.search(r"(?:[sxz]|ch|sh)$", word):
+        forms.add(f"{word}es")
+    if re.search(r"[^aeiou\W\d_]y$", word):
+        forms.add(f"{word[:-1]}ies")
+    if len(word) > 3 and word.endswith("s") and not _NOT_A_PLURAL.search(word):
+        forms.add(word[:-1])
+        if re.search(r"(?:[sxz]|ch|sh)es$", word):
+            forms.add(word[:-2])
+        if word.endswith("ies"):
+            forms.add(f"{word[:-3]}y")
+    return forms
+
+
+def _held_in_another_form(said: str, held: str) -> bool:
+    """Whether the fact bank has the posting's words with any of them singular for plural or the other way: "control"
+    for "controls". Whole words, in the same order, since anything looser would vouch for what it doesn't say (#601)."""
+    words = re.findall(r"[^\s-]+", said)
+    if not words:
+        return False
+    each = ["(?:" + "|".join(re.escape(form) for form in sorted(_forms(word))) + ")" for word in words]
+    return bool(re.search(r"(?<!\w)" + r"[\s-]+".join(each) + r"(?!\w)", held, re.I))
+
+
 def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
     """The posting's words, as the Score's reason shows them, for each keyword you listed that it matches and the fact
-    bank doesn't hold anywhere it holds things as true. A keyword whose pattern won't compile matches nothing."""
+    bank doesn't hold anywhere it holds things as true, in the singular or the plural. A keyword whose pattern
+    won't compile matches nothing."""
     body = f"{job.get('title') or ''}\n{job.get('description') or ''}"
     held = claimable(without_contact(confirmations.without(uncommented(_facts()))))
     words = set()
@@ -137,22 +169,19 @@ def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
         try:
             found = re.search(pattern, body, re.I)
             if found and not re.search(pattern, held, re.I):
-                words.add(scoring._matched_words(found))
+                said = scoring._matched_words(found)
+                if not _held_in_another_form(said, held):
+                    words.add(said)
         except re.error:
             continue
     return words
 
 
 def marked_reasons(reasons: list[str], unheld: set[str]) -> list[str]:
-    """The Score's reasons with each listed keyword the fact bank doesn't hold marked so, and nothing else changed."""
-    if not unheld:
-        return reasons
+    """The Score's reasons as they are, then the listed keywords the fact bank doesn't hold, once for them all (#638)."""
     lead = f"{scoring.KEYWORDS_SAID} "
-    out = []
-    for reason in reasons:
-        if isinstance(reason, str) and reason.startswith(lead) and ": " in reason:
-            points, _, words = reason.partition(": ")
-            reason = points + ": " + ", ".join(f"{word} ({NOT_HELD})" if word in unheld else word for word in words.split(", "))
-        out.append(reason)
-    return out
+    listed = [word for reason in reasons if isinstance(reason, str) and reason.startswith(lead)
+              for word in reason.partition(": ")[2].split(", ")]
+    missing = [word for word in dict.fromkeys(listed) if word in unheld]
+    return [*reasons, f"{NOT_HELD}: {', '.join(missing)}"] if missing else reasons
 

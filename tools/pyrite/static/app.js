@@ -9,8 +9,6 @@ let openJobId = null;
 // The address before a job's panel took it over, as #job-56, which closing the panel puts back.
 let hashBeforeJob = "";
 let refreshWatch = null;
-// Whatever had focus before the job panel opened, so closing it puts you back where you were.
-let drawerOpener = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
 // The demo starts no runs, so every button that would start one is disabled up front and says why, rather than
@@ -51,6 +49,12 @@ function ago(iso) {
   if (hours < 24) return `${Math.floor(hours)}h ago`;
   const days = Math.floor(hours / 24);
   return days === 1 ? "yesterday" : `${days}d ago`;
+}
+
+// The same in whole words, for a sentence that's read out.
+function agoWords(iso) {
+  const [, count, unit] = /^(\d+)([mhd]) ago$/.exec(ago(iso)) || [];
+  return unit ? `${plural(Number(count), { m: "minute", h: "hour", d: "day" }[unit])} ago` : ago(iso);
 }
 
 const shortDate = (iso) => (iso ? toDate(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: toDate(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "");
@@ -161,10 +165,14 @@ const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
-// notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+// notes, `opts.link` is as mdInline's, and `opts.inline` draws the text inside a line instead of mdInline. Each heading
+// carries its address in data-heading.
+// A resume's heading as it reads: a field with nothing in it, as a role with no place has, goes with its separator.
+const plainHeading = (text) => text.replace(/\|\s+(?=\|)/g, "").replace(/\s*\|\s*$/, "");
+
 function markdown(text, opts = {}) {
   const below = opts.below ?? 3;
-  const inline = (part) => mdInline(part, opts);
+  const inline = opts.inline || ((part) => mdInline(part, opts));
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -175,7 +183,7 @@ function markdown(text, opts = {}) {
     if (!line.trim()) { i += 1; continue; }
     const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (heading) {
-      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(heading[2])));
+      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(plainHeading(heading[2]))));
       i += 1;
     } else if (/^```/.test(line)) {
       const code = [];
@@ -212,6 +220,36 @@ function markdown(text, opts = {}) {
       for (i += 1; i < lines.length && !startsBlock(i); i += 1) para.push(lines[i].trim());
       blocks.push(h("p", {}, inline(para.join(" "))));
     }
+  }
+  return blocks;
+}
+
+// A resume or a letter as the document reads, from the few marks tools/build_resume.py knows: a name, headline, contact
+// line, headings, group labels, bullets and **bold**. Any other line is a paragraph of its own, as written, since that's
+// how it prints: Markdown's other marks would hide a stray one here and leave it in the PDF. Notes and citations, which
+// don't print, are shown muted. Every word of the file is there, and none of it can be a link or markup (#711).
+const RESUME_INLINE = /(\*\*.+?\*\*|<!--.{0,500}?-->|\[#[a-z0-9][a-z0-9-]{0,40}\])/;
+const resumeInline = (text, bold = true) => text.split(RESUME_INLINE).filter(Boolean).map((part) => (
+  bold && /^\*\*.+\*\*$/.test(part) ? h("strong", {}, resumeInline(part.slice(2, -2), false))
+    : /^(<!--.*-->|\[#.*\])$/.test(part) ? h("span", { class: "muted" }, part) : part));
+
+function resumeDrawn(text, opts = {}) {
+  const blocks = [];
+  let list = null;
+  // A note over several lines is one piece, so nothing inside it is drawn as part of the document.
+  const pieces = String(text || "").split(/^([^\S\n]*<!--(?:(?!-->)[^]){0,5000}-->)/m)
+    .flatMap((piece, at) => (at % 2 ? [piece.trim()] : piece.split(/\r\n|[\n\r\v\f\x85\u2028\u2029]/).map((line) => line.trim())));
+  for (const line of pieces) {
+    const [, mark, rest] = /^(#{1,4}|[=@~*+-])\s+(.+)$/.exec(line) || [];
+    const bullet = "*+-".includes(mark || "none");
+    if (bullet && !list) blocks.push(list = h("ul"));
+    if (!bullet) list = null;
+    if (bullet) list.append(h("li", {}, resumeInline(rest)));
+    // Closed with a mark of its own, which markdown() takes off, so the one in "C#" stays.
+    else if (mark && mark[0] === "#") blocks.push(...markdown(`${line} #`, { ...opts, inline: (part) => resumeInline(part, false) }));
+    else if (mark === "=" || mark === "~") blocks.push(h("p", {}, h("em", {}, resumeInline(rest, false))));
+    else if (mark) blocks.push(h("p", {}, resumeInline(rest, false)));
+    else if (line) blocks.push(h("p", {}, line.startsWith("<!--") && line.endsWith("-->") ? h("span", { class: "muted" }, line) : resumeInline(line)));
   }
   return blocks;
 }
@@ -358,9 +396,43 @@ function movesTo(job, body) {
 async function jobAction(id, body) {
   const job = state && state.jobs.find((j) => j.id === id);
   const status = job ? movesTo(job, body) : "";
-  const answer = await api(`/api/job/${id}/action`, body);
+  const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
   return answer;
+}
+
+// I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
+// sent again with the answer (#673, #694). Not answered, nothing is recorded.
+async function sendAction(id, body) {
+  const path = `/api/job/${id}/action`;
+  try {
+    return await api(path, body);
+  } catch (err) {
+    if (!err.data || !err.data.which_sent) throw err;
+    const keep = await askWhichSent(id, err.data.which_sent, err.data.kept_on);
+    if (!keep) throw new Error("Nothing was recorded.");
+    return api(path, { ...body, keep });
+  }
+}
+
+// "draft", "sent" or "" for neither.
+function askWhichSent(id, files, keptOn) {
+  const { app_folder: folder } = (state && state.jobs.find((j) => j.id === id)) || {};
+  return new Promise((done) => {
+    let keep = "";
+    const pick = (label, value, cls = "btn") => h("button", { class: cls, type: "button", onclick: () => { keep = value; box.close(); } }, label);
+    const box = h("dialog", { class: "dialog which-sent", "aria-labelledby": "which-sent-title" },
+      h("h2", { id: "which-sent-title" }, "Which did you send?"),
+      h("p", {}, "This job's folder already has a copy in sent/ that isn't this draft, and nothing on record says it was sent."),
+      h("ul", {}, files.map((file) => h("li", {}, folder
+        ? h("a", { href: fileHref(`${folder}/sent/${file}`), target: "_blank", rel: "noopener" }, file) : file))),
+      h("p", { class: "muted" }, `Your pick is kept as the record of what you sent. Nothing is deleted.${keptOn
+        ? ` The copy in sent/ is recorded as sent on ${shortDate(keptOn)}, the day Pyrite kept it, and this draft as sent today.` : ""}`),
+      h("div", { class: "row" }, pick("This draft", "draft"), pick("The copy in sent/", "sent"), pick("Cancel", "")));
+    box.addEventListener("close", () => { box.remove(); done(keep); });
+    document.body.append(box);
+    box.showModal();
+  });
 }
 
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
@@ -571,9 +643,11 @@ function renderKpis() {
   fill($("kpis"),
     // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
     stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
-      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : "",
-      s.ready_recheck ? `${s.ready_recheck} more to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files or sources changed since` : "",
-      s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+    // The rest of what the rail counts under Ready to send, each only when there is one, so the two add up (#546).
+    s.ready_recheck ? stat(s.ready_recheck, "to check again", "Files or sources changed since the assay passed it") : null,
+    s.ready_rewriting ? stat(s.ready_rewriting, "being rewritten", "Its new verdict isn't in yet") : null,
+    s.ready_closed ? stat(s.ready_closed, s.ready_closed === 1 ? "posting down" : "postings down", "Passed the fact check, but the posting came down") : null,
     stat(s.applied, "applied", `${s.applied_week} in the last 7 days`),
     stat(s.awaiting, "awaiting reply", s.follow_ups ? `${s.follow_ups} follow-up${s.follow_ups > 1 ? "s" : ""} due` : "No follow-ups due", s.follow_ups > 0),
     // Replies only: a rejection is counted beside it, not inside it, so the rate isn't flattering.
@@ -584,11 +658,50 @@ function renderKpis() {
       s.accepted ? `${s.accepted} accepted` : ""].filter(Boolean).join(", ")));
 }
 
+// Fill a box that may hold a fold, keeping it open, and focus on it, since the page draws itself again every few seconds
+// while a run goes (#600).
+function refillFold(box, ...parts) {
+  const was = box.querySelector("details");
+  const open = Boolean(was && was.open);
+  const focused = Boolean(was && was.querySelector("summary") === document.activeElement);
+  fill(box, ...parts);
+  const now = box.querySelector("details");
+  if (now && open) now.open = true;
+  if (now && focused) now.querySelector("summary").focus({ preventScroll: true });
+}
+
+// A report's words, with each job your dealbreakers held back a press from its panel (#606).
+function reportWords(text) {
+  const held = state.briefing.held;
+  let at = held ? text.indexOf(held.line) : -1;
+  if (at < 0) return [text];
+  const parts = [];
+  let done = 0;
+  for (const { id, name } of held.jobs) {
+    at = text.indexOf(name, at);
+    if (at < 0) break;
+    parts.push(text.slice(done, at), state.jobs.some((job) => job.id === id)
+      ? h("button", { class: "linkish", type: "button", "data-held": id, onclick: () => openJob(id, held.jobs.map((job) => job.id)) }, name) : name);
+    at += name.length;
+    done = at;
+  }
+  return [...parts, text.slice(done)];
+}
+
+// Draw the report, keeping focus on a job it links.
+function renderBriefing() {
+  const had = document.activeElement;
+  const id = $("briefing").contains(had) ? had.dataset.held : null;
+  drawBriefing();
+  const now = id && $("briefing").querySelector(`[data-held="${id}"]`);
+  if (now) now.focus({ preventScroll: true });
+}
+
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
 // The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
 // Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
 // report and the list below never disagree without saying so.
-function renderBriefing() {
+function drawBriefing() {
   const b = state.briefing;
   if (!b) return fill($("briefing"));
   const since = b.since || {};
@@ -597,31 +710,58 @@ function renderBriefing() {
   const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
-  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
-  // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
+  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.read_first ? ` ${b.pick.read_first}` : ""}${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
   const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
-  return fill($("briefing"), h("details", { class: "stale-report" },
+  // A run that failed leads with one marked line and the step that fits its cause. The long detail is folded, and said
+  // nowhere else (#600).
+  if (b.failed) {
+    return refillFold($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
+      h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
+        b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
+          h("p", {}, reportWords(b.failed.detail))) : null));
+  }
+  // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
+  const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
+  const body = reportWords(b.lost ? b.lost.detail : b.body);
+  // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
+  // "nowJudged". It's in that line, since at the start of the next one it shows.
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
+  return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
-    h("p", {}, b.body)));
+    h("p", {}, body)));
 }
 
-// Checking again rebuilds the documents, which can take a minute each, so it runs one at a time and says how far it's got.
+// Checking again rebuilds the documents, which can take a minute each. One is checked while the page waits. Several are
+// the server's to check in turn, so closing the page doesn't stop it (#571).
 let recheckProgress = "";
 
+// How far a check of drafts has got, from this page, another one or lines added to facts.md in an editor, or "".
+function checkingNow() {
+  const run = state && state.tasks && state.tasks.check;
+  if (!run || run.state !== "running") return recheckProgress;
+  return run.detail.startsWith("Checking") ? run.detail : "Checking…";
+}
+
 async function recheckAll(ids) {
-  for (const [index, id] of ids.entries()) {
-    recheckProgress = ids.length > 1 ? `Checking ${index + 1} of ${ids.length}…` : "Checking…";
-    renderOrders();
-    try {
-      await api(`/api/job/${id}/action`, { action: "recheck" });
-    } catch (err) {
-      runError = `Couldn't check a draft again: ${err.message}`;
-      break;
-    }
+  recheckProgress = "Checking…";
+  renderOrders();
+  renderStage();
+  try {
+    if (ids.length > 1) await api("/api/run", { kind: "check", ids });
+    else await api(`/api/job/${ids[0]}/action`, { action: "recheck" });
+  } catch (err) {
+    toast(ids.length > 1 ? err.message : `Couldn't check that draft again: ${err.message}`);
   }
   recheckProgress = "";
   await refresh();
+}
+
+// What the last check of drafts came to, over the list its drafts are in or left, for as long as a run's result shows.
+function renderCheckSaid() {
+  const run = (state.tasks || {}).check;
+  const recent = run && run.finished_at && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
+  $("check-said").hidden = !recent;
+  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid("check", run) : run.detail;
 }
 
 // A draft flagged after you answered a gap it lists: keep it as it is.
@@ -644,7 +784,13 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const SEND_FIRST = "The one to send first of the drafts that can go: a deadline within days leads, then strong fits before good and stretch, then priority.";
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then strong fits before good and stretch, then priority.`;
+
+// How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
+function closeDeadline() {
+  const days = state && state.run ? state.run.decide_days : null;
+  return `a deadline ${Number.isFinite(days) ? `within ${plural(days, "day")}` : "close by"} (Settings › Dashboard › Closing soon within)`;
+}
 
 // A group you fold or open stays that way in this browser. Storage can be switched off, so a failed read or write is
 // ignored and each group starts as it would.
@@ -695,6 +841,8 @@ function groupNames(orders) {
 // round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  // One to send asks you to read its draft, so it opens on that (#711).
+  if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -704,6 +852,23 @@ async function openOrder(o, sluiceIds) {
       summary.scrollIntoView({ block: "start" });
       summary.focus();
     }
+    return;
+  }
+  // One with no brief yet opens at the button that has Claude write it, which still asks first, or at the note that it's
+  // being written (#604).
+  if (opened && o.kind === "Upcoming") {
+    const start = $("drawer").querySelector("#prep-brief .prep-going, .prep-start:not(:disabled)");
+    if (start) {
+      start.scrollIntoView({ block: "center" });
+      start.focus({ preventScroll: true });
+    }
+    return;
+  }
+  // One that asks for a note opens at Reaching out, where it's drafted and logged (#229).
+  const reaching = opened && o.focus === "note" && $("drawer").querySelector("#reaching-out");
+  if (reaching) {
+    reaching.scrollIntoView({ block: "start" });
+    reaching.querySelector("h3").focus();
     return;
   }
   if (!opened || !o.round_id || o.kind !== "How it went") return;
@@ -740,6 +905,20 @@ function refocus(was) {
   if (target) target.focus();
 }
 
+// The Send items whose whole reason you opened on a narrow window, by job, so a refresh doesn't cut them again (#609).
+const reasonsOpen = new Set();
+
+// Shows the whole of what put a draft at its place, in place. A narrow window cuts it to two lines; a wide one never
+// does, and hides this.
+function wholeReason(o) {
+  const label = () => (reasonsOpen.has(o.job_id) ? "Less" : "Full reason");
+  return h("button", { class: "linkish reason-toggle", type: "button", title: `What put ${o.text} at its place`, onclick: (e) => {
+    if (!reasonsOpen.delete(o.job_id)) reasonsOpen.add(o.job_id);
+    e.currentTarget.textContent = label();
+    e.currentTarget.closest("li").classList.toggle("reason-open", reasonsOpen.has(o.job_id));
+  } }, label());
+}
+
 function renderOrders() {
   renderBriefing();
   const was = focusInOrders();
@@ -747,14 +926,16 @@ function renderOrders() {
   const groups = inboxGroups();
   const sluiceIds = inboxJobIds();
   const folds = inboxFolds();
-  const checkButton = (ids, label) => h("button", { class: "btn dismiss", type: "button", disabled: Boolean(recheckProgress),
-    title: "Rebuilds the documents and runs the assay again. Takes up to a minute each.", onclick: () => recheckAll(ids) }, recheckProgress || label);
+  const checkButton = (ids, label) => h("button", { class: "btn dismiss", type: "button", disabled: Boolean(checkingNow()),
+    title: "Rebuilds the documents and runs the assay again. Takes up to a minute each.", onclick: () => recheckAll(ids) }, checkingNow() || label);
   // In a group of several, the kind and what they share are said once over them, so each line keeps only its own words.
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o) },
+    // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
+        : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -763,27 +944,33 @@ function renderOrders() {
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
-        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null,
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
           o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
+      o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
-      o.action === "run-claude" && !state.demo ? runClaudeHere() : null);
+      o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
+      o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
   };
   const items = groups.map((group, index) => {
     if (group.orders.length === 1) return item(group.orders[0], false);
     const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
+    const count = String(group.orders.length);
+    const what = folded ? groupNames(group.orders) : group.cause || `${count} of these`;
+    // Its name keeps the count apart from the words beside it, and says it once: "Send, 2: Drafts that passed…" (#591).
+    const named = `${group.kind}, ${what.startsWith(`${count} `) ? "" : `${count}: `}${sentence(what)}${folded && group.cause ? ` ${group.cause}` : ""}`;
     return h("li", { class: `order-group${folded ? " folded" : ""}`, "data-key": `group|${group.kind}` },
       h("div", { class: "group-head" },
-        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
+        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind, "aria-label": named,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
-          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, String(group.orders.length))),
-          h("span", {}, h("span", { class: "what" }, folded ? groupNames(group.orders) : group.cause || `${group.orders.length} of these`),
+          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, count)),
+          h("span", {}, h("span", { class: "what" }, what),
             folded && group.cause ? h("span", { class: "why" }, group.cause) : null),
           h("span", { class: "group-chevron", "aria-hidden": "true" })),
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
@@ -811,7 +998,9 @@ function firstSteps(after = false) {
   const guide = h("a", { href: "#help/first-week" }, "Your first week");
   const press = (id, label) => {
     const button = $(id);
-    return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
+    const held = id === RUNS.claude.button ? runHeld("claude") : "";
+    return button && !button.disabled ? h("button", { class: "btn small", type: "button", "aria-disabled": held ? "true" : null, title: held || null,
+      onclick: () => button.click() }, `${label}${held ? LIMIT_REACHED : ""}`) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
@@ -847,6 +1036,11 @@ function todoCounts() {
   return { now: state.orders.filter((o) => badge(o) === "now").length, setup: state.orders.filter((o) => badge(o) === "setup").length };
 }
 
+// A rail button named by its view, with what's counted beside it, if anything.
+function railNamed(button, counted) {
+  button.setAttribute("aria-label", [button.querySelector(".rail-label").textContent, counted].filter(Boolean).join(", "));
+}
+
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
 // stage opens its own page.
 function renderRail() {
@@ -855,6 +1049,8 @@ function renderRail() {
     el.textContent = value ? value.toLocaleString() : "";
     el.className = `rail-count${tone ? ` ${tone}` : ""}`;
     el.title = why || "";
+    // Named as "Prospects, 12", since the two run together in the button's own words.
+    railNamed(el.closest("button"), el.textContent);
   };
   const todo = todoCounts();
   const setupSaid = todo.setup ? `${plural(todo.setup, "setup item")} under Finish setup` : "";
@@ -863,7 +1059,7 @@ function renderRail() {
   const setupMark = $("count-todo-setup");
   setupMark.hidden = !todo.setup;
   setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
-  fill(setupMark, todo.setup ? h("span", { class: "visually-hidden" }, `, and ${setupSaid}`) : null);
+  if (todo.setup) railNamed(setupMark.closest("button"), `${todo.now ? `${todo.now.toLocaleString()}, and ` : ""}${setupSaid}`);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
@@ -880,7 +1076,7 @@ function renderRail() {
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
-    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "data-stage": COLUMNS[index].slug,
+    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "aria-label": `${f.stage}, ${f.count.toLocaleString()}`, "data-stage": COLUMNS[index].slug,
     "aria-current": stageOnShow() === COLUMNS[index].slug ? "page" : null,
     onclick: () => showTab(`pipeline/${COLUMNS[index].slug}`) },
   stageIcon(f.icon), h("span", { class: "rail-label" }, f.stage), h("span", { class: "rail-count" }, f.count.toLocaleString()))));
@@ -891,6 +1087,8 @@ const stageOnShow = () => ($("view-stage").hidden ? "" : stageAt);
 
 // The top bar's one line of status: what's running, else when the boards were last read and how many things are wrong.
 // The paragraphs it sums up, and the run buttons, open from it.
+let statusSaid = "";  // What it last said, without how long ago.
+
 function renderStatus(error = "") {
   const tasks = state ? state.tasks || {} : {};
   const busy = Object.keys(RUNS).find((kind) => tasks[kind] && tasks[kind].state === "running");
@@ -909,8 +1107,14 @@ function renderStatus(error = "") {
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
-  // Written only when it changes: it's a live region, and the same words written again are read again (#576).
-  if ($("status-text").textContent !== text) $("status-text").textContent = text;
+  // Written only when it changes: it's a live region, and the same words written again are read again (#576). How long
+  // ago the boards were read changes by the minute and is no news, so that alone is written without being said (#591).
+  if ($("status-text").textContent !== text) {
+    const news = text.replace(/ (?:just now|yesterday|\d+[mhd] ago)/, "");
+    $("status-text").setAttribute("aria-live", news === statusSaid ? "off" : "polite");
+    statusSaid = news;
+    $("status-text").textContent = text;
+  }
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
@@ -931,7 +1135,7 @@ function closedLine() {
 
 // Each column is also a stage's own page, at #pipeline/ and its slug, which stages.js draws.
 const COLUMNS = [
-  { slug: "tailoring", title: "Being tailored", statuses: ["shortlisted", "needs_fix"], hint: "Claude writes these on the next run, or now with the button", batch: true },
+  { slug: "tailoring", title: "Being tailored", statuses: ["shortlisted", "needs_fix"], batch: true },
   { slug: "ready", title: "Ready to send", statuses: ["ready"], hint: "Read, then apply on the company's site" },
   { slug: "waiting", title: "Waiting to hear", statuses: ["applied"], hint: "Applied, nothing back yet" },
   { slug: "replied", title: "Replied", statuses: ["responded"] },
@@ -948,7 +1152,7 @@ function freshnessPills(job, hints = true) {
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
-  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last pan didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
+  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
   if (job.may_be_repost && hints) pills.push(pill("muted", "May be a repost", "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. A hint only."));
   return [...pills, ...judgedPills(job, hints)];
 }
@@ -971,6 +1175,9 @@ function judgedPills(job, hints = true) {
 }
 
 const FIT_TONE = { strong: "good", good: "good", stretch: "warn", skip: "bad" };
+// The fit Claude gave a job, whose hint says what it means and then `why`, where the page doesn't show the reason (#572).
+const fitPill = (job, why = "") => h("span", { class: `pill ${FIT_TONE[job.fit] || "muted"}`,
+  "data-means": [(state.means || {})[job.fit], why].filter(Boolean).join("\n\n") || null }, job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`);
 // How much of a fit reason a card's tooltip and the Closed table show. The job panel shows all of it.
 const CARD_REASON = 300;
 const TABLE_REASON = 160;
@@ -985,7 +1192,7 @@ function deadlinePill(job) {
   if (days < 0 && job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
-  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next pan passes on it. Undo the pass if it's still up.");
+  if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next board check passes on it. Undo the pass if it's still up.");
   // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
   if (job.deadline_firm === false) {
     return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
@@ -1018,16 +1225,20 @@ const blockerPill = (job) => ((job.blockers || []).length
 // Where your dealbreakers are set, as a link for a sentence.
 const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
 
+// Whether every dealbreaker a job has is a flag, which Before you apply quotes, so its box says both (#665).
+const heldByFlags = (job) => (job.dealbreakers || []).length > 0 && job.dealbreakers.every((hit) => hit.rule === "flags");
+const heldMeans = (job) => h("p", {}, `The daily run leaves it alone unless you press ${dealbreakerOverride(job)}. Change these in `, toDealbreakers(), ".");
+
 // A job panel's word on its dealbreakers: which of yours it has, and what that means for it.
 function dealbreakerBlock(job) {
   const hits = job.dealbreakers || [];
-  if (!hits.length) return null;
+  if (!hits.length || heldByFlags(job)) return null;
   return h("div", { class: `callout${job.priority ? "" : " bad"}` },
     h("strong", {}, job.priority ? "Your pick overrides your dealbreakers" : "Held back by your dealbreakers"),
-    h("ul", {}, hits.map((hit) => h("li", {}, hit.label))),
+    h("ul", {}, hits.map((hit) => h("li", {}, hit.short || hit.label))),
     job.priority
       ? h("p", {}, "You picked it, so the daily run judges and tailors it anyway.")
-      : h("p", {}, `The daily run won't judge or tailor it. ${dealbreakerOverride(job)} overrides them, or change them under `, toDealbreakers(), "."));
+      : heldMeans(job));
 }
 
 // The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
@@ -1047,12 +1258,14 @@ function dealbreakerPill(job) {
 const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
 
 // What each number measures, said once for the card, its title and the job panel (#554).
-const SCORE_MEANS = "Score: how well the posting matches what you asked for in search.toml, out of 100.";
+const SCORE_MEANS = "Score: how well the posting matches what you asked for in Roles you want, out of 100.";
 const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
-const PRIORITY_MEANS = "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. Drafts ready to send go by a close deadline, then fit, then priority.";
+// The order to send is a ready draft's alone (#638).
+const priorityMeans = (job) => "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts."
+  + (job.status === "ready" ? ` Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.` : "");
 
 // A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
-const priorityTitle = (job) => [PRIORITY_MEANS, [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
+const priorityTitle = (job) => [priorityMeans(job), [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
   .filter(Boolean).join("\n\n");
 
 // A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
@@ -1061,6 +1274,39 @@ const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of t
   + "deadline don't hold it back. A stretch fit still waits for Tailor this one first, as your dealbreakers do.";
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
+
+// The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
+const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
+
+// A warning when it costs points or is a dealbreaker of yours, as the server says, or has no points to go by, as Outside
+// your area. One that adds is good news, and one at 0 is grey: it says something and leaves what to make of it to you.
+function flagTone(job, flag) {
+  const points = (job.flag_points || {})[flag] ?? 1;
+  return points > 0 || (job.flag_warns || []).includes(flag) ? "warn" : points < 0 ? "good" : "muted";
+}
+const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+
+// What happens next to a job under Being tailored, in To do's words (#575). It's said once on its card, the column
+// counts its cards by it, and the stage's page goes by the same. A job past the next run's share waits for a later one,
+// and all of them are only in line when a run writes none. In the order the column counts them.
+const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Waits for your pick", "Left to you",
+  "Stopped retrying", "Deadline passed"];
+const TAILOR_SKIPPED = { stretch: "Waits for your pick", score: "Waits for your pick", dealbreaker: "Waits for your pick", edited: "Left to you",
+  build: "Left to you", stuck: "Stopped retrying", expired: "Deadline passed" };
+function tailorNext(job) {
+  if (refreshing(job)) return "Being rewritten";
+  if (!job.queue_place) return TAILOR_SKIPPED[job.queue_skip] || "Left to you";
+  if (runHeld("claude")) return "Held by your limit";
+  const perDay = state.run ? state.run.tailor_per_day : 0;
+  return !perDay ? "In line" : job.queue_place <= perDay ? "Next run" : "Later run";
+}
+
+// Next run 2 · Waits for your pick 1, each kept whole where the line wraps.
+function tailorNextCounts(jobs) {
+  const said = jobs.map(tailorNext);
+  const counts = TAILOR_NEXT.map((next) => [next, said.filter((one) => one === next).length]).filter(([, count]) => count);
+  return counts.map(([next, count], i) => [i ? " · " : "", h("span", { class: "nowrap" }, `${next} ${count}`)]);
+}
 
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
@@ -1076,13 +1322,13 @@ function cardMeta(job) {
   if (job.status === "ready" && job.send_place && Number.isFinite(job.rank) && job.rank !== job.score) {
     meta.push(h("span", { class: "score", title: priorityTitle(job) }, `Priority ${job.rank}`));
   }
-  if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
+  if (job.fit && !sent) meta.push(fitPill(job, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
-  if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
+  if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
   if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
-  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
-  if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
+  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", job.changed_said));
+  if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
   if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
   if (job.quiet) meta.push(pill("warn", "Gone quiet"));
@@ -1090,7 +1336,7 @@ function cardMeta(job) {
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
-  (job.flags || []).forEach((flag) => meta.push(pill("warn", flag)));
+  meta.push(...flagPills(job));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
@@ -1102,8 +1348,17 @@ const columnOrder = (col, jobs) => (col.statuses.includes("applied")
   ? [...jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || ""))
   : col.statuses.includes("ready") ? [...jobs].sort((a, b) => sendPlace(a) - sendPlace(b)) : jobs);
 
+// A word in a sentence that does something here, as a link would.
+const inWords = (text, onclick) => h("button", { class: "linkish", type: "button", onclick }, text);
+
 function renderBoard() {
+  if (!state.jobs.some((j) => COLUMNS.some((col) => col.statuses.includes(j.status))) && ((state.tasks || {}).tailor || {}).state !== "running") {
+    fill($("board"), emptyState("pan", [`Nothing here ${state.jobs.some((j) => j.status !== "new") ? "now" : "yet"}. A job appears once Claude judges it a fit or you pick it on `,
+      inWords("Prospects", () => showTab("radar")), "."]));
+    return;
+  }
   const batchWhy = tailorWhy();
+  const batchHeld = batchWhy ? "" : runHeld("tailor");
   fill($("board"), COLUMNS.map((col) => {
     const jobs = columnOrder(col, state.jobs.filter((j) => col.statuses.includes(j.status)));
     const task = (state.tasks || {}).tailor;
@@ -1113,13 +1368,14 @@ function renderBoard() {
       h("h3", { tabindex: "-1" }, stageIcon(STAGE_ICONS[col.statuses[0]]), h("span", { class: "column-title" }, col.title),
         // Read as "Ready to send, 5", not "Ready to send5", now that a run's end can put focus here (#576).
         h("span", { class: "visually-hidden" }, ", "), h("span", { class: "column-count" }, jobs.length)),
-      col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
+      col.hint || (col.batch && jobs.length) ? h("div", { class: "column-hint" }, col.hint || tailorNextCounts(jobs)) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
-        title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
-        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
+        "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || `Have Claude write ${tailorNowSaid()}. Uses your Claude plan.`,
+        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
-        h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
+        h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title),
+        col.batch ? h("span", { class: "next-up" }, tailorNext(job)) : null, h("span", { class: "meta" }, cardMeta(job))))));
   }));
 }
 
@@ -1244,7 +1500,8 @@ function limitsSet(limits) {
 }
 
 function clearRadarLimits() {
-  RADAR_LIMITS.forEach((id) => { $(id).value = ""; });
+  const inFold = radarNarrow.matches ? RADAR_PICKS : [];
+  [...RADAR_LIMITS, ...inFold].forEach((id) => { $(id).value = ""; });
   radarOut = false;
   saveRadarFilters();
   renderRadar();
@@ -1266,10 +1523,41 @@ function saveRadarFilters() {
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
 const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-place", "location"], ["radar-show", "listing"]];
 
+// On a phone the filters are one fold beside Sort, with the filters by track, location and listing and the line on
+// Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
+// box keeps its value and what listens to it.
+const RADAR_PICKS = ["radar-track", "radar-place", "radar-show"];
+const radarNarrow = matchMedia("(max-width: 640px)");
+function placeRadarFilters() {
+  const narrow = radarNarrow.matches;
+  const bar = document.querySelector("#view-radar .filters");
+  const fold = $("radar-limits");
+  const note = document.querySelector("#view-radar .radar-note");
+  $("radar-picks").hidden = !narrow;
+  if (narrow) {
+    $("radar-picks").append(...RADAR_PICKS.map($));
+    bar.insertBefore(fold, $("radar-count"));
+    fold.append(note);
+  } else {
+    RADAR_PICKS.forEach((id) => bar.insertBefore($(id), $("radar-sort")));
+    bar.after(fold);
+    fold.after(note);
+  }
+}
+
 function showAllProspects() {
   RADAR_NARROWING.forEach(([id]) => { $(id).value = ""; });
   saveRadarFilters();
   renderRadar();
+}
+
+// What Prospects says with nothing to list: that there's nothing yet and what fills it, that you've been through them
+// all, or that what you've set hides them (#634).
+function noProspects(prospects, out) {
+  if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
+  if (state.jobs.length) return "No postings left to look at. The next board check adds any new ones.";
+  return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
+    inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
 }
 
 function renderRadar() {
@@ -1301,8 +1589,10 @@ function renderRadar() {
   const narrowing = RADAR_NARROWING.filter(([id]) => $(id).value.trim());
   RADAR_NARROWING.forEach(([id]) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
   RADAR_LIMITS.forEach((id) => $(id).classList.toggle("filtered", Boolean($(id).value.trim())));
-  $("radar-limits").classList.toggle("filtered", set.length > 0);
-  $("radar-limits-on").textContent = set.length ? `: ${set.join(", ")}` : "";
+  // Beside Sort on a phone there's room for how many are set. The line under it says what they hide.
+  const inFold = set.length + (radarNarrow.matches ? RADAR_PICKS.filter((id) => $(id).value).length : 0);
+  $("radar-limits").classList.toggle("filtered", inFold > 0);
+  $("radar-limits-on").textContent = !inFold ? "" : radarNarrow.matches ? ` (${inFold})` : `: ${set.join(", ")}`;
   const total = rows.length < prospects.length ? `${rows.length} of ${plural(prospects.length, "posting")}` : plural(rows.length, "posting");
   const count = rows.length > shown.length ? `Showing ${shown.length} of ${total}` : total;
   const by = narrowing.length ? `, filtered by ${listed(narrowing.map(([, name]) => name))}` : "";
@@ -1324,10 +1614,10 @@ function renderRadar() {
       triage(j, action, false).finally(() => { button.disabled = false; });
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
-  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), freshnessPills(j));
+  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), flagPills(j), freshnessPills(j));
   // Ticks outlive a redraw, but only for postings still in the list on show.
   [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
-  const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });
+  const tickAll = h("input", { type: "checkbox", "aria-label": "Select all postings on show" });
   tickAll.checked = ids.length > 0 && ids.every((id) => radarTicked.has(id));
   tickAll.indeterminate = !tickAll.checked && ids.some((id) => radarTicked.has(id));
   tickAll.addEventListener("change", () => {
@@ -1352,7 +1642,7 @@ function renderRadar() {
   renderRadarBulk();
   fill($("radar"),
     h("thead", {}, h("tr", {},
-      h("th", { class: "tick" }, tickAll),
+      h("th", { class: "tick" }, h("label", {}, tickAll, h("span", {}, "Select all"))),
       h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
@@ -1384,7 +1674,9 @@ function renderRadar() {
         h("td", { class: "col-signals" }, signals(j, "signals")),
         h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
     })
-      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 11 }))));
+      : h("tr", {}, emptyState("pan", noProspects(prospects, out), "td", { colspan: 11 }))));
+  const none = !prospects.length;
+  document.querySelectorAll("#view-radar :is(.filters, .radar-limits, .radar-note, thead)").forEach((el) => { el.hidden = none; });
   fitRadar();
 }
 
@@ -1419,13 +1711,7 @@ async function manyAtOnce(action, ids, button, company = "") {
   const { done, skipped } = result;
   done.forEach((id) => radarTicked.delete(id));
   const what = action === "pass" ? `Passed on ${plural(done.length, "posting")}` : `${plural(done.length, "posting")} queued for tailoring`;
-  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? async () => {
-    await api("/api/jobs/bulk", { action: "undo", ids: done });
-    if (openJobId && done.includes(openJobId)) {
-      await refresh();
-      await openJob(openJobId);
-    }
-  } : null);
+  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? () => api("/api/jobs/bulk", { action: "undo", ids: done }) : null);
   await refresh();
   if (openJobId && done.includes(openJobId)) await openJob(openJobId);
 }
@@ -1634,7 +1920,7 @@ function renderUsage() {
     h("td", { class: "num" }, tokens(t.input_tokens)),
     h("td", { class: "num" }, tokens(t.output_tokens)),
     h("td", { class: "num" }, cost(t)));
-  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Refresh cover letter, Draft again, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule, checking a model's name, and Import facts and Interview me on the Profile tab. A Claude Code session of your own isn't.";
+  const counted = "Every Claude run Pyrite starts is counted. A Claude Code session of your own isn't.";
   $("usage-summary").textContent = usage.all.runs
     ? `${counted} Cost is Claude Code's own estimate at API prices, which isn't a bill if you're on a Claude plan.`
     : `No Claude runs have been started from here yet. ${counted}`;
@@ -1922,7 +2208,7 @@ function pausePanel() {
     };
     fill(box,
       paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
-        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
+        : h("p", { class: "muted" }, "Hold the scheduled board check and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
       h("div", { class: "row" },
         paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
         h("label", {}, paused ? "Or pause until " : "Pause until ", day),
@@ -2102,8 +2388,7 @@ function usagePanel() {
     h("p", {}, usageWeekLine()),
     all && all.runs ? h("p", { class: "muted hint" }, `All time: ${usedSaid(all)}, est. $${all.cost_usd.toFixed(2)}${all.uncosted ? "+" : ""} `
       + "at API prices, which isn't a bill on a Claude plan.") : null,
-    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")),
-    h("p", { class: "muted hint" }, "Each Claude button says what its run sends and what it would spend before you press it."));
+    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")));
 }
 
 // Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
@@ -2347,7 +2632,7 @@ function industryCard(industry, index, cards) {
       settingsField("Employers", companies, "One per line. These always count."),
       settingsField("Skills it wants", wants, "One per line, to compare with your fact bank.")),
     h("label", { class: "check" }, anywhere, h("span", {}, "Keep jobs outside your area",
-      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next pan finds them."))),
+      h("span", { class: "muted hint" }, "When the employer is listed above, or one of the words is in the employer's name or the title. They're marked Outside your area, and the next board check finds them."))),
     skills,
     h("div", { class: "part-actions" }, part.save, part.status, remove), part.error);
   cards.add(card);
@@ -2384,12 +2669,13 @@ function rankingSection() {
 const SETTINGS_DEALBREAKERS = { id: "dealbreakers", label: "Dealbreakers" };
 // How long typing pauses before the server is asked what the rules would hold back.
 const DEALBREAKER_WAIT = 400;
-const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract", "flags"];
+const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract"];
 
 function dealbreakersSection() {
   const view = settings.dealbreakers;
   const saved = view.values;
-  // Beside each rule, how many jobs it holds back now, once the server has said.
+  // Beside each rule, how many jobs it holds back now, once the server has said. Not the flags, whose one count could
+  // only stand under the last of them: What these hold back now names each job and its flag (#665).
   const counts = Object.fromEntries(DEALBREAKER_RULES.map((rule) => [rule, h("span", { class: "muted hint dealbreaker-count" })]));
   const box = (checked) => h("input", { type: "checkbox", checked: checked === true });
   const lines = (values) => {
@@ -2482,10 +2768,9 @@ function dealbreakersSection() {
         field("Employers", companies, "One per line, as whole words of the name: Spacely holds back Spacely Sprockets, Inc.", "companies"),
         field("Words or phrases", words, "One per line, each whole and in any case, in the title or the posting: on-call, or commission only.", "words"))),
     h("div", { class: "panel" }, h("h2", {}, "Flags"),
-      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml cost a job points and leave the choice to you. Tick one to rule a job out instead."),
+      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml mark a job, at a cost in points if you give them any, and leave the choice to you. Tick one to rule a job out instead."),
       flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
         : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
-      counts.flags,
       stale.length ? h("p", { class: "muted hint" }, `Saved here, but no longer a flag under [scoring]: ${listed(stale)}. A save takes ${stale.length === 1 ? "it" : "them"} out.`) : null),
     h("div", { class: "part-actions" }, part.save, part.status), part.error,
     h("div", { class: "panel" }, h("h2", {}, "What these hold back now"),
@@ -2551,14 +2836,37 @@ function renderSettings() {
   loadSettingsStatus();
 }
 
+// The panel Go to sent you to, by its heading, until Settings has loaded: arriving draws it again (#664).
+let settingsWanted = "";
+let settingsLoading = false;
+
+function openSetting(tab, title) {
+  settingsWanted = title;
+  showTab(tab);
+  settingsJump();
+}
+
+function settingsJump() {
+  const heading = settingsWanted && [...document.querySelectorAll("#settings-form .settings-section:not([hidden]) h2")].find((el) => el.textContent === settingsWanted);
+  if (!settingsLoading) settingsWanted = "";
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.scrollIntoView({ block: "start" });
+  heading.focus({ preventScroll: true });
+}
+
 async function loadSettings() {
+  settingsLoading = true;
   try {
     settings = await api("/api/settings");
     renderSettings();
     $("settings-error").textContent = "";
   } catch (err) {
     $("settings-error").textContent = err.message;
+  } finally {
+    settingsLoading = false;
   }
+  settingsJump();
 }
 
 function reloadSettings() {
@@ -2573,6 +2881,8 @@ const RUNS = {
   claude: { button: "run-claude", idle: "Run Claude now", busy: "Claude is working…", name: "Claude run" },
   // Its button sits in the Being tailored column, so renderBoard draws it and renderRuns only reports on it.
   tailor: { button: "run-tailor", idle: "Tailor these now", busy: "Tailoring…", name: "Tailoring batch" },
+  // Check all has its button on To do and on Ready to send, which draw it themselves.
+  check: { busy: "Checking your drafts…", name: "Check of your drafts" },
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
@@ -2587,7 +2897,17 @@ function notReady(kind) {
   return (state.not_ready || {})[kind] || "";
 }
 
-// Why Tailor these now can't start, or "". It writes the jobs in line under Being tailored and the stretch fits. One
+// What Tailor these now would write: the jobs in line under Being tailored and the stretch fits, but not a draft Claude
+// is rewriting already. And that in words, for its tooltip and its question (#575).
+const tailorNow = () => state.jobs.filter((j) => (j.queue_place || (j.queue_skip === "stretch" && !j.applied_at)) && !refreshing(j));
+function tailorNowSaid() {
+  const all = tailorNow();
+  const stretch = all.filter((j) => j.queue_skip === "stretch").length;
+  const which = !stretch ? "" : `, ${stretch < all.length ? `${stretch} of them ` : ""}${stretch === 1 ? "a stretch fit" : "stretch fits"} you haven't picked`;
+  return `${plural(all.length, "draft")} now${which}`;
+}
+
+// Why Tailor these now can't start, or "". One
 // under the score bar, held back by a dealbreaker, past its deadline or stuck waits until you pick it, so with only
 // those there it would write nothing, after asking to use your Claude plan. A Claude run writes drafts too, so it waits.
 function tailorWhy() {
@@ -2595,10 +2915,14 @@ function tailorWhy() {
   const tasks = state.tasks || {};
   const why = notReady("tailor") || (tasks.claude && tasks.claude.state === "running" ? `${RUNS.claude.name} is going, and both write drafts, so this waits for it.` : "");
   if (why) return why;
-  const waiting = state.jobs.filter((j) => ["shortlisted", "needs_fix"].includes(j.status));
-  const writes = waiting.some((j) => j.queue_place || (j.queue_skip === "stretch" && !j.applied_at));
-  return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
+  const waiting = state.jobs.some((j) => ["shortlisted", "needs_fix"].includes(j.status));
+  return tailorNow().length || !waiting ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
+
+// Why a run your limits hold would make no Claude call now, and until about when, or "". Its button stays in the tab
+// order, says the limit is reached and, pressed, says why rather than asking a question whose answer is none (#586).
+const LIMIT_REACHED = " (limit reached)";
+const runHeld = (kind) => (["claude", "tailor"].includes(kind) && !state.demo && state.spend && state.spend.held) || "";
 
 // The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
 function waitingRuns() {
@@ -2607,10 +2931,18 @@ function waitingRuns() {
   return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
 }
 
+// Why a run failed, short: the cause, that nothing was lost and the step that fits, for one that Claude failed. The
+// detail of any other is short already (#600).
+const claudeFailed = (task) => Boolean(task.problem && task.problem.kind === "claude_failed");
+const failedSaid = (task) => (claudeFailed(task) ? `${task.problem.why}. ${task.problem.kept} ${task.problem.next}` : task.detail);
+
+const runFailedSaid = (kind, task) => `${RUNS[kind].name} ${task.stopped ? "was stopped" : "failed"}: ${failedSaid(task)}`;
+
 function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
+  if (runHeld("claude")) lines.push(h("span", {}, runHeld("claude")));
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
     const task = tasks[kind];
@@ -2623,8 +2955,11 @@ function renderRuns() {
       const why = notReady(kind);
       if (!("idleTitle" in button.dataset)) button.dataset.idleTitle = button.title;
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
-      button.textContent = busy ? run.busy : run.idle;
-      button.title = state.demo ? DEMO_NO_RUNS : why || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
+      const held = button.disabled ? "" : runHeld(kind);
+      button.textContent = busy ? run.busy : `${run.idle}${held ? LIMIT_REACHED : ""}`;
+      if (held) button.setAttribute("aria-disabled", "true");
+      else button.removeAttribute("aria-disabled");
+      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];
@@ -2635,7 +2970,10 @@ function renderRuns() {
     const ended = task.finished_at || task.started_at;
     if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
     else if (task.state === "failed") {
-      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${task.detail}`));
+      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
+      // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.
+      if (claudeFailed(task)) lines.push(kind === "claude" ? h("span", {}, "The field report on To do has the details.")
+        : h("details", {}, h("summary", {}, "What the batch did"), h("p", {}, task.problem.detail)));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
       if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
@@ -2645,7 +2983,7 @@ function renderRuns() {
       lines.push(h("span", {}, `${run.name} finished ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
     }
   }
-  fill($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+  refillFold($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
   // With Gmail as your mail, Check boards now starts a Claude run on it, so what that sends is said beside it (#542).
   const sweepSends = $("sweep-sends");
   if (sweepSends) {
@@ -2658,18 +2996,18 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up: a job's own run too, such as
   // an interview prep brief started from the Interviewing page, whose end is said there (r4 QA 1).
   clearTimeout(runWatch);
-  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(refresh, 5000);
+  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(look, 5000);
   // A waiting run starts by itself, so look now and then for it to.
-  else if (waits.length) runWatch = setTimeout(refresh, 15000);
+  else if (waits.length) runWatch = setTimeout(look, 15000);
 }
 
 // Each run's question and what it does, which the estimate goes between (#574).
 const RUN_QUESTIONS = {
-  claude: ["Have Claude judge the new postings and tailor the best ones now?", "It can take a while and uses your Claude plan. Each draft still has to pass the assay."],
-  tailor: ["Have Claude write every draft under Being tailored now, stretch jobs included?", "It uses your Claude plan. Each draft still has to pass the assay."],
+  claude: [() => "Have Claude judge the new postings and tailor the best ones now?", "It can take a while and uses your Claude plan. Each draft still has to pass the assay."],
+  tailor: [() => `Have Claude write ${tailorNowSaid()}?`, "It uses your Claude plan. Each draft still has to pass the assay."],
 };
 // The question, then the estimate, what the run does, the rest of the estimate and what it sends.
-const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? `${RUN_QUESTIONS[kind][0]}${spendLead(kind)}\n\n${RUN_QUESTIONS[kind][1]}${spendSaid(kind)}${sendsSaid(kind)}` : "");
+const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? `${RUN_QUESTIONS[kind][0]()}${spendLead(kind)}\n\n${RUN_QUESTIONS[kind][1]}${spendSaid(kind)}${sendsSaid(kind)}` : "");
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
@@ -2681,12 +3019,14 @@ function profileChangeAnswers(kind, task, tasks) {
   const why = state.demo ? DEMO_NO_RUNS : notReady(kind)
     || (writing ? `${RUNS[writing].name} is going, and both write drafts, so this waits for it.` : "");
   const asking = acceptPrompt && acceptPrompt.id === task.id;
+  const held = why ? "" : runHeld(kind);
   const answers = h("span", { class: "row run-answers" },
     h("button", { class: "btn small", type: "button", disabled: asking, title: "Clear this warning. The job's timeline keeps that you said so.",
       onclick: () => acceptProfileChange(kind, task, false) }, "I made this change"),
     h("button", { class: "btn small", type: "button", disabled: asking || Boolean(why),
-      title: why || "Clear this warning and start the run again. Uses your Claude plan.",
-      onclick: () => acceptProfileChange(kind, task, true) }, kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"));
+      "aria-disabled": held ? "true" : null, title: why || held || "Clear this warning and start the run again. Uses your Claude plan.",
+      onclick: () => (held ? toast(held) : acceptProfileChange(kind, task, true)) },
+    `${kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"}${held ? LIMIT_REACHED : ""}`));
   return asking ? h("span", { class: "stack" }, answers, acceptPrompt.el) : answers;
 }
 
@@ -2713,6 +3053,7 @@ async function acceptProfileChange(kind, task, retry) {
 }
 
 async function startRun(kind) {
+  if (runHeld(kind)) return toast(runHeld(kind));
   if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";
@@ -2733,20 +3074,25 @@ function healthCheck(id) {
 }
 
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
-// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice.
+// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
+// are the calls to Claude that failed it (#600). Calls that failed since, or for one job, are another's to say (#618).
 function renderHealth() {
+  const saidAbove = (check) => Object.keys(RUNS).some((kind) => {
+    const task = (state.tasks || {})[kind];
+    return task && task.state === "failed" && claudeFailed(task) && task.id === check.task;
+  });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
-    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed"));
+    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
+    && !(check.id === "claude" && saidAbove(check)));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
-// What the page says of the letter keys follows the setting (#581): Go to's help and the shortcuts named to a screen
-// reader. The buttons in a job's panel say theirs as it's drawn.
+// What the page says of the letter keys follows the setting (#581): the shortcuts named to a screen reader. The buttons
+// in a job's panel say theirs as it's drawn.
 function renderLetterKeys() {
   const on = letterKeys();
-  $("palette-help").textContent = `↑ and ↓ choose, Enter goes, Esc closes.${on ? " With no box open, J and K move through the list on show." : ""}`;
   if (on) $("help-keys").setAttribute("aria-keyshortcuts", "Shift+Slash");
   else $("help-keys").removeAttribute("aria-keyshortcuts");
   $("radar-search").title = on ? "Shortcut: /" : "";
@@ -2764,7 +3110,7 @@ let focusOnOpen = null;
 // or on a run's own button or the status line's details. Anywhere else is somewhere you went, and it stays there.
 function focusAtRun() {
   const had = document.activeElement;
-  if (!had || had === document.body) return "lost";
+  if (focusLost()) return "lost";
   if (had.closest("#orders li[data-key^='Judge|']")) return "judge";
   if (Object.values(RUNS).some((run) => had.id === run.button) || $("status-pop").contains(had)) return "button";
   return "";
@@ -2777,6 +3123,7 @@ function sayWhatEnded(focusWas) {
     runs: Object.fromEntries(Object.keys(RUNS).filter((kind) => tasks[kind] && tasks[kind].state === "running").map((kind) => [kind, tasks[kind].id])),
     preps: new Set(state.jobs.filter(prepping).map((job) => job.id)),
     refreshes: new Set(state.jobs.filter(refreshing).map((job) => job.id)),
+    notes: new Set(state.jobs.filter(noting).map((job) => job.id)),
   };
   const seen = goingSeen;
   goingSeen = going;
@@ -2790,6 +3137,23 @@ function sayWhatEnded(focusWas) {
     const job = state.jobs.find((j) => j.id === id);
     if (job) refreshEnded(job);
   });
+  [...(seen.notes || [])].filter((id) => !going.notes.has(id)).forEach((id) => {
+    const job = state.jobs.find((j) => j.id === id);
+    if (job) noteEnded(job);
+  });
+}
+
+// Facts picked for a note, or not, said wherever you are. With its job's panel open, focus that was on "Picking" or lost goes
+// to the note once the panel is drawn with it, never from something you've gone on to.
+function noteEnded(job) {
+  const run = job.note_run || {};
+  if (!["done", "failed"].includes(run.state)) return;
+  const name = `${job.company}: ${job.title}`;
+  announce(run.state === "failed" ? `Picking facts for the note for ${name} stopped: ${run.detail}` : `The note for ${name}, on Overview under Reaching out: ${run.detail}`);
+  const had = document.activeElement;
+  if (openJobId === job.id && (focusLost() || had.matches("#reaching-out .note-going"))) {
+    focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
+  }
 }
 
 // A rewrite's end said wherever you are, kept or not, with what it said (r4 QA 13).
@@ -2799,25 +3163,61 @@ function refreshEnded(job) {
   if (!["done", "failed"].includes(run.state)) return;
   const label = REWRITE_NAMES[run.which] || "The rewrite";
   announce(`${label} for ${job.company}: ${job.title} ${run.state === "failed" ? "failed" : "finished"}. ${run.detail || ""}`.trim());
+  // Still where the rewrite left you, on the note that it was going, you're put on the verdict that took the note's place,
+  // or on why it failed (#710). Scrolled on to read something else, you stay there and only the keyboard's place moves.
+  const going = openJobId === job.id && drawerTab === "documents" && $("drawer").querySelector(".refresh-going");
+  if (!going || !(focusLost() || document.activeElement === going)) return;
+  const [box, panel] = [going, $("drawer")].map((el) => el.getBoundingClientRect());
+  focusOnOpen = { id: job.id, selector: `#job-panel-documents ${run.state === "failed" ? ".refresh-failed" : ".verdict"}`,
+    toFix: true, stay: box.bottom <= panel.top || box.top >= panel.bottom };
+}
+
+// What Tailor these now made, by the drafts checked since it started: which can go and which are blocked, with no usage
+// figures, which Sources has (#684). "" when it wrote none, and the run's own words say why.
+function batchSaid(task, jobs) {
+  const made = jobs.filter((job) => !job.applied_at && job.check_result && toDate(job.check_result.checked_at) >= toDate(task.started_at));
+  const [ready, blocked] = ["ready", "needs_fix"].map((status) => made.filter((job) => job.status === status));
+  if (!ready.length && !blocked.length) return "";
+  const are = (count) => `${count} ${count === 1 ? "is" : "are"}`;
+  const drafts = (some) => `${plural(some.length, "draft")} ${some.length === 1 ? "is" : "are"}`;
+  const said = ready.length === 1 && !blocked.length ? `${ready[0].company} is ready to send.`
+    : blocked.length === 1 && !ready.length ? `${blocked[0].company}'s draft is blocked by the fact check.`
+    : !ready.length ? `${drafts(blocked)} blocked by the fact check.`
+    : `${drafts(ready)} ready to send${blocked.length ? `, ${are(blocked.length)} blocked` : ""}.`;
+  // Those it was asked for and didn't write, such as past its limit or where Claude failed.
+  const [, wrote, asked] = /Tailored (\d+) of (\d+) waiting/.exec(task.detail || "") || [0, 0, 0];
+  const left = asked - wrote;
+  return left > 0 ? `${said} ${plural(left, "draft")} ${left === 1 ? "wasn't" : "weren't"} written; Sources says why.` : said;
 }
 
 // A run's end in a line: what it made, or that it failed and why, as To do's Judge item and the status line say. Focus
 // that was on the Judge item, lost, or on the run's button goes to what the run made, not to whatever item took the
-// Judge item's place: the field report on To do, or Ready to send on the Pipeline.
+// Judge item's place: the field report on To do, or Ready to send on the Pipeline and on an emptied Being tailored.
 function runEnded(kind, task, focusWas) {
   const run = RUNS[kind];
   if (task.state === "failed") {
-    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${task.detail}`);
+    announce(runFailedSaid(kind, task));
     return;
   }
   if (task.state !== "done") return;
+  if (kind === "check") {
+    // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
+    if ($("view-todo").hidden) toast(task.detail);
+    else announce(task.detail);
+    return;
+  }
   const report = state.briefing;
   const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
   if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
-  else announce(`${run.name} finished: ${task.detail}`);
+  else {
+    const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
+    announce(said || `${run.name} finished: ${task.detail}`);
+    if (said) toast(said, null, false);
+  }
   if (!focusWas) return;
   const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
-    : !$("view-pipeline").hidden ? $("board").querySelector(`.column[data-column="${COLUMNS.findIndex((c) => c.slug === "ready")}"] h3`) : null;
+    : !$("view-pipeline").hidden ? $("board").querySelector(`.column[data-column="${COLUMNS.findIndex((c) => c.slug === "ready")}"] h3`)
+    : !$("view-stage").hidden ? $("stage-page").querySelector(".to-ready") : null;
   if (!target) return;
   target.scrollIntoView({ block: "nearest" });
   target.focus();
@@ -2843,7 +3243,7 @@ function prepEnded(job) {
   if (stageOnShow() === "interviewing") {
     announce(`Interview prep brief written for ${name}. Read the brief is here, on this page.`);
     const had = document.activeElement;
-    if (!had || had === document.body || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
+    if (focusLost() || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
       focusWhenDrawn(`.interviewing-read[data-read="${job.id}"]`);
     }
     return;
@@ -2858,7 +3258,7 @@ function focusWhenDrawn(selector, ms = 15000) {
   const until = Date.now() + ms;
   const look = () => {
     const now = document.activeElement;
-    if (now && now !== from && now !== document.body && !now.matches(".interviewing-writing")) return;
+    if (now !== from && !focusLost() && !now.matches(".interviewing-writing")) return;
     const found = document.querySelector(selector);
     if (found && found.offsetParent !== null) {
       found.scrollIntoView({ block: "nearest" });
@@ -2876,15 +3276,14 @@ function render() {
   renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
-  // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
-  const todo = todoCounts().now;
-  document.title = todo ? `(${todo}) Pyrite` : "Pyrite";
+  renderTitle();
   renderSweep();
   renderRuns();
   renderHealth();
   renderSpendWeek();
   renderStatus();
   renderKpis();
+  renderCheckSaid();
   renderOrders();
   renderRail();
   renderBoard();
@@ -2893,6 +3292,16 @@ function render() {
   renderArchive();
   renderSources();
   sayWhatEnded(focusWas);
+}
+
+// The browser tab names the view, then the app, which index.html names (#591). The to-do count is in it whichever view is
+// on show, so a background tab says when something needs you, as the rail does.
+const APP_NAME = document.title;
+function renderTitle() {
+  const tab = tabs.find((t) => t.hasAttribute("aria-current")) || tabs[0];
+  const view = stageOnShow() ? stageColumn(stageAt).title : tab.querySelector(".rail-label").textContent;
+  const todo = state ? todoCounts().now : 0;
+  document.title = `${!todo ? view : tab === tabs[0] ? `${view} (${todo})` : `(${todo}) ${view}`} · ${APP_NAME}`;
 }
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
@@ -2966,18 +3375,40 @@ async function refresh() {
     const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
     $("sweep").textContent = said;
     renderStatus(said);
+    // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
+    if (err.data && err.data.newer) checkUpdate();
   }
 }
+
+// The page's own look at the server, every so often and when you come back to it. A panel left open is drawn again when
+// its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
+// assay passed a draft that was blocked by then.
+async function look() {
+  await refresh();
+  const id = openJobId;
+  const job = id && state && state.jobs.find((j) => j.id === id);
+  // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
+  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
+}
+
+// What the open panel was drawn with, kept by openJob().
+let panelDrawn = { says: "", verdict: "" };
+const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
 
 // ---- Job drawer ----
 
 // The panel's buttons stay disabled while a request is out, so a second click can't send it twice.
+// `buttonsHeld` counts those requests: the panel is drawn again once each is answered.
+let buttonsHeld = 0;
+
 async function holdButtons(root, work) {
   const held = [...root.querySelectorAll("button:not(:disabled)")];
   held.forEach((button) => { button.disabled = true; });
+  buttonsHeld += 1;
   try {
     return await work();
   } finally {
+    buttonsHeld -= 1;
     held.forEach((button) => { button.disabled = false; });
   }
 }
@@ -3054,13 +3485,22 @@ async function dismissAlert(id) {
   }
 }
 
+// A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
+function panelRefused(what, why) {
+  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+  announce(`${what}. ${why}`);
+}
+
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
+// Answers whether it went through.
 async function tryAct(id, body, what = "That didn't go through", saves = []) {
   try {
     await act(id, body, saves);
+    return true;
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    panelRefused(what, err.message);
+    return false;
   }
 }
 
@@ -3073,7 +3513,7 @@ async function startAutofill(job) {
   try {
     await act(job.id, { action: "autofill" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't start filling the form"), h("p", {}, err.message)));
+    panelRefused("Couldn't start filling the form", err.message);
   }
 }
 
@@ -3106,9 +3546,121 @@ const fillButton = (job) => (job.can_fill
     onclick: () => tryAct(job.id, { action: "fill_sheet" }, "Couldn't write the fill sheet") }, job.fill_sheet ? "Remake fill sheet" : "Make fill sheet")
   : null);
 
+// Checks the draft again and says what it found, as confirming a line does, with focus on the verdict (#631).
+async function recheck(job) {
+  if (!(await tryAct(job.id, { action: "recheck" }, "Couldn't check this draft")) || openJobId !== job.id) return;
+  goToFix(job, "#drawer .verdict");
+  sayChecked(`Checked again. ${await checkFound(job.id, job.status)}`);
+}
+
+// A check's end, shown for a moment and said once.
+function sayChecked(said) {
+  announce(said);
+  toast(said, null, false);
+}
+
+// What a check found, for a job that was at `was` before it, read from its own record, which has the verdict's box.
+async function checkFound(id, was) {
+  const job = await api(`/api/job/${id}`).catch(() => state.jobs.find((j) => j.id === id));
+  return foundSaid(job, was);
+}
+
+// It counts what the verdict's box lists, each line once whatever it's blocked for, and leaves the reasons to the box,
+// which has focus (#686). A finding about no one line, such as a PDF too long, is counted as a problem.
+function foundSaid(job, was) {
+  const result = job && job.check_result;
+  if (!result) return "The check didn't finish. Documents says why.";
+  if (!(result.errors || []).length) {
+    const warned = (result.warnings || []).length;
+    return `It passes now${warned ? `, with ${plural(warned, "thing")} worth a look` : ""}.`;
+  }
+  const box = job.blocked_box || { lines: [], other: [] };
+  const lines = new Set([...box.lines.map((line) => `${line.file}:${line.line}`),
+    ...Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`))]).size;
+  const other = box.other.length;
+  const still = was === "needs_fix";
+  if (!lines) return `${still ? "Still blocked" : "It's blocked now"}${other ? `: ${plural(other, "problem")}` : ""}.`;
+  return `${plural(lines, "line")} ${still ? "still" : lines === 1 ? "is" : "are"} blocked${other ? `, and ${plural(other, "other problem")}` : ""}.`;
+}
+
+// What a job's panel says where its verdict goes while the draft is checked again by itself, by job.
+const checkingAgain = new Map();
+
+// Back to a blocked draft once its lines are in the fact bank (#662). Checking it again is free and the only next step,
+// so it runs by itself, and the panel says so rather than showing the old verdict, which still asked for those lines.
+// It uses none of the daily run's tries, since you changed your facts and not the draft. `saved` says whether a save
+// just brought you here, or the fact bank had the lines already.
+async function backToVerdict(id, saved) {
+  const { status } = state.jobs.find((j) => j.id === id) || {};
+  const waits = "#drawer .verdict";
+  checkingAgain.set(id, `${saved ? "Saved to your fact bank. " : ""}Checking the draft again…`);
+  await openAtVerdict(id);
+  let refused = "";
+  try {
+    await holdButtons($("drawer"), () => jobAction(id, { action: "recheck", by_itself: true }));
+  } catch (err) {
+    refused = err.message;
+  } finally {
+    checkingAgain.delete(id);
+  }
+  await refresh();
+  // Closed, or gone on to another tab or job meanwhile: it's still said, and nothing pulls you back.
+  const here = openJobId === id;
+  if (here && (focusLost() || document.activeElement.matches(waits))) await openAtVerdict(id);
+  else if (here) await redrawInPlace(id);
+  if (refused) {
+    const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
+    if (here) return panelRefused(what, refused);
+    announce(`${what}: ${refused}`);
+    return toast(`${what}: ${refused}`, null, false);
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  const lead = `${saved ? "Saved, and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
+  sayChecked(`${lead} ${await checkFound(id, status)}`);
+}
+
+// The open panel drawn again while you may be at work in it: what you type, where you are in it, an open form and the
+// folds you opened all stay. Not while a button's request is out or a code is asked for, which draw it again
+// themselves, nor once you've closed it or gone on to another job, even while its answer was on the way.
+async function redrawKeeping(id) {
+  const drawer = $("drawer");
+  const before = panelDrawn.verdict;
+  const was = JSON.parse(panelDrawn.says || "[]")[0];
+  let kept = null;
+  const still = () => {
+    if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
+    const had = drawer.contains(document.activeElement) ? document.activeElement : null;
+    kept = { had, place: focusPlace, rounds: [...drawer.querySelectorAll("li.round > .stack")].map((box) => !box.hidden), top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
+      folds: [...drawer.querySelectorAll("details[open] > summary")].map(focusName),
+      forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
+    return true;
+  };
+  const led = focusOnOpen && focusOnOpen.id === id && !focusOnOpen.stay;
+  if (!(await openJob(id, null, false, still))) return;
+  drawer.querySelectorAll("details:not([open]) > summary").forEach((summary) => {
+    if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
+  });
+  kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
+  drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
+  // Put on what just finished, it stays there, and that's been said.
+  if (led && drawer.contains(document.activeElement) && document.activeElement !== drawer) return;
+  if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
+  else if (kept.had && (document.activeElement === drawer || focusLost())) {
+    const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
+    if (again) focusPut(again, kept.had);
+  }
+  drawer.scrollTop = kept.scroll;
+  const now = document.activeElement;
+  if (kept.had && now !== drawer && drawer.contains(now)) {
+    drawer.scrollTop += now.getBoundingClientRect().top - kept.top;
+    now.scrollTop = kept.inside;
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  if (job && job.check_result && panelDrawn.verdict !== before) announce(`This draft was checked again. ${await checkFound(id, was)}`);
+}
+
 const recheckButton = (job) => (job.can_recheck
-  ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
-    onclick: () => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") }, "Check again"))
+  ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => recheck(job) }, "Check again"))
   : null);
 
 // The pass covers the files as they were. If they've changed since, say so before anything is sent.
@@ -3117,32 +3669,79 @@ function changedBlock(job) {
   if (!changed.length) return null;
   return h("div", { class: "callout bad" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${changed.join(", ")} changed after this draft passed, so the pass no longer covers what's on file. Check it again before you send it.`),
+    h("p", {}, `${job.changed_said} Check it again before you send it.`),
     recheckButton(job));
 }
 
-// After sending, the folder is a record. Say so, link the sent copies, and shout if the record has drifted.
+// A draft whose sent/ holds a copy already, which nothing recorded: you may have applied before an older database was put
+// back (#694).
+const keptCopyBlock = (job) => (job.kept_copy ? h("div", { class: "callout kept-copy" },
+  h("strong", {}, "You may have sent this one"), h("p", {}, job.kept_copy)) : null);
+
+// A sent job whose sent/ isn't what was recorded, as after an older database is put back: what's off, and the one button
+// that settles it. It takes the place of the block that calls those copies what went out.
+function sentDriftBlock(job) {
+  const drift = job.sent_drift;
+  if (!drift) return null;
+  const said = (names, one, many) => (names.length
+    ? `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} ${many}` : `${names[0]} ${one}`} ` : "");
+  const settle = (label, body) => h("button", { class: "btn", type: "button",
+    onclick: () => tryAct(job.id, { action: "keep_sent", ...body }, "Couldn't put that right") }, label);
+  return h("div", { class: "callout bad sent-drift" },
+    h("strong", {}, "The copy in sent/ isn't what was recorded"),
+    h("p", {}, said(drift.missing, "is gone from it. ", "are gone from it. "),
+      said(drift.differs, "isn't the file recorded when you applied. ", "aren't the files recorded when you applied. "),
+      drift.found ? "The files on record are still in the job's folder." : "The files on record aren't in the job's folder any more, so only you can say what you sent."),
+    drift.found ? h("div", { class: "row" }, settle("Put back the files on record", {}))
+      : drift.held.length ? h("div", { class: "row" }, settle("I sent what's in sent/ now", { keep: "sent" })) : null);
+}
+
+// The files kept as sent, by what they are: the resume and the letter in the form that went, Word to Workday and PDF
+// elsewhere, or in the best form there is a copy of, and what each file is called here.
+function sentKind(file) {
+  const found = /resume|cover[-_ ]?letter/i.exec(file.split("/").pop());
+  return !found ? "" : /^r/i.test(found[0]) ? "Resume" : "Cover letter";
+}
+function sentDocs(job) {
+  const files = job.sent_files || [];
+  const pick = (kind) => [uploadKind(job), ".pdf", ".docx", ".txt", ".md"]
+    .map((suffix) => files.find((file) => sentKind(file) === kind && file.toLowerCase().endsWith(suffix))).find(Boolean) || null;
+  return { resume: pick("Resume"), letter: pick("Cover letter"), files };
+}
+const sentLabel = (file) => (sentKind(file) ? `${sentKind(file)} (${(/\.\w+$/.exec(file) || [""])[0]})` : fileLabel(file));
+
+const noLongerMatch = (names) => `${names.join(", ")} no longer ${names.length === 1 ? "matches" : "match"}`;
+
+// What you sent, once you have: the two files a person would open, and the rest a fold away (#687). It shouts if the
+// folder has drifted from it.
 function frozenBlock(job) {
   if (!job.frozen) return null;
   const changed = job.changed_after_sending || [];
-  const links = (job.sent_files || []).map((file) => h("a", { class: "btn", href: fileHref(file), target: "_blank", rel: "noopener" },
-    `Sent ${file.split("/").pop().replace(/^.*?(?=Resume|Cover_Letter|resume|cover-letter)/, "").replace(/_/g, " ")}`));
   const known = job.acknowledged_changes || [];
+  const { resume, letter, files } = sentDocs(job);
   // Got it says the folder as it is now is fine, such as one kept as a model for later applications. The warning
   // comes back if the folder changes after that.
   const gotIt = changed.length ? h("button", { class: "btn", type: "button",
     title: "Stop showing this for the files as they are now. It shows again if they change.",
     onclick: () => tryAct(job.id, { action: "acknowledge_changes" }, "Couldn't save that") }, "Got it") : null;
-  return h("div", { class: changed.length ? "callout bad" : "callout" },
-    h("strong", {}, changed.length ? "Changed after sending" : `Frozen since you applied on ${shortDate(job.applied_at)}`),
+  const on = shortDate(job.applied_at);
+  const title = changed.length ? "Changed after sending" : files.length ? `What you sent on ${on}` : `You applied on ${on}`;
+  const shown = [resume, letter].filter(Boolean);
+  // Two copies of one kind, as an application sent twice may have, are told apart by their names.
+  const labels = files.map(sentLabel);
+  const label = (file, i) => (labels.filter((one) => one === labels[i]).length > 1 ? fileLabel(file) : labels[i]);
+  return h("div", { class: `callout sent-box${changed.length ? " bad" : files.length ? " info" : ""}` },
+    h("strong", { role: "heading", "aria-level": "3" }, title),
     h("p", {}, changed.length
-      ? `${changed.join(", ")} no longer match the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
-      : links.length ? "The copies below are what went out. The folder's documents aren't rebuilt or refreshed any more; a new application gets a new job."
+      ? `${noLongerMatch(changed)} the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
+      : files.length ? "Kept as they were. Nothing changes them now."
         : !job.app_folder ? "It has no application folder, so Pyrite has no copy of what was sent."
           : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
-    known.length ? h("p", { class: "muted" }, `${known.join(", ")} changed after sending, and you said that's fine. The sent copies are still the record.`) : null,
+    known.length ? h("p", { class: "muted" }, `${known.length > 2 ? `${known.length} files` : known.join(" and ")} in the folder ${known.length === 1 ? "isn't" : "aren't"} the same as what you sent. The sent copies are the record.`) : null,
     gotIt ? h("div", { class: "row" }, gotIt) : null,
-    links.length ? h("div", { class: "row" }, links) : null);
+    shown.length ? h("div", { class: "row" }, shown.map((file) => fileLink(file, sentLabel(file)))) : null,
+    files.length > shown.length ? keptFold(job.id, "files", { class: "more-files" }, `All files (${files.length})`,
+      h("div", { class: "row" }, files.map((file, i) => fileLink(file, label(file, i))))) : null);
 }
 
 function stuckBlock(job) {
@@ -3160,7 +3759,8 @@ function stuckBlock(job) {
 const BLOCKED_FIX = {
   confirm: { label: (job) => (blockedLines(job) > 1 ? "Review the blocked lines" : "Review the blocked line"),
     title: "A line was blocked for a title or a role. If it's true as written, confirm it; if not, change it.",
-    run: (job) => goToFix(job, "#drawer .confirm-lines button[data-line]") },
+    // The box, not its button: This line is honest lets a claim past the check, so the line is read first (#641).
+    run: (job) => goToFix(job, "#drawer .confirm-lines") },
   resume: { label: () => REWRITES.resume.label, title: "Have Claude rewrite the resume, with what to change from Documents if you typed it. "
     + "It asks first. The resume now is kept as resume.previous.md.", run: (job) => rewriteFromHere(job, "resume") },
   letter: { label: () => REWRITES.letter.label, title: "Have Claude rewrite the cover letter, with what to change from Documents if you typed it. "
@@ -3168,7 +3768,7 @@ const BLOCKED_FIX = {
   edit: { label: () => "Edit the draft", title: "Change the resume or letter yourself. Saving checks it again, and keeps the file from before.",
     run: (job) => openEditor(job, true) },
   recheck: { label: () => "Check again", title: "What blocked it isn't in the draft's text, so a rewrite can't fix it. Fix that, then check again.",
-    run: (job) => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") },
+    run: recheck },
 };
 
 const blockedLines = (job) => Object.values(job.confirmable || {}).flat().filter((entry) => !entry.refused && !entry.later).length;
@@ -3183,13 +3783,19 @@ function blockedFixButton(job) {
     onclick: () => fix.run(job) }, rewriting ? rewriteOf(job).running : fix.label(job));
 }
 
-// Documents, where the fix is, scrolled to it with focus on its first control.
+// A job's panel opened at its verdict, with focus on it, for a check that just ran.
+async function openAtVerdict(id) {
+  if (!(await openJob(id))) return;
+  goToFix(null, "#drawer .verdict");
+}
+
+// Documents, where the fix is, scrolled to it with focus on it.
 function goToFix(job, selector) {
   pickDrawerTab("documents", false);
   const target = document.querySelector(selector);
   if (!target) return;
-  target.scrollIntoView({ block: "center" });
-  target.focus();
+  target.scrollIntoView({ block: target.offsetHeight > $("drawer").clientHeight / 2 ? "start" : "center" });
+  target.focus({ preventScroll: true });
 }
 
 // A rewrite from the main button takes the line typed for it under Documents, if any, as that tab's buttons do.
@@ -3253,18 +3859,21 @@ async function moveWithUndo(job, body) {
   try {
     await act(job.id, body, ["update"]);
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
+    if (err.status === 409) await showWhatChanged(job.id);
+    if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
+    panelRefused("That didn't go through", err.message);
     return;
   }
   const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
   if (!now) return;
-  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, async () => {
-    await api(`/api/job/${job.id}/action`, { action: "undo" });
-    if (openJobId === job.id) {
-      await refresh();
-      await openJob(job.id);
-    }
-  });
+  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+}
+
+// After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
+// the open panel.
+async function showWhatChanged(id) {
+  await refresh();
+  if (openJobId === id) await redrawKeeping(id);
 }
 
 // What a job's panel adds under More besides the status buttons: going back a stage, correcting it, and taking away a
@@ -3282,7 +3891,7 @@ async function removeJob(job) {
   try {
     await jobAction(job.id, { action: "remove" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
+    panelRefused("Couldn't remove it", err.message);
     return;
   }
   // Whatever was typed for it goes with it.
@@ -3353,13 +3962,7 @@ function showAppliedForm(job, noteEl) {
       error.textContent = err.message;
       return;
     }
-    toast(`${job.company}: ${job.title} is recorded as sent.`, async () => {
-      await api(`/api/job/${job.id}/action`, { action: "undo" });
-      if (openJobId === job.id) {
-        await refresh();
-        await openJob(job.id);
-      }
-    });
+    toast(`${job.company}: ${job.title} is recorded as sent.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -3381,13 +3984,46 @@ function confirmAccept(job, note) {
   if (window.confirm(acceptQuestion(job))) moveWithUndo(job, { action: "accept", note });
 }
 
-// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
-function confirmApplied(job, note) {
+// What a draft's pass left for you to judge, for I applied's question: how many warnings, with the first, and the lines
+// you confirmed as honest past the title check. "" for a clean one (#596).
+function passNotes(job) {
+  const warnings = (job.check_result && job.check_result.warnings) || [];
+  const lines = job.confirmed_in_draft || [];
+  const first = warnings.length ? sentence(clip(warnings[0], 280)) : "";
+  const warned = !first ? "" : warnings.length === 1 ? `The assay passed this draft with 1 thing worth a look: ${first}\n\n`
+    : `The assay passed this draft with ${warnings.length} things worth a look. The first: ${first}\n\n`;
+  const quoted = lines.slice(0, 2).map((line) => `“${clip(line, 200)}”`);
+  if (lines.length > 2) quoted.push(`${lines.length - 2} more`);
+  const vouched = !lines.length ? ""
+    : `It passed with ${lines.length === 1 ? "a line" : `${lines.length} lines`} you confirmed as honest: ${quoted.length < 3 ? quoted.join(" and ") : `${quoted[0]}, ${quoted[1]} and ${quoted[2]}`}\n\n`;
+  return warned + vouched;
+}
+
+// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no
+// longer covers the files, or passed them with something to read. "Anyway" is for a warning, not for a line you confirmed
+// (#637). It's the last moment that can reach you, and never
+// more than a question: OK records it either way.
+function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
-  const question = changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  if (window.confirm(question)) moveWithUndo(job, { action: "status", status: "applied", note });
+  const notes = passNotes(job);
+  const warned = ((job.check_result || {}).warnings || []).length > 0;
+  // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
+  const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
+  return changed.length
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
+    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : " today"}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+}
+
+// I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
+// as changed since. If any of that is out of date, the server refuses rather than keep another as what was sent (#645,
+// #667).
+function appliedAction(job, note) {
+  const checked = job.check_result && job.check_result.checked;
+  return { action: "status", status: "applied", note, ...(job.verdict === undefined ? {} : { verdict: job.verdict }), ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
+}
+
+function confirmApplied(job, note) {
+  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, appliedAction(job, note));
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -3410,8 +4046,11 @@ function toastClear() {
 // says why in its place.
 // Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
 // the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
-function toast(text, undo) {
+// `undo` never draws the panel itself: a second drawing a moment later shut a menu you'd opened by then.
+// `heard` is false for one that announce() says too, so a screen reader hears it once.
+function toast(text, undo, heard = true) {
   const box = $("toast");
+  box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
@@ -3517,7 +4156,8 @@ async function triageNow(job, action, fromPanel, note) {
   else closeDrawer();
 }
 
-// What could stop this application, gathered where you can't miss it: the deadline, the notes' warnings and what you've already sent there.
+// What could stop this application, gathered where you can't miss it: the deadline, what the posting says that you've said
+// matters against it, the notes' warnings and what you've already sent there.
 function beforeApplyBlock(job) {
   if (!NOT_SENT.includes(job.status)) return null;
   const lines = [];
@@ -3534,11 +4174,16 @@ function beforeApplyBlock(job) {
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
-  if (!lines.length && !blockers.length) return null;
+  // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
+  const flags = job.flag_warns || [];
+  const ruledOut = heldByFlags(job) ? flags.filter((flag) => job.dealbreakers.some((hit) => (hit.flags || []).includes(flag))) : [];
+  const held = ruledOut.length > 0 && !job.priority;
+  if (!lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
-  return h("div", { class: `callout${urgent ? " bad" : ""}` },
-    h("strong", {}, "Before you apply"),
-    h("ul", {}, lines.map((line) => h("li", {}, line)), blockers.map((line) => {
+  const flagItem = (flag) => h("li", {}, h("b", {}, `${flag}.`), (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "");
+  return h("div", { class: `callout${urgent || held ? " bad" : ""}` },
+    h("strong", {}, held ? "Held back by your dealbreakers" : "Before you apply"),
+    h("ul", {}, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
@@ -3546,7 +4191,8 @@ function beforeApplyBlock(job) {
       const rest = line.startsWith(label) ? line.slice(label.length).replace(/^[.:?!]\s*/, "") : line;
       return h("li", {}, rest ? [h("b", {}, label), " ", rest] : h("b", {}, label));
     })),
-    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null);
+    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null,
+    held ? heldMeans(job) : ruledOut.length ? h("p", {}, "Your pick overrides your dealbreakers, so the daily run judges and tailors it anyway.") : null);
 }
 
 // ---- An offer's terms ----
@@ -3642,8 +4288,14 @@ const fileLink = (file, label = fileLabel(file), cls = "btn") => h("a", { class:
 // Workday mangles a PDF's line breaks, so it gets the Word file. Everywhere else the PDF looks the same for every reader.
 const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkdayjobs\.com/i.test(job.url || "") ? ".docx" : ".pdf");
 
-// The posting and the one file of each kind to upload, with every other file a click away.
-function applyRow(job, href) {
+// The posting and the one file of each kind to upload, with every other file a click away unless `rest` is false.
+function applyRow(job, href, rest = true) {
+  const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
+  // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
+  const sent = sentDocs(job);
+  if (sent.files.length) {
+    return h("div", { class: "row" }, posting, [sent.resume, sent.letter].filter(Boolean).map((file) => fileLink(file, sentLabel(file))));
+  }
   const docs = job.files.filter((f) => /\.(pdf|docx|txt)$/.test(f));
   const kind = uploadKind(job);
   const pick = (name) => docs.find((f) => f.split("/").pop().includes(name) && f.endsWith(kind));
@@ -3654,21 +4306,51 @@ function applyRow(job, href) {
   const otherLabel = (file) => (file === job.prep_file ? "Interview prep brief" : file === job.fill_sheet ? "Fill sheet" : fileLabel(file));
   return h("div", { class: "stack" },
     h("div", { class: "row" },
-      href ? h("a", { class: `btn${job.status === "ready" ? " primary" : ""}`, href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null,
+      posting,
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
-    others.length ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
+    others.length && rest ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
       h("div", { class: "row" }, others.map((file) => fileLink(file, otherLabel(file))))) : null);
 }
 
-// The tools that rewrite or prepare, which cost a Claude run or change files, kept apart from the path to sending.
+// Where Documents ends a draft to send: what To do's Send asks for once it's read (#728), with Overview's buttons. All are
+// plain, so I applied stays the one gold button.
+function sendBlock(job, href) {
+  const text = job.draft_text || {};
+  if (job.status !== "ready" || job.refreshing || job.posting_closed_at || (job.changed_since_check || []).length
+    || !(text.resume || text.letter) || (editingDrafts.has(job.id) && job.can_edit)) return null;
+  const buttons = applyRow(job, href, false);
+  if (!buttons.querySelector("a")) return null;
+  return h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
+    h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
+}
+
+// The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
+const foldsMoved = new Map();
+function keptFold(id, name, props, label, ...children) {
+  const { open = false, ...attrs } = props;
+  const key = `${id} ${name}`;
+  const fold = h("details", attrs, h("summary", {}, label), ...children);
+  fold.open = foldsMoved.has(key) ? foldsMoved.get(key) : open;
+  fold.addEventListener("toggle", () => (fold.open === open ? foldsMoved.delete(key) : foldsMoved.set(key, fold.open)));
+  return fold;
+}
+
+// A part of Documents this moment doesn't ask for, a press away under its own heading (#688).
+const panelFold = (job, name, label, open, ...children) => keptFold(job.id, name, { class: "panel-fold", open }, h("h3", {}, label), ...children);
+
+// The tools that rewrite or prepare, which cost a Claude run or change files, folded: the header's main button is the
+// one a blocked draft needs, and a draft that passed needs none. A line you've typed for one keeps it open. Once it's
+// sent, all that's left is what readies you for the interview, so that isn't.
 function toolsRow(job) {
   const rewrites = refreshButtons(job).filter(Boolean);
   const tools = [prepButton(job), typeof fillButton === "function" ? fillButton(job) : null].filter(Boolean);
   if (!rewrites.length && !tools.length) return null;
-  return h("div", {}, h("h3", {}, "Rewrite or prepare"), rewrites.length ? h("div", { class: "row rewrite-row" }, rewrites) : null,
-    tools.length ? h("div", { class: "row" }, tools) : null);
+  const rows = [rewrites.length ? h("div", { class: "row rewrite-row" }, rewrites) : null,
+    tools.length ? h("div", { class: "row" }, tools) : null];
+  if (!rewrites.length) return h("div", {}, rows);
+  return panelFold(job, "tools", "Rewrite or prepare", Boolean((drafts.get(job.id) || {}).rewriteAsk), rows);
 }
 
 // A checklist you tick as you go. It isn't saved: it's there so nothing on it is skipped in a hurry.
@@ -3686,7 +4368,7 @@ function rankBlock(job) {
     reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
     points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
     job.send_why ? line("In line to send", job.send_why) : null,
-    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${PRIORITY_MEANS}`));
+    keptFold(job.id, "means", {}, "What these mean", h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${priorityMeans(job)}`)));
 }
 
 // What a stretch is missing and what you could honestly say about it, from the judging run (#579). The quoted lines are
@@ -3780,6 +4462,9 @@ function replyBlock(job) {
 // (#531). The lines are the ones the check flagged it on, held to the documents as they are now; a finding that quotes
 // its line has none, and one the server can't place for certain says so rather than guess.
 const FLAGGED_LINES_SHOWN = 3;
+// The fact a blocked number contradicts, under it (#584): only one that plainly measures the same thing (#614).
+const nearFact = (fact) => (fact ? h("div", { class: "near-fact" }, "Your facts say: ", h("q", {}, fact.text)) : null);
+
 function flaggedLines(at) {
   if (!at || !((at.values || []).length || (at.unplaced || []).length)) return null;
   const unplaced = (at.unplaced || []).length
@@ -3789,59 +4474,101 @@ function flaggedLines(at) {
     const more = value.lines.length - shown.length;
     return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
       shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
-      more ? ` and ${plural(more, "more line")}` : "");
+      more ? ` and ${plural(more, "more line")}` : "", nearFact(value.fact));
   }), unplaced);
 }
 
-// The blocked verdict's findings. One a line offered to confirm would clear is said once, with that line under "Is this
-// line true as written?" below, so here it only points there, a line once however many of its findings there are (#532).
+// What blocked a draft, as the server puts it by line (drafts.blocked_box): each line quoted once, with every reason
+// after it, then the findings about no one line (#625). A line offered to confirm is only counted here, since it's
+// quoted under "Is this line true as written?" below (#532, #564).
+const BLOCKED_LINES_SHOWN = 4;
+
+// One line, with its words unless `below` says they're quoted further down. Being tailored's cards have it too (#661).
+const blockedLine = (line, below = false) => h("li", { class: "blocked-line" },
+  h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`), below ? ", quoted below" : [": ", h("q", {}, line.text)]),
+  line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
+  line.notes.map((note) => h("div", {}, sentence(note))),
+  line.record ? h("div", {}, line.record) : null,
+  line.facts.map((text) => nearFact({ text })));
+
 function blockedList(job, list) {
-  const covers = job.status === "needs_fix" ? job.confirm_covers || [] : [];
-  const errors = job.check_result.errors;
-  if (!covers.some(Boolean)) return list(errors, (job.check_where || {}).errors);
-  const at = (job.check_where || {}).errors || [];
-  const pointed = new Set();
-  return h("ul", {}, errors.map((error, i) => {
-    const line = covers[i];
-    if (!line) return h("li", {}, error, flaggedLines(at[i]));
-    const key = `${line.kind}:${line.line}`;
-    if (pointed.has(key)) return null;
-    pointed.add(key);
-    return h("li", { class: "confirm-pointer" }, `${DRAFT_FILES[line.kind]}, line ${line.line}, is blocked for a title or a role: `,
-      h("q", {}, line.text), " If it's true as written, confirm it below.");
-  }));
+  const box = job.blocked_box || { lines: [], other: [] };
+  // A sent or older draft's verdict is a record, said as it was.
+  if (job.status !== "needs_fix") return list(job.check_result.errors, (job.check_where || {}).errors);
+  const confirm = (job.confirm_covers || []).some(Boolean) ? blockedLines(job) : 0;
+  const pointer = confirm ? h("p", { class: "confirm-pointer" }, `${plural(confirm, "line")} to confirm, below. `
+    + `${confirm === 1 ? "It's" : "They're"} blocked for a title or a role.`) : null;
+  const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
+    .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
+  const item = (line) => blockedLine(line, below.has(`${line.file}:${line.line}`));
+  const shown = box.lines.slice(0, BLOCKED_LINES_SHOWN);
+  const rest = box.lines.slice(BLOCKED_LINES_SHOWN);
+  return [pointer,
+    shown.length ? h("ul", { class: "blocked-lines" }, shown.map(item)) : null,
+    rest.length ? h("details", {}, h("summary", {}, plural(rest.length, "more line")), h("ul", { class: "blocked-lines" }, rest.map(item))) : null,
+    box.other.length ? h("ul", {}, box.other.map((finding) => h("li", {}, finding))) : null];
 }
 
 // A finding that a number or a term isn't in your sources, which only a fact can clear: no line confirmed as honest does.
 const NOT_SOURCED = / (?:has numbers|has percentages|spells out numbers|claims a multiple) not in the fact bank| names terms not in your approved sources| repeats terms from the posting/;
 
-// The two honest ways past a number or term the sources don't have (#569): add it as a fact if it's true, or write the
-// line as the fact bank does. The button opens Profile › Achievements with the first such line written in as a fact,
-// for you to make true and save. A rewrite starts again from the fact bank, so it isn't offered as the way here.
+// Which of those are about a number, which a sum can cause, rather than a term.
+const NOT_SOURCED_NUMBER = / not in the fact bank/;
+
+// The honest ways past a number or term the sources don't have (#569), under the lines, with their buttons. A line
+// Claude wrote and you haven't edited is most likely Claude's invention, so its rewrite comes first, and adding it as a
+// fact second; one you wrote is yours to change or to add (#584). Add it opens Profile › Achievements with the blocked
+// lines written in as facts, for you to make true and save. The rest is folded, so the buttons stay in view (#625).
 function notSourcedBlock(job) {
-  const errors = (job.check_result && job.check_result.errors) || [];
-  const first = errors.findIndex((error) => NOT_SOURCED.test(error));
-  if (job.status !== "needs_fix" || first < 0) return null;
-  const at = ((job.check_where || {}).errors || [])[first];
-  const flagged = at && (at.values || [])[0] && at.values[0].lines[0];
-  const line = flagged ? flagged.text.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "") : "";
-  const add = h("button", { class: "btn small", type: "button", onclick: () => {
-    profileFactToAdd = line;
+  const errors = ((job.check_result && job.check_result.errors) || []).filter((error) => NOT_SOURCED.test(error));
+  const recheck = job.status === "needs_fix" ? recheckButton(job) : null;
+  if (job.status !== "needs_fix" || !errors.length) return recheck;
+  const numbers = errors.some((error) => NOT_SOURCED_NUMBER.test(error));
+  const terms = errors.some((error) => !NOT_SOURCED_NUMBER.test(error));
+  const lines = job.blocked_lines || [];
+  // A line your own record contradicts, such as a win it calls a finalist, is to change, never to add (#603).
+  const against = lines.filter((line) => line.against);
+  const offered = lines.filter((line) => !line.against);
+  const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
+  const several = offered.length > 1;
+  const them = (many) => (many ? "them" : "it");
+  const isnt = several ? "they aren't" : "it isn't";
+  const its = several ? "they're" : "it's";
+  // Lines are named when some can be added and some can't, since "it" would be either.
+  const mixed = against.length > 0 && offered.length > 0;
+  const lineNames = (some) => `line${some.length === 1 ? "" : "s"} ${listed(some.map((line) => line.line))}`;
+  const contrary = `${capital(lineNames(against))} ${against.length === 1 ? "goes" : "go"} against your record, so`;
+  const ways = [
+    mixed && rewrite ? `${rewrite} rewrites the lines from your fact bank. ${contrary} ${against.length === 1 ? "it has" : "they have"} to change.` : null,
+    mixed && !rewrite ? `${contrary} change ${them(against.length > 1)}.` : null,
+    !offered.length && against.length ? `Your record says otherwise. ${rewrite ? `${rewrite} rewrites ${them(against.length > 1)} from your fact bank.`
+      : "Change the draft to say what it says."}` : null,
+    !offered.length && !against.length && rewrite ? `${rewrite} rewrites the draft from your fact bank.` : null,
+    mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
+      : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
+        : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
+    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank.` : null,
+  ].filter(Boolean);
+  const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
+    profileFactsToAdd = lines;
     closeDrawer();
+    profileFactsFrom = { job: job.id, tab: tabAddress() };
     showTab("profile/achievements", true);
-  } }, "Add it to your fact bank");
+  } }, several ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank") : null;
+  const lost = (job.rewrites_your_edit || []).map((kind) => REWRITES[kind].label);
   return h("div", { class: "not-sourced" },
-    h("p", {}, "A number or term has to be in your fact bank as written, so a sum, a rounded figure or a new word blocks "
-      + "even when it's true. Two honest ways past it:"),
-    h("ul", {},
-      h("li", {}, "If it's true, add it to your fact bank as a fact line, then Check again. ", add),
-      h("li", {}, "Or write the line as your fact bank does, giving its parts as your facts give them, such as “3 PhD "
-        + "students and 2 MSc theses” rather than “5 researchers”.")),
-    h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."
-      + (job.hand_edited ? " Refresh resume would rewrite the draft from the fact bank and throw away your edit." : "")));
+    h("ul", {}, ways.map((way) => h("li", {}, way))),
+    lost.length ? h("p", { class: "muted" }, `${lost.join(" and ")} would throw away your edit${lost.length > 1 ? "s" : ""}.`) : null,
+    h("div", { class: "row" }, add, recheck ? recheck.firstChild : null),
+    !offered.length ? null : h("details", {}, h("summary", {}, "True, but still blocked?"),
+      numbers ? h("p", {}, "A number has to be in your fact bank as written, so a sum or a rounded figure blocks. Give its parts, such as "
+        + "“3 PhD students and 2 MSc theses” rather than “5 researchers”.") : null,
+      terms ? h("p", {}, "A term passes in words your fact bank uses, or once you add it under Profile › Skills and terms.") : null,
+      h("p", {}, "Confirming a line as honest covers only titles and roles.")));
 }
 
 function checkBlock(job) {
+  if (checkingAgain.has(job.id)) return verdictBox("verdict", checkingAgain.get(job.id));
   const result = job.check_result;
   if (!result) return null;
   const where = job.check_where || {};
@@ -3850,23 +4577,12 @@ function checkBlock(job) {
   const verdict = passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null);
   const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
-    blocks.push(h("div", { class: "callout bad verdict", tabindex: "-1" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
-      notSourcedBlock(job), job.status === "needs_fix" ? recheckButton(job) : null));
+    blocks.push(verdictBox("bad verdict", "The assay blocked this draft", blockedList(job, list), notSourcedBlock(job)));
   }
   const confirming = confirmLinesBlock(job);
   if (confirming) blocks.push(confirming);
   if (result.warnings && result.warnings.length) {
     blocks.push(h("div", { class: "callout" }, h("strong", {}, "Worth a look"), list(result.warnings, where.warnings)));
-  }
-  if (result.overlap && result.overlap.pct !== null) {
-    const missing = result.overlap.missing.length ? ` Not on the resume: ${result.overlap.missing.join(", ")}.` : "";
-    const pct = result.overlap.pct;
-    // Once sent, the figure is a fact about what the company has, and advice to change it can't be acted on.
-    const band = job.frozen ? ""
-      : pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
-      : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
-    const uses = job.frozen ? "The resume sent uses" : "The resume uses";
-    blocks.push(h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`));
   }
   // The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
   if (job.frozen && (job.older_drafter || []).length) {
@@ -3875,38 +4591,64 @@ function checkBlock(job) {
   return blocks;
 }
 
+// How much of the posting's skill terms the resume uses, under the resume itself.
+function overlapNote(job) {
+  const overlap = (job.check_result || {}).overlap;
+  if (!overlap || overlap.pct === null || checkingAgain.has(job.id)) return null;
+  const missing = overlap.missing.length ? ` Not on the resume: ${overlap.missing.join(", ")}.` : "";
+  const pct = overlap.pct;
+  // Once sent, the figure is a fact about what the company has, and advice to change it can't be acted on.
+  const band = job.frozen ? ""
+    : pct > 85 ? " That's high enough to read as copied from the posting, which screeners now mark down: aim for 60 to 80%."
+    : pct < 40 ? " Below about 40%, a filter on skills may not pick it up." : "";
+  const uses = job.frozen ? "The resume sent uses" : "The resume uses";
+  return h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`);
+}
+
 // The verdict on a draft that's ready to send, where a blocked one shows what blocked it (#306): only while the pass
 // still covers the files and the sources as they are now. Once either changes, Overview and checkBlock() say to check it
 // again instead.
 // A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here, and nor does a draft
 // being refreshed, whose pass covers a file the refresh is replacing.
+const SINCE_CHECKED = "Nothing it was checked against has changed since.";
 function passedBlock(job) {
   const result = job.check_result;
   if (!result || !result.ok || !result.checked || !result.checked_sources || job.status !== "ready"
     || job.refreshing || (job.changed_since_check || []).length) return null;
-  const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
+  const when = result.checked_at ? ` ${agoWords(result.checked_at)}` : "";
   const warned = (result.warnings || []).length;
   const lines = confirmedLines.get(job.id) || [];
-  return h("div", { class: "callout good passed verdict", tabindex: "-1" },
+  return verdictBox("good passed verdict",
     // A pass with warnings says so in its first words, as the lists of drafts to send mark it (#582).
-    h("strong", {}, warned ? `Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look` : "The assay passed this draft"),
-    h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
-      + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
-    lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
-      + othersChecked(confirmedOthers.get(job.id))) : null,
+    ...(warned ? [`Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look`, h("p", {}, `Checked${when}. ${SINCE_CHECKED}`)]
+      : ["The assay passed this draft", `${when}. ${SINCE_CHECKED}`]),
+    confirmedNote(job.confirmed_in_draft || []),
+    lines.length && othersChecked(confirmedOthers.get(job.id)) ? h("p", {}, othersChecked(confirmedOthers.get(job.id))) : null,
     // Just confirmed here, the note above says why it passed now, and what blocked it was that line.
     lines.length ? null : retriedNote(job));
 }
 
+// The lines this draft passed with because you confirmed them, for as long as it holds them (#637).
+function confirmedNote(lines) {
+  if (!lines.length) return null;
+  if (lines.length === 1) return h("p", {}, `1 line passed because you confirmed it: “${lines[0]}”`);
+  return h("div", {}, h("p", {}, `${lines.length} lines passed because you confirmed them:`), h("ul", {}, lines.map((line) => h("li", {}, `“${line}”`))));
+}
+
 // 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.
 const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+
+// Whether its pass is that of a rewrite you asked for, which its own line under the verdict says: what the one before was
+// blocked for is what you asked it to fix (#710).
+const passedByRewrite = (job) => Boolean(job.refresh && job.refresh.state === "done" && job.check_result
+  && toDate(job.check_result.checked_at) <= toDate(job.refresh.at));
 
 // A draft that passed after the assay blocked a try at it, with what the first was blocked for (#524): the clearest sign
 // the check caught something, and where to read closest. Every finding of that try is there, the first in the sentence
 // and the rest under a toggle, so none goes unread. One that passed first time says nothing here.
 function retriedNote(job) {
   const after = job.passed_after;
-  if (!after || !after.blocked) return null;
+  if (!after || !after.blocked || passedByRewrite(job)) return null;
   const tries = `Passed on the ${ordinal(after.blocked + 1)} try.`;
   const findings = (after.findings || []).length ? after.findings : [after.first].filter(Boolean);
   if (!findings.length) return h("p", { class: "passed-retried" }, `${tries} Read this draft closely before you send it.`);
@@ -3929,6 +4671,25 @@ function othersChecked(rechecked) {
   const checked = rechecked.checked === 1 ? "Your other ready draft was checked again with it too" : `Your other ${rechecked.checked} ready drafts were checked again with it too`;
   if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.`;
   return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.`;
+}
+
+// A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result
+// itself is said in #said, never by a live region here (#597). Words given first run on from the heading, as one line.
+let verdictIds = 0;
+// The word "assay" in a verdict is a way to what it means, and says it in one line on hover and focus (#572).
+function assayLinked(text) {
+  const means = (state.means || {}).assay;
+  const at = means ? text.search(/\bassay\b/) : -1;
+  if (at < 0) return text;
+  return [text.slice(0, at), h("a", { class: "term", href: "#help/words/drafts-and-the-assay", "data-means": means, "aria-description": means }, "assay"), text.slice(at + 5)];
+}
+
+function verdictBox(kind, heading, ...rest) {
+  const id = `verdict-${++verdictIds}`;
+  const runsOn = typeof rest[0] === "string" ? rest.shift() : "";
+  // Its first line is a heading too, so moving by headings finds the verdict (#591).
+  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" },
+    ((head) => (runsOn ? h("p", {}, head, runsOn) : head))(h("strong", { id, role: "heading", "aria-level": "3" }, assayLinked(heading))), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
@@ -3956,26 +4717,11 @@ function titleQuestion(titles, record) {
   return `This line calls you ${listed(titles.map(withArticle))}. ${held} Confirm only if you held ${titles.length === 1 ? "this title" : "these titles"}.\n\n`;
 }
 
-// Words that rank a title rather than say its field, left out when a title is said as the work.
-const TITLE_RANKS = /^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|deputy|assistant|associate|acting|interim)$/i;
-
-// A line that gives a title, written as the work instead: "Controls Engineer for 3 drive families" as "Controls work
-// for 3 drive families". Only where the line opens with the title and the title names a field; otherwise "".
-function asWorkLine(line, title) {
-  const text = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
-  if (!text.toLowerCase().startsWith(title.toLowerCase())) return "";
-  const field = title.split(/\s+/).slice(0, -1).filter((word) => !TITLE_RANKS.test(word));
-  if (!field.length) return "";
-  return `${field.join(" ")} work${text.slice(title.length)}`.replace(/[.!?]+$/, "");
-}
-
 // The way past a title block that isn't confirming it: a note on saying it as the work, and Edit the draft before This
 // line is honest, so it's offered first (#580).
 function asWorkBlock(job, entry) {
-  const title = entry.titles[0];
-  const example = asWorkLine(entry.stored, title);
-  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(title)}, a title your record doesn't hold. `
-    + `If you didn't hold it, say it as the work you did${example ? `, as in “${example}”` : ", not as the title"}.`);
+  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(entry.titles[0])}, a title your record doesn't hold. `
+    + "If you didn't hold it, say it as the work you did, not as the title.");
   const edit = job.can_edit && !inDemo() ? h("button", { class: "btn", type: "button",
     title: "Change the line yourself. Saving checks it again, and keeps the file from before.",
     onclick: () => openEditor(job, true) }, "Edit the draft") : null;
@@ -3992,8 +4738,7 @@ function confirmLinesBlock(job) {
   const done = confirmedLines.get(job.id) || [];
   // Confirming checks the draft again by itself (#525), so this says what that found and has no Check again of its
   // own: the blocked verdict above has the one button.
-  const doneBlock = done.length ? h("div", { class: "callout confirm-done", role: "status", tabindex: "-1" },
-    h("strong", {}, done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`),
+  const doneBlock = done.length ? verdictBox("confirm-done", done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`,
     h("ul", {}, done.map((line) => h("li", {}, `“${line}”`))),
     h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. "
       + (job.refresh && job.refresh.state === "running" ? "The resume being refreshed is checked with it when the refresh is done."
@@ -4060,6 +4805,9 @@ function confirmLinesBlock(job) {
         if ((await openJob(job.id)) === false) redraw((fresh) => fresh.querySelector(".confirm-done"));
         const note = document.querySelector("#drawer .confirm-done, #drawer .callout.passed");
         if (note) note.focus();
+        // Said as Save and check says its own: this is the click that can turn a block into a pass (#597).
+        const found = data.check ? await checkFound(job.id, "needs_fix") : "The resume being refreshed is checked with it when the refresh is done.";
+        announce(["Confirmed.", found, othersChecked(data.rechecked)].filter(Boolean).join(" "));
       };
       const send = async (extra) => {
         button.textContent = "Confirming and checking again…";
@@ -4089,27 +4837,25 @@ function confirmLinesBlock(job) {
       h("div", { class: "row" }, asWork ? asWork.edit : null, button), error, ...still, findings);
     return li;
   };
-  // The lines past the first ten offered are said once for them all, not each with its own copy of the reason (#472).
-  const later = entries.filter((entry) => entry.later);
-  const laterNote = () => {
-    const where = Object.entries(DRAFT_FILES).map(([kind, file]) => {
-      const lines = later.filter((entry) => entry.kind === kind).map((entry) => entry.line);
-      if (!lines.length) return null;
-      const shown = lines.slice(0, 12).join(", ");
-      return `${file}, line${lines.length === 1 ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`;
-    }).filter(Boolean).join("; ");
+  // The lines past the first ten offered are said once for each document, right after its own (#472, #484).
+  const laterNote = (kind) => {
+    const lines = entries.filter((entry) => entry.later && entry.kind === kind).map((entry) => entry.line);
+    if (!lines.length) return null;
+    const one = lines.length === 1;
+    const shown = lines.slice(0, 12).join(", ");
     return h("li", { class: "stack confirm-later" },
-      h("strong", {}, later.length === 1 ? "1 more line is blocked for a title or a role" : `${later.length} more lines are blocked for a title or a role`),
-      h("span", { class: "muted" }, where),
+      h("strong", {}, one ? "1 more line is blocked for a title or a role" : `${lines.length} more lines are blocked for a title or a role`),
+      h("span", { class: "muted" }, `${DRAFT_FILES[kind]}, line${one ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`),
       h("p", {}, "They're offered once you've dealt with the lines above: confirm the ones that are true, then Check again. This many usually means the draft needs rewriting more than confirming line by line."));
   };
+  const listed = Object.keys(DRAFT_FILES).flatMap((kind) => [
+    ...entries.filter((entry) => !entry.later && entry.kind === kind).map(item), laterNote(kind)]);
   const heading = offered.length === 0 ? "Blocked for a title or a role"
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   // The lines and their buttons first, then one sentence and three short points, and the rest under More (#532), so the
   // line in question is in view at 150% zoom.
-  const block = h("div", { class: "stack" }, doneBlock, h("div", { class: "callout confirm-lines" },
-    h("strong", {}, heading),
-    h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null),
+  const block = h("div", { class: "stack" }, doneBlock, verdictBox("confirm-lines", heading,
+    h("ul", { class: "confirm-list" }, listed),
     offered.length ? [
       h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },
@@ -4126,7 +4872,8 @@ function confirmLinesBlock(job) {
 const refreshing = (job) => Boolean(job.refresh && job.refresh.state === "running");
 const prepping = (job) => Boolean(job.prep && job.prep.state === "running");
 const researching = (job) => Boolean(job.culture && job.culture.state === "running");
-const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job);
+const noting = (job) => Boolean(job.note_run && job.note_run.state === "running");
+const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job) || noting(job);
 const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).join("/")}`;
 
 // The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
@@ -4134,36 +4881,53 @@ const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).joi
 const REWRITES = {
   resume: { action: "refresh_resume", spend: "refresh", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
     question: "Have Claude rewrite this resume from the posting and your fact bank?",
-    kept: "The resume now is kept as resume.previous.md in its folder." },
+    kept: "The new resume replaces this one only if it passes the assay, and this one is kept as resume.previous.md." },
   letter: { action: "refresh_letter", spend: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
     question: "Have Claude rewrite this cover letter from the posting and your fact bank?",
-    kept: "The letter now is kept as cover-letter.previous.md in its folder." },
+    kept: "The new letter replaces this one only if it passes the assay, and this one is kept as cover-letter.previous.md." },
   again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
-    kept: "The resume and letter now are kept as resume.previous.md and cover-letter.previous.md in its folder." },
+    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md and cover-letter.previous.md." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
+// Why a rewrite waits: a run that's going may be writing this blocked draft now, so the two would write over each other
+// (#261). The server refuses it too (refresh.waits); this says so before asking to spend your Claude plan.
+function rewriteWaits(job) {
+  if (job.rewrite_waits) return job.rewrite_waits;
+  const tasks = state.tasks || {};
+  const run = job.status !== "needs_fix" ? null : tasks.claude && tasks.claude.state === "running" ? "daily run"
+    : tasks.tailor && tasks.tailor.state === "running" ? "tailoring batch" : null;
+  return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
+}
+
+const rewriteRefused = (kind, why) => panelRefused(`Couldn't start ${kind.label}`, why);
+
+// A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
+// the question of any rewrite, here and on Being tailored.
+const editsLost = (job) => (job.hand_edited
+  ? "\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept." : "");
+
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
+  const waits = rewriteWaits(job);
+  if (waits) return rewriteRefused(kind, waits);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
-  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
   // A new letter can't clear a resume's findings, so on a draft blocked for its resume the question says that first and
   // what does, and that the letter is judged on the letter alone (#573).
   const resumeFirst = which === "letter" && job.resume_blocks;
   const lead = resumeFirst ? "The resume is blocked, so this draft can't pass until the resume is fixed: Refresh resume or "
     + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
-  const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
-    + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
-  const question = `${lead}${spendLead(kind.spend)}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
+  const kept = resumeFirst ? "The new letter is kept only if it passes the assay, with this one as cover-letter.previous.md, and a failed try "
+    + "doesn't count against the daily run's tries." : kind.kept;
+  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\n${kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
+    if (openJobId === job.id) goToFix(job, "#drawer .refresh-going");
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    rewriteRefused(kind, err.message);
   }
 }
 
@@ -4180,16 +4944,22 @@ function refreshButtons(job) {
 
 function refreshBlock(job) {
   const result = job.refresh;
-  if (!result) return null;
+  // Sent, there's nothing left to read through before you send it.
+  if (!result || (job.frozen && result.state === "done")) return null;
   const kind = rewriteOf(job);
   if (result.state === "running") {
-    return h("div", { class: "callout" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
+    return h("div", { class: "callout refresh-going", tabindex: "-1" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
   }
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
+  if (passedBlock(job)) {
+    return h("div", { class: "callout info rewritten" }, result.unchanged ? `${result.detail.replace(/\.$/, "")}, ${ago(result.at)}.`
+      : [h("strong", {}, `${capitalized(kind.noun)} rewritten ${ago(result.at)}.`), ` The one before is in ${kept}.`]);
+  }
   return h("div", { class: "callout" }, h("strong", {}, `${kind.label} done ${ago(result.at)}`), h("p", {}, result.detail),
     h("p", { class: "muted" }, `Read it through before you send it. The version before this one is in ${kept} in its folder.`));
 }
@@ -4220,18 +4990,21 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nEach answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
-        fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't draft the answers"), h("p", {}, err.message)));
-        $("refresh-error").scrollIntoView({ block: "nearest" });
+        panelRefused("Couldn't draft the answers", err.message);
       }
     };
     form = h("div", { class: "stack" }, box, h("div", { class: "row" },
       h("button", { class: "btn", type: "button", disabled: inDemo() || answering(job), title: demoTitle(), onclick: go },
         answering(job) ? "Drafting answers…" : items.some((item) => item.ok) ? "Save and draft the rest" : "Draft answers"),
       data.file ? h("a", { class: "btn small", href: fileHref(data.file), target: "_blank", rel: "noopener" }, "answers.md") : null));
+  }
+  // Most applications ask none, so with none pasted it's a fold.
+  if (!items.length && !status) {
+    return panelFold(job, "questions", "Application questions", Boolean((drafts.get(job.id) || {}).questions), form);
   }
   return h("div", {}, h("h3", {}, "Application questions"),
     job.frozen && items.length ? h("p", { class: "muted" }, "Sent with the application, so these are the record of what you answered.") : null,
@@ -4249,12 +5022,22 @@ function draftBlock(job) {
   const text = job.draft_text || {};
   if (!text.resume && !text.letter) return null;
   if (editingDrafts.has(job.id) && job.can_edit) return draftEditor(job);
-  const doc = (label, body) => (body ? h("details", { class: "draft-text" }, h("summary", {}, label), h("pre", { class: "draft-pre" }, body)) : null);
-  const edit = job.can_edit ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
+  // The resume is open, to read, or the letter where it's the one that's blocked, or all there is.
+  const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
+  // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
+  // what's found names them by number, as the boxes under Edit have them. Only that one scrolls in a box of its own (#731),
+  // so the keyboard needs a stop on it.
+  const reads = job.frozen || (job.status === "ready" && !(job.changed_since_check || []).length);
+  const body = (kind, label) => (reads
+    ? h("div", { class: "prose markdown draft-drawn", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
+    : h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind]));
+  const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label, body(kind, label)) : null);
+  const edit = job.can_edit ? h("button", { class: "btn small", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
-    onclick: () => openEditor(job) }, "Edit")) : null;
-  return h("div", {}, h("h3", {}, "The draft"), doc("Resume", text.resume), doc("Cover letter", text.letter), edit,
-    job.frozen ? h("p", { class: "muted" }, "Sent, so it can't be edited: these files are the record of what went out.") : null);
+    onclick: () => openEditor(job) }, "Edit") : null;
+  // Under What you sent, the text is of those copies and needs no heading. With none kept, it's the folder's.
+  const head = job.frozen && (job.sent_files || []).length ? null : h("div", { class: "draft-head" }, h("h3", {}, "The draft"), edit);
+  return h("div", {}, head, doc("resume", "Resume"), doc("letter", "Cover letter"));
 }
 
 // Selects a line of a text box and scrolls it into view, for a finding's "Line n".
@@ -4289,38 +5072,7 @@ async function openEditor(job, fromElsewhere = false) {
 }
 
 // The panel drawn again where it stands, for a change of view inside it such as opening the editor.
-async function redrawInPlace(id) {
-  const at = $("drawer").scrollTop;
-  await openJob(id);
-  $("drawer").scrollTop = at;
-}
-
-// The verdict on file in a line, as Save and check says it (#577): passed, with what's worth a look, or blocked, with
-// each problem and where it sits, as the box it's focused on lists them.
-function verdictSaid(job) {
-  const result = job && job.check_result;
-  if (!result) return "The check didn't finish. Documents says why.";
-  const warned = (result.warnings || []).length ? ` ${plural(result.warnings.length, "thing")} worth a look.` : "";
-  if (!(result.errors || []).length) return `The assay passed this draft.${warned}`;
-  const at = (job.check_where || {}).errors || [];
-  const said = result.errors.map((error, i) => {
-    const lines = ((at[i] || {}).values || []).flatMap((value) => value.lines.map((line) => line.line));
-    // Where it sits goes before the finding's own full stop, not after it (r4 QA 8).
-    const where = lines.length ? `, on ${at[i].file}, ${lines.length === 1 ? "line" : "lines"} ${[...new Set(lines)].join(", ")}` : "";
-    return sentence(where ? `${error.replace(/[.\s]+$/, "")}${where}` : error);
-  });
-  const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed in the verdict.` : "";
-  // Which documents they're in, as the check found them, when the verdict says.
-  const documents = result.documents || {};
-  const found = Object.entries(DRAFT_FILES).filter(([, file]) => documents[file] && documents[file].errors.length)
-    .map(([kind, file]) => [kind, documents[file].errors.length]);
-  const all = found.reduce((sum, [, count]) => sum + count, 0) === result.errors.length;
-  const total = plural(result.errors.length, "problem");
-  const head = !found.length ? total
-    : all && found.length === 1 ? `${total} in ${theDraft(found[0][0])}`
-    : `${total}${all ? ":" : ","} ${found.map(([kind, count]) => `${count} in ${theDraft(kind)}`).join(" and ")}`;
-  return `The assay blocked this draft: ${head}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
-}
+const redrawInPlace = (id) => openJob(id);
 
 // The live check's verdict on the whole draft in one line, as a screen reader is told it (#578): the draft's verdict
 // first, then what blocks it, document by document, then the documents with nothing to fix, as in "Blocked: the resume
@@ -4407,19 +5159,16 @@ function draftEditor(job) {
       await act(job.id, { action: "edit_draft", base, ...edits() }, saves);
     } catch (err) {
       editingDrafts.set(job.id, base);
-      fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
-      $("refresh-error").scrollIntoView({ block: "nearest" });
-      announce(`Couldn't save the draft: ${err.message}`);
+      panelRefused("Couldn't save the draft", err.message);
       return;
     }
     // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
-    const saved = state.jobs.find((j) => j.id === job.id);
     const verdict = $("drawer").querySelector(".verdict");
     if (verdict) {
       verdict.scrollIntoView({ block: "nearest" });
       verdict.focus();
     }
-    announce(`Saved. ${verdictSaid(saved)}`);
+    announce(`Saved. ${await checkFound(job.id, job.status)}`);
   };
   const cancel = () => { clearTimeout(draftCheckTimer); editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
   check();
@@ -4431,8 +5180,8 @@ function draftEditor(job) {
 }
 
 async function startPrep(job) {
-  const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`;
+  const kept = job.prep_file ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     // The brief it writes opens unfolded, where the run's note now is, rather than folded below the draft (round 3's
@@ -4446,15 +5195,14 @@ async function startPrep(job) {
     if (going) going.focus();
     announce("Claude is writing the interview prep brief. It takes a few minutes, and this says when it's done.");
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't write the interview prep"), h("p", {}, err.message)));
-    announce(`Couldn't write the interview prep: ${err.message}`);
+    panelRefused("Couldn't write the interview prep", err.message);
   }
 }
 
 // Shown on any job you've heard back from. One it can't be written for, such as one with no folder, is greyed with why.
 function prepButton(job) {
   if (!job.can_prep) return null;
-  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
+  return h("button", { class: "btn prep-start", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
     title: job.prep_blocked || demoTitle(), onclick: () => startPrep(job) },
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
@@ -4572,6 +5320,50 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+// #229, #685: the note this application is due. Pyrite writes it from the record, so it's there to copy at once. For a
+// first note Claude can pick up to two lines of your fact bank, which are copied in as you wrote them.
+async function startNote(job, error) {
+  if (!window.confirm(`Have Claude pick facts for this note?${spendLead("note")}\n\nUp to two lines of your fact bank go in word for word. Claude writes nothing.${spendSaid("note")}${sendsSaid("note")}`)) return;
+  if (!await actHere(job, { action: "note_facts" }, error)) return;
+  const going = $("drawer").querySelector("#reaching-out .note-going");
+  if (going) going.focus();
+  announce("Picking facts for the note. This says when it's done.");
+}
+
+function noteBlock(job) {
+  const note = job.note;
+  if (!note) return null;
+  const text = h("p", { class: "answer-text note-draft", tabindex: "-1" }, note.text);
+  const copy = h("button", { class: "btn small", type: "button", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(note.text);
+      copy.textContent = "Copied";
+      announce("Copied the note.");
+    } catch (err) {
+      // No clipboard, as on a page served without HTTPS under another name: selected instead, ready for Ctrl+C.
+      window.getSelection().selectAllChildren(text);
+      announce("Couldn't copy it, so it's selected: copy it with the keyboard.");
+    }
+  } }, "Copy");
+  const run = note.run || {};
+  const error = h("p", { class: "error", role: "alert" });
+  const label = noting(job) ? "Picking…" : note.picked ? "Pick again" : "Add facts that fit";
+  return h("div", { class: "stack note-block" },
+    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Picking facts"),
+      h("p", {}, "This takes a minute. You can close this panel."))
+      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Picking facts stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
+    note.text ? text : null,
+    note.said ? h("p", { class: "muted" }, note.said) : null,
+    // What was said there is yours to add, so it's read before Copy, which doesn't take your notes (#646, #685).
+    note.text && note.talked ? h("p", { class: "note-add" }, "After you paste it, add one thing you talked about.") : null,
+    note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
+    // What holds it back is a line in place of the note (#660).
+    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
+    note.text ? h("div", { class: "row" }, copy, note.can_pick
+      ? h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label) : null) : null,
+    error);
+}
+
 // Logs a note or message about a sent application. Each one shows in the timeline, and the follow-up reminder moves to a week after it.
 function outreachBlock(job) {
   if (!job.can_reach_out) return null;
@@ -4583,9 +5375,10 @@ function outreachBlock(job) {
   const note = h("input", { placeholder: "What you sent or asked (optional)", "aria-label": "Note about reaching out", maxlength: String(LIMITS.note) });
   keepDraft(job.id, "outreachNote", note, "");
   const said = job.reached_out
-    ? "Logged in the timeline. Log each note you send, such as a follow-up."
-    : "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it.";
-  return h("div", {}, h("h3", {}, "Reaching out"), h("p", { class: "muted" }, said),
+    ? "Logged in the timeline. Log each note you send."
+    : job.note && job.note.kind === "reach_out" ? "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it."
+    : "Logging a note moves the follow-up reminder to a week after it.";
+  return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), noteBlock(job),
     h("div", { class: "stack" }, to, note, h("div", { class: "row" }, day,
       h("button", { class: "btn", type: "button",
         onclick: () => tryAct(job.id, { action: "reached_out", date: day.value, to: to.value, note: note.value }, "Couldn't log that",
@@ -4595,13 +5388,16 @@ function outreachBlock(job) {
 // `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
 // tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
 // Answers whether it opened: false when it couldn't, and null when the server says there's no such job.
-async function openJob(id, list, advance = false) {
+// `still`, asked once the job's answer is in, says whether to go on: false leaves the panel as it is.
+async function openJob(id, list, advance = false, still = () => true) {
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
     return err.status === 404 ? null : false;
   }
+  if (!still()) return false;
+  panelDrawn = { says: panelSays(job), verdict: job.verdict || "" };
   if (list) {
     nav = list;
     navAdvance = advance;
@@ -4609,12 +5405,10 @@ async function openJob(id, list, advance = false) {
     nav = [];
     navAdvance = false;
   }
-  // What had focus is noted before marking the job seen, which redraws the list it was opened from.
   const wasOpen = !$("drawer").hidden;
-  if (!wasOpen) {
-    drawerOpener = document.activeElement;
-    hashBeforeJob = tabAddress();
-  }
+  // Drawn again for the same job, it stays where you were in it, so you see what the button did (#678).
+  const at = wasOpen && openJobId === id ? $("drawer").scrollTop : 0;
+  if (!wasOpen) hashBeforeJob = tabAddress();
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
@@ -4640,7 +5434,12 @@ async function openJob(id, list, advance = false) {
   nextUnsaved();
   const href = safeHref(job.url);
 
-  const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  // A blocked draft's status says so, and leads to what blocked it.
+  const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
+    pickDrawerTab("documents", true);
+    $("drawer").scrollTop = 0;
+  } }, "Blocked by the fact check") : statusName(job.status);
+  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
@@ -4651,6 +5450,8 @@ async function openJob(id, list, advance = false) {
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
+  const dayCounts = new Map();
+  job.events.forEach((e) => dayCounts.set(shortDate(e.ts), (dayCounts.get(shortDate(e.ts)) || 0) + 1));
   const blocks = {
     // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
     // and the files to upload, then where it stands.
@@ -4663,6 +5464,7 @@ async function openJob(id, list, advance = false) {
       replyBlock(job),
       applyRow(job, href),
       changedBlock(job),
+      keptCopyBlock(job),
       stuckBlock(job),
       beforeSendBlock(job),
       offerTermsBlock(job),
@@ -4682,22 +5484,29 @@ async function openJob(id, list, advance = false) {
         notesStatus))),
     ],
     // The draft, the check that covers it, and the runs that rewrite or prepare.
+    // One screen for three moments: a blocked draft, one to read and send, and what was sent. What a draft that passed
+    // asks for is reading, so its tools go below it.
     documents: [
       autofillBlock(job),
-      frozenBlock(job),
+      sentDriftBlock(job) || frozenBlock(job),
+      keptCopyBlock(job),
       checkBlock(job),
-      toolsRow(job),
+      job.status === "ready" ? null : toolsRow(job),
       refreshBlock(job),
       draftBlock(job),
+      sendBlock(job, href),
+      overlapNote(job),
       answersBlock(job),
+      job.status === "ready" ? toolsRow(job) : null,
       prepBlock(job),
-      job.notes_md ? h("div", {}, h("h3", {}, "Fit and interview notes"), h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
+      job.notes_md ? panelFold(job, "notes", "Fit and interview notes", false, h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
     ],
     // What the posting says, and what Pyrite made of it.
     posting: [
       job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
       freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
-      (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
+      (job.flags.length ? h("div", { class: "callout" }, h("strong", {}, "Flagged"), h("ul", {}, job.flags.map((flag) => h("li", {},
+        flag, flagQuote(job, flag) ? `. ${flagQuote(job, flag)}` : "")))) : null),
       readBlock(job),
       relocationBlock(job),
       culturePart(job),
@@ -4705,7 +5514,7 @@ async function openJob(id, list, advance = false) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
     ],
   };
 
@@ -4719,18 +5528,28 @@ async function openJob(id, list, advance = false) {
     jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
+  $("drawer").setAttribute("aria-label", `${job.title}, ${job.company}`);
   $("drawer").hidden = false;
   placeDrawer();
   markOpenJob();
-  $("drawer").scrollTop = 0;
-  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
-  if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
-  // What just finished for this job, such as a brief written, takes focus from the panel itself, never from a control.
-  const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
-  if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  $("drawer").scrollTop = at;
+  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
+  // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
+  const { selector, toFix, stay } = focusOnOpen && focusOnOpen.id === id ? focusOnOpen : {};
+  const then = selector ? $("drawer").querySelector(selector) : null;
+  if (selector) focusOnOpen = null;
+  if (!wasOpen || !$("drawer").contains(document.activeElement)) {
+    const again = wasOpen && !then && focusPlace && focusPlace.layer === $("drawer") ? focusNearest(focusPlace) : null;
+    if (again) focusPut(again, focusPlace.el);
+    else $("drawer").focus();
+  }
   if (then && document.activeElement === $("drawer")) {
-    then.scrollIntoView({ block: "start" });
-    then.focus();
+    if (stay) then.focus({ preventScroll: true });
+    else if (toFix) goToFix(job, selector);
+    else {
+      then.scrollIntoView({ block: "start" });
+      then.focus();
+    }
   }
   return true;
 }
@@ -4765,6 +5584,49 @@ function keepForm(id, boxes) {
   return Object.keys(boxes).some((field) => field in (drafts.get(id) || {}));
 }
 
+// A round's words, as its line on the panel has them: "Phone screen, Thu, Dec 10, 2:30 PM".
+const roundSaid = (job, r) => `${(job.round_kinds || {})[r.kind] || "Interview"}, ${roundWhen(r.at)}`;
+
+// Remove takes a round's notes with it and sits beside Edit notes, so it offers Undo, as Take off does (#677). What you
+// typed and hadn't saved comes back too.
+async function removeRound(job, r) {
+  if (!(await tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off"))) return;
+  toast(`${job.company}: took off ${roundSaid(job, r)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo_round", id: r.id }));
+}
+
+// A round moved to another day or time keeps its notes. The boxes keep what's picked through a redraw, as its notes do.
+function roundMover(job, r) {
+  const [wasDay, wasTime = ""] = r.at.split("T");
+  const fields = [`round${r.id}Day`, `round${r.id}Time`];
+  const day = h("input", { type: "date", "aria-label": "Round's new day" });
+  const time = h("input", { type: "time", "aria-label": "Round's new time (optional)" });
+  keepDraft(job.id, fields[0], day, wasDay);
+  keepDraft(job.id, fields[1], time, wasTime);
+  const error = h("p", { class: "error", role: "alert" });
+  const save = async () => {
+    if (!day.value) {
+      error.textContent = "Pick the round's day first. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const at = time.value ? `${day.value}T${time.value}` : day.value;
+    if (await actHere(job, { action: "update_round", id: r.id, fields: { at } }, error, fields)) {
+      announce(`Round moved: ${roundSaid(job, { ...r, at })}.`);
+      $("drawer").querySelector(`li.round[data-round="${r.id}"]`)?.focus();
+    }
+  };
+  const form = h("div", { class: "stack", hidden: !fields.some((field) => field in (drafts.get(job.id) || {})) },
+    h("div", { class: "row" }, day, time, h("button", { class: "btn small primary", type: "button", onclick: save }, "Save time"),
+      h("button", { class: "btn small", type: "button", onclick: () => {
+        forgetDraft(job.id, fields);
+        [day.value, time.value] = [wasDay, wasTime];
+        form.hidden = true;
+        button.focus();
+      } }, "Cancel")), error);
+  const button = h("button", { class: "btn small", type: "button", onclick: () => { form.hidden = false; day.focus(); } }, "Edit time");
+  return { button, form };
+}
+
 function roundsBlock(job) {
   if (!job.applied_at) return null;
   const kinds = job.round_kinds || {};
@@ -4776,15 +5638,17 @@ function roundsBlock(job) {
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
+    const { button: move, form: mover } = roundMover(job, r);
     return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
       h("div", { class: "row" },
         h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = false; notes.focus(); } }, r.notes ? "Edit notes" : "How it went"),
+        move,
         calendarLink(`/api/job/${job.id}/round-${r.id}.ics`, "Add this round to your calendar"),
-        h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off") }, "Remove")),
-      editor);
+        h("button", { class: "btn small danger", type: "button", onclick: () => removeRound(job, r) }, "Remove")),
+      mover, editor);
   });
   const day = h("input", { type: "date", "aria-label": "Round's day" });
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
@@ -4802,6 +5666,11 @@ function roundsBlock(job) {
       return;
     }
     const had = new Set((job.rounds || []).map((r) => r.id));
+    // A new round can be given the number of one taken off, whose unsaved notes aren't its own.
+    forgetDraft(job.id, Object.keys(drafts.get(job.id) || {}).filter((field) => {
+      const [, number] = field.match(/^round(\d+)/) || [];
+      return number && !had.has(Number(number));
+    }));
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
     if (!added) {
@@ -4816,8 +5685,8 @@ function roundsBlock(job) {
   };
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round", open: begun }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
+    h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next one becomes the next step, unless you wrote your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
 }
@@ -4910,7 +5779,7 @@ function jobActions(job, noteEl) {
   const buttons = actionButtons(job, noteEl);
   const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
   const rest = [...buttons.filter((b) => !shown.includes(b)), ...fixButtons(job)];
-  const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
+  const more = rest.length ? h("details", { class: "more", "aria-label": "More actions" }, h("summary", { class: "btn" }, "More"),
     h("div", { class: "more-menu" }, rest)) : null;
   return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
     h("div", { class: "callout applied-form", hidden: true }),
@@ -4984,14 +5853,13 @@ function listKeys(e) {
 }
 
 // ---- Go to ----
-// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile or Settings, or one of the top
-// bar's actions by a few letters of its name, and goes there.
+// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile, a setting, a page of the guide or
+// one of the top bar's actions by a few letters of its name, and goes there.
 
 const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PALETTE_SHOWN = 40;
 let paletteHits = [];
 let paletteAt = 0;
-let paletteFrom = null;
 
 const statusName = (status) => {
   const column = COLUMNS.find((c) => c.statuses.includes(status));
@@ -5000,6 +5868,15 @@ const statusName = (status) => {
 };
 
 // What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
+// When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
+// of a later rewrite (#611). An application recorded for a day given without a time is stamped noon UTC (tracking.py).
+const DAY_ONLY = /T12:00:00\+00:00$/;
+function eventWhen(e, dayCounts) {
+  const day = shortDate(e.ts);
+  if (DAY_ONLY.test(e.ts) || dayCounts.get(day) < 2) return day;
+  return `${day}, ${toDate(e.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
 const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
@@ -5007,7 +5884,11 @@ function paletteEntries() {
   const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(tabTarget(tab)) }));
   state.funnel.filter((f) => f.stage !== "Prospects").forEach((f, index) => entries.push({
     kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => showTab(`pipeline/${COLUMNS[index].slug}`) }));
-  (state.places || []).forEach((p) => entries.push({ kind: "Section", label: p.label, where: p.where, go: () => showTab(p.tab) }));
+  for (const p of state.places || []) {
+    const guide = p.tab.startsWith("help/");
+    entries.push({ kind: p.panel ? "Setting" : guide ? "Guide" : "Section", label: p.label, where: p.where, also: p.also,
+      go: p.panel ? () => openSetting(p.tab, p.label) : guide ? () => { window.location.hash = `#${p.tab}`; } : () => showTab(p.tab) });
+  }
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
   for (const [id, where] of actions) {
@@ -5016,8 +5897,6 @@ function paletteEntries() {
   }
   entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
-  entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
-    go: () => { window.location.hash = "#help/privacy"; } });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
@@ -5027,12 +5906,12 @@ function paletteEntries() {
 }
 
 // Every word typed has to start a word of the entry's name or where it is, in any order: for a job, that's its stage,
-// its status and its place. One that starts the name itself counts for most. With nothing typed, the views, sections
-// and actions show, and jobs wait for a search.
+// its status and its place. One that starts the name itself counts for most. With nothing typed, the views and
+// actions show, and the rest waits for a search.
 function paletteMatch(entries, query) {
   const words = searchText(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return entries.filter((e) => e.kind !== "Job");
-  const order = { View: 0, Section: 1, Action: 2, Job: 3 };
+  if (!words.length) return entries.filter((e) => e.kind === "View" || e.kind === "Action");
+  const order = { View: 0, Section: 1, Action: 2, Setting: 3, Guide: 4, Job: 5 };
   const scored = [];
   entries.forEach((entry, index) => {
     const name = searchText(entry.label);
@@ -5070,7 +5949,6 @@ function markPalette() {
 
 function openPalette() {
   if (!state || document.querySelector("dialog[open]")) return;
-  paletteFrom = document.activeElement;
   paletteAt = 0;
   $("palette-input").value = "";
   renderPalette();
@@ -5081,20 +5959,24 @@ function openPalette() {
 function paletteGo(index) {
   const entry = paletteHits[index];
   if (!entry) return;
-  paletteFrom = null;
   $("palette").close();
   // A view or an action belongs to the page behind the job panel, so the panel closes first. A job opens in it.
   if (openJobId && !entry.job) closeDrawer();
+  const had = document.activeElement;
+  const at = tabAddress();
   entry.go();
+  // A page, a section or the guide opens on its title, unless it put focus somewhere itself (#732), or you chose to stay
+  // with what you're typing.
+  const stayed = tabAddress() === at && (profilePending || profileTyping());
+  if (["View", "Section", "Guide"].includes(entry.kind) && document.activeElement === had && !stayed) focusOnTitle();
 }
 
 // What the job panel covers while it's open.
 function pageBehind() {
-  return [document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
+  return [$("skip"), document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
 }
 
 function closeDrawer() {
-  const closed = openJobId;
   openJobId = null;
   focusOnOpen = null;
   $("drawer").hidden = true;
@@ -5103,12 +5985,8 @@ function closeDrawer() {
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";
-  // A pass or a refresh may have redrawn the list it came from. Then the job's row in the redrawn list takes focus, if
-  // it's still there, such as a prospect marked seen when it opened.
-  const row = closed === null ? null : document.querySelector(`tr[data-id="${closed}"] .linkish`);
-  if (drawerOpener && drawerOpener.isConnected) drawerOpener.focus();
-  else if (row && drawerOpener && drawerOpener.closest("tr[data-id]")) row.focus();
-  drawerOpener = null;
+  // Back to what opened it, or to the job where it is now (focus.js).
+  focusKeep();
 }
 
 // ---- Industries ----
@@ -5198,11 +6076,12 @@ function officialPart(industry, about) {
     return [heading, h("p", { class: "muted" }, "Add this industry's codes (NAICS) under Settings, in Cities and industries, to see official employment, pay and growth here. ",
       h("a", { href: "https://www.census.gov/naics/", target: "_blank", rel: "noopener" }, "Look up codes at census.gov"), ".")];
   }
+  if (!industry.official.length) return null;  // Not downloaded, which the top of the page says once.
   const partial = industry.official.filter((a) => a.jobs !== undefined && a.jobs !== null && ((a.withheld || []).length || (a.absent || []).length));
   return [
     heading,
     h("p", { class: "info-codes" }, "Counts ", industry.codes.map((c, i) => [i ? "; " : "", h("span", { class: "code" }, c.code), c.title ? ` ${c.title}` : ""])),
-    industry.official.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {},
         h("th", {}, "Area"), h("th", {}, "Quarter"),
         h("th", { class: "num", title: "Private-sector jobs in the last month of the quarter" }, "Jobs"),
@@ -5211,7 +6090,7 @@ function officialPart(industry, about) {
         h("th", { class: "num", title: "Average weekly pay, and its change over a year. A first quarter includes annual bonuses." }, "Weekly pay"),
         h("th", { class: "num", title: "This industry's average pay as a share of the average for all private jobs in the same area" }, "Vs all jobs"),
         h("th", { class: "num", title: "Location quotient: above 1 means this industry is a bigger share of jobs here than across the country" }, "Concentration"))),
-      h("tbody", {}, industry.official.map(officialRow)))) : null,
+      h("tbody", {}, industry.official.map(officialRow)))),
     partial.map((a) => h("p", { class: "info-note" }, `${a.name}: ${[
       (a.withheld || []).length ? `${a.withheld.join(", ")} withheld to protect individual employers` : "",
       (a.absent || []).length ? `no ${a.absent.join(", ")} employers on record` : "",
@@ -5328,6 +6207,8 @@ let workWatch = null;
 let workEditing = null;
 let workRemoved = null;
 const workOpen = new Set();
+// Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
+let workRuleOpen = false;
 
 async function loadWorkSearch() {
   if (workLoading) return;
@@ -5417,6 +6298,16 @@ function workUndated(data) {
 // The rule the weeks are counted against, as you can set it by hand.
 function workRulePanel(data) {
   const r = data.rule;
+  const saved = r.per_week !== null && Boolean(r.claim_start);
+  const fold = (open) => {
+    workRuleOpen = open;
+    renderWorkSearch();
+    (open ? $("work-rule-panel").querySelector("select:enabled, button:enabled") : $("work-rule-change"))?.focus();
+  };
+  // Open while a lookup runs, and after it for what it found.
+  const looking = data.research.state === "running";
+  if (looking) workRuleOpen = true;
+  if (saved && !workRuleOpen) return workRuleLine(data, () => fold(true));
   const off = !data.editable;
   const error = h("p", { class: "error", role: "alert" });
   const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
@@ -5436,7 +6327,9 @@ function workRulePanel(data) {
     try {
       await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
         employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
+      workRuleOpen = false;
       await workSearchChanged();
+      $("work-rule-change")?.focus();
     } catch (err) {
       error.textContent = err.message;
       save.disabled = false;
@@ -5444,7 +6337,7 @@ function workRulePanel(data) {
   } }, "Save the rule");
   const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
   const source = r.source && safeHref(r.source);
-  return h("div", { class: "panel" },
+  return h("div", { class: "panel", id: "work-rule-panel" },
     h("h2", {}, "Your state's rule"),
     r.per_week === null
       ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
@@ -5461,8 +6354,18 @@ function workRulePanel(data) {
       field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save), error,
+    h("div", { class: "part-actions" }, save, saved && !looking ? h("button", { class: "btn", type: "button", onclick: () => fold(false) }, "Cancel") : null), error,
     workResearch(data));
+}
+
+// The same rule on one line, so what you use each week comes first.
+function workRuleLine(data, change) {
+  const r = data.rule;
+  const ends = data.weekdays[(data.weekdays.indexOf(r.week_starts) + 6) % 7];
+  return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
+    h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
+    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
+    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
 }
 
 // Claude's lookup of the rule, with every point linked to the page it came from.
@@ -5653,7 +6556,7 @@ function renderWorkSearch() {
     } }, "Undo")) : null;
   fill($("worksearch-view"),
     h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, "Unemployment benefits ask you to look for work each week, and to keep a record of it. Pyrite counts what it already knows, you log the rest, and each week is held against your state's rule. Pyrite never files anything with the state or claims a week for you."),
+      h("p", { class: "muted" }, "Pyrite counts what it already knows and you log the rest. It never files anything with the state."),
       h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
     undo,
     workTiles(data),
@@ -5690,7 +6593,7 @@ function helpLink(href, from) {
 function helpUpdates() {
   const info = updateInfo;
   if (!info) return null;
-  const said = info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
+  const said = info.demo ? "The demo doesn't ask GitHub for a newer Pyrite." : info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
     : info.error ? `Pyrite can't check for updates. ${info.error}`
       : info.available && info.why_not ? `A newer Pyrite is on GitHub, but it can't be brought in from here yet. ${info.why_not}`
         : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."
@@ -5710,15 +6613,33 @@ function helpAbout(about) {
 
 function drawHelpPages() {
   const pages = helpIndex ? helpIndex.pages : [];
-  fill($("help-pages"), pages.map((p) => h("a", { href: `#help/${p.name}`,
+  // On a narrow window the pages are one box, as Profile's sections are, so the page itself isn't below them all (#658).
+  // The box is made once and kept, since an arrow key in it changes the page, and the next one goes on from there (#683).
+  let box = document.querySelector(".help-pages-box");
+  if (!box) {
+    box = h("select", { class: "help-pages-box", "aria-label": "Page" }, pages.map((p) => h("option", { value: p.name }, p.title)));
+    box.addEventListener("change", () => showTab(`help/${box.value}`));
+  }
+  if (helpOnShow) box.value = helpOnShow.name;
+  document.querySelectorAll("#help-pages a").forEach((a) => a.remove());
+  if (!pages.length) fill($("help-pages"));
+  else if (!box.isConnected) fill($("help-pages"), box);
+  $("help-pages").append(...pages.map((p) => h("a", { href: `#help/${p.name}`,
     ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
   fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
 }
 
+// The page chosen starts at its top, or at the heading asked for, with focus there if you chose it on Help itself: not
+// from the rail, whose button keeps it, not from the box of pages right above it, and not as the dashboard loads.
 function helpScroll(heading) {
   const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
   if (target) target.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
+  const title = target || $("help-page").querySelector("h1");
+  if (document.activeElement && document.activeElement.matches(".help-pages-box")) return;
+  // What had focus may have gone with the panel or the view you came from, though the browser still names it (#704).
+  const lost = focusLost() || !focusShown(document.activeElement);
+  if (title && focusPlace && (lost || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 
 let helpAsked = 0;  // Which page was asked for last, so a slower answer for an earlier one isn't drawn over it.
@@ -5794,6 +6715,8 @@ function addressMatch(word, places) {
 // called, so a reload or a bookmark comes back to it.
 function addressSettle(tab, section) {
   if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
+  // An address already on another view is a move the page hasn't followed yet, which this would undo.
+  if (location.hash.slice(1).split("/")[0] !== tab) return;
   const hash = `#${tab}${section ? `/${section}` : ""}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }
@@ -5845,6 +6768,7 @@ function showTab(name, focus = false) {
   else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
+  renderTitle();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
@@ -5874,6 +6798,8 @@ document.querySelector(".rail-nav").addEventListener("keydown", (e) => {
   shown[(to + shown.length) % shown.length].focus();
 });
 $("status").addEventListener("click", () => toggleStatus());
+// Past the rail and the top bar to the view on show. A button, since the address is what names the view.
+$("skip").addEventListener("click", () => { const heading = focusHeading(focusScope(null)); if (heading) focusPut(heading); });
 // The status details close on Escape or a click anywhere else, as a menu would.
 document.addEventListener("click", (e) => { if (!$("status-pop").hidden && !e.target.closest(".status-wrap")) toggleStatus(false); });
 // #job-56 opens job 56's panel over the tab you're on. Anything else is a tab.
@@ -5892,8 +6818,12 @@ function addressNamed() {
 async function followAddress() {
   const id = jobInAddress();
   if (!id) {
+    // A link out of a job's panel lands on what it names, though closing the panel gave focus back to what opened it
+    // (#727). Going back to the page the panel was over leaves it there.
+    const from = openJobId ? tabAddress() : null;
     if (openJobId) closeDrawer();
     showTab(addressNamed());
+    if (from !== null && tabAddress() !== from) focusOnTitle();
   } else if (id !== openJobId) {
     const opened = await openJob(id);
     if (opened) return;
@@ -5908,6 +6838,8 @@ $("radar-search").addEventListener("input", renderRadar);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
 $("radar-limits-clear").addEventListener("click", clearRadarLimits);
+placeRadarFilters();
+radarNarrow.addEventListener("change", () => { placeRadarFilters(); if (state) renderRadar(); });
 // Fitted again when its frame changes width: the window resized, or the view shown after being hidden. A change of
 // height alone, such as a fold making rows taller, needs nothing.
 let radarFrameWidth = 0;
@@ -5977,12 +6909,8 @@ $("palette-list").addEventListener("mousemove", (e) => {
   paletteAt = Number(hit.dataset.index);
   markPalette();
 });
-// A click outside the box closes it, as Escape does. Closed without going anywhere, focus goes back where it was.
+// A click outside the box closes it, as Escape does. Either way, focus goes back where it was (focus.js).
 $("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });
-$("palette").addEventListener("close", () => {
-  if (paletteFrom && paletteFrom.isConnected) paletteFrom.focus();
-  paletteFrom = null;
-});
 
 $("run-sweep").addEventListener("click", () => startRun("sweep"));
 $("run-claude").addEventListener("click", () => startRun("claude"));
@@ -6292,7 +7220,16 @@ $("setup-later").addEventListener("click", () => {
 });
 // Escape doesn't close it while the workspace is being made, since the page still has to follow the restart.
 $("setup-dialog").addEventListener("cancel", (e) => { if (setupGoing) e.preventDefault(); });
-$("setup-form").addEventListener("submit", async (e) => {
+// A folder that's a workspace already, such as one copied from another computer, is offered as it is (#306), until the
+// folder in the box is another.
+let setupUse = "";
+function offerToUse(folder) {
+  setupUse = folder;
+  $("setup-use").hidden = !folder;
+}
+$("setup-folder").addEventListener("input", () => offerToUse(""));
+$("setup-use").addEventListener("click", () => setUp({ folder: setupUse, use: true }));
+$("setup-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const start = document.querySelector("input[name='setup-start']:checked");
   const body = {
@@ -6303,23 +7240,29 @@ $("setup-form").addEventListener("submit", async (e) => {
     // Asked once, here: either answer is written into the new workspace's settings (#566).
     updates: (document.querySelector("input[name='setup-updates']:checked") || {}).value !== "off",
   };
-  setupGoing = true;
-  $("setup-go").disabled = true;
-  $("setup-later").disabled = true;
+  setUp(body);
+});
+
+async function setUp(body) {
+  const going = (on) => {
+    setupGoing = on;
+    for (const id of ["setup-go", "setup-later", "setup-use"]) $(id).disabled = on;
+  };
+  going(true);
   $("setup-error").textContent = "";
-  $("setup-note").textContent = "Making your workspace…";
+  $("setup-note").textContent = body.use ? "Opening your workspace…" : "Making your workspace…";
   let done;
   try {
     done = await api("/api/setup", body);
   } catch (err) {
-    setupGoing = false;
-    $("setup-go").disabled = false;
-    $("setup-later").disabled = false;
+    going(false);
     $("setup-note").textContent = "";
     $("setup-error").textContent = err.message;
+    offerToUse((err.data && err.data.workspace) || "");
+    if (setupUse) $("setup-use").focus();
     return;
   }
-  const said = `Made your workspace at ${done.folder}.`;
+  const said = done.used ? `Using your workspace at ${done.folder}.` : `Made your workspace at ${done.folder}.`;
   // The copy kept from the old workspace isn't this one's, so the new one's first load waits for its own.
   try { localStorage.removeItem(LAST_STATE); } catch (err) { /* Then it shows until the new state comes. */ }
   if (!done.restarting) {
@@ -6327,15 +7270,15 @@ $("setup-form").addEventListener("submit", async (e) => {
     return;
   }
   $("setup-note").textContent = `${said} Opening it…`;
-  try { sessionStorage.setItem(SETUP_DONE, `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
+  try { sessionStorage.setItem(SETUP_DONE, done.used ? said : `${said} The Profile tab lists what's left to set up.`); } catch (err) { /* A nicety. */ }
   try {
-    // The Profile tab is where setup goes on: it lists what's left, most important first.
-    await waitForRestart(done.server, "Your workspace was made", "#profile");
+    // The Profile tab is where setup goes on: it lists what's left, most important first. One used as it is opens on To do.
+    await waitForRestart(done.server, done.used ? "Pyrite uses your workspace now" : "Your workspace was made", done.used ? "#todo" : "#profile");
   } catch (err) {
     setupGoing = false;
     $("setup-error").textContent = err.message;
   }
-});
+}
 
 $("update-open").addEventListener("click", openUpdate);
 $("update-recheck").addEventListener("click", openUpdate);
@@ -6411,5 +7354,5 @@ if (!startJob) showTab(addressNamed());
 showKept();
 refresh().then(() => (startJob ? followAddress() : null));
 // Pick up what the morning run does while the page sits open, and catch up at once when you come back to the tab.
-setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) look(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });

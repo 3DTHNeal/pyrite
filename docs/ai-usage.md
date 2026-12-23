@@ -30,7 +30,7 @@ Each setting is a list, of at most 50. A path may start with `~` for your home f
 
 On the Profile tab, each list has a cross on each entry to take it off and a box to add one, and a change is shown before it's saved, as in any Profile section, with the change to `search.toml` and a note for each folder or repository named that doesn't exist, and each transcripts folder with no `.jsonl` files in it or in a folder in it. Only whether what you named exists is looked at: nothing in it is read until you gather. An author must be an email address alone, such as `you@example.com`. Taking off a list's last entry takes its line out of `search.toml`. Saving changes only what the next **Gather evidence** reads: the evidence on file and the review stay as they are, and stay sealed, until you gather again.
 
-- **From Claude Code's transcripts:** the sessions you typed a prompt in, the prompts, the projects, and the first and last day.
+- **From Claude Code's transcripts:** the sessions you typed a prompt in, the prompts, the projects, and the first and last day. A worktree under `.claude/worktrees` counts as part of its project, and a temporary folder isn't a project, though what you typed in one still counts. A prompt that another Claude session sent can't be told from yours, so it's counted too, and the evidence says so under the figures.
 - **From each repository:** your commits on its branches and tags, the ones whose `Co-Authored-By:` trailer names an AI, which AI, and the first and last day. A stash, git notes and the copies a history rewrite keeps aren't counted. Only Claude, GitHub Copilot, Cursor, OpenAI Codex, Google Gemini, Aider, Devin, Amazon Q and Windsurf count, each by the exact address its tool signs with, or by its exact name or bot account alongside an address that's no one's own (a no-reply or bot address). So a person called Claude Dubois, Devin or Gemini isn't counted as an AI, nor is someone who works at the company behind one, and Aider's trailer, which names the model it drove, counts as Aider. Git is only read: nothing is fetched, nothing in the repository changes, and no program its own settings name is run (such as one to verify signatures).
 - **From Pyrite's own record:** its Claude runs, by kind, with their tokens and estimated cost.
 
@@ -56,7 +56,9 @@ The review is worth something only while it stays what it is: an AI's reading of
 |---|---|---|
 | **Sealed** | `review.md` is as Pyrite wrote it, checked against the evidence and rules there are now | Where a job asks for AI skills |
 | **Changed by hand** | `review.md` was changed after Pyrite wrote it, so its seal is broken. The section, `pyrite doctor` and the fact check each say so | Nowhere, until it's run again |
-| **Out of date** | The evidence was gathered again, the `[guard]` rules or the names your fact bank forbids changed, or Pyrite's fact checker is newer | Nowhere, until it's run again |
+| **Out of date** | The evidence was gathered again, the `[guard]` rules or the names your fact bank forbids changed, or Pyrite's fact checker is newer | Nowhere, until it's checked again or run again |
+
+**Check again** shows on one that's out of date, and `pyrite ai-usage check` does the same. It holds every line, hidden ones too, to the evidence and rules there are now, as the run that wrote it did, with no Claude. If they all pass, the review is sealed again as it was. If any fails, it says which and why, and the review stays out of date: no line is dropped or reworded, since they're the AI's. It isn't offered when the evidence was changed by hand or is missing. Gather it again first.
 
 **Run again** writes a fresh review over the old one. A seal is a hash, so it shows that a file changed, not who changed it: it keeps the review from being edited by accident or in passing, rather than proving anything to a stranger. The evidence is sealed the same way: changed by hand, it can't be reviewed until it's gathered again.
 
@@ -76,6 +78,8 @@ A sealed review's fact lines, less the ones you've hidden, count as facts by the
 Then Tailoring (the daily run and **Tailor this one first**), **Refresh resume**, **Refresh cover letter**, **Draft again**, **Application questions** and generic resumes give Claude the lines, under the rule to use them only because the posting asks for AI skills (or the resume leans towards AI), numbers exactly as written, adding nothing. The fact check accepts them for that job's drafts and answers, and for the dashboard's draft editor. When the job doesn't call for them, Claude doesn't get them, and they aren't a source.
 
 Even where they're called for, the lines back only what they say. A number or term that only the review's lines give, such as the 168 of "Made 168 commits with an AI co-author", counts only in a sentence that states that line, or cites it, so it can't back "Cut build times by 168 minutes".
+
+A total counts every repository or project you named, so it isn't the figure of any one of them. Claude is told to keep a total out of any single project or employer, and the fact check warns when a resume puts one there: move it to the summary, or say what it covers, as "across 7 repositories". The number of repositories comes from the evidence, so it passes with the line and backs nothing else.
 
 If a draft states one of the lines where they aren't called for, as when you add it by hand, the fact check warns: the line then counts only as far as your fact bank supports it, and is blocked like any other claim the fact bank doesn't hold. The warning doesn't block anything by itself.
 

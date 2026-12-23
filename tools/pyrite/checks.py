@@ -15,7 +15,8 @@ import itertools
 import json
 import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -34,7 +35,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage
+from . import aiusage, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
@@ -119,7 +120,11 @@ DRAFTER_VERSION = "3"
 # 15: that short name is the employer only where what follows it can't make another name (an allow-list, read in the
 # line itself), a claim that a job title in parts is yours ("..., the one I hold today") is caught as one in one piece
 # is, and a bracket after a held title naming the job whole is no employer (#508, #530).
-CHECKS_VERSION = "15"
+# 16: a name under "Do not use" run into a number or an underscore, "SkyLift900" or "bluebird_v2", is the name, whatever
+# terms are approved (#482), and a line that gives an amount or a count beside a title is more than a bare title, so one
+# you confirmed counts (#570).
+# After changing this, run tools/seal_example_review.py.
+CHECKS_VERSION = "16"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -453,9 +458,29 @@ def listed_terms(cfg: dict[str, Any], read: Callable[[str], str] | None = None) 
 def blocked_patterns(cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> list[tuple[str, str]]:
     """Every pattern a draft must not match, each with where it comes from: "" for forbidden under [guard], or the
     file whose "Do not use" section names it."""
-    return ([(flexible(pattern), "") for pattern in cfg.get("guard", {}).get("forbidden", [])]
-            + [(listed_name(term) if PLAIN_NAME.fullmatch(term) else widen(pattern), rel)
+    return ([(run_on(pattern, flexible(pattern)), "") for pattern in cfg.get("guard", {}).get("forbidden", [])]
+            + [(listed_name(term) if PLAIN_NAME.fullmatch(term) else run_on(pattern, widen(pattern)), rel)
                for term, pattern, rel in listed_terms(cfg, read)[0]])
+
+
+# A pattern that's a name and nothing more: plain words, or what term_pattern() writes for them, as in "\bhives?\b" or
+# "\bSky[\s-]?Lift\b". Any other regular expression is taken as written.
+NAME_PATTERN = re.compile(r"(?P<edge>\\b)?[A-Za-z0-9]+(?:(?: |\[\\s-\]\?)[A-Za-z0-9]+)*?(?P<plural>s\?)?(?(edge)\\b)")
+
+
+def run_on(pattern: str, written: str) -> str:
+    """`written`, the pattern a draft is searched with for `pattern`, also matching the name run into a number or an
+    underscore: "SkyLift900", "Bluebird2", "bluebird_v2", "my_bluebird". A digit is part of a word to a regular
+    expression, so \\b misses these, and the name was only a term to approve (#482). What follows the name is part of the
+    match, so none of it is judged again. A name that ends in a digit isn't one with more digits after it: "Falcon90"
+    isn't Falcon9. The assay's own names.flexible() should do this upstream."""
+    name = NAME_PATTERN.fullmatch(pattern)
+    if name is None or not (written.startswith(r"\b") and written.endswith(r"\b")):
+        return written
+    bare = pattern.replace(r"\b", "").removesuffix("s?" if name.group("plural") else "")
+    start = r"(?<![^\W\d_])" if bare[0].isalpha() else r"\b"
+    joined = "_" if bare[-1].isdigit() else r"[\d_]"
+    return start + written[2:-2] + rf"(?:{joined}\w*|\b)"
 
 
 # Words of their own that a space can split a one-word name into, as "her on" splits Heron, "not able" and "no table"
@@ -471,12 +496,12 @@ TIGHT_JOIN = JOIN.replace(r"\s", "")
 def listed_name(term: str) -> str:
     """The pattern for a one-word name listed under "Do not use", as `flexible` writes it: in any case, as a plural,
     with digits for letters and split anywhere by what can join a name, but by a space only where neither side is a
-    word of its own, so "night jar" is Nightjar while "her on" isn't Heron (#464)."""
+    word of its own, so "night jar" is Nightjar while "her on" isn't Heron (#464), and run into a number (#482)."""
     lower = term.lower()
     body = respelled(term[0], True) + "".join(
         (JOIN if lower[:at] not in SPLIT_WORDS and lower[at:] not in SPLIT_WORDS else TIGHT_JOIN) + respelled(letter, False)
         for at, letter in enumerate(term[1:], start=1))
-    return rf"\b{body}{'s?' if term[-1].isalpha() and term[-1].lower() != 's' else ''}\b"
+    return run_on(term, rf"\b{body}{'s?' if term[-1].isalpha() and term[-1].lower() != 's' else ''}\b")
 
 
 def with_listed(guard: dict[str, Any], cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> dict[str, Any]:
@@ -1054,8 +1079,9 @@ TROUBLE_AFTER = re.compile(r"\s*(?:[\w-]+\s+)?(?:problems?|issues?|challenges?|t
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
 # the reader to agree (#398).
 QUESTION_END = re.compile(r"[.!?](?=\s|$)")
-# Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
-SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
+# Where the sentence of a denial starts: after a full stop, a question or exclamation mark, or a line break, so the
+# negative of the line above, "I haven't led audits", is never read as this one's second.
+DENIAL_SENTENCE = re.compile(r"[.!?]\s|\n")
 # Where a clause starts, as the assay reads one, but not at a new subject: "Never have I not reproduced X" negates
 # twice whoever's speaking.
 DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|though|whereas|while|and|after|before|when|which|"
@@ -1137,7 +1163,7 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
         return "fused"
     # The assay reads no further back than this for the negative that denies a claim.
     before = text[max(0, start - claims.DENIAL_WINDOW):start]
-    opening = list(SENTENCE_BREAK.finditer(before))
+    opening = list(DENIAL_SENTENCE.finditer(before))
     clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
     if _negatives(clause + claim, disclaimers, len(clause)) >= 2 or PRAISED.search(clause):
         return "twice"
@@ -1149,7 +1175,7 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     window = text[end:end + claims.DENIAL_WINDOW]
     line_after = window.split("\n", 1)[0]
     after = AFTER_CLAUSE.split(line_after)[0]
-    rest = SENTENCE_BREAK.split(after)[0]
+    rest = DENIAL_SENTENCE.split(after)[0]
     negated = _negatives(clause, disclaimers)
     if negated and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest) or BESTED_ME.search(rest)
                     or (NEGATIVE_RIGHT_BEFORE.search(clause) and TROUBLE_AFTER.match(line_after))):
@@ -1372,7 +1398,7 @@ def check_text(
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
-    where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None,
+    where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
@@ -1389,7 +1415,9 @@ def check_text(
     where_out, when given, gains for each finding that lists numbers or terms the lines of `text` where the check read
     each one as flagged, {finding: {value: [{"line": n, "text": the line as written}]}}, read from the same view of the
     draft the check judged, so a line it set aside, such as the contact line or a letter's date, is never one of them.
-    A value is None where the rows the check read can't be matched to the rows as written for certain (#531)."""
+    A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
+    titles_at, when given, gains for each title finding the numbers of the lines that claim it, counting from 1, since a
+    line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1505,8 +1533,12 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
-    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings)
-                    + experience_title_errors(claimed, held_by, label))
+    title_rows: dict[str, set[int]] = {}
+    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings, title_rows)
+                    + experience_title_errors(claimed, held_by, label, title_rows))
+    claimed_at = _row_map(kept, claimed) if titles_at is not None else None
+    if titles_at is not None and claimed_at is not None:
+        titles_at.update({message: {claimed_at[row] + 1 for row in rows} for message, rows in title_rows.items()})
     errors += titles_found
     if claims_out is not None:
         claims_out += titles_found
@@ -1544,7 +1576,7 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
-    warnings += award_warnings(body, sources, label)
+    warnings += award_warnings(body, _without_terms(sources, cfg), label)
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
@@ -1594,6 +1626,8 @@ def check_text(
         note_terms(message, borrowed[:15], lambda row: _borrowed_terms(row, posting, vocab, allowed, novel))
     if review_ids:
         errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
+        if kind == "resume":
+            warnings += total_warnings(cited_text, sources, label)
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
@@ -1662,6 +1696,9 @@ def review_only_errors(text: str, label: str, sources: str, allowed: set[str], c
                 continue
             said = [by_id[name] for name in CITATION.findall(sentence) if name in by_id]
             said += [found["text"] for found in lines if states_line(sentence, found["text"])]
+            # What a total covers may be said with it, as "across 7 repositories", and its number backs nothing else (#507).
+            said += [f"across {found['scope']}" for found in lines if found["scope"] and found["text"] in said
+                     and re.search(rf"\bacross\s+{re.escape(found['scope'])}\b", plain, re.I)]
             stated = matchable(" ".join(said)).lower()
             used = [item for item in [*sorted(numbers), *sorted(terms)] if item.lower() not in stated]
             if used:
@@ -1671,6 +1708,40 @@ def review_only_errors(text: str, label: str, sources: str, allowed: set[str], c
                               "that gives it is stated, or cited as [#ai-...], since it measures your use of AI and "
                               "nothing else.")
     return errors
+
+
+# What says how much a total covers, in the sentence that gives it: "across 7 repositories", "in all my projects".
+SCOPE_SAID = re.compile(r"\b(?:across|over|in|from|spanning|among|through|between)\s+(?:(?:all|my|the|of|personal|public|other|named)\s+)*"
+                        r"(?:\d+|all|both|every|several|multiple|many|two|three|four|five|six|seven|eight|nine|ten)\b[^.;,]{0,30}?"
+                        r"\b(?:repos?|repositor(?:y|ies)|projects?)\b", re.I)
+PROJECTS_HEADING = re.compile(r"\b(?:projects?|open[ -]source)\b", re.I)
+READS_AS_ONES = "reads as the figure of that one alone"
+
+
+def total_warnings(text: str, sources: str, label: str) -> list[str]:
+    """A warning for each total of the AI usage review a resume states under one employer or project, where it reads as
+    that one's own figure, unless its sentence says what it covers (#507). Under one is anything below an employer's or a
+    role's heading, and any row of a section of projects. It never blocks."""
+    totals = [line for line in aiusage.split_source(sources)[1] if line["scope"]]
+    found: list[str] = []
+    under = ""
+    for row in text.splitlines() if totals else ():
+        heading = re.match(r"(#{2,4})\s+([^|]*)", row)
+        if heading:
+            name = heading.group(2).strip()
+            if heading.group(1) == "##":
+                under = name if PROJECTS_HEADING.search(name) else ""
+            elif heading.group(1) == "###" or not under:
+                under = name
+            continue
+        for sentence in _sentences(row) if under else ():
+            cited = CITATION.findall(sentence)
+            line = next((line for line in totals if aiusage.cite_id(line["id"]) in cited or states_line(sentence, line["text"])), None)
+            if line and not SCOPE_SAID.search(sentence):
+                quoted = re.sub(r"^\s*[-*+]\s+", "", without_citations(sentence)).strip()[:120]
+                found.append(f"{label} puts a total from your AI usage review under {under!r}, where it {READS_AS_ONES}: {quoted!r}. "
+                             f"It covers {line['scope']}. Move it to the summary, or add \"across {line['scope']}\".")
+    return list(dict.fromkeys(found))
 
 
 def _title_term_note(rows: list[str], terms: list[str]) -> str:
@@ -2749,7 +2820,8 @@ PLURAL_ADVERBS = {"also", "often", "still", "now", "then", "all", "both", "each"
 # anyone else ("Lin became ...", "Staff Engineer on my team built the simulator", "I was Staff Engineer Lin's mentor").
 # Anything else approves nothing (#351).
 # Words that name someone other than the candidate as the subject of what follows them.
-PRONOUNS = {"he", "she", "they", "we", "you", "him", "them", "it", "his", "hers", "their"}
+# "His", "her" and "their" aren't here: "Staff Engineer on their controls team" says whose team, which _plain() reads.
+PRONOUNS = {"they", "we", "he", "she", "it", "i", "you", "them", "us", "this", "that"}
 # Words that open a phrase saying where or when, which may come before "I": "At Northbridge Robotics I became ...".
 ADVERBIAL_OPENERS = {"in", "at", "for", "during", "after", "before", "since", "from", "until", "by", "on", "over",
                      "within", "through", "throughout", "following", "upon", "when", "once", "while", "across", "under"}
@@ -3802,7 +3874,7 @@ _WISHES = (r"(?:hope[sd]?|hoping|aim(?:s|ed|ing)?|aspir(?:e[sd]?|ing)|want(?:s|e
            r"|intend(?:s|ed|ing)?|dream(?:s|ed|ing)?|goals?|ambitions?|aspirations?|targets?|objectives?|eager|excited|keen"
            r"|ready|working|striv(?:e|es|ing)|looking|like|love|prepar(?:e[sd]?|ing)|track|step|seek(?:s|ing)?|motivated"
            r"|determined|committed)")
-_BECOMING = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s+)?(?:into|to)|mov(?:e|ing)\s+(?:up\s+)?(?:into|to)"
+_TO_BECOME = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s+)?(?:into|to)|mov(?:e|ing)\s+(?:up\s+)?(?:into|to)"
              r"|reach(?:ing)?|mak(?:e|ing)|hold(?:ing)?(?:\s+the\s+(?:title|role|position)(?:\s+of)?)?|serv(?:e|ing)\s+as"
              r"|work(?:ing)?\s+as|land(?:ing)?|earn(?:ing)?(?:\s+the\s+(?:title|role)(?:\s+of)?)?"
              r"|tak(?:e|ing)\s+on(?:\s+the\s+(?:title|role)\s+of)?|ris(?:e|ing)\s+to|progress(?:ing)?\s+to|advanc(?:e|ing)\s+to"
@@ -3810,7 +3882,7 @@ _BECOMING = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s
 GOAL_BEFORE = re.compile(
     rf"\b{_WISHES}(?:\s+(?!(?:(?-i:I)|and|but|so|then)\b)[\w'’-]+){{0,4}}?\s+(?:to|of|toward|towards)\s+"
     r"(?:(?:one\s+day|someday|eventually|soon|ultimately|then"
-    rf"|also|really|finally|quickly|in\s+time)\s+)?{_BECOMING}\s+(?:(?:a|an|the|my|our|your|their)\s+)?\Z"
+    rf"|also|really|finally|quickly|in\s+time)\s+)?{_TO_BECOME}\s+(?:(?:a|an|the|my|our|your|their)\s+)?\Z"
     r"|\b(?:my|our)\s+(?:(?:real|long-term|ultimate|main|next|career|stated|personal)\s+)?(?:goal|aim|ambition|aspiration"
     r"|dream|target|objective|plan|hope)\s+(?:is|was|would\s+be|will\s+be|remains)\s+(?:(?:a|an|the)\s+)?\Z"
     r"|\b(?:my|our)\s+(?:goal|target|dream|ideal|desired|preferred|intended|aspirational|hoped-for|wished-for)\s+(?:role|job"
@@ -3988,7 +4060,7 @@ JOB_TO_ME = re.compile(r"\s+(?:role|job|post|position|title|seat)\s+(?:(?:went|f
 # and "which I was after" say nothing of it, and "which I did" may mean what the clause before says.
 _HELD_TRAILING = (r"(?:\s+(?:later|then|once|also|briefly|eventually|afterwards?|myself|too|again|only|since|subsequently"
                   r"|now|today|currently|still|as\s+well))*")
-_HELD_WHERE = (r"(?=\s*(?:[.,;:!?)\]—–]|$)|\s+(?:(?:for|until|till|from|before|since|during|over|there|here|when)\b"
+_HELD_ENDS = (r"(?=\s*(?:[.,;:!?)\]—–]|$)|\s+(?:(?:for|until|till|from|before|since|during|over|there|here|when)\b"
                r"|in\s+(?:19|20)\d\d\b|at\s+(?!(?:the\s+(?:time|start|outset|moment)|first|times|least|once|heart"
                r"|that\s+point)\b)|with\s+(?-i:[A-Z])|after\s+(?!all\b)))")
 _HELD_ADVERBS = (r"(?:(?:later|also|then|once|eventually|soon|briefly|since|still|now|subsequently|ultimately|previously"
@@ -3998,7 +4070,7 @@ HELD_RELATIVE = re.compile(
     r"(?:(?:(?:a|an|the)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|rank|seat)\s+(?:(?:that|which)\s+)?"
     rf"|(?:which|that)\s+)(?-i:I)(?:['’]ve|\s+have|\s+had)?\s+{_HELD_ADVERBS}(?:(?:held|hold|had|have|became|become"
     rf"|(?:took|taken)\s+(?:over|on)|assumed|inherited|filled|occupied|stepped\s+into|earned|landed|won|got){_HELD_TRAILING}"
-    rf"|(?:was|been){_HELD_TRAILING}(?!\s+(?:after|with)\b)){_HELD_WHERE}"
+    rf"|(?:was|been){_HELD_TRAILING}(?!\s+(?:after|with)\b)){_HELD_ENDS}"
     rf"|as\s+(?-i:I)(?:['’]ve|\s+have|\s+had)?\s+{_HELD_ADVERBS}(?:was|became|become|been){_HELD_TRAILING}"
     r"(?=\s*(?:[.,;:!?)\]—–]|$)))", re.I)
 # Someone besides a title's holder whom a later "it was me" may point back to: "The VP asked for a volunteer; it was
@@ -4619,12 +4691,12 @@ def _no_one_else(body: str, sources: str) -> frozenset[str]:
 
 
 def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "",
-                 warnings: list[str] | None = None) -> list[str]:
+                 warnings: list[str] | None = None, rows_out: dict[str, set[int]] | None = None) -> list[str]:
     """Titles the draft gives that the record doesn't hold. Role headings are checked against the heading source on
     their own, and a letter's greeting names its reader, so neither is read here. The job's own title may head a
     resume, as what it's applying for, and a letter may name it anywhere; in a resume's body it's a claim like any
     other. A title under headline_titles in [guard] passes on the headline alone: approving what a resume calls you
-    isn't approving a role you held."""
+    isn't approving a role you held. rows_out, when given, gains the rows of the body, from 0, each finding is for."""
     known = known_titles(sources)
     approved = guard.get("headline_titles", [])
     approved = [approved] if isinstance(approved, str) else approved if isinstance(approved, list) else []
@@ -4647,7 +4719,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
              for word in part.split()}
     held: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None, bool], bool] = {}
     rows: list[str] | None = None
-    for row in body.splitlines():
+    for at, row in enumerate(body.splitlines()):
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
@@ -4725,6 +4797,8 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             if message not in given:
                 given.add(message)
                 errors.append(message)
+            if rows_out is not None:
+                rows_out.setdefault(message, set()).add(at)
     return errors
 
 
@@ -5097,7 +5171,7 @@ COUNT_STOP = frozenset({
     "those", "their", "my", "our", "his", "her", "its", "i", "we", "they", "it", "so", "while", "until", "when", "out",
     "up", "more", "less", "fewer", "times", "x", "onto", "toward", "towards", "against", "around", "among", "between",
     "behind", "beyond", "without", "like", "near", "off", "upon", "throughout", "plus", "including", "both", "all", "only",
-    "then", "now", "too", "also", "again", "other", "others", "such"})
+    "then", "now", "too", "also", "again", "other", "others", "such", "instead"})
 # The words right after a number, through a hyphen or spaces, as in "2 MSc theses" or "a 3-year grant".
 COUNT_RUN = re.compile(r"(?:-|[ \t]+)([A-Za-z][\w'’-]*(?:[ \t]+[A-Za-z][\w'’-]*){0,3})")
 # A verb that gives the writer sole credit for what follows: "Secured $450K", "Won a grant of $450K", "Led a $90K study".
@@ -5109,7 +5183,7 @@ SHARED = re.compile(
     r"\bco-?(?:wrote|written|write|writing|authored|author|led|lead|leading|pi|investigator|applicant|"
     r"founded|supervised|managed|organized|developed|ran)\b|\bco-[a-z]+|\bcontribut\w*|\bhelp(?:ed|ing|s)?\b|"
     r"\bassist\w*|\bsupport(?:ed|ing)\b|\bjointly\b|\bshared\b|\bas part of\b|\bled by\b|\balongside\b|"
-    r"\b(?!I\b)[\w’'-]+\s+(?:was|were|served as)\s+(?:the\s+|our\s+)?(?:pi|principal investigator|lead(?: author| applicant)?|"
+    r"(?<![\w’'-])(?!I\b)[\w’'-]+\s+(?:was|were|served as)\s+(?:the\s+|our\s+)?(?:pi|principal investigator|lead(?: author| applicant)?|"
     r"first author|project lead)\b|\bwith\b[^.;]{0,60}?\bas\s+(?:the\s+)?(?:pi|lead|principal investigator)\b|"
     r"\b(?:pi|lead)\s+was\b", re.I)
 
@@ -5141,7 +5215,12 @@ def _count_noun(sentence: str, end: int) -> str:
         hyphened = run.group(1).split()[0]
         return hyphened if len(hyphened) >= 3 and hyphened.lower() not in COUNT_STOP else ""
     head = ""
-    for i, word in enumerate(run.group(1).split()):
+    words = run.group(1).split()
+    for i, word in enumerate(words):
+        if word.lower() in units.OFTEN:
+            continue  # "2 TB daily" counts no "daily" (#698).
+        if word.lower() == "down" and (i or words[1:2] in (["to"], ["from"])):
+            break  # "42 s down to 9 s" counts no "down", and "12 down payments" does count payments.
         if word.lower() in COUNT_STOP or (i and re.search(r"(?:ed|ing)$", word.lower())):
             break
         head = word
@@ -5221,12 +5300,308 @@ def _distinct_quotes(quotes: list[str]) -> list[str]:
             if not any(j != i and folded[i] in other and (folded[i] != other or j < i) for j, other in enumerate(folded))]
 
 
+# #595: a percentage, or a count with no noun after it, says what it measures in the words around it: "cutting test time
+# by 40%", "a 40% drop in overshoot", "40% fewer failures", "test time down 40%". Those words are held to the source
+# lines that give the number. Where the line doesn't plainly say, its whole sentence is, so a true restatement is let be.
+# What says that a thing changed. "Down" and "up" say so only right before the number.
+MEASURE_CHANGED = re.compile(
+    r"cut(?:s|ting)?|reduc(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|boost(?:s|ed|ing)?|"
+    r"rais(?:e|es|ed|ing)|lower(?:s|ed|ing)|gr(?:ew|ow|ows|own|owing)|shr[aiu]nk(?:s|ing)?|slash(?:es|ed|ing)?|"
+    r"trim(?:s|med|ming)?|lift(?:s|ed|ing)?|sped|speed(?:s|ing)|accelerat(?:e|es|ed|ing)|drop(?:s|ped|ping)?|"
+    r"f[ae]ll(?:s|en|ing)?|r[io]s(?:e|es|en|ing)|climb(?:s|ed|ing)?|jump(?:s|ed|ing)?|sav(?:e|es|ed|ing)|ma(?:de|ke|kes|king)|"
+    r"br(?:ought|ing|ings|inging)|t(?:ook|ake|akes|aking)|drove|driving|reach(?:es|ed|ing)?|expand(?:s|ed|ing)?|"
+    r"optimi[sz](?:e|es|ed|ing)|enhanc(?:e|es|ed|ing)|minimi[sz](?:e|es|ed|ing)|shorten(?:s|ed|ing)?|shav(?:e|es|ed|ing)|"
+    r"tighten(?:s|ed|ing)?|went|g(?:o|oes|oing)|c(?:ame|ome|omes|oming)|got|down|up", re.I)
+CHANGE_NOUN = re.compile(r"(?:reduction|drop|decrease|increase|improvement|gain|cut|saving|boost|decline|fall|rise|jump|lift|"
+                         r"growth|speed-?up|uplift|change)s?", re.I)
+MEASURE_COMPARED = re.compile(r"(?:few|fast|quick|high|low|small|short|cheap|slow|smooth|long|great|larg|light|clean|strong|tight|"
+                      r"earli|soon|quiet|cool|steadi)i?er|less|more|better|worse", re.I)
+# Words that name nothing measured, beside COUNT_STOP and the words above: "time" alone, how much, and who.
+UNMEASURED = COUNT_STOP | frozenset({
+    "time", "rate", "level", "amount", "number", "total", "average", "mean", "median", "overall", "result", "there", "us",
+    "me", "you", "he", "she", "not", "no", "how", "what", "where", "around", "almost", "another", "further", "even",
+    "just", "some", "any", "did", "do", "does", "work", "worked", "working", "using", "used", "use", "help", "helped",
+    "helping", "achieved", "achieving", "delivered", "delivering", "saw", "year", "month", "week", "day", "hour",
+    "percent", "percentage", "point", "old", "new", "previous", "prior", "same", "since", "thanks", "back", "off", "below",
+    "above", "well", "much", "very", "still", "already", "being", "own", "every", "one", "two", "both", "because", "if"})
+NOT_ADVERBS = frozenset({"assembly", "supply", "family", "reply", "anomaly", "ally"})
+# A clause ends at one of these: a comma or bracket, not the comma inside 1,400, or a dash with spaces.
+MEASURE_BREAK = re.compile(r"[,:](?=\s|$)|[;()\[\]|]|\s[-–—]+\s|—")
+# Where words after a number, or what it measures, go on to how, when or beside what: no part of what's measured.
+MEASURE_ENDS = frozenset({
+    "on", "at", "across", "during", "by", "with", "after", "through", "via", "using", "while", "for", "over", "from",
+    "and", "or", "but", "under", "within", "between", "since", "thanks", "when", "than", "in", "as", "which", "that",
+    "without", "because", "against", "compared", "versus"})
+# Where or beside what something was measured, as "on the test line" says: not what was.
+MEASURED_AT = re.compile(r"\b(?:on|at|across|over|in|under|within|during|against)\s+(?:the|a|an|our|my|its|their|each|every|all)\s+"
+                         r"[\w'’-]+(?:\s+(?!(?:by|from|to|fell|falling|rose|down|was|is|of)\b)[\w'’-]+){0,3}", re.I)
+# How far from a number its words are read, so a long line costs no more per number.
+MEASURE_REACH = 160
+# A word right before a number that makes it a label, as in "phase 3" or "version 2".
+NUMBER_LABEL = re.compile(r"\b(?:phases?|versions?|levels?|steps?|tiers?|grades?|class|rounds?|parts?|sections?|chapters?|sprints?|"
+                          r"gen|generation|numbers?|no\.|types?|quarters?|days?|weeks?|stages?|top|python|v)\s*$", re.I)
+_MEASURE_WORD = re.compile(r"[A-Za-z][\w'’-]*")
+# An amount beside the one that's read says nothing of what either measures: "from 42 seconds to 9 seconds".
+_MEASURE_AMOUNT = re.compile(rf"\d[\d,.]*{units.UNIT.pattern}")
+
+
+def _measure_stems(words: Iterable[str], source: bool = False) -> frozenset[str]:
+    """The stems of the words that could name what's measured. A hyphenated word counts whole and by its parts, but in a
+    draft one with a joining word inside it, as "hardware-in-the-loop", only whole: its "loop" is no velocity loop."""
+    found = set()
+    for word in words:
+        parts = [part for part in word.split("-") if part]
+        joined = len(parts) > 2 and any(part.lower() in COUNT_STOP for part in parts[1:-1])
+        for piece in ["".join(parts), *(parts if len(parts) > 1 and (source or not joined) else ())]:
+            low, stem = piece.lower(), _stem(piece)
+            if (len(piece) < 3 and not (len(piece) == 2 and piece.isupper()) or low in UNMEASURED or stem in UNMEASURED
+                    or low.endswith("ly") and low not in NOT_ADVERBS
+                    or MEASURE_CHANGED.fullmatch(low) or CHANGE_NOUN.fullmatch(low) or MEASURE_COMPARED.fullmatch(low)):
+                continue
+            found.add(re.sub(r"(?:ing|ed|er|e)$", "", stem) if len(stem) > 5 else stem)
+    return frozenset(found)
+
+
+def _measured(sentence: str, start: int, end: int) -> tuple[frozenset[str], str, bool]:
+    """What the number at sentence[start:end] is plainly said to measure, as (the stems of its words, the words, whether
+    they stand before the number), or nothing where the line doesn't say so in its own clause."""
+    behind = _MEASURE_AMOUNT.sub(lambda m: " " * len(m.group(0)), sentence[max(0, start - MEASURE_REACH):start])
+    ahead = sentence[end:end + MEASURE_REACH]
+    cuts = list(MEASURE_BREAK.finditer(behind))
+    behind = behind[cuts[-1].end():] if cuts else behind
+    # After another number and "and", a second thing is measured: "cut overshoot 40% and test time by 35%".
+    second = list(re.finditer(r"\d\S*\s+and\s", behind))
+    behind = behind[second[-1].end():] if second else behind
+    cut = MEASURE_BREAK.search(ahead)
+    ahead = ahead[:cut.start()] if cut else ahead
+
+    def named(text: str, before: bool) -> tuple[frozenset[str], str, bool]:
+        # Where it was measured is no part of it, unless nothing else is said.
+        bare = MEASURED_AT.sub(lambda m: " " * len(m.group(0)), text)
+        stems = _measure_stems(_MEASURE_WORD.findall(bare))
+        if not stems:
+            bare, stems = text, _measure_stems(_MEASURE_WORD.findall(text))
+        kept = [m for m in _MEASURE_WORD.finditer(bare)
+                if m.group(0).lower() not in COUNT_STOP - {"times"} and (len(m.group(0)) > 2 or m.group(0).isupper())
+                and not re.fullmatch(r"(?:almost|\w{3,}ly|around|over|from)", m.group(0), re.I)]
+        return stems, " ".join(text[kept[0].start():kept[-1].end()].split())[:80] if kept else "", before
+
+    def up_to(words: list[re.Match[str]]) -> str:
+        """The text of the words after the number, as far as one that goes on to how, when or beside what."""
+        stop = next((m.start() for m in words if m.group(0).lower() in MEASURE_ENDS), len(ahead))
+        return ahead[words[0].start():stop] if words else ""
+
+    nothing = (frozenset[str](), "", False)
+    after = list(_MEASURE_WORD.finditer(ahead))[:14]
+    for at, word in enumerate(after[:4]):
+        if word.group(0).lower() in MEASURE_ENDS or word.group(0).lower() == "of":
+            break
+        if at == 0 and MEASURE_COMPARED.fullmatch(word.group(0)):
+            # "40% fewer failures", "40% faster builds". With nothing after it, "made builds 40% faster" says it before.
+            found = named(up_to(after[1:]), False)
+            if found[0]:
+                return found
+            break
+        if CHANGE_NOUN.fullmatch(word.group(0)):
+            if at:  # "a 40% test time reduction"
+                return named(ahead[:word.start()], False)
+            if len(after) > 1 and after[1].group(0).lower() in ("in", "of", "to", "for"):
+                return named(up_to(after[2:]), False)
+            return nothing  # "A 40% improvement" on what the sentence says.
+    before = list(_MEASURE_WORD.finditer(behind))
+    verbs = [at for at, m in enumerate(before) if MEASURE_CHANGED.fullmatch(m.group(0)) and (
+        m.group(0).lower() not in ("up", "down") or all(w.group(0).lower() in UNMEASURED for w in before[at + 1:]))]
+    if verbs:
+        found = named(behind[before[verbs[-1]].end():], True)
+        if found[0]:
+            return found
+        if any(m.group(0).lower() in ("it", "this", "that", "them", "these", "those") for m in before[verbs[-1] + 1:]):
+            return nothing  # "Reduced it by 40%" says what elsewhere.
+        # "Test time fell by 40%": it stands before the verb, back to the verb before that.
+        opening = before[verbs[-2]].end() if len(verbs) > 1 else 0
+        found = named(behind[opening:before[verbs[-1]].start()], True)
+        if found[0]:
+            return found
+        saved = re.match(r"sav", before[verbs[-1]].group(0), re.I)
+        if len(after) > 1 and after[0].group(0).lower() in (("of", "off", "from", "on", "in") if saved else ("of", "off")):
+            return named(up_to(after[1:]), False)
+    elif second:
+        return named(behind, True)
+    return nothing
+
+
+@functools.lru_cache(maxsize=16)
+def _source_measures(sources: str) -> dict[tuple[str, str], tuple[tuple[str, frozenset[str]], ...]]:
+    """For each percentage and count the sources state, the sentences that state it, as (the sentence, the stems of its
+    words). Where one plainly says what it measured, where it was measured isn't among them: "cut belt start-up overshoot
+    about 40% on the test line" gives no 40% for a test."""
+    found: dict[tuple[str, str], dict[str, tuple[str, frozenset[str]]]] = {}
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            quantities = [q for q in number_quantities(sentence) if q.kind in ("percent", "number")]
+            if not quantities:
+                continue
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
+            key = " ".join(said.rstrip(" .;:!?").split()).casefold()
+            whole = None
+            for q in quantities:
+                held = found.setdefault((q.kind, q.value), {})
+                if key in held:
+                    continue
+                _stems, _words, before = _measured(sentence, q.start, q.end)
+                place = MEASURED_AT.match(sentence, q.end + 1) if before else None
+                if place:
+                    stems = _measure_stems(_MEASURE_WORD.findall(sentence[:q.end] + " " + sentence[place.end():]), source=True)
+                else:
+                    whole = whole or _measure_stems(_MEASURE_WORD.findall(sentence), source=True)
+                    stems = whole
+                held[key] = (said, stems)
+    return {key: tuple(held.values()) for key, held in found.items()}
+
+
+class _Elsewhere:
+    """Judges what the numbers of one sentence of a draft measure (#595). What the whole sentence names is read once, and
+    held to each value's source lines once, so a long line of numbers costs no more per number."""
+
+    def __init__(self, label: str, sentence: str, row: str) -> None:
+        self.label, self.sentence, self.row = label, sentence, row
+        self.whole: frozenset[str] | None = None
+        self.judged: dict[tuple[str, str], bool] = {}
+        self.said: set[tuple[str, tuple[str, ...]]] = set()
+
+    def _shared(self, kind: str, value: str, held: tuple[tuple[str, frozenset[str]], ...]) -> bool:
+        """Whether the sentence as a whole shares a word with a source line that gives the number. One that names nothing,
+        in a row that doesn't either, is let be for a bare number, but not for an amount, as "Saved 42 days" (#718)."""
+        if self.whole is None:
+            self.whole = (_measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", MEASURED_AT.sub(" ", self.sentence))))
+                          or _measure_stems(_MEASURE_WORD.findall(_MEASURE_AMOUNT.sub(" ", self.row))))
+        if (kind, value) not in self.judged:
+            self.judged[kind, value] = _shares(self.whole, held) if self.whole else kind != "amount"
+        return self.judged[kind, value]
+
+    def warning(self, kind: str, value: str, written: str, start: int, end: int,
+                held: tuple[tuple[str, frozenset[str]], ...]) -> str | None:
+        """The warning for the number at sentence[start:end] when no source sentence that gives it shares a word with what
+        the draft says it measures, or with the whole sentence where it doesn't plainly say."""
+        stems, words, _before = _measured(self.sentence, start, end)
+        if _shares(stems, held) if stems else self._shared(kind, value, held):
+            return None
+        told = (words if stems else "", tuple(quote for quote, _stems in held))
+        if told in self.said:
+            return None  # "Cut test time from 42 s to 9 s" is one thing to look at.
+        self.said.add(told)
+        measured = f" for {words!r}" if stems and words else ""
+        # A master resume's line that says a fact again in nearly its words isn't quoted beside it.
+        quoted: list[tuple[str, frozenset[str]]] = []
+        for source, named in held:
+            if not any(len(named & other) * 4 >= len(named | other) * 3 for _quote, other in quoted):
+                quoted.append((_quoted_at(source, value), named))
+        said = ", ".join(repr(quote) for quote in _distinct_quotes([quote for quote, _named in quoted])[:3])
+        line = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", self.sentence[:400]).split())[:160]
+        return (f"{self.label} gives {written}{measured} in {line!r}, but your sources give {written} only for something else: "
+                f"{said}. If {f'{written} is true of {words}' if stems and words else 'the line is true'}, add it to your fact "
+                "bank; if not, change the line.")
+
+
+def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...]) -> bool:
+    return any(_same_noun(stem, other) for _said, others in held for other in others for stem in stems)
+
+
+@functools.lru_cache(maxsize=16)
+def _source_units(sources: str) -> tuple[dict[str, tuple[tuple[units.Amount, str], ...]], tuple[tuple[units.Amount, str], ...]]:
+    """What the sources give with a unit, each amount with its sentence, as (those of each number, every one)."""
+    found: dict[str, list[tuple[units.Amount, str]]] = {}
+    held: list[tuple[units.Amount, str]] = []
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            quantities = number_quantities(sentence)
+            amounts = units.read(sentence, quantities)
+            every = [*amounts.values(), *units.in_words(sentence)]
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip() if every else ""
+            for q in quantities:
+                if q.kind == "number" and q.start in amounts:
+                    found.setdefault(q.value, []).append((amounts[q.start], said))
+            held += [(amount, said) for amount in every]
+    return {value: tuple(given) for value, given in found.items()}, tuple(dict.fromkeys(held))
+
+
+def _other_units(amount: units.Amount, value: str, sources: str) -> list[tuple[units.Amount, str]] | None:
+    """What the sources give a draft's number with, where that's never this unit and the amount is nowhere in them in
+    another: "42 s" for a draft's 42 ms, as (the amount, its sentence). None when they hold the amount, and nothing when
+    they give the number no unit to go by. One of the same kind, a time for a time, is told before any other."""
+    given, held = _source_units(sources)
+    # "3 shifts a week" is no other unit for "3 years": how often a thing happened is held only to how often one did.
+    against = [entry for entry in given.get(value, ()) if amount.named and entry[0].named or units.same_kind(amount, entry[0])]
+    if any(units.same(amount, other) for other, _said in held):
+        return None
+    return [entry for entry in against if units.same_kind(amount, entry[0])] or against
+
+
+def _given_as(amount: units.Amount, value: str, sources: str) -> list[units.Amount]:
+    """This amount as the sources give it with this number, whether or not the unit is spelled the same way."""
+    return [other for other, _said in _source_units(sources)[0].get(value, ()) if units.same(amount, other)]
+
+
+def _amount_told(amount: units.Amount, sources: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """The source sentences that give this amount, in any unit, as (the sentence, the stems of its words)."""
+    return _told_of(amount._replace(text="", end=0), sources)  # Wherever it stands, so it's looked up once.
+
+
+@functools.lru_cache(maxsize=256)
+def _told_of(amount: units.Amount, sources: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    said = dict.fromkeys(said for other, said in _source_units(sources)[1] if units.same(amount, other))
+    return tuple((sentence, _measure_stems(_MEASURE_WORD.findall(sentence), source=True)) for sentence in said)
+
+
+# "By 42 s" says how much a thing changed, and "from 42 s to 9 s" what it was before and after.
+CHANGED_BY = re.compile(r"\bby\s+(?:(?:about|around|almost|nearly|roughly|over|some|just)\s+)?$", re.I)
+BEFORE_OR_AFTER = re.compile(r"\b(?:from|to|below|under)\s+(?:(?:about|around|almost|nearly|roughly|over|just|only)\s+)?$", re.I)
+
+
+@functools.lru_cache(maxsize=256)
+def _never_the_change(amount: units.Amount, sentences: tuple[str, ...]) -> bool:
+    """Whether every source sentence that gives this amount gives it as what a thing was before or after it changed, and
+    never as the difference: a cut from 12 weeks to 6 is one of 6."""
+    for sentence in sentences:
+        given = units.read(sentence, number_quantities(sentence))
+        if any(units.same(amount, other) and not BEFORE_OR_AFTER.search(sentence, max(0, start - 24), start)
+               for start, other in given.items()) or units.in_words(sentence):
+            return False
+        numbers = [other._replace(number=abs(one.number - other.number)) for one, other in itertools.pairwise(given.values())]
+        if any(units.same(amount, other) for other in numbers):
+            return False
+    return True
+
+
+def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]], sentence: str, label: str) -> list[str]:
+    """The warnings for the numbers of one sentence in another unit than its sources', each as (the draft's amount, the
+    number's value, what the sources give). Those of one fact, "from 42 ms to 9 ms", are one thing to look at (#261)."""
+    told: dict[tuple[str, ...], tuple[list[str], list[units.Amount]]] = {}
+    for written, value, against in wrong:
+        quotes = tuple(_distinct_quotes([_quoted_at(said, value) for _amount, said in against])[:3])
+        drafts, facts = told.setdefault(quotes, ([], []))
+        drafts.append(written)
+        for amount, _said in against:
+            if not any(units.same(amount, other) for other in facts):  # "42 s" and "42 seconds" are said once.
+                facts.append(amount)
+
+    def listed(amounts: list[str]) -> str:
+        amounts = list(dict.fromkeys(amounts))[:4]
+        return " and ".join([", ".join(amounts[:-1]), amounts[-1]]) if len(amounts) > 1 else amounts[0]
+
+    line = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence[:400]).split())[:160]
+    return [f"{label} gives {listed(drafts)} in {line!r}, but your sources give {listed([amount.text for amount in facts])}: "
+            f"{', '.join(map(repr, quotes))}. If the line is true, add it to your fact bank; if not, write it as your record does."
+            for quotes, (drafts, facts) in told.items()]
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
-    """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
-    an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
-    a number missing from the sources is number_errors' to report, and binding a number to the fact it counts, as a
-    block, is the assay's (#261, #285)."""
+    """A warning for each number a draft gives that its sources give only beside other words, or in another unit (#261),
+    and for sole credit for an amount the sources say was shared, each quoting the source line, for the writer to judge
+    (#568). None blocks: a number missing from the sources is number_errors' to report, and binding a number to the fact
+    it counts, as a block, is the assay's (#261, #285)."""
     lines = _source_counts(sources)
+    measures = _source_measures(sources)
     warnings: list[str] = []
     for row in body.splitlines():
         if row.lstrip().startswith(("#", "= ", "@ ")):
@@ -5239,7 +5614,22 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
             verbs = list(SOLE_CREDIT.finditer(sentence))
             verb_ends = [m.end() for m in verbs]
             breaks = [m.start() for m in re.finditer(r"[;:]", sentence)]
-            for q in number_quantities(sentence):
+            measured = _Elsewhere(label, sentence, row)
+            quantities = number_quantities(sentence)
+            amounts = units.read(sentence, quantities)
+            wrong_units: list[tuple[str, str, list[tuple[units.Amount, str]]]] = []
+            for q in quantities:
+                if q.kind == "percent":
+                    held = measures.get(("percent", q.value))
+                    # One the sources don't give is number_errors' to block.
+                    if held and (found := measured.warning(q.kind, q.value, q.text, q.start, q.end, held)):
+                        warnings.append(found)
+                    continue
+                amount = amounts.get(q.start)
+                others = _other_units(amount, q.value, sources) if amount else []
+                if amount and others:
+                    wrong_units.append((amount.text, q.value, others))
+                    continue
                 # A year counts nothing here, and a comma after a number ends the clause, not the number.
                 if q.kind != "number" or re.fullmatch(r"(?:19|20)\d\d", q.value):
                     continue
@@ -5251,7 +5641,22 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 if not holding:
                     continue  # Not in the sources: number_errors blocks it.
                 noun = _count_noun(sentence, end)
-                if noun and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
+                # "42 seconds" is the sources' 42 s, not another thing they'd count. An amount they give only in another
+                # unit, 0.5 s for 500 ms, is no more the 0.5 they give for something else.
+                same_amount = amount is not None and others is None
+                given = _given_as(amount, q.value, sources) if amount and same_amount else []
+                if amount and same_amount and not given:
+                    # It's held to what they give that amount for, as one in their own unit is (#718).
+                    if found := measured.warning("amount", amount.text, amount.text, q.start, amount.end, _amount_told(amount, sources)):
+                        warnings.append(found)
+                    continue
+                # Nor is a rate its sources give by name, the 60 fps of "60 frames per second".
+                its_unit = same_amount and (amount and amount.named and not noun or noun in units.SYMBOLS or noun.lower() in units.WORDS
+                                            or bool(amount and not amount.named and any(other.named for other in given)))
+                often = re.match(r"\s+([a-z]+)", sentence[end:end + 12], re.I) if amount and others == [] and not noun else None
+                if often and often.group(1).lower() in units.OFTEN:
+                    noun = often.group(1)  # "Hired 4 daily" counts the days, where they never say how often (#718).
+                if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
                     said = ", ".join(repr(quote) for quote in _distinct_quotes(
                         [_quoted_at(line, q.value) for line, _stems, _shared in holding])[:3])
                     warnings.append(
@@ -5268,6 +5673,28 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
                         f"was shared: {_quoted_at(holding[0][0], q.value)!r}. Say what your part was, as they do.")
+                elif amount and its_unit:
+                    # "42 seconds" is held to what it measures as "42 s" is, and so is "a 42-second wait" (#718).
+                    held = _amount_told(amount, sources)
+                    if (CHANGED_BY.search(sentence, max(0, q.start - 24), q.start)
+                            and any(MEASURE_CHANGED.fullmatch(m.group(0)) for m in _MEASURE_WORD.finditer(sentence, max(0, q.start - MEASURE_REACH), q.start))
+                            and _never_the_change(amount._replace(text="", end=0), tuple(said for said, _stems in held))):
+                        quotes = ", ".join(repr(quote) for quote in _distinct_quotes([_quoted_at(said, q.value) for said, _stems in held])[:3])
+                        warnings.append(
+                            f"{label} gives {amount.text} as how much something changed in {re.sub(r'^(?:[-*+]|[0-9]+[.]) +', '', quoted)!r}, "
+                            f"but your sources give it only as what it was before or after: {quotes}. If the line is true, add it to "
+                            "your fact bank; if not, change the line.")
+                    # "I've spent 12 years building controllers" says what the years were in in other words than the facts do.
+                    elif (not re.match(r"\s+years?\b", sentence[end:end + 12], re.I) or _measured(sentence, q.start, amount.end)[0]) and (
+                            found := measured.warning("amount", q.value, amount.text, q.start, amount.end, held)):
+                        warnings.append(found)
+                elif not noun and not (sentence[end:end + 1] in tuple(")]/:-–x×") or q.start < opening
+                                       or re.search(r"[\w/:#+–-]$|[(\[]$", sentence[max(0, q.start - 1):q.start])
+                                       or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start)):
+                    found = measured.warning(q.kind, q.value, written, q.start, end, measures[q.kind, q.value])
+                    if found:
+                        warnings.append(found)
+            warnings += _unit_warnings(wrong_units, sentence, label)
     return list(dict.fromkeys(warnings))
 
 
@@ -5275,7 +5702,8 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
 # fact bank says "Best Paper finalist, ICRA 2024", is warned about with the source line quoted, as sole credit for shared
 # funding is (#568). It never blocks: the record may hold the win in other words, and judging that is the writer's.
 # What a draft says that claims the win, and what a source says that is less than one.
-WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place)\b", re.I)
+WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place|champions?|"
+                 r"victor(?:y|ious)|(?:placed|came|finished|took|ranked)\s+(?:in\s+)?(?:first|1st|(?:the\s+)?top\s+(?:spot|place|honou?rs)))\b", re.I)
 # "Nominated" and "shortlisted" only as said of you, "nominated for" or "was shortlisted", never as what you did to
 # others, "nominated 3 engineers" or "shortlisted 40 candidates".
 LESSER = re.compile(r"\b(?:semi-?finalists?|finalists?|nominees?|nominations?|runners?-up|honou?rable mentions?|"
@@ -5287,7 +5715,53 @@ WIN_DENIED = re.compile(r"(?:\bnot|\bnever|\bno|n't|n’t)\W+(?:\w+\W+)?$", re.I
 AWARD_STOP = COUNT_STOP | {"work", "team", "received", "receive", "receiving", "got", "earned", "named", "honoured",
                            "honored", "place", "nomination", "award", "awards", "won", "win", "wins", "winning",
                            "winner", "winners", "awarded", "prize", "prizes", "recipient", "first", "1st", "not",
-                           "never", "didn't", "didn’t", "was", "part"}
+                           "never", "didn't", "didn’t", "was", "part", "champion", "champions", "victory", "took", "came",
+                           "placed", "finished"}
+# #603: an honour is claimed by naming it, whatever the verb: "Took Best Paper at ICRA", "Best Paper, ICRA 2024". What
+# names one: "Best Student Paper", "Engineer of the Year", "the Osprey Fellowship", "Lakeshore Excellence Award".
+HONOUR = re.compile(r"\b(?P<best>best)(?:[ -][a-z][\w'’]*){1,3}|\b[a-z][\w'’-]*\s+of\s+the\s+(?:year|month|quarter|decade)\b|"
+                    r"(?-i:\b(?:[A-Z][\w'’-]*\s+){1,5}(?:Fellowship|Scholarship|Medal|Trophy|(?P<award>Awards?|Prize))\b)", re.I)
+# What an honour's name goes on to that leaves it an honour; any other word in lowercase makes it another thing, as
+# "Best Paper session" or "the best paper towels", and so do these in capitals.
+HONOUR_GOES_ON = COUNT_STOP | {"honor", "honors", "honour", "honours", "recognition", "title", "distinction", "home", "twice"}
+HONOUR_ASIDE = re.compile(r"(?:sessions?|tracks?|shortlists?|lists?|candidates?|committees?|jury|juries|panels?|categor(?:y|ies)|"
+                          r"contests?|competitions?|nominat\w+|chairs?|judges?|judging|review\w*|ceremon(?:y|ies))", re.I)
+# How many an honour was won over, which doesn't say it was missed: "Among 400 submissions, ..." (#619).
+_FIELD_SIZE = (r"(?:(?:the|over|about|nearly|some|more\s+than)\s+)*(?:\d[\d,]*\+?|\w+teen|\w+ty|hundreds\s+of|thousands\s+of|dozens\s+of)\s+"
+               r"(?:\w+\s+)?(?:submissions|papers|entries|entrants|teams|applicants|competitors|contestants|posters|demos|projects|engineers|students)\b"
+               r"(?!\s+(?:up|considered|short-?listed|nominated|in\s+(?:contention|the\s+running))\b)")
+# What says it was won after all, in a clause of its own after one of those: "competed for and took Best Paper" (#619).
+WON_THEN = re.compile(
+    r"(?:[,;:—–]|\b(?:and|but|then|before|after)\b)\s*(?:(?:and|but|also|then|later|eventually|finally|I|we|mine|ours|(?:my|our)(?:\s+[\w-]+){1,3}?)\s+)*"
+    r"(?:took|taking|received|receiving|won|winning|earned|earning|landed|secured|claimed|got|captured|clinched|collected|"
+    r"(?:picked\s+up|walked\s+away\s+with|came\s+away\s+with)|(?:was|were)\s+(?:awarded|given|named|selected|chosen|voted))\b|\bbehind\b", re.I)
+# What says, before an honour, that it was only sought, was someone else's to win, or was missed.
+NOT_WON = re.compile(
+    r"\b(?:up|considered|eligible|appl(?:y|ied|ying)|entered|submitted|compet(?:e|ed|ing)|contend(?:er|ers|ed|ing)?|vied|vying|"
+    r"ran|running|candidates?|recommended|put\s+forward|nominat\w+|short-?list\w*|long-?list\w*)\b[^.;]{0,40}\bfor\b[^.;]{0,30}$|"
+    r"\b(?:judg(?:ed|ing)|chair(?:ed|ing)?|on\s+the\s+(?:jury|panel|committee)|sponsor(?:ed|ing)?|reproduc(?:ed|ing)|extend(?:ed|ing)|"
+    r"cit(?:ed|ing)(?![^.;]{0,60}\bfor\s+(?:[\w'’-]+\s+){0,6}$)|"
+    r"announc(?:ed|ing)|organi[sz](?:ed|ing)|present(?:ed|ing)\s+the|nearly|almost|narrowly|miss(?:ed|ing)?|lost|"
+    # "Recognised among peers with the ... Award" and "among my awards: ..." say it was given.
+    rf"(?:(?<!from\s)among|one\s+of)(?!\s+(?:my|our)\b)(?!\s+{_FIELD_SIZE})(?![^.;]{{0,60}}\bwith\s+(?:[\w'’-]+\s+){{0,6}}$)|"
+    r"(?:close|short|shy)\s+(?:to|of)|built\s+on|based\s+on)\b[^.;]{0,60}$|"
+    r"(?:\bnot|\bnever|\bno|\bwithout|n't|n’t)\W+(?:[\w'’-]+\W+){0,3}$", re.I)
+NOT_WON_REACH = 120
+# A contest taken is a contest won, as in "took the 2022 Madison robotics hackathon".
+_CONTEST = (r"(?:(?!(?:to|in|at|for|from|on|part|place|with|over)\b)[\w'’-]+\s+){0,7}?"
+            r"(?:hackathon|competition|contest|challenge|tournament|championship|olympiad|cup|league|title|trophy)\b"
+            r"(?!\s+(?!(?:in|at|for|with|and|by|twice|outright)\b)[a-z])")
+TOOK_CONTEST = re.compile(rf"\b(?:took|taken|taking|claimed|captured|clinched|swept)\s+{_CONTEST}", re.I)
+# A placing below first, with the verb it's the object of: "took second place", "won the 2022 hackathon's 3rd prize". It
+# claims no win, so it's set aside, and what's said beside it is still read (#719): "took second place in 2021 and won the
+# 2022 hackathon". One verb can have both: "won second place in 2021 and the 2022 hackathon" (`both`).
+_LOWER_PRIZE = (r"\b(?:(?:second|third|fourth|2nd|3rd|4th)[ -](?:place|prize)(?:[ -](?:awards?|prizes?|medals?|trophy|finish|winners?))?\b|"
+                r"(?:silver|bronze)\s+medal\w*)")
+LOWER_PLACE = re.compile(
+    rf"\b(?:won|wins?|winning|awarded|took|taken|taking|claimed|received|earned|captured|secured|landed|got|given)\s+"
+    rf"(?:(?!(?:{'|'.join(sorted(COUNT_STOP - {'a', 'an', 'the', 'my', 'our', 'his', 'her', 'their'}))}|\w+ing)\b)[\w'’-]+\s+){{0,7}}?{_LOWER_PRIZE}"
+    rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&|as\s+well\s+as)\s+(?:(?:the\s+)?(?:first|1st|gold|top\s+(?:spot|honou?rs))\s+(?:at|in)\s+)?(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
+    rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -5322,20 +5796,65 @@ def _named_by(found: frozenset[str]) -> frozenset[str]:
     return frozenset(word for word in found if not word.startswith("#"))
 
 
+def _honour_sought(sentence: str, start: int, end: int) -> bool:
+    """Whether an honour named at sentence[start:end] was only sought, judged or missed there, or is part of the name of
+    something else, as in "the Best Paper session"."""
+    before = sentence[max(0, start - NOT_WON_REACH):start]
+    won = max((m.end() for m in WON_THEN.finditer(before)), default=0)
+    if NOT_WON.search(before, won):
+        return True
+    if sentence.startswith("best", start) and re.search(r"\b(?:my|our|his|her|their)\s+$", before, re.I):
+        return True  # "My best paper on odometry" names no honour, as "Best Paper" does.
+    after = re.match(r"[\s-]+([A-Za-z][\w'’]*)", sentence[end:end + 40])
+    word = after.group(1) if after else ""
+    return bool(word) and (bool(HONOUR_ASIDE.fullmatch(word)) or word.islower() and word not in HONOUR_GOES_ON
+                           and not WIN.fullmatch(word))
+
+
+def _honour_name(clause: str) -> str:
+    """A pattern for the honour a clause of the sources names, as a draft may write it with or without "Award", or ""."""
+    for found in HONOUR.finditer(clause):
+        words = re.split(r"[\s-]+", found.group(0))
+        if found.group("best"):
+            words = list(itertools.takewhile(lambda word: word.lower() not in COUNT_STOP and not LESSER.fullmatch(word)
+                                             and not WIN.fullmatch(word), words))
+        elif found.group("award"):
+            words = words[:-1]
+            if len(words) < 3:
+                continue  # "Kestrel Innovation" without its "Prize" may name anything of Kestrel's.
+        if len(words) > 1:
+            award = r"(?:[\s-]+(?:awards?|prize))?" if found.group("award") else ""
+            return r"\b" + r"[\s-]+".join(re.escape(word) for word in words) + award + r"\b"
+    return ""
+
+
+def _without_terms(sources: str, cfg: dict[str, Any]) -> str:
+    """The sources without the rows of approved-terms.txt, or any other .txt source: a term there says a word may be used,
+    not that what it names was won (#626)."""
+    terms = {row.strip() for rel in cfg["guard"]["approved_sources"] if rel.lower().endswith(".txt")
+             for row in _source_text(rel).splitlines()} - {""}
+    return "\n".join(row for row in sources.splitlines() if row.strip() not in terms) if terms else sources
+
+
+def _claims_a_win(clause: str) -> bool:
+    """Whether a clause of the sources claims a win: in so many words, or by naming an honour."""
+    return bool(WIN.search(clause)) or any(not _honour_sought(clause, m.start(), m.end()) for m in HONOUR.finditer(clause))
+
+
 @functools.lru_cache(maxsize=16)
-def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...], tuple[frozenset[str], ...]]:
+def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], ...], tuple[frozenset[str], ...]]:
     """What the sources say of honours: each clause that gives one as less than a win, as (the clause as quoted, what
     it calls it, the words that name the event, up to EVENT_WORDS on each side, stopping at a win word or the clause's
-    end), and the words of each clause that claims a win and says nothing less. A clause is a sentence's part between
+    end, and a pattern for the honour it names), and the words of each clause that claims a win and says nothing less. A clause is a sentence's part between
     semicolons, so "finalist in 2023; won in 2024" is one of each."""
-    lesser: dict[str, tuple[str, str, frozenset[str]]] = {}
+    lesser: dict[str, tuple[str, str, frozenset[str], str]] = {}
     wins: list[frozenset[str]] = []
     for row in sources.splitlines():
         for sentence in _sentences(row):
             for clause in sentence.split(";"):
                 said = LESSER.search(clause)
                 if said is None:
-                    if WIN.search(clause):
+                    if _claims_a_win(clause):
                         # Its years ride along, marked so no word can be one (round 4's QA, bug 5).
                         wins.append(frozenset(_event_words(clause)) | {f"#{year}" for year in _event_years(clause)})
                     continue
@@ -5350,16 +5869,18 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...],
                 quoted = re.sub(r"^[\s>*+-]*|\*\*", "", clause).strip().rstrip(" .")
                 key = " ".join(quoted.split()).casefold()
                 if words and key not in lesser:
-                    lesser[key] = (quoted, said.group(0).lower(), words | {f"#{year}" for year in _event_years(clause)})
+                    lesser[key] = (quoted, said.group(0).lower(), words | {f"#{year}" for year in _event_years(clause)},
+                                   _honour_name(clause))
     return tuple(lesser.values()), tuple(wins)
 
 
 def award_warnings(body: str, sources: str, label: str) -> list[str]:
-    """A warning for each sentence that claims a win (won, winner, award, prize, first place) over an event the sources
-    give only as a finalist, a nomination, a shortlisting, a runner-up or an honorable mention, quoting the source line
-    (#583). The event is the same where the sentence shares at least two of the words that name it in the source, or
-    its one word, and no source clause that claims a win shares as many. A sentence that says the lesser honour itself,
-    or denies the win, isn't warned about. It never blocks."""
+    """A warning for each sentence that claims a win (won, winner, award, prize, first place), or names the honour with
+    any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
+    a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
+    sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
+    claims a win shares as many. A sentence that says the lesser honour itself or denies the win isn't warned
+    about, and a placing below first claims none. It never blocks."""
     lesser, wins = _honours(sources)
     if not lesser:
         return []
@@ -5370,10 +5891,14 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
         for sentence in _sentences(row):
             if LESSER.search(sentence):
                 continue  # It says the lesser honour, as the record does, or names both.
-            claimed = [m for m in WIN.finditer(sentence)
-                       if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
-            if not claimed:
+            whole, sentence = sentence, LOWER_PLACE.sub(lambda m: f" took {m['both']} " if m["both"] else " ", sentence)
+            wins_said = list(WIN.finditer(sentence))
+            undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
+            if wins_said and not undenied:
                 continue
+            claimed = (any(not (re.match(r"award|prize", m.group(0), re.I) and m.group(0).lower() != "awarded"
+                                and _honour_sought(sentence, m.start(), m.end())) for m in undenied)
+                       or bool(TOOK_CONTEST.search(sentence)))
             words = set(_event_words(sentence))
             # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
             # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
@@ -5382,13 +5907,16 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
             for honour in lesser:
                 if _other_year(years, _marked_years(honour[2])):
                     continue
+                if not claimed and not (honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
+                                                          for m in re.finditer(honour[3], sentence, re.I))):
+                    continue
                 count = len(words & _named_by(honour[2]))
                 if count >= min(2, len(_named_by(honour[2]))) and count > shared:
                     shared, best = count, honour
             if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
                                    for won in wins):
                 continue
-            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
+            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
             warnings.append(f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what "
                             "the record says.")
     return list(dict.fromkeys(warnings))
@@ -5407,6 +5935,216 @@ def wording_warnings(body: str, kind: str, label: str) -> list[str]:
         if words > LETTER_WORDS_MAX:
             warnings.append(f"Cover letter runs {words} words; keep it under {LETTER_WORDS_MAX}, three or four short paragraphs.")
     return warnings
+
+
+# #588: a brief names what you don't have on purpose, under its heading for gaps and wherever it has you say so. Only
+# plain ways of naming a thing as not held are let by; whatever else is said of it is warned about, as a claim (#615).
+GAPS_HEADING = re.compile(r"\W*(?:\d+\W+)?(?:(?:the|your|known|honest|main|likely|other)\s+){0,2}gaps?\b"
+                          r"(?!.*\b(?:clos\w+|cover\w*|fill\w*|bridg\w+)\b)", re.I)
+# A short line standing alone with no full stop, which some briefs head a section with: "**Questions to expect**". Its
+# bold is gone by the time it's read here.
+TITLE_LINE = re.compile(r"(?!\s*(?:[-+•#]|\*\s|\d+[.)]\s))[^\n]{1,80}(?<![.!?;,])\s*$")
+# One of a brief's terms, set aside while the words around it are read, and a list of them.
+_TERM = "\x00"
+TERM_LIST = re.compile(rf"{_TERM}(?:\s*(?:[,/&]\s*(?:(?:or|nor|and)\s+)?|\b(?:or|nor|and)\s+){_TERM})*")
+# A list ends its clause, or goes on to where or for what: "Nomad and Kubernetes in production". Anything else after it
+# is said of its last name, "You haven't used Nomad, and Kubernetes is your strength", and no denial before it covers that.
+LIST_ENDS = re.compile(r"\W*(?:$|[.,;:!?)]|\b(?:(?:for|in|on|at|with|before|either|yet|so|but|which)\b|"
+                       r"(?:experience|work|tools?|clusters?|models?)\s*(?:$|[.,;:!?)])))", re.I)
+_USED = (r"(?:used?|using|touch(?:ed)?|tried|try|had|have|held|hold|known|know|knew|done|do|ran|run|built|build|wrote|written|write|"
+         r"shipped|ship|deployed|deploy|learned|learnt|led|made|managed|owned|worked|work|set\s+up|supported|maintained|designed)(?!\s+to\b)")
+_NEVER = r"(?:\b(?:not|never)\b|n['’]t\b|\byet\s+to\b)"
+_HOW = r"(?:\s+(?:yet|ever|really|actually|personally|formally|directly|professionally))*"
+# What may stand between a negative and a term it denies: "haven't used Simulink", "don't claim Simulink". "Don't
+# undersell Simulink" and "never stopped using Simulink" deny nothing.
+NEGATIVE_WORD = re.compile(rf"{_NEVER}|\b(?:no|without)\b", re.I)
+HAD_WITHOUT = re.compile(r"\s+(?:the|a|an|my|our|we|they)\b", re.I)  # "Without Simulink the plant model would have slipped" says it was there.
+AFTER_NEGATIVE = re.compile(rf"{_HOW}\s*(?:{_USED}\b|(?:claim|say|imply|mention|name|list|show|include|suggest|any|an?|the|to|with|in|on|for)\b)"
+                            r"(?!.*\benough\b)", re.I)
+# What denies a term after it: "Simulink, which you haven't used", read with "you" as "I".
+NOT_USED = re.compile(rf"\bI(?:\s+have|\s+had|\s+do|\s+did|['’]ve)?\s*{_NEVER}{_HOW}\s+{_USED}\b", re.I)
+# What says a denial is only of late, or takes it back: "haven't used it since Lakeshore", "... but have shipped it".
+USED_BEFORE = re.compile(
+    r"\b(?:lately|recently|since\s+(?!(?:it|the|they|this|that|you|I)\b)\w+|any\s*more|much|often|in\s+(?:a\s+while|years|months)|"
+    r"for\s+(?:a\s+while|years|months)|this\s+year)\b|"
+    r"\bbut\s+(?:I\s+|you\s+)?(?:have|did|do|can)\b(?!\s+(?:not|never|no)\b)(?:\s+\w+){0,2}?(?:\s+(?:it|one|them|this)\b|\s*(?:[.,;]|$))", re.I)
+# What the brief tells you not to say: "don't say you've used Simulink".
+NOT_TO_SAY = re.compile(rf"\b(?:do\s+not|don['’]t|never|can['’]t|cannot)\s+(?:claim|say|imply|suggest)\b"
+                        rf"(?:(?!{_NEVER}|\b(?:no|only|just|enough)\b)[^.;,:]){{0,40}}$", re.I)
+OUTAGE = re.compile(r"\s+(?:outages?|downtime|loss(?:es)?|regressions?|failures?|incidents?)\b", re.I)
+# Under a heading for gaps, what may stand before a term that only names it, and after it: "If they ask about Simulink",
+# "the posting asks for Simulink", "Simulink experience", "Simulink in production".
+NAMES_BEFORE_IT = re.compile(
+    r"\W*(?:\d+\W+)?(?:(?:gaps?|missing|not\s+held|on|about|for|re|(?:if|when|where)\s+(?:they|asked|you['’]re\s+asked)\b[^.;,]{0,20}\b(?:about|for|on)|"
+    r"(?:(?:the|this)\s+(?:posting|role|job|team|ad)|they(?:['’]ll)?|it)\s+(?:(?:also|may|might|will|could|probably|likely)\s+)*(?:asks?|wants?|needs?|requires?|lists?|mentions?|names?|"
+    r"expects?|prefers?|uses?|runs?|calls?)\b(?:\s+(?:for|on|about|someone|you|to|know|have|with|in|of|a|an|the|some|strong|deep|solid|hands-on|"
+    r"experience|knowledge|production))*)\W*)?(?:(?:direct|hands-on|formal|embedded|production|professional)\s+)?", re.I)
+NAMES_AFTER_IT = re.compile(
+    r"(?:\s+(?:experience|exposure|depth|knowledge|skills?|work|certification|clusters?|models?|administration|operations|"
+    r"(?P<other>(?!(?:is|are|was|were|has|had|for|in|at|on)\b)[a-z][a-z-]*)))?"
+    r"(?:\s+(?:for|in|at|on)\s+(?!(?:my|your|our|years|months|decades)\b)[a-z][a-z-]*(?:\s+(?!(?:since|for|is|was|ran|are)\b)[a-z][a-z-]*){0,2})?"
+    r"(?:\s*\((?:a\s+)?(?:required|preferred|plus|optional|listed|nice\s+to\s+have|must[ -]have|gap)\))?"
+    r"(?:\s+(?:is|are)\s+(?:also\s+)?(?:listed|required|named|preferred|wanted|asked\s+for|a\s+(?:plus|must))(?:\s+(?:as|in)\s+(?:a|the)\s+\w+)?)?"
+    r"\s*(?P<end>$|[.,:;!?(–—-])")
+# What says a thing isn't held, in the line that names it.
+GAP_SAID = re.compile(
+    rf"(?:\bnot|n['’]t)\s+(?:in|on|part\s+of)\s+(?:(?:the|your|my)\s+)?(?:record|fact\s+bank|resume|facts)\b|\b(?:neither|silent|absent|unfamiliar|instead(?!\s+of)|(?:closest|nearest)\s+(?:\w+\s+){{0,3}}is|(?<!nothing\s)(?:lack(?:s|ing)?|missing)|"
+    rf"plainly|be\s+plain|"
+    rf"none(?=\s*(?:$|[.,;:!)]|(?:on|in|to|yet|of\s+it)\b))|nothing\s+(?:in|on|like)|not\s+(?:something|anything)|learning\s+it|"
+    rf"honest(?:ly)?)\b|\bno\s+(?:\w+\s+)?(?:experience|exposure|background|record|work|evidence|mention|history)\b|"
+    rf"{_NEVER}{_HOW}\s+(?:{_USED}|say|show|mention|cover|include|name|list|claim)\b|\bin\s+(?:its|their)\s+place\b|"
+    rf"\b(?:you|I)(?:['’]d|\s+would)\s+(?:\w+\s+){{0,2}}?learn\b|\b(?:need|have|want|willing|happy|plan)\s+to\s+learn\b|\bnew\s+to\s+(?:you|me)\b|"
+    rf"\b(?:is|are|remains?|be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){{0,2}}?gaps?\b|^\W*(?:(?:a|an|the|one)\s+)?(?:\w+\s+)?gap\b", re.I)
+# What says in the same line that it's held after all: "you ran it", "your clusters cover this", "no gap here".
+NO_GAP_AFTER_ALL = re.compile(
+    rf"(?<!if )(?<!whether )\b(?:you|I)(?:['’](?:ve|re)|\s+(?:have|had|are|did|do|can))?\s+(?:(?!not\b|never\b)\w+ly\s+)?{_USED}\s+"
+    rf"(?:(?:with|on)\s+)?(?:it|this|them|those|both|the\s+clusters)\b|"
+    rf"\b(?:cover|offset|fill|clos|meet|answer)(?:s|e|es|ed)?\s+(?:it|this|that|the\s+gap)\b|"
+    rf"\b(?:no|not|n['’]t)\s+(?:(?:really|a|an|any|the)\s+){{0,2}}(?:gap|problem|issue|concern|trouble)\b|"
+    rf"\b(?:it|this|that)(?:['’]s|\s+is)\s+(?:a\s+|one\s+of\s+)?(?:your|my|strength)\b|\b(?:expert|proficient|fluent|certified|strengths?|years\s+of)\b", re.I)
+# A term named as not held in so many words, before it or after it.
+GAP_BEFORE = re.compile(
+    r"\b(?:nothing|none|no\s+(?:experience|record|mention|evidence|exposure|background|sign))\b[^.;:,]{0,40}\b(?:on|about|with|of|for)\s+$|"
+    r"\b(?:need|have|want|willing|happy|plan)\s+to\s+learn\s+$|"
+    r"['’]d\s+(?:\w+\s+){0,2}?learn\s+$|\b(?:closest|nearest|similar)\s+(?:(?:thing|experience|match|work)\s+)?to\s+$|"
+    r"\b(?:instead\s+of|rather\s+than|in\s+place\s+of)\s+$|\b(?:whether|if)\s+you(?:['’]ve|\s+have)?\s+(?:ever\s+)?"
+    rf"{_USED}\s+(?:with\s+)?$", re.I)
+GAP_AFTER = re.compile(
+    r"\s+(?:(?:experience|work|clusters?|models?)\s+)?(?:(?:is|are)\s+not|isn['’]t|aren['’]t)\s+(?:in|on|part\s+of|something|anything)\b|"
+    r"\s+(?:(?:experience|work)\s+)?(?:is|are|remains?|would\s+be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){0,2}?(?:gaps?|missing|new\s+to\s+(?:you|me))\b",
+    re.I)
+# A heading that only says who asks, as one over part of a list of gaps does: "Required", "Nice to have".
+ASKED_HEADING = re.compile(r"\W*(?:(?:required|requirements|preferred|nice[ -]to[ -]haves?|must[ -]haves?|tools|technologies)\W*)+", re.I)
+_YOU = re.compile(r"\byou\b", re.I)
+GAP_ROWS = 6  # How many rows under a term's own line are read for what they say of it.
+
+
+def _denied_term(before: str, after: str, disclaimers: list[str]) -> bool:
+    """Whether a brief's sentence denies the term between `before` and `after`. It's read as the denial of an unsupported
+    claim is, and then only where the negative is of holding it (#615)."""
+    if NOT_TO_SAY.search(before):
+        return True
+    before, after = _YOU.sub("I", before), _YOU.sub("I", after)  # "You haven't used it" denies as "I haven't" does.
+    right_after = re.match(rf"\W*(?:(?:which|that)\s+)?{NOT_USED.pattern}", after, re.I)
+    if not (right_after or _disclaimed(before, after, disclaimers)) or USED_BEFORE.search(after) or OUTAGE.match(after):
+        return False
+    if _affirmed(f"{before}it{after}", len(before), len(before) + 2, disclaimers):
+        return False
+    if re.search(r"\bwithout\s+(?:\w+\s+)?$", before, re.I) and HAD_WITHOUT.match(after):
+        return False
+    if _disclaimed(before, "", disclaimers):
+        clause = claims.CLAUSE_BREAK.split(before)[-1]
+        negatives = list(NEGATIVE_WORD.finditer(clause))
+        # A word the workspace adds to its own list of denials is taken at that, and so are "no" and "without".
+        return (not negatives or negatives[-1].group(0).lower() in ("no", "without")
+                or bool(AFTER_NEGATIVE.match(clause, negatives[-1].end())))
+    return bool(NOT_USED.search(after) or LACK_AFTER.match(after)) and not NEGATIVE.search(before)
+
+
+def _named_as_gap(before: str, after: str, rest: str, stated: bool = False) -> bool:
+    """Whether a line under a brief's heading for gaps only names the term between `before` and `after` as one: alone, as
+    what the posting asks for, or with words that say it isn't held. `rest` is what the line, and any line under it, goes on
+    to say after its sentence. `stated` is for a line under a further heading that doesn't say gap, which must say so itself."""
+    if any(said.search(part) for said in (NO_GAP_AFTER_ALL, USED_BEFORE) for part in (after, rest)):
+        return False
+    if GAP_BEFORE.search(before) or GAP_AFTER.match(after):
+        return True
+    named = NAMES_AFTER_IT.match(after)
+    if not named or not NAMES_BEFORE_IT.fullmatch(before):
+        return False
+    said = f"{after[named.start('end'):]} {rest}"
+    return not (stated or WORD.search(said) or named.group("other")) or bool(GAP_SAID.search(said))
+
+
+def _heads_gaps(title: str) -> bool:
+    """Whether a heading or a line ending in a colon, inside a brief's section for gaps, still heads some of them: it says
+    gap, or not held, or who asks."""
+    title = title.strip().rstrip(":").strip()
+    if re.search(r"\bgaps?\b", title, re.I):
+        return not re.search(r"\b(?:clos|cover|fill|bridg)\w*|\b(?:no|not)\b", title, re.I)
+    return bool(ASKED_HEADING.fullmatch(title) or GAP_SAID.search(title) or NAMES_BEFORE_IT.fullmatch(title))
+
+
+def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
+    """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: in a
+    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588)."""
+    out = []
+    level = 0  # The level of the heading for gaps this row is under, or 0.
+    stated = False  # Whether a further heading there ended the list, "Strengths:", so a term must be said to be a gap (#649).
+    plain = [_clean_markup(row) for row in rows]
+    for i, row in enumerate(rows):
+        heading = re.match(r"(#{1,6})\s+(.*)", row)
+        names_one = any(match.group(0) in terms for match in WORD.finditer(row))
+        if heading and (not level or len(heading.group(1)) <= level):
+            level, stated = len(heading.group(1)) if GAPS_HEADING.match(heading.group(2)) else 0, False
+        elif _lone_title(rows, i) and not names_one:
+            level, stated = (level or 6) if GAPS_HEADING.match(row) else 0, False
+        elif level and (heading or TITLE_LINE.match(row) and plain[i].rstrip().endswith(":")):
+            stated = not (names_one or _heads_gaps(plain[i]))
+        sentences = claims.SENTENCE.split(plain[i])
+        for j, sentence in enumerate(sentences):
+            found = [match for match in WORD.finditer(sentence) if match.group(0) in terms]
+            if not found:
+                continue
+            under = ""
+            if level:
+                said = (*sentences[j + 1:j + 1 + GAP_ROWS], *_rows_under(rows, plain, i))
+                under = " ".join(part[:claims.DENIAL_WINDOW] for part in said)
+            sentences[j] = _without_gaps(sentence, found, disclaimers, under if level else None, stated)
+        out.append("\n".join(sentences))
+    return "\n".join(out)
+
+
+def _lone_title(rows: list[str], i: int) -> bool:
+    """Whether a brief's row is a short line standing alone, as a section's title written without "#" does."""
+    return (bool(rows[i].strip() and TITLE_LINE.match(rows[i])) and (i == 0 or not rows[i - 1].strip())
+            and (i + 1 == len(rows) or not rows[i + 1].strip()))
+
+
+def _rows_under(rows: list[str], plain: list[str], i: int) -> list[str]:
+    """What's written under a line that names a term: rows further in than it, or, under a heading or a line in bold, the
+    rows up to the next one, and the paragraph after it where that says the term is held. Up to GAP_ROWS of them."""
+    title = rows[i].startswith("#") or _lone_title(rows, i)
+    depth = len(rows[i]) - len(rows[i].lstrip())
+    under: list[str] = []
+    for k in range(i + 1, min(len(rows), i + 1 + 2 * GAP_ROWS)):
+        row = rows[k]
+        if not row.strip():
+            continue
+        if len(under) == GAP_ROWS or row.startswith("#") or _lone_title(rows, k) or not title and len(row) - len(row.lstrip()) <= depth:
+            if not rows[k - 1].strip() and not re.match(r"\s*(?:[-*+•#]|\d+[.)])\s", row) and NO_GAP_AFTER_ALL.search(plain[k][:claims.DENIAL_WINDOW]):
+                under.append(plain[k])  # A paragraph after the list that takes its last line back: "You know it well" (#718).
+            break
+        under.append(plain[k])
+    return under
+
+
+def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[str], under: str | None, stated: bool = False) -> str:
+    """A brief's sentence with "it" for each of the terms `found` in it that it names only as something not held. `under` is
+    what its line goes on to say, when it stands under a heading for gaps, and `stated` as in `_named_as_gap`."""
+    sentence = sentence.replace(_TERM, " ")
+    pieces, spots, at = [], [], 0
+    for match in found:
+        pieces += [sentence[at:match.start()], _TERM]
+        spots.append(match.group(0))
+        at = match.end()
+    masked = "".join([*pieces, sentence[at:]])
+    taken: list[bool] = []
+    for group in TERM_LIST.finditer(masked):
+        size = group.group(0).count(_TERM)
+        before = masked[max(0, group.start() - claims.DENIAL_WINDOW):group.start()].replace(_TERM, "it")
+        after = masked[group.end():group.end() + claims.DENIAL_WINDOW].replace(_TERM, "it")
+        denied = _denied_term(before, after, disclaimers)
+        gap = denied or under is not None and _named_as_gap(before, after, under, stated)
+        listed = size > 1 and denied and not LIST_ENDS.match(after)
+        taken += [gap] + [gap and not listed] * (size - 1)
+    names = iter(zip(spots, taken, strict=True))
+
+    def back(_match: re.Match[str]) -> str:
+        name, gone = next(names)
+        return "it" if gone else name
+
+    return re.sub(_TERM, back, masked)
 
 
 def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "") -> tuple[list[str], list[str]]:
@@ -5453,7 +6191,10 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())
     allowed = vocabulary(f"{company} {title}") | {w.lower() for w in guard.get("ordinary_words", [])}
-    unclaimed = _novel_terms(plain, vocabulary(sources), allowed)
+    held = vocabulary(sources)
+    unclaimed = _novel_terms(plain, held, allowed)
+    if unclaimed:
+        unclaimed = _novel_terms(_beyond_gaps(body.splitlines(), set(unclaimed), disclaimer_patterns(guard)), held, allowed)
     asked_for = vocabulary(posting)
     from_posting = [term for term in unclaimed if term.lower().strip("+") in asked_for]
     from_nowhere = [term for term in unclaimed if term not in from_posting]
@@ -5660,12 +6401,12 @@ EXPERIENCE_TITLE = re.compile(r"(?:^(?:[-+*•]\s+)?|\b(?i:my|our|(?:years?|mont
                               re.M)
 
 
-def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
+def experience_title_errors(body: str, sources: str, label: str, rows_out: dict[str, set[int]] | None = None) -> list[str]:
     """Each title a draft gives as experience you have, right before "experience", that the record doesn't hold. The
-    job's own title is no exception: "My Principal ... experience" claims it (#400)."""
+    job's own title is no exception: "My Principal ... experience" claims it (#400). rows_out is as in title_errors."""
     errors: list[str] = []
     known: set[tuple[str, ...]] | None = None
-    for row in body.splitlines():
+    for at, row in enumerate(body.splitlines()):
         row = row.strip()
         if row.startswith(("#", "= ", "@")):
             continue
@@ -5693,8 +6434,12 @@ def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
                 message = (f"{label} gives a title your record doesn't hold as experience you have: {phrase!r}. "
                            "\"My ... experience\" and \"years of ... experience\" claim the title. Name a title your "
                            "record holds, or say what you did.")
-                if not _held(key, known) and message not in errors:
+                if _held(key, known):
+                    continue
+                if message not in errors:
                     errors.append(message)
+                if rows_out is not None:
+                    rows_out.setdefault(message, set()).add(at)
     return errors
 
 
@@ -6191,7 +6936,6 @@ NAME_OPENERS = {"then", "later", "eventually", "yes", "so", "and", "but", "when"
                 "previously", "formerly", "recently", "soon", "subsequently", "meanwhile", "indeed", "no", "my", "our"}
 # A name after "with", "for" or a comma that the sources use is more likely a tool, a customer or a place than an
 # employer.
-PRONOUNS = {"they", "we", "he", "she", "it", "i", "you", "them", "us", "this", "that"}
 LOOSE_INTRODUCERS = {"with", "for", ",", "in"}
 
 # Words before a title, in its clause, that say it's held or was: "I was ...", "As a former ...", "I have worked as ...".
@@ -7579,13 +8323,15 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
                  terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
                  claims_out: dict[str, list[str]] | None = None,
-                 where_out: dict[str, dict[str, Any]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 where_out: dict[str, dict[str, Any]] | None = None,
+                 titles_at: dict[str, set[int]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
     confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
-    on, as check_text's where_out gives them, for flagged_where (#531)."""
+    on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
+    starts with its document's label, so the two documents' are apart."""
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     claims: dict[str, list[str]] = {name: [] for name in drafts}
@@ -7594,7 +8340,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
                                       terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
-                                      where_out=placed["resume.md"])
+                                      where_out=placed["resume.md"], titles_at=titles_at)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -7602,7 +8348,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
                                       confirmed=confirmed, claims_out=claims["cover-letter.md"],
-                                      where_out=placed["cover-letter.md"])
+                                      where_out=placed["cover-letter.md"], titles_at=titles_at)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
@@ -7773,11 +8519,13 @@ LOCATE_MIN = 2
 LOCATE_WHOLE = 40
 
 
-def locate(text: str, errors: list[str], where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def locate(text: str, errors: list[str], where: dict[str, Any] | None = None,
+           titles_at: dict[str, set[int]] | None = None) -> list[dict[str, Any]]:
     """Which lines of `text` each finding is about, as [{"line": n, "errors": [...]}], counting from 1. A finding is
     placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
     document and marks no line. One that lists numbers or terms is placed only by `where`, check_drafts' where_out for
-    this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). This only
+    this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). A title
+    finding `titles_at` holds is placed on the lines it gives, not on every line naming the title (#484). This only
     points: the verdict is check_text's, never this."""
     lines = text.split("\n")
     marks: dict[int, list[str]] = {}
@@ -7789,7 +8537,13 @@ def locate(text: str, errors: list[str], where: dict[str, Any] | None = None) ->
             for number in sorted(numbers):
                 marks.setdefault(number, []).append(error)
             continue
+        if titles_at and titles_at.get(error):
+            for number in sorted(titles_at[error]):
+                marks.setdefault(number, []).append(error)
+            continue
         pieces = [a or b for a, b in QUOTED.findall(error)]
+        if error.startswith((_DIFFER, _MAY_DIFFER)) and pieces and any(pieces[0] in line for line in lines):
+            pieces = pieces[:1]  # The line it's about, quoted whole, before the title and the employer (#484).
         if not pieces:
             listed = LISTED.findall(error)
             pieces = [part.strip() for part in listed[-1].split(",")] if listed else []
@@ -7982,7 +8736,7 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
-                      rebuilding: bool = False, ai: bool | None = None) -> dict[str, Any]:
+                      rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -7997,8 +8751,12 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     `ai` says whether the drafts call for the AI usage review's fact lines. Left out, the job's title and posting decide,
     as review_called_for() reads them; a generic resume, which has neither, says by its lean. When they're called for, a
-    sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned."""
+    sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned.
+
+    `sent` says whether the folder is the record of an application, as the job's row has it. Left out, for a folder with
+    no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back."""
     errors, warnings = [], []
+    copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
     posting = description or saved_posting(folder)
     called = review_called_for(title, posting) if ai is None else ai
@@ -8054,7 +8812,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     # Finish names what it builds after the candidate and the company. A document under any other name, left from
     # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316). Once sent,
     # the folder is a record, and what it holds was named when it went.
-    stale = old_names(folder, cfg, company) if names and not sent_copies(folder) else []
+    stale = old_names(folder, cfg, company) if names and not copies else []
     # The built documents are hashed here, before their page counts are read, rather than after the verdict.
     for path in sorted(folder.iterdir()):
         if path in stale:
@@ -8088,8 +8846,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             documents["cover-letter.md" if is_letter else "resume.md"]["errors"].append(errors[-1])
 
     drafter = drafter_versions(folder)
-    sent = sent_copies(folder)
-    if not sent:
+    if not copies:
         warnings += _rebuild_advice(drafter)
 
     overlap = keyword_overlap(resume, description, cfg) if description else None
@@ -8109,7 +8866,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked
         report["checked_sources"] = checked_sources
-    if sent:
+    if copies:
         # What was sent is the record, so an older drafter is only a fact about it. Rebuilding would make the folder
         # differ from what the company has, which the dashboard then flags as changed after sending.
         report["sent_drafter"] = drafter_versions(folder / SENT_FOLDER)
@@ -8149,7 +8906,7 @@ OVERLAP_MIN_TERMS = 5
 OVERLAP_TARGET = "60 to 80%"
 # Warnings a rewrite can clear. The rest, such as a file from an older drafter, are for you.
 POLISH_MARKERS = ("names terms not in your approved sources", "repeats terms from the posting", "uses an em dash",
-                  "reads as filler", "Cover letter runs")
+                  "reads as filler", "Cover letter runs", READS_AS_ONES)
 POLISH_ASK = ("The fact checker passed your draft, so it's ready to send, but it flagged these, which are worth fixing first. "
               "Fix them and change nothing else, adding no claim the fact bank doesn't support:")
 
@@ -8179,6 +8936,59 @@ def title_warnings(report: dict[str, Any]) -> list[str]:
     """The warnings in a report about a title the record doesn't hold or an employer it may not, which don't block a
     draft but are the writer's to read: they may say you held a title you didn't."""
     return [warning for warning in report.get("warnings", []) if any(marker in warning for marker in TITLE_WARNING_MARKERS)]
+
+
+# A title warning's parts, as _unsure_message and role_errors write them, each quote by repr().
+_REPR = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
+_ASKED_TITLE = re.compile(rf"^(?P<label>.+?) names a title your record doesn't hold, (?P<title>{_REPR})")
+_ASKED_PLACE = re.compile(rf"^{re.escape(_MAY_DIFFER)}: {_REPR}(?P<rest>.*)$", re.S)
+_PLACE_TITLE = re.compile(rf"^ names (?P<title>{_REPR})")
+
+
+def title_asked(warning: str) -> tuple[str, str]:
+    """The title a title warning asks about, or "" when it's about dates alone, and the kind of document it's in,
+    "resume" or "letter", or "" when it doesn't say."""
+    said = _ASKED_TITLE.match(warning)
+    place = None if said else _ASKED_PLACE.match(warning)
+    title = said or (_PLACE_TITLE.match(place["rest"]) if place else None)
+    kind = {"Resume": "resume", "Cover letter": "letter"}.get(said["label"], "") if said else ""
+    return (str(ast.literal_eval(title["title"])) if title else ""), kind
+
+
+def title_changes(before: dict[str, Any], after: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The title warnings the report `after` has that `before` didn't, and those it no longer has. They're compared by
+    document and title, and by employer or dates, never by the sentence they quote: a pass that takes an em dash out of
+    a warned sentence adds no title (#484). A title asked about once more than before is one added."""
+    def about(warning: str) -> tuple[str, ...]:
+        title, kind = title_asked(warning)
+        place = _ASKED_PLACE.match(warning)
+        if place:
+            return "at", place["rest"]
+        return ("title", kind, *_title_key(_title_line(title).split())) if title else ("whole", warning)
+
+    def beyond(these: list[str], those: list[str]) -> list[str]:
+        left = Counter(about(warning) for warning in those)
+        extra = []
+        for warning in these:
+            key = about(warning)
+            if left[key]:
+                left[key] -= 1
+            else:
+                extra.append(warning)
+        return extra
+    was, now = title_warnings(before), title_warnings(after)
+    return beyond(now, was), beyond(was, now)
+
+
+def polish_kept(asks: list[str], lost: list[str]) -> str:
+    """What the timeline says of a pass that cleared warnings and was kept, `lost` being the title warnings that went
+    with them, which are yours to know of: the draft may say it better now, or as if you held the title (#484)."""
+    where = {"resume": " in the resume", "letter": " in the cover letter", "": ""}
+    named = list(dict.fromkeys(f"{title!r}{where[kind]}" if title else "a role's dates" for title, kind in map(title_asked, lost)))
+    said = "Passed the assay with warnings, so one more pass cleared what it could: " + "; ".join(asks)[:400]
+    if not named:
+        return said
+    return f"{said.rstrip('. ')}. The assay no longer asks about {' or '.join(named[:3])}, so read what the draft says now."
 
 
 def reads_as_copied(overlap: dict[str, Any] | None) -> str:

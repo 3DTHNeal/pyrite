@@ -12,11 +12,13 @@ Pyrite is a personal project. I run it on my own job search and share it so othe
 
   ```bash
   .venv/Scripts/python.exe -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
-  .venv/Scripts/python.exe -m unittest discover -s tools/tests
+  .venv/Scripts/python.exe tools/run_tests.py
   .venv/Scripts/python.exe -m ruff check tools
   .venv/Scripts/python.exe -m mypy
   .venv/Scripts/python.exe tools/check_public.py
   ```
+
+  `tools/run_tests.py` runs every test `python -m unittest discover -s tools/tests` would, one process to a module, and fails if any was missed. Name modules to run only those (`tools/run_tests.py test_todo test_flags`), and `-j 2` holds it to two processes. Each module's files, ports and workspace have to be its own, since another may be running beside it. `discover` itself still works, in one process and over twice the time.
 
   Without `tools/requirements.txt` the tests that build documents skip. To have lint, the type check and the privacy check run before every push, turn on the hook once per clone. It blocks a push that CI's lint job would fail, and leaves the tests to you, since they take minutes:
 
@@ -26,9 +28,9 @@ Pyrite is a personal project. I run it on my own job search and share it so othe
 
   The hook uses this checkout's venv, or the main checkout's from a `git worktree`. To use another Python, set `git config pyrite.python /path/to/python`.
 
-  On the dashboard, use the colour variables at the top of `tools/pyrite/static/style.css` rather than new colours. Each has a light and a dark value, every text colour clears 4.5:1 on every surface, and a colour means the same thing everywhere (see the colour table in [docs/dashboard.md](docs/dashboard.md)). Icons are drawn by `art/icons/build.py`, never edited by hand: change the script and run it again. Show a change to the page in both themes and at phone width.
+  On the dashboard, use the colour variables at the top of `tools/pyrite/static/style.css` rather than new colours. Each has a light and a dark value, every text colour clears 4.5:1 on every surface, and a colour means the same thing everywhere (see the colour table in [docs/dashboard.md](docs/dashboard.md)). Icons are drawn by `art/icons/build.py`, never edited by hand: change the script and run it again. Show a change to the page in both themes and at phone width. When it makes a picture in `docs/screenshots/` out of date, take it again from the demo with `art/screenshots/take.py`, and look at it before committing it.
 
-  A change to `Pyrite.cmd`, setup or the Profile tab gets the fresh-clone test too, which is how a new person meets Pyrite. On Windows, with Python 3.11 or newer installed, no `PYRITE_HOME` set and no other Pyrite dashboard running, clone the repository into a new folder and double-click `Pyrite.cmd`. It should make the venv, open the dashboard on **Make your workspace**, and, with a fictional name and a blank workspace, go through **Setting up** on the Profile tab to a master resume that passes the fact check under **Master resume**, all without opening a terminal or a text editor. Afterwards, delete the clone and the workspace it made.
+  A change to `Pyrite.cmd`, setup or the Profile tab gets the fresh-clone test too, which is how a new person meets Pyrite. On Windows, with Python 3.11 or newer installed, no `PYRITE_HOME` set and no other Pyrite dashboard running, clone the repository into a new folder and double-click `Pyrite.cmd`. It should make the venv, open the dashboard on **Make your workspace**, and, with a fictional name and a blank workspace, go through **Setting up** on the Profile tab to a master resume that passes the fact check under **Master resume and letter**, all without opening a terminal or a text editor. Afterwards, delete the clone and the workspace it made.
 
   The tests are split by area (`test_assay.py`, `test_discovery.py`, `test_dashboard.py` and so on), and `tools/tests/support.py` sets up the throwaway workspace they share. It also gives each test five minutes: one that runs longer, such as one waiting on a thread that never finishes, prints every thread's stack and stops the run as failed. Set `PYRITE_TEST_LIMIT` to other seconds, or to 0 while you pause in a debugger. Note what changed in a file of its own under `changelog.d/`, not in CHANGELOG.md itself, as [changelog.d/README.md](changelog.d/README.md) shows, so pull requests never conflict over the changelog.
 

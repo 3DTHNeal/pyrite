@@ -40,7 +40,8 @@ jobs:
   test:
     # The oldest Python Pyrite supports and the newest, on Linux and Windows. macOS isn't tested, and so isn't officially
     # supported: GitHub's hosted macOS runners too often couldn't take a job, and cancelled it after 15 minutes.
-    # Windows runs the suite in about 18 minutes on main (December 2026), so 20 left no room for slow runners.
+    # In one process the suite took 19 to 28 minutes in each cell, and on 2026-12-22 one Windows cell passed 30 (#612).
+    # tools/run_tests.py runs the modules in parallel, one process to a core.
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     timeout-minutes: 30
     strategy:
@@ -125,10 +126,10 @@ jobs:
       - if: steps.passed.outputs.cache-hit != 'true' && matrix.browser
         run: python -m playwright install chromium
       - if: steps.passed.outputs.cache-hit != 'true' && !matrix.browser
-        run: python -m unittest discover -s tools/tests
+        run: python tools/run_tests.py
       - if: steps.passed.outputs.cache-hit != 'true' && matrix.browser
-        run: python -m coverage run -m unittest discover -s tools/tests
-      # The floor is fail_under in pyproject.toml.
+        run: python tools/run_tests.py --coverage
+      # The runner combined what each process measured. The floor is fail_under in pyproject.toml.
       - if: steps.passed.outputs.cache-hit != 'true' && matrix.browser
         run: python -m coverage report
       - if: steps.passed.outputs.cache-hit != 'true'

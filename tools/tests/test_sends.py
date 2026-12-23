@@ -12,7 +12,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, MODEL, ClaudeRun
 
-from pyrite import answers, daily, generic, guide, prep, refresh, sends, server, spend, store, tasks
+from pyrite import answers, daily, generic, guide, outreach, prep, refresh, sends, server, spend, store, tasks
 
 PAGE = store.CODE_ROOT / "docs" / f"{sends.PAGE}.md"
 
@@ -123,7 +123,7 @@ class Workspace(unittest.TestCase):
         for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "generic"):
             with self.subTest(key=key):
                 self.assertIn("git branch, which files changed and its last few commit messages", said[key])
-        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage"):
+        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage", "note"):
             with self.subTest(key=key):
                 self.assertNotIn("Claude Code also", said[key])  # These start in an empty folder of their own.
 
@@ -207,6 +207,25 @@ class HeldToThePrompt(ClaudeRun):
         self.held(text, sends.SENDS["answers"])
         self.assertIn("QUESTION-MARK", text)
         self.assertIn("the questions you pasted", sends.SENDS["answers"])
+
+    def test_a_note(self):
+        from pyrite import interviews
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
+        interviews.add_person(self.conn, self.job, {"name": "Person Mark", "role": "recruiter", "email": "mark@example.com"})
+        interviews.add_round(self.conn, self.job, {"at": "2020-01-02", "kind": "panel", "with_whom": "Panel Mark", "notes": "NOTES-MARK"})
+        store.log_outreach(self.conn, self.job, "", "Sent Mark", "SENT-MARK")
+        job = store.get_job(self.conn, self.job)
+        said = sends.SENDS["note"]
+        bank = outreach.facts("## Work\n- Built the FACT-MARK in C\n\n## Do not use\n- SECRET-MARK\n")
+        text = outreach.prompt(job, bank)
+        self.held(text, said, skip=("profile/facts.md", "applications/acme/posting.md"))  # Each read from the record, below.
+        for words, carried in (("the posting", job["description"]), ("your fact bank's lines about your work", "Built the FACT-MARK in C")):
+            with self.subTest(words=words):
+                self.assertIn(words, said)
+                self.assertIn(carried, text)
+        self.assertIn("Nothing you recorded on the job goes", said)
+        for private in ("Person Mark", "Panel Mark", "NOTES-MARK", "SENT-MARK", "SECRET-MARK", "mark@example.com"):
+            self.assertNotIn(private, text)
 
     def test_a_generic_resume(self):
         rel = f"{generic.FOLDER}/one"

@@ -160,10 +160,14 @@ def _masters(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
                          "contact under your name.")
     preview = {key: _assay(out, cfg, key, kind) for key, kind in (("resume", "resume"), ("letter", "letter"))
                if out[key] and cfg.get("candidate", {}).get("name")}
+    # An empty one passes, since it claims nothing, so the page says it isn't written rather than that it passes (#682).
+    for key, found_in in preview.items():
+        found_in["unwritten"] = doctor.unwritten(out[key]) and (key != "letter" or doctor.letters_wanted(cfg))
     return Draft(out, count, notes, preview)
 
 
 @view_part("masters")
 def _masters_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
     return {"master_blocks": {"resume": master_blocks(texts["resume"], "resume"),
-                              "letter": master_blocks(texts["letter"], "letter")}}
+                              "letter": master_blocks(texts["letter"], "letter")},
+            "letter_unwritten": bool(texts["letter"]) and doctor.letters_wanted(cfg) and doctor.unwritten(texts["letter"])}
