@@ -1332,6 +1332,24 @@ def cmd_backup(args):
         print(second["said"])
 
 
+def cmd_export(args, conn):
+    """Save your applications as a spreadsheet."""
+    from . import export
+
+    path = Path(args.file).expanduser()
+    if store.CODE_ROOT in path.resolve().parents:
+        sys.exit(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
+    try:
+        found = export.rows(conn, *export.days(args.first, args.last))
+    except ValueError as err:
+        sys.exit(str(err))
+    try:
+        path.write_text(export.as_csv(found), encoding="utf-8-sig", newline="")
+    except OSError as err:
+        sys.exit(f"{path} couldn't be written: {err.strerror or err}. If it's open in a spreadsheet, close it first.")
+    print(f"Saved {util.plural(len(found), 'application')} to {path}.")
+
+
 def cmd_restore(args):
     """Put a copy from data/backups, or the second folder, back, or list them."""
     from . import backup, secondcopy
@@ -1986,6 +2004,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
     p.set_defaults(func=cmd_restore)
 
+    p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")
+    p.add_argument("file", help="where to save it, such as ~/applications.csv, outside Pyrite's own folder")
+    p.add_argument("--from", dest="first", metavar="DAY", help="only those sent on this day or later, as YYYY-MM-DD")
+    p.add_argument("--to", dest="last", metavar="DAY", help="only those sent on this day or earlier, as YYYY-MM-DD")
+    p.set_defaults(func=_with_db(cmd_export))
     command("seed", "import applications listed in profile/seed.toml",
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "
                         "entries first. Running this again skips applications already in the workspace.",

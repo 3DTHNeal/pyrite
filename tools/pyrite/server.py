@@ -46,6 +46,7 @@ from . import (
     doctor,
     drafthold,
     drafts,
+    export,
     facts,
     factsuggest,
     fill,
@@ -1859,6 +1860,17 @@ class Handler(BaseHTTPRequestHandler):
                                       {"Content-Disposition": f'attachment; filename="work-search-{date.today().isoformat()}.csv"'})
                 finally:
                     conn.close()
+            if path == "/api/applications.csv":
+                # Your applications as a spreadsheet, for the days asked for, with a byte-order mark as above.
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    first, last = export.days(query.get("from", [""])[0], query.get("to", [""])[0])
+                except ValueError as err:
+                    return self._json({"error": str(err)}, 400)
+                with closing(connect()) as conn:
+                    sheet = export.csv_text(conn, first, last).encode("utf-8-sig")
+                return self._send(200, sheet, "text/csv; charset=utf-8",
+                                  {"Content-Disposition": f'attachment; filename="applications-{date.today().isoformat()}.csv"'})
             match = re.fullmatch(rf"/api/job/{JOB_ID}", path)
             if match:
                 conn = connect()

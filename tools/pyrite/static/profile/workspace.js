@@ -163,6 +163,25 @@ profileStep("workspace", {
       return button;
     };
 
+    // Your applications as a spreadsheet, for the days chosen, by the day each was sent. Empty is every one.
+    const exportPanel = () => {
+      const error = h("p", { class: "error", role: "alert" });
+      const from = h("input", { type: "date" });
+      const to = h("input", { type: "date" });
+      const save = h("a", { class: "btn", href: "/api/applications.csv", download: "" }, "Save as a spreadsheet");
+      save.addEventListener("click", (e) => {
+        const wrong = from.value && to.value && from.value > to.value;
+        error.textContent = wrong ? "The first day is after the last." : "";
+        if (wrong) e.preventDefault();
+        save.href = `/api/applications.csv?from=${from.value}&to=${to.value}`;
+      });
+      return h("section", { class: "panel stack", "aria-label": "Your applications" },
+        h("h3", { class: "profile-sub" }, "Your applications"),
+        h("p", {}, "Every one you sent, with its dates, status and outcome. Leave the days empty for all."),
+        h("div", { class: "part-actions" }, h("label", {}, "Sent from ", from), h("label", {}, "to ", to), save),
+        error);
+    };
+
     // The dashboard runs with no window, so this is the way to end it without a terminal.
     const stopPanel = (about) => {
       const error = h("p", { class: "error", role: "alert" });
@@ -197,6 +216,7 @@ profileStep("workspace", {
             : `${about.chosen_by} names it. Pyrite's code is in ${about.code}, which never holds anything of yours.`)),
         copiesPanel(about),
         about.demo ? null : secondPanel(about, copying),
+        exportPanel(),
         about.demo ? null : gitPanel(about),
         about.demo ? null : stopPanel(about));
     };

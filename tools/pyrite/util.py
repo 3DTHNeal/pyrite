@@ -23,6 +23,16 @@ def plural(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+# What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.
+_FORMULA = tuple("=+-@＝＋－＠")
+
+
+def sheet_cell(value: Any) -> str:
+    """A cell a spreadsheet won't run as a formula. An employer's or a page's text can start with =, +, - or @."""
+    text = str(value or "")
+    return f"'{text}" if text[:1] in ("\t", "\r", "\n") or text.lstrip().startswith(_FORMULA) else text
+
+
 class Busy(PermissionError):
     """The file couldn't be replaced because something else has it open, as Windows refuses while a reader has it."""
 

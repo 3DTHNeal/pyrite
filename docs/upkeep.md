@@ -53,6 +53,14 @@ The backup is the database alone: `profile/` and `applications/` are kept by a w
 
 ## Taking your data out
 
+**Your applications**, in the Profile tab's **Workspace and backup** section, saves every application you sent as a spreadsheet: the employer, position and place, the days it was sent, answered, interviewed, offered and closed, its status, what came of it, and its link. Give a first or last day to take only those sent then. In a terminal:
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py export ~/applications.csv --from 2026-01-01 --to 2026-06-30
+```
+
+It's a CSV file, which Excel, LibreOffice and Google Sheets open with accented names as written. A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe before it, so an employer's text can't run as a formula. Your resumes and letters are files already, under `applications/`.
+
 The **Work search** tab saves the applications, contacts and interviews of each week as a spreadsheet, for your own records or the log an unemployment office asks for ([Work search](work-search.md)). The database itself is SQLite, which any SQLite tool can open: work on a copy from `data/backups/`, not the live file.
 
 ## Uninstalling
