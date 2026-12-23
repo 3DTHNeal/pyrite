@@ -1646,11 +1646,16 @@ def cmd_doctor(args):
         link = tool.get("link")  # The dashboard shows it as a link. Here it's the address.
         fix = f"{tool['fix']}\n{link['label']}: {link['href']}" if link else tool["fix"]
         print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
+    scheduled = doctor.schedule_checks()
+    if scheduled:
+        print("Scheduled runs:")
+    for check in scheduled:
+        print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[check["ok"]], check["what"], check["fix"]))
     if cfg is not None:
         limits = calllimit.check(cfg, spend.worst_case(cfg))
         print("Claude calls:")
         print(_doctor_line("ok   " if limits["ok"] else "note ", limits["what"], limits["fix"]))
-    left = len(todos) + sum(tool["ok"] is False for tool in tools)
+    left = len(todos) + sum(check["ok"] is False for check in (*tools, *scheduled))
     if left:
         print(f"\n{util.plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "
               "to see what's left.")

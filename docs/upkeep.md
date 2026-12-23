@@ -49,7 +49,7 @@ The backup is the database alone: `profile/` and `applications/` are kept by a w
 4. If reply detection uses IMAP, copy `~/.config/pyrite/imap.env` too, and keep it private to you. If it uses the Gmail connector, sign in to Claude Code on the new computer.
 5. Set up the runs again under **Settings › Daily run**, and take them away on the old computer.
 6. Workday autofill signs in with a browser profile of its own, which doesn't move. Sign in again the first time it asks.
-7. Run `pyrite doctor`, which says what's still missing, such as LibreOffice or Claude Code.
+7. Run `pyrite doctor`, which says what's still missing: LibreOffice or Claude Code, the IMAP login file, or a run that isn't set up here or still opens the old folder. It can't tell whether autofill's sign-ins came along.
 
 ## Taking your data out
 

@@ -790,6 +790,11 @@ def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if inbox.CREDENTIALS_PATH.exists():
         return {"ok": True, "what": f"Reply detection reads {imap_place()}, with the login in {inbox.CREDENTIALS_PATH}",
                 "fix": "Test it with `pyrite inbox`."}
+    if last_ok and not IS_EXAMPLE:
+        # Read before, so it was set up: on another computer, whose login file didn't come with the workspace (#254).
+        return {"ok": None, "what": f"Mail was read here before, last on {last_ok[:10]}, but its login file isn't on this computer",
+                "fix": f"If this workspace came from another computer, copy {inbox.CREDENTIALS_PATH} from there and keep it private to "
+                       "you, or make it again as docs/mail.md says."}
     return {"ok": None, "what": "Reply detection isn't set up", "fix": 'Optional. See docs/mail.md.'}
 
 
@@ -862,16 +867,73 @@ def tool_checks(cfg: dict[str, Any] | None, claude: dict[str, Any] | None = None
 
 
 def notify_check() -> list[dict[str, Any]]:
-    """On Linux, whether notify-send is here to show a confirmation code, which not every desktop has. Windows and
-    macOS always have a way, so there's nothing to check there. Optional, since `pyrite code` shows the code too."""
-    if sys.platform in ("win32", "darwin"):
+    """On Linux, whether notify-send is here to show a confirmation code, which not every desktop has, and on a Mac,
+    osascript, with what Pyrite can't confirm: macOS takes a notification whether or not it's allowed to show (#556).
+    Windows always has a way, so there's nothing to check there. Optional, since `pyrite code` shows the code too."""
+    if sys.platform == "win32":
         return []
+    if sys.platform == "darwin":
+        code = f"run `{command_line('code')}` in a terminal to see a code"
+        if not shutil.which("osascript"):
+            return [{"id": "notify", "ok": None, "what": "osascript isn't here, so a confirmation code can't pop up",
+                     "fix": f"It comes with macOS, in /usr/bin. Until it's found, {code}.", **TOOLS_ABOUT["notify"]}]
+        return [{"id": "notify", "ok": None, "unconfirmed": True,
+                 "what": "Notifications go through osascript, and Pyrite can't confirm that this Mac shows them",
+                 "fix": "If none pops up, allow them for Script Editor under System Settings › Notifications. Until then, "
+                        f"{code}. docs/schedule.md has more under On a Mac.", **TOOLS_ABOUT["notify"]}]
     if shutil.which("notify-send"):
         return [{"id": "notify", "ok": True, "what": "notify-send, which shows confirmation codes", "fix": "", **TOOLS_ABOUT["notify"]}]
     return [{"id": "notify", "ok": None, "what": "notify-send isn't here, so a confirmation code can't pop up",
              "fix": "Optional. Install it with your desktop's notifications package, such as `sudo apt install "
                     f"libnotify-bin`. Until then, run `{command_line('code')}` in a terminal to see a code.",
              **TOOLS_ABOUT["notify"]}]
+
+
+def schedule_checks() -> list[dict[str, Any]]:
+    """Whether each daily run is set up here and will open this workspace with this copy of Pyrite, each as {"id", "ok",
+    "what", "fix"}: False for one that never starts or opens something else, as after a move, and None for one that isn't
+    set up or can't be confirmed. For `pyrite doctor`: Settings › Daily run shows the same on the dashboard."""
+    from . import schedule
+
+    if IS_EXAMPLE:
+        return []
+    view = schedule.view()
+    runs, scheduler = view["runs"], view.get("scheduler") or ""
+    again, docs = "Set it up again under Settings › Daily run.", f"{schedule.DOCS} says more."
+    if not view["available"]:
+        if any(run.get("set") for run in runs):  # Task Scheduler has them, and they'd open another workspace.
+            return [{"id": "schedule", "ok": False, "what": view["why_not"], "fix": docs}]
+        return [{"id": "schedule", "ok": None, "what": "Whether the daily runs start by themselves here couldn't be confirmed",
+                 "fix": view["why_not"]}]
+    if not any(run["set"] or run["elsewhere"] for run in runs):
+        return [{"id": "schedule", "ok": None, "what": "Nothing starts by itself on this computer: the pan and the daily run aren't scheduled",
+                 "fix": "Optional. Set them up under Settings › Daily run."}]
+    found = []
+    for run in runs:
+        name, at = run["label"], f" for {run['time']}" if run.get("time") else ""
+        ok: bool | None = False
+        fix = f"{again} {docs}"
+        if not run["set"]:
+            other = run["elsewhere"][0] if run["elsewhere"] else None
+            ok = None
+            what = (f"{name} is started by {other['name']}, which Pyrite didn't set up, so whether it works couldn't be confirmed"
+                    if other else f"{name} isn't scheduled on this computer, so it only runs when you start it")
+            fix = docs if other else "Optional. Set it up under Settings › Daily run."
+        elif run["other_copy"]:
+            what = f"{name} is set up from another copy of Pyrite, so it runs that copy's code rather than this one's"
+        elif run.get("other_home"):
+            what = f"{name} opens another workspace, {run['other_home']}, rather than this one"
+        elif run.get("unconfirmed"):
+            ok, what = None, f"{name} is set{at}, but whether {scheduler} has loaded it couldn't be confirmed"
+            fix = f"Run `pyrite doctor` in a terminal on this computer's own screen. {docs}"
+        elif run["disabled"] and scheduler == "launchd":
+            what = f"{name} is set{at}, but launchd hasn't loaded it, so it never starts"
+        elif run["disabled"]:
+            ok, what, fix = None, f"{name} is set{at} and turned off in {scheduler}", again
+        else:
+            ok, what, fix = True, f"{name} is set{at} in {scheduler}", ""
+        found.append({"id": run["id"], "ok": ok, "what": what, "fix": fix})
+    return found
 
 
 def updates_check(cfg: dict[str, Any] | None = None, repo: Path | None = None) -> dict[str, Any]:

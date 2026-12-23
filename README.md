@@ -182,7 +182,7 @@ Tests that need an optional package skip without it and say which. CI runs them 
 
 ## Limits
 
-- macOS isn't officially supported. GitHub's hosted macOS runners too often couldn't take a CI job, so nothing tests Pyrite on a Mac. It runs there the way it does on Linux, with `python3` and `.venv/bin/python`, but a problem only a Mac has won't be caught before a release.
+- macOS isn't officially supported. GitHub's hosted macOS runners too often couldn't take a CI job, so nothing tests Pyrite on a Mac. It runs there the way it does on Linux, with `python3` and `.venv/bin/python`, but a problem only a Mac has won't be caught before a release. `pyrite doctor` says what it couldn't confirm there.
 - It reads Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable and Workday boards. Each reads only the listing an employer publishes for the public, checked against the board's terms in December 2026:
   - Greenhouse, Lever and Ashby publish job board feeds for this.
   - SmartRecruiters' Posting API lists a company's public postings without a key. Its candidate terms bar automated access to other users' data, not to postings.

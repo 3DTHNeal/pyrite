@@ -653,7 +653,8 @@ class ToolsAndWorkspace(Profile):
         self.assertIn("buttons", said)
 
     def test_linux_says_when_nothing_can_show_a_confirmation_code(self):
-        # Windows and macOS always have a way to show a notification; a Linux desktop needs notify-send.
+        # Windows always has a way to show a notification; a Linux desktop needs notify-send. A Mac's are in
+        # test_this_computer.py.
         real = shutil.which
 
         def which(name, without=()):
@@ -670,9 +671,8 @@ class ToolsAndWorkspace(Profile):
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name)):
             notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
         self.assertTrue(notify["ok"])
-        for platform in ("win32", "darwin"):
-            with mock.patch.object(doctor.sys, "platform", platform):
-                self.assertEqual(doctor.notify_check(), [])
+        with mock.patch.object(doctor.sys, "platform", "win32"):
+            self.assertEqual(doctor.notify_check(), [])
         # Not a to-do of its own: nothing a draft needs.
         with mock.patch.object(doctor.sys, "platform", "linux"), \
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name, ("notify-send",))):
