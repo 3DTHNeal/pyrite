@@ -475,6 +475,8 @@ class Hub(Profile):
         written = resume.read_text(encoding="utf-8")
         resume.write_text("\n".join(row for row in written.splitlines() if row.startswith(("#", "@", "="))) + "\n", encoding="utf-8")
         self.assertEqual(masters(), ("not_set", "Headings only, nothing under them yet"))
+        resume.write_bytes(b"\xef\xbb\xbf" + resume.read_bytes())  # As PowerShell 5.1 saves it (#700).
+        self.assertEqual(masters(), ("not_set", "Headings only, nothing under them yet"))
         resume.write_text(written, encoding="utf-8")
         letter.write_text("\n".join(letter.read_text(encoding="utf-8").splitlines()[:2]) + "\n", encoding="utf-8")
         self.assertEqual(masters(), ("not_set", "Resume written, no letter yet"))

@@ -357,7 +357,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     has_master = has_master and not blank
     # Its headings come from Work history, so a resume can have its whole form and not a word under it yet. Every draft
     # starts from the master, and from the letter too unless letters are turned off, so neither counts until it's written.
-    empty = has_master and doctor.unwritten((store.ROOT / heading).read_text(encoding="utf-8"))
+    empty = has_master and doctor.unwritten(util.read_edited(store.ROOT / heading))
     no_letter = doctor.letters_wanted(cfg) and doctor.unwritten(texts["letter"])
     if not has_master:
         master = "Still the blank form" if blank else "No master resume yet"

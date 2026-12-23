@@ -8,3 +8,4 @@
 - A role type saved with no job title puts you in its title box, with the reason under it.
 - A press on **Profile** gives a screen reader one short message. **Workspace and backup** and **Tools check** used to read out the whole page, and keeping a fact read the file's changes. **Back up now** keeps the keyboard on it.
 - A posting whose place is only your town, such as "Boston", "Boston HQ" or "Greater Boston" when you said Boston, MA, is kept as a place Pyrite isn't sure of. It used to be dropped. The next board check reads again the ones left out for it.
+- `pyrite seed` reads a `seed.toml` saved with a byte-order mark or doubled line endings, and says in a sentence what's wrong with one it can't read, before it imports any of it. A mark on your master resume or letter no longer makes `pyrite doctor` and **To do** say your name is missing from it.
