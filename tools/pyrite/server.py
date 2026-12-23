@@ -668,6 +668,9 @@ def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
         group["orders"].append(order)
     for group in groups.values():
         actions = {order.get("action") for order in group["orders"]}
+        # A first run's one step that fills most of setup is on show, however many follow it (#634).
+        if "pick-resume" in actions:
+            group["open_up_to"] = len(group["orders"])
         group["action"] = actions.pop() if len(actions) == 1 else None
         # Send says how many of its drafts have something worth a look, which each one's tag names (#582).
         warned = sum(bool(order.get("worth_a_look")) for order in group["orders"])
