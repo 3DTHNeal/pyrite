@@ -66,11 +66,13 @@ profileStep("masters", {
     })() : h("div", { class: "callout" }, h("b", {}, "There's no profile/resume.md."),
       h("p", {}, withDocs("Copy your best resume there, in the form docs/documents.md describes, to edit it here.")));
 
+    const letterBox = area(form.body, "Letter", (v) => { form.body = v; }, 14);
+    letterBox.setAttribute("aria-describedby", "unwritten-cover-letter.md");
     const letter = shown.letter.exists
       ? h("section", { class: "panel stack", "aria-label": "Cover letter" },
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "Cover letter"), h("span", { class: "spacer" }),
           h("small", { class: "muted" }, "profile/cover-letter.md")),
-        area(form.body, "Letter", (v) => { form.body = v; }, 14),
+        letterBox,
         h("small", { class: "muted" }, "Everything after your name and contact line. Drafts tailor the opening for each job."))
       : h("div", { class: "callout" }, h("b", {}, "There's no profile/cover-letter.md."),
         h("p", {}, "Drafts can still be written, but there's no master letter for them to start from."));
@@ -82,7 +84,10 @@ profileStep("masters", {
         h("b", {}, f.path.split("/").pop()),
         f.errors.length
           ? h("div", { class: "callout bad" }, h("b", {}, "A draft made from this would be blocked:"), h("ul", {}, f.errors.map((e) => h("li", {}, e))))
-          : h("p", { class: "profile-ok" }, "Passes the fact check."),
+          : f.unwritten ? h("p", { id: `unwritten-${f.path.split("/").pop()}`, class: "profile-unwritten" }, h("b", {}, "Not written yet."),
+            f.path.endsWith("cover-letter.md") ? [" Every letter starts from this one. Don't want cover letters? Turn them off in ",
+              h("a", { href: "#settings/run" }, "Settings › Daily run"), "."] : " Every draft starts from this one.")
+            : h("p", { class: "profile-ok" }, "Passes the fact check."),
         f.warnings.length ? h("ul", { class: "muted profile-gaps" }, f.warnings.map((w) => h("li", {}, w))) : null,
         f.only_here.length ? h("div", { class: "callout" }, h("b", {}, "Only your master says these"),
           h("ul", {}, f.only_here.map((e) => h("li", {}, e))),
@@ -93,6 +98,8 @@ profileStep("masters", {
     return {
       main: h("div", { class: "stack profile-form" }, elsewhere, resume, letter, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Fact check"), checked),
+      // With the letter all that's missing, it's where you start (#682).
+      focus: data.letter_unwritten && !data.resume_unwritten && !off ? letterBox : null,
     };
   },
 });

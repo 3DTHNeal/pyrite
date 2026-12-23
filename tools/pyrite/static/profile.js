@@ -415,6 +415,7 @@ const PROFILE_TABS = { facts: "Facts", settings: "Settings" };
 // Setup is a guided path through these same sections while a new workspace is being set up. Its progress comes from
 // the server, which reads it from the files, so there's nothing here to keep in step.
 let profileDone = false; // Setup has finished, so the hub says so until you hide it.
+let profileJustDone = false; // The press that finished it is taking you there, so the focus goes to the line that says so.
 let profileDoneAt = ""; // When it finished, as the server says, which hiding it remembers in this browser.
 const PROFILE_DONE_SEEN = "pyrite-setup-done-seen";
 const profileGuiding = () => Boolean(profileData && profileData.guide && profileData.guide.active);
@@ -799,6 +800,12 @@ function renderProfileHub(root) {
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
+  if (profileJustDone && setup) {
+    const head = setup.querySelector("h2");
+    head.tabIndex = -1;
+    head.focus();
+  }
+  profileJustDone = false;
 }
 
 // ---- One section ----
@@ -900,7 +907,10 @@ function profileSetupFoot(step, built) {
   const before = profileBefore(step);
   const after = profileNext(step);
   // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
-  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
+  const onward = () => {
+    profileJustDone = profileDone;
+    return (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
+  };
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo(before ? before.id : "") },
     before ? `← ${before.label}` : "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
@@ -910,7 +920,8 @@ function profileSetupFoot(step, built) {
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
     status.textContent = count ? profileCount(count, "unsaved change")
-      : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
+      : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
+        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
@@ -1279,5 +1290,9 @@ function renderProfileStep(root, step) {
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));
   // A new section's heading takes focus, so a screen reader announces where you are.
-  if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) heading.focus({ preventScroll: true });
+  // One with a single thing left to fill in starts there instead.
+  if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) {
+    if (drawn.focus) drawn.focus.focus();
+    else heading.focus({ preventScroll: true });
+  }
 }

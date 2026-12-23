@@ -12,7 +12,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, score, server, store, tomledit, update, workspace
+from pyrite import doctor, profile, score, server, steps, store, tomledit, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -318,6 +318,74 @@ class FirstRun(unittest.TestCase):
         need = next(n for n in profile.view()["needs"] if "run notes" in n["title"])
         self.assertEqual((need["severity"], need["tab"]), ("info", "profile/roles"))
         self.assertFalse([o for o in server._setup_orders(store.load_config()) if "run notes" in o["text"]])
+
+    def imported(self):
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+
+    def test_an_empty_letter_says_so_where_it_said_it_passes(self):
+        # #682: green over the one thing missing, and nothing on the page said what setup was waiting for.
+        self.health_check()
+        self.imported()
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/masters")
+            page.wait_for_selector(".profile-unwritten")
+            page.wait_for_timeout(300)
+            read = lambda: (page.inner_text(".profile-aside"), page.inner_text(".profile-dirty"))
+            before = read()
+            at = page.evaluate("() => [document.activeElement.getAttribute('aria-label'), document.activeElement.getBoundingClientRect().top < innerHeight]")
+            described = page.evaluate("() => $(document.activeElement.getAttribute('aria-describedby')).textContent")
+            page.fill("[aria-label=Letter]", "I write state estimators for field robots.")
+            page.wait_for_function("() => !document.querySelector('.profile-unwritten')")
+            typed = read()
+            page.fill("[aria-label=Letter]", " ")
+            page.wait_for_selector(".profile-unwritten")
+            page.click(".profile-unwritten a")
+            page.wait_for_function("() => location.hash === '#settings/run'")
+            return before, at, described, typed
+
+        (aside, foot), at, described, (written, _) = self.browse(look)
+        self.assertIn("Not written yet. Every letter starts from this one.", aside)
+        self.assertNotIn("Passes", aside.split("cover-letter.md")[1])
+        self.assertEqual(foot, "Still to write: the cover letter.")
+        self.assertEqual(at, ["Letter", True])
+        self.assertIn("Not written yet.", described)
+        self.assertIn("Passes the fact check.", written.split("cover-letter.md")[1])
+
+    def test_with_letters_off_an_empty_one_isnt_missing(self):
+        self.imported()
+        config = tomledit.set_value(profile.read("config"), "run", "cover_letters", False)
+        profile.write({"config": config}, profile.versions(), "test")
+        self.assertFalse(steps.view()["letter_unwritten"])
+        self.assertFalse(steps.draft("masters", {}, profile.versions())["preview"]["letter"]["unwritten"])
+        self.assertEqual(self.step("masters")["status"], "set")
+
+    def test_when_setup_ends_focus_is_on_the_line_that_says_so(self):
+        # A keyboard or a screen reader was left on the word Profile, with nothing said (r3/findings-ux.md).
+        finished = {step["id"]: (step["id"] != "companies", "") for step in profile.STEPS}
+        for patcher in (mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=finished)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/companies")
+            page.fill("input[aria-label='A careers page address']", "boards.greenhouse.io/northfield")
+            page.wait_for_selector("text=Add to the watchlist")
+            page.fill("input[aria-label=\"The company's name\"]", "Northfield Robotics")
+            page.press("input[aria-label=\"The company's name\"]", "Enter")
+            heading = page.inner_text("h3:has-text('Watched boards')")
+            back = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+            finished["companies"] = (True, "")
+            page.click(".profile-foot button:has-text('Save and finish')")
+            page.wait_for_selector(".profile-setup.done")
+            page.wait_for_timeout(400)
+            return heading, back, page.evaluate("() => document.activeElement.textContent")
+
+        heading, back, at = self.browse(look)
+        self.assertEqual(heading, "Watched boards (1)")  # Enter adds, as it does in the other boxes.
+        self.assertEqual(back, "A careers page address")
+        self.assertEqual(at, "Every required section is set")
 
     def test_a_board_checked_by_hand_is_named_not_counted(self):
         def said(boards, watch=None):
