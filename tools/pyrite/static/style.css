@@ -1028,7 +1028,8 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 
 /* A draft's own text on its panel, and the boxes that edit it. */
 .draft-text summary { cursor: pointer; padding: 4px 0; }
-.draft-drawn.prose { margin: 4px 0 8px; max-height: 420px; }
+.draft-drawn.prose { margin: 4px 0 8px; max-height: none; overflow: visible; }
+.send-it > p { margin-top: 8px; }
 .draft-drawn h4 { font-size: 18px; }
 .draft-drawn h5 { padding-bottom: 2px; border-bottom: 1px solid var(--line-strong); }
 .draft-drawn h6 { font-size: 13px; }

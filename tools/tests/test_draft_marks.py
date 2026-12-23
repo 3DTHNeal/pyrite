@@ -228,6 +228,28 @@ class WholeReason(Browser):
                 self.assertEqual((cut, more), ([False, False], False))
                 self.assertRegex(said, r"After Quill Robotics: both are strong fits, and Sunnydale is a city you prefer \(priority \d+ to \d+\)\.")
 
+    def test_no_font_leaves_a_reason_cut_with_no_way_to_open_it(self):
+        # CI's only font is wider than most, and in it the first draft's reason took a third line. So this stretches the text.
+        self.conn.execute("UPDATE jobs SET fit_reason = '', notes = ? WHERE id = ?", ("Ask about the test rig. " * 40, self.halcyon))
+        self.conn.commit()
+        for width in (1280, 900, 390):
+            with self.subTest(width=width):
+                stuck = self.page(lambda page, dialogs: page.evaluate("""() => {
+                  const whys = [...document.querySelectorAll("#orders .group-items .why")];
+                  for (const el of whys) el.style.letterSpacing = ".15em";
+                  const opens = (li) => [...li.querySelectorAll(".reason-toggle")].some((el) => el.checkVisibility());
+                  return whys.map((el) => el.scrollHeight > el.clientHeight + 1 && !opens(el.closest("li")));
+                }"""), width=width, height=800)
+                self.assertEqual(stuck, [False, False])
+
+    def test_a_long_note_in_a_reasons_place_is_cut_short_in_words(self):
+        # Nothing cuts a Send item on the page, and the note is whole in the job's panel.
+        self.conn.execute("UPDATE jobs SET fit_reason = '', notes = ?", ("Ask about the test rig. " * 40,))
+        self.conn.commit()
+        for order in server.build_state(self.conn, CFG)["orders"]:
+            if order["kind"] == "Send":
+                self.assertLess(len(order["detail"]), 400, order["detail"])
+
     def test_a_phone_shows_it_in_one_press_that_a_refresh_keeps(self):
         def look(page, dialogs):
             before = page.locator(self.WHY).evaluate_all(self.CUT)
@@ -248,6 +270,17 @@ class WholeReason(Browser):
         self.assertEqual(focused, "Less")
         self.assertTrue(wide)
         self.assertFalse(drawer)  # The reason opens in place, not the job.
+
+
+class FieldReport(Browser):
+    def test_its_words_start_at_the_edge(self):
+        # The space that keeps a screen reader from saying "nowJudged" was drawn at the start of the report's first line.
+        self.job("Quill Robotics", RESUME)
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, 'Judged 6 postings.')", (store.now(),))
+        self.conn.commit()
+        shown, read = self.page(lambda page, dialogs: (page.inner_text("#briefing"), page.text_content("#briefing")))
+        self.assertRegex(shown, r"^Field report, [^\n]+\nJudged 6 postings\.$")
+        self.assertRegex(read, r"\w Judged 6 postings\.$")
 
 
 class CloseDeadline(Browser):

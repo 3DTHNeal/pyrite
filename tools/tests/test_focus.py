@@ -181,6 +181,72 @@ class Closing(Focus):
                 self.assertTrue(words.startswith(word), words)
 
 
+    def test_go_to_from_the_side_menu_lands_on_the_title_too(self):
+        # The button it was opened from is still there, so focus went back to it, on a page it isn't about (#732).
+        def steps(page):
+            seen = {}
+            for word, address in (("export", "#profile/workspace"), ("prospects", "#radar"), ("glossary", "#help/words"), ("work history", "#profile/history"),
+                                  ("closed", "#archive"), ("claude usage", "#sources")):
+                page.evaluate("() => showTab('sources')")
+                page.focus(".rail [data-tab=sources]")
+                page.keyboard.press("Control+k")
+                page.wait_for_selector("#palette[open]")
+                page.keyboard.type(word)
+                page.wait_for_timeout(100)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(700)
+                seen[word] = (page.evaluate("() => location.hash").startswith(address), self.on(page)[:2], page.evaluate("""() => {
+                  const el = document.activeElement, box = el.getBoundingClientRect(); return !el.closest(".rail") && box.top >= 0 && box.bottom <= innerHeight; }"""))
+            return seen
+        for word, (there, (tag, words), seen) in self.keyboard(steps).items():
+            with self.subTest(word=word):
+                self.assertTrue(there)
+                self.assertIn(tag, ("H1", "H2"), words)
+                self.assertTrue(seen, words)
+
+    def test_go_to_you_took_back_leaves_you_in_the_box_you_were_typing_in(self):
+        def steps(page):
+            page.wait_for_selector("#profile-view input[type=text]")
+            page.locator("#profile-view input[type=text]").first.focus()
+            page.keyboard.type("x")
+            page.evaluate("() => { window.confirm = () => false; }")
+            page.keyboard.press("Control+k")
+            page.wait_for_selector("#palette[open]")
+            page.keyboard.type("work history")
+            page.wait_for_timeout(100)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(300)
+            return page.evaluate("() => location.hash"), self.on(page)[0]
+        self.assertEqual(self.keyboard(steps, "#profile/basics", "#profile-view h2"), ("#profile/basics", "INPUT"))
+
+    def test_a_link_out_of_a_job_opened_from_the_side_menu_lands_on_what_it_names(self):
+        # Closing the panel gave focus back to the menu button, and the page scrolled without it (#727).
+        def steps(page):
+            seen = []
+            for _again in (1, 2):  # The guide's page isn't loaded the first time, and is the second.
+                page.evaluate("() => showTab('pipeline')")
+                page.focus(".rail [data-tab=pipeline]")
+                page.evaluate("(id) => openJob(id)", self.jobs["Birch"])
+                self.panel_is(page, "Birch")
+                page.evaluate("() => { document.querySelector('#drawer').append(h('a', { href: '#help/dashboard/documents', id: 'out' }, 'assay')); }")
+                page.focus("#out")
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(700)
+                seen.append(self.on(page)[:2])
+            return seen
+        self.assertEqual(self.keyboard(steps), [["H3", "Documents"]] * 2)
+
+    def test_closing_a_job_opened_from_the_side_menu_by_going_back_gives_the_button(self):
+        def steps(page):
+            page.focus(".rail [data-tab=pipeline]")
+            page.evaluate("(id) => { location.hash = `#job-${id}`; }", self.jobs["Birch"])
+            self.panel_is(page, "Birch")
+            page.go_back()
+            page.wait_for_function("() => !openJobId")
+            return self.on(page)[0]
+        self.assertEqual(self.keyboard(steps), "BUTTON")
+
+
 class Redrawn(Focus):
     """A page drawn again keeps focus on the same control."""
 

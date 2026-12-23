@@ -13,6 +13,7 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import doctor, factsuggest, profile, score, server, steps, store, tomledit, update, workspace
+from pyrite.sections import companies
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -425,6 +426,14 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(said(["LinkedIn"]), "None watched yet, LinkedIn (check by hand)")
         self.assertEqual(said([]), "None watched yet")
         self.assertEqual(said(["LinkedIn", "Indeed", "Acme"], {"greenhouse": {"a": "A", "b": "B"}}), "2 watched, 3 to check by hand")
+
+    def test_the_demos_card_counts_the_boards_its_section_lists(self):
+        # The section shows the demo's own watchlist, and the card read search.toml, which watches none.
+        with mock.patch.object(profile.store, "IS_EXAMPLE", True):
+            said = next(s for s in profile.view()["steps"] if s["id"] == "companies")["summary"]
+            listed = len(companies._companies_view(profile._config(profile.read("config"))[0])["boards"])
+        self.assertGreater(listed, 1)
+        self.assertTrue(said.startswith(f"{listed} watched"), said)
 
     def test_to_do_and_profile_count_the_same(self):
         # #537: To do said 3 and Profile 4, and with an imported resume's offer standing To do had one of its own.

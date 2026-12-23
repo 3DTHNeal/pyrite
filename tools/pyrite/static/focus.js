@@ -173,6 +173,19 @@ function focusKeep() {
   if (target) focusPut(target, place.el);
 }
 
+// Puts focus on the title of the page on show, or in the guide on the heading asked for, for a page you came to from
+// somewhere that's still there to keep it, such as the rail (#727, #732). A page still loading has no title yet, so focus
+// is let go of, and focusKeep() puts it there once it's drawn.
+function focusOnTitle() {
+  const title = focusHeading(focusScope(null));
+  if (title) focusPut(title);
+  else {
+    document.activeElement.blur();
+    focusPlace = { layer: null, page: null };
+  }
+  if (!$("view-help").hidden && helpOnShow) helpScroll(helpAt.split("/")[1]);
+}
+
 // Whether focus is nowhere you put it: lost, or on a heading it was left on for want of anything nearer.
 function focusLost() {
   const had = document.activeElement;

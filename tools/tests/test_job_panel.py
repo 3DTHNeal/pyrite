@@ -945,6 +945,51 @@ class ConfirmSaid(Panel):
         self.assertEqual(seen, [["group", "The assay blocked this draft"]])
 
 
+HEAR = """() => { window.heard = []; new MutationObserver(() => { const t = document.getElementById('said').textContent;
+  if (t) window.heard.push(t); }).observe(document.getElementById('said'), { childList: true, characterData: true, subtree: true }); }"""
+
+
+class RefusalsAreSaid(Panel):
+    """What the panel shows of a refusal is read out too: its box isn't a live region, and focus is elsewhere (#726, #729)."""
+
+    def test_i_applied_on_a_draft_blocked_meanwhile_says_nothing_was_recorded(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+
+        def look(page, _dialogs):
+            page.evaluate(HEAR)
+            self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 77 rigs.\n")["ok"])
+            page.click("#drawer button.primary:text-is('I applied')")
+            page.wait_for_selector("#refresh-error .callout")
+            page.wait_for_timeout(300)
+            return " ".join(page.evaluate("window.heard")), page.inner_text("#refresh-error")
+        heard, shown = self.panel(look)
+        self.assertIn("Nothing was recorded.", shown)
+        self.assertRegex(heard, r"This draft was checked again\. 1 line is blocked\. That didn't go through\. .*Nothing was recorded\.$")
+        self.assertEqual(heard.count("Nothing was recorded"), 1)
+
+    def test_every_button_whose_error_shows_there_says_it(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        no = "async () => { act = async () => { throw new Error('Not now.'); }; jobAction = act; "
+        for press, said in (("tryAct(1, {})", "That didn't go through. Not now."),
+                            ("tryAct(1, {}, \"Couldn't write the fill sheet\")", "Couldn't write the fill sheet. Not now."),
+                            ("startAutofill(await api(`/api/job/${openJobId}`))", "Couldn't start filling the form. Not now."),
+                            ("removeJob(await api(`/api/job/${openJobId}`))", "Couldn't remove it. Not now."),
+                            ("startPrep(await api(`/api/job/${openJobId}`))", "Couldn't write the interview prep. Not now."),
+                            ("rewriteRefused(REWRITES.resume, 'Not now.')", "Couldn't start Refresh resume. Not now.")):
+            def look(page, _dialogs, press=press):
+                page.evaluate(HEAR)
+                page.evaluate(f"{no} await {press}; }}")
+                page.wait_for_timeout(300)
+                return page.evaluate("window.heard"), page.inner_text("#refresh-error")
+            with self.subTest(press=press):
+                heard, shown = self.panel(look)
+                self.assertEqual(heard, [said])
+                self.assertEqual(shown.split("\n")[0] + ". " + shown.split("\n")[-1], said)
+
+    def test_one_function_fills_the_box(self):
+        self.assertEqual(APP.count('fill($("refresh-error")'), 1)
+
+
 class CheckAgain(Panel):
     """Check again says what it found, as confirming a line does, and leaves focus on the verdict (#631)."""
     NUMBER = "- Ran 77 rigs."
@@ -993,7 +1038,7 @@ class CheckAgain(Panel):
     def test_a_check_that_was_refused_says_why_and_nothing_else(self):
         self.blocked()
         seen = self.again(refuse=True)
-        self.assertEqual(seen["heard"], [])
+        self.assertEqual(seen["heard"], ["Couldn't check this draft. Not now."])  # Read out as it's shown (#726).
         self.assertIn("Not now.", seen["error"])
 
 

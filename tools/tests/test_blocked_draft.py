@@ -4,6 +4,7 @@ says what the earlier tries were blocked for (#524). Nothing here changes a verd
 import contextlib
 import io
 import json
+import re
 import shutil
 import threading
 import unittest
@@ -378,6 +379,22 @@ class BlockedJob(ClaudeRun):
         self.assertTrue(all(error.startswith("Cover letter") for error in report["errors"]), report["errors"])
         self.assertEqual(self.detail()["blocked_fix"], "letter")
         self.assertEqual(self.todo()["detail"], "Refresh cover letter: 12 isn't in your facts.")
+
+    def test_a_contact_line_no_rewrite_can_reach_is_fixed_by_editing(self):
+        # Refresh resume leaves the letter as it is, so while the letter has the old contact line it can't pass (#725).
+        def moved(text):
+            return re.sub(r"^@ .*$", "@ Madison, WI | (555) 010-0143 | jordan.ellis@example.com", text, count=1, flags=re.M)
+        number = "\n- Ran 12 services.\n"
+        for name, resume, letter, fix, says in (
+                ("both", moved(RESUME), moved(support.LETTER), "edit", "Edit 2 lines the assay blocked."),
+                ("the letter's, and a number of the resume's", RESUME.rstrip("\n") + number, moved(support.LETTER), "edit", "Edit 2 lines the assay blocked."),
+                ("the letter's alone", RESUME, moved(support.LETTER), "letter", "Refresh cover letter: "),
+                ("the resume's alone", moved(RESUME), support.LETTER, "resume", "Refresh resume: "),
+                ("a number in each", RESUME.rstrip("\n") + number, support.LETTER.rstrip("\n") + "\n\nI ran 14 services.\n", "resume", "Refresh resume: ")):
+            with self.subTest(name):
+                self.blocked(resume, letter)
+                self.assertEqual(self.detail()["blocked_fix"], fix)
+                self.assertTrue(self.todo()["detail"].startswith(says), self.todo()["detail"])
 
     def test_several_lines_are_counted_as_the_panel_counts_them(self):
         self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services in 14 regions.\n")

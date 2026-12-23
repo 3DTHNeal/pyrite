@@ -580,7 +580,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "detail": joined(_deadline_text(job), job["changed_said"], "Check it again before you send it.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
-                  or job["notes"] or ("" if job.get("kept_copy") else "Read it through, then send."))
+                  or shorten(job["notes"] or "", ORDER_REASON) or ("" if job.get("kept_copy") else "Read it through, then send."))
         # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548). The first
         # is tagged Send first, and the one after it says the comparison (#635).
         why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""

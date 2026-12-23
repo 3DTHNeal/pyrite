@@ -723,8 +723,9 @@ function drawBriefing() {
   // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
   const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
   const body = reportWords(b.lost ? b.lost.detail : b.body);
-  // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), ...body);
+  // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
+  // "nowJudged". It's in that line, since at the start of the next one it shows.
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
   return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
@@ -932,7 +933,8 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" ? "whole-reason reason-open"
+    // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -3489,6 +3491,13 @@ async function dismissAlert(id) {
   }
 }
 
+// A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
+function panelRefused(what, why) {
+  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+  announce(`${what}. ${why}`);
+}
+
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
 // Answers whether it went through.
 async function tryAct(id, body, what = "That didn't go through", saves = []) {
@@ -3496,8 +3505,7 @@ async function tryAct(id, body, what = "That didn't go through", saves = []) {
     await act(id, body, saves);
     return true;
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    panelRefused(what, err.message);
     return false;
   }
 }
@@ -3511,7 +3519,7 @@ async function startAutofill(job) {
   try {
     await act(job.id, { action: "autofill" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't start filling the form"), h("p", {}, err.message)));
+    panelRefused("Couldn't start filling the form", err.message);
   }
 }
 
@@ -3608,11 +3616,9 @@ async function backToVerdict(id, saved) {
   else if (here) await redrawInPlace(id);
   if (refused) {
     const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
+    if (here) return panelRefused(what, refused);
     announce(`${what}: ${refused}`);
-    if (!here) return toast(`${what}: ${refused}`, null, false);
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, refused)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
-    return;
+    return toast(`${what}: ${refused}`, null, false);
   }
   const job = state.jobs.find((j) => j.id === id);
   const lead = `${saved ? "Saved, and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
@@ -3861,7 +3867,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (err.status === 409) await showWhatChanged(job.id);
     if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
+    panelRefused("That didn't go through", err.message);
     return;
   }
   const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
@@ -3897,7 +3903,7 @@ async function removeJob(job) {
   try {
     await jobAction(job.id, { action: "remove" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
+    panelRefused("Couldn't remove it", err.message);
     return;
   }
   // Whatever was typed for it goes with it.
@@ -4299,8 +4305,8 @@ const fileLink = (file, label = fileLabel(file), cls = "btn") => h("a", { class:
 // Workday mangles a PDF's line breaks, so it gets the Word file. Everywhere else the PDF looks the same for every reader.
 const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkdayjobs\.com/i.test(job.url || "") ? ".docx" : ".pdf");
 
-// The posting and the one file of each kind to upload, with every other file a click away.
-function applyRow(job, href) {
+// The posting and the one file of each kind to upload, with every other file a click away unless `rest` is false.
+function applyRow(job, href, rest = true) {
   const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
   // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
   const sent = sentDocs(job);
@@ -4321,8 +4327,20 @@ function applyRow(job, href) {
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
-    others.length ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
+    others.length && rest ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
       h("div", { class: "row" }, others.map((file) => fileLink(file, otherLabel(file))))) : null);
+}
+
+// Where Documents ends a draft to send: what To do's Send asks for once it's read (#728), with Overview's buttons. All are
+// plain, so I applied stays the one gold button.
+function sendBlock(job, href) {
+  const text = job.draft_text || {};
+  if (job.status !== "ready" || job.refreshing || job.posting_closed_at || (job.changed_since_check || []).length
+    || !(text.resume || text.letter) || (editingDrafts.has(job.id) && job.can_edit)) return null;
+  const buttons = applyRow(job, href, false);
+  if (!buttons.querySelector("a")) return null;
+  return h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
+    h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
 }
 
 // The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
@@ -4900,10 +4918,7 @@ function rewriteWaits(job) {
   return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
 }
 
-function rewriteRefused(kind, why) {
-  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, why)));
-  $("refresh-error").scrollIntoView({ block: "nearest" });
-}
+const rewriteRefused = (kind, why) => panelRefused(`Couldn't start ${kind.label}`, why);
 
 // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
 // the question of any rewrite, here and on Being tailored.
@@ -4996,8 +5011,7 @@ function answersBlock(job) {
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
-        fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't draft the answers"), h("p", {}, err.message)));
-        $("refresh-error").scrollIntoView({ block: "nearest" });
+        panelRefused("Couldn't draft the answers", err.message);
       }
     };
     form = h("div", { class: "stack" }, box, h("div", { class: "row" },
@@ -5025,14 +5039,14 @@ function draftBlock(job) {
   const text = job.draft_text || {};
   if (!text.resume && !text.letter) return null;
   if (editingDrafts.has(job.id) && job.can_edit) return draftEditor(job);
-  // The resume is open, to read, or the letter where it's the one that's blocked, or all there is. It scrolls in its own
-  // box, so the keyboard needs a stop on it.
+  // The resume is open, to read, or the letter where it's the one that's blocked, or all there is.
   const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
   // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
-  // what's found names them by number, as the boxes under Edit have them.
+  // what's found names them by number, as the boxes under Edit have them. Only that one scrolls in a box of its own (#731),
+  // so the keyboard needs a stop on it.
   const reads = job.frozen || (job.status === "ready" && !(job.changed_since_check || []).length);
   const body = (kind, label) => (reads
-    ? h("div", { class: "prose markdown draft-drawn", tabindex: "0", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
+    ? h("div", { class: "prose markdown draft-drawn", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
     : h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind]));
   const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label, body(kind, label)) : null);
   const edit = job.can_edit ? h("button", { class: "btn small", type: "button",
@@ -5162,9 +5176,7 @@ function draftEditor(job) {
       await act(job.id, { action: "edit_draft", base, ...edits() }, saves);
     } catch (err) {
       editingDrafts.set(job.id, base);
-      fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
-      $("refresh-error").scrollIntoView({ block: "nearest" });
-      announce(`Couldn't save the draft: ${err.message}`);
+      panelRefused("Couldn't save the draft", err.message);
       return;
     }
     // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
@@ -5200,8 +5212,7 @@ async function startPrep(job) {
     if (going) going.focus();
     announce("Claude is writing the interview prep brief. It takes a few minutes, and this says when it's done.");
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't write the interview prep"), h("p", {}, err.message)));
-    announce(`Couldn't write the interview prep: ${err.message}`);
+    panelRefused("Couldn't write the interview prep", err.message);
   }
 }
 
@@ -5500,6 +5511,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       job.status === "ready" ? null : toolsRow(job),
       refreshBlock(job),
       draftBlock(job),
+      sendBlock(job, href),
       overlapNote(job),
       answersBlock(job),
       job.status === "ready" ? toolsRow(job) : null,
@@ -5967,7 +5979,13 @@ function paletteGo(index) {
   $("palette").close();
   // A view or an action belongs to the page behind the job panel, so the panel closes first. A job opens in it.
   if (openJobId && !entry.job) closeDrawer();
+  const had = document.activeElement;
+  const at = tabAddress();
   entry.go();
+  // A page, a section or the guide opens on its title, unless it put focus somewhere itself (#732), or you chose to stay
+  // with what you're typing.
+  const stayed = tabAddress() === at && (profilePending || profileTyping());
+  if (["View", "Section", "Guide"].includes(entry.kind) && document.activeElement === had && !stayed) focusOnTitle();
 }
 
 // What the job panel covers while it's open.
@@ -6817,8 +6835,12 @@ function addressNamed() {
 async function followAddress() {
   const id = jobInAddress();
   if (!id) {
+    // A link out of a job's panel lands on what it names, though closing the panel gave focus back to what opened it
+    // (#727). Going back to the page the panel was over leaves it there.
+    const from = openJobId ? tabAddress() : null;
     if (openJobId) closeDrawer();
     showTab(addressNamed());
+    if (from !== null && tabAddress() !== from) focusOnTitle();
   } else if (id !== openJobId) {
     const opened = await openJob(id);
     if (opened) return;
