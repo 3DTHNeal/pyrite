@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, unenforced, util, worksearch, workspace
+from . import backup, blocked, coverage, dealbreakers, demo, doctor, factsdoc, gaps, schedule, score, settings, store, unenforced, util, worksearch, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -408,7 +408,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "ai_usage": _ai_usage_summary(cfg),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (where_said, _first_up(", ".join(where))),
-        "companies": (bool(watched or by_hand), _companies_said(cfg)),
+        "companies": (bool(watched or by_hand), _companies_said(demo.watching(cfg))),
         "priorities": (bool(cities or industries), f"{util.plural(cities, 'city', 'cities')}, {util.plural(industries, 'industry', 'industries')}"),
         "avoid": dealbreakers.summary(cfg),
         "tools": _tools_summary(),

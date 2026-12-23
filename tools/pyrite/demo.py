@@ -8,7 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import checks, mailtext
+from . import checks, mailtext, store
 from . import score as scoring
 from .store import REPLY_DETECTED, ROOT, SCORING_SETTINGS, SCORING_VERSION, log_event, set_meta, set_status
 
@@ -121,6 +121,13 @@ WATCH: dict[str, dict[str, Any]] = {
     "workday": {"contoso": {"name": "Contoso Machines", "wd": "wd5", "site": "External"},
                 "umbrella": {"name": "Umbrella Instruments", "wd": "wd1", "site": "Careers"}},
 }
+
+
+def watching(cfg: dict[str, Any]) -> dict[str, Any]:
+    """search.toml as Companies to watch and its card read it: the demo's watchlist in the demo, and as it is elsewhere."""
+    return {**cfg, "watch": WATCH} if store.IS_EXAMPLE else cfg
+
+
 # How many postings each watched board listed at the last pan, or why it failed.
 LISTED = {"greenhouse:acme": 41, "greenhouse:initech": 18, "lever:stark": 96, "ashby:cyberdyne": 57, "workday:contoso": 203}
 FAILED = {"workday:umbrella": "HTTPError: HTTP Error 503: Service Unavailable"}

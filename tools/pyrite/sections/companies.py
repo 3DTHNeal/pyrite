@@ -26,12 +26,6 @@ def _watching(cfg: dict[str, Any]) -> dict[tuple[str, str], Any]:
     return found
 
 
-def _shown(cfg: dict[str, Any]) -> dict[str, Any]:
-    """search.toml as the section reads it. The demo shows, and drafts against, the boards its Sources tab reads, which
-    the example's search.toml can't watch without asking real boards for companies that don't exist."""
-    return {**cfg, "watch": demo.WATCH} if store.IS_EXAMPLE else cfg
-
-
 def _board_form(kind: str, key: str, spec) -> dict[str, Any]:
     """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, a Lever board on
     Lever's EU site a table of name and eu, and every other board its company's name."""
@@ -111,7 +105,7 @@ def _source_status() -> dict[str, dict[str, Any]]:
 def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """The watched boards, the companies checked by hand and the Workday searches, as the section's form reads them."""
     status = _source_status()
-    cfg = _shown(cfg)
+    cfg = demo.watching(cfg)
 
     def ran(kind: str, key: str) -> dict[str, Any] | None:
         """A board's last run, with what it means when its feed said there's no board there, as the Sources tab says it."""
@@ -360,7 +354,7 @@ def _companies(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
     config = texts["config"]
     notes: list[str] = []
     count = 0
-    cfg = _shown(cfg)
+    cfg = demo.watching(cfg)
     watched = _watching(cfg)
     if "boards" in edits:
         config, changed, said, watched = _boards(config, cfg, edits["boards"])
