@@ -86,7 +86,7 @@ const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.ran
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
-    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next pan passes on it. Pick it if the posting is still open.`;
+    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Pick it if the posting is still open.`;
   }
   if (job.queue_skip === "dealbreaker") {
     const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
