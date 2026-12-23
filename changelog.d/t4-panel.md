@@ -13,3 +13,4 @@
 - A line blocked for a title is answered with the rule alone, "say it as the work you did, not as the title". The example made from the line was broken English for titles such as "Director of Firmware".
 - A draft that passed with a line you confirmed as honest says so each time you open it, and **I applied** no longer asks whether to record it "anyway" for that alone.
 - The order to send says what decided each draft's place in one sentence, such as "both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)". The one tagged **Send first** no longer repeats it.
+- To do says what to do about a blocked draft before why, in one short line, such as "Edit 1 line: 5 isn't in your facts, which say 3." It gave the finding first, and the step was often cut off.

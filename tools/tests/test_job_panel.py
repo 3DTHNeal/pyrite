@@ -406,8 +406,13 @@ class BlockedLines(BlockedPanel):
     def test_each_blocked_number_carries_the_fact_it_contradicts(self):
         job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
         values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
-        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers"})
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "says": "3"})
         self.assertNotIn("fact", values["12"])
+
+    def test_to_do_says_the_number_your_facts_give(self):
+        self.blocked("- Mentored 5 junior firmware engineers.")
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Blocked")
+        self.assertEqual(item["detail"], "Refresh resume: 5 isn't in your facts, which say 3.")
 
     def test_each_line_is_listed_once_with_the_section_it_fits(self):
         job = self.blocked("- Taught 240 undergraduate students and ran 77 Kubernetes labs.", "- Mentored 5 junior firmware engineers.",
