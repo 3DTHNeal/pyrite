@@ -6553,7 +6553,9 @@ function helpScroll(heading) {
   else window.scrollTo(0, 0);
   const title = target || $("help-page").querySelector("h1");
   if (document.activeElement && document.activeElement.matches(".help-pages-box")) return;
-  if (title && focusPlace && (focusLost() || $("view-help").contains(document.activeElement))) focusPut(title);
+  // What had focus may have gone with the panel or the view you came from, though the browser still names it (#704).
+  const lost = focusLost() || !focusShown(document.activeElement);
+  if (title && focusPlace && (lost || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 
 let helpAsked = 0;  // Which page was asked for last, so a slower answer for an earlier one isn't drawn over it.
