@@ -44,7 +44,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 
 ## Each Claude run
 
-Each of these goes to Anthropic, through Claude Code signed in to your own account, and the button that starts it says the same words before it starts.
+Each of these goes to Anthropic, through Claude Code signed in to your own account, and the button that starts it says so first, in these words or, where they're long, in short.
 
 | Run | What it sends |
 |---|---|

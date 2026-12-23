@@ -3,6 +3,7 @@ of what a run sends is read once, so each question opens with the question and t
 stop the run, and says what it sends after that in one short sentence, plus any note that's true only now and a pointer
 to Help's full list. Help keeps the full list. Tailor these now goes by the drafting part of the last run when it has
 none of its own."""
+import json
 import re
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from support import CFG
 
 from pyrite import sends, server, spend, store, tasks
 from test_call_limits import Calls, limited
+from test_job_panel import node
 from test_spend import Spend, limits
 
 QUESTION_FILES = [server.STATIC / "app.js", *sorted((server.STATIC / "stages").glob("*.js")),
@@ -33,7 +35,10 @@ class Lead(Spend):
     def test_a_one_job_run_leads_with_its_range(self):
         found = self.said("refresh")
         self.assertEqual(found["lead"], f"About 1 to 4 Claude calls: {spend.ACTIONS['refresh'].how}.")
-        self.assertTrue(found["more"].endswith(spend.ESTIMATE))
+        # The week in one sentence: the rest of what's known is under Claude usage (#608).
+        self.assertEqual(found["more"], "No Claude calls in the last 7 days.")
+        self.call("refresh", 60)
+        self.assertRegex(self.said("refresh")["more"], r"^In the last 7 days: 1 Claude call, [^.]+\.$")
 
     def test_nothing_waiting_leads_with_that(self):
         self.assertEqual(self.said("claude")["lead"], "Nothing is waiting, so it should make no Claude calls.")
@@ -100,7 +105,7 @@ class Brief(unittest.TestCase):
 
     def test_the_daily_runs_is_one_short_sentence(self):
         said = sends.brief(CFG, Path("/nowhere"))
-        for key in (tasks.CLAUDE, tasks.TAILOR):
+        for key in sends.BRIEF:
             with self.subTest(key=key):
                 self.assertTrue(said[key].startswith(sends.LEAD), said[key])
                 self.assertLessEqual(len(said[key].split()), 40, said[key])
@@ -109,7 +114,8 @@ class Brief(unittest.TestCase):
 
     def test_it_names_nothing_the_full_list_doesnt(self):
         for key, words in sends.BRIEF.items():
-            for part in ("fact bank", "run notes", "recent applications went", "drafts so far", "the posting"):
+            for part in ("fact bank", "run notes", "recent applications went", "drafts so far", "the posting", "resume", "cover letter", "notes",
+                         "earlier interview rounds", "questions you pasted", "line you typed"):
                 if part in words:
                     with self.subTest(key=key, part=part):
                         self.assertIn(part, sends.SENDS[key])
@@ -150,6 +156,66 @@ class Brief(unittest.TestCase):
         # Its question no longer lists all of it, so the item points at the page that does.
         self.assertNotIn("its question lists all of it", judge["detail"])
         self.assertIn(sends.TITLE, judge["detail"])
+
+
+class OneJobQuestions(Spend):
+    """The questions about one job, read whole (#608): the question and its estimate, what's kept in one sentence, the last
+    7 days in one, then what's sent. Refresh cover letter's ran to about 200 words before that."""
+    STAGES = {name: (server.STATIC / "stages" / f"{name}.js").read_text(encoding="utf-8") for name in ("replied", "interviewing", "tailoring")}
+
+    def asked(self, call: str, **job) -> list[str]:
+        """The paragraphs of the question `call` puts."""
+        for _ in range(3):
+            self.call("tailor", 60)
+        self.task(tasks.CLAUDE, began=90, ended=30)
+        runs = spend.estimates(self.conn, CFG)["runs"]
+        state = {"spend": {"runs": runs}, "sends": sends.view(CFG, Path("/nowhere")), "sends_brief": sends.brief(CFG, Path("/nowhere")), "jobs": []}
+        said = node(["SENDS_PAGE", "spendLead", "spendSaid", "sendsSaid", "REWRITES", "rewriteWaits", "editsLost", "startRefresh", "startPrep"],
+                    f"((state, job) => {{ globalThis.state = state; globalThis.window = {{ confirm: (text) => {{ globalThis.said = text; }} }}; "
+                    f"{call}; return globalThis.said; }})({json.dumps(state)}, {json.dumps({'status': 'ready', **job})})")
+        return said.split("\n\n")
+
+    def check(self, paragraphs: list[str], lead: str) -> None:
+        self.assertTrue(paragraphs[0].startswith(lead), paragraphs[0])
+        self.assertIn("? About 1 to ", paragraphs[0])
+        kept, week, sent = paragraphs[-3:]
+        for one in (kept, week):
+            self.assertEqual(len(re.findall(r"[.!?](?:\s|$)", one)), 1, one)
+        self.assertTrue(week.startswith("In the last 7 days: "), week)
+        self.assertTrue(sent.startswith(sends.LEAD), sent)
+        self.assertTrue(sent.endswith("Help › What leaves this computer has the full list."), sent)
+        self.assertLessEqual(len(" ".join(paragraphs[:-1]).split()), 85)
+        self.assertLessEqual(len(sent.split()), 45, sent)
+
+    def test_a_rewrite(self):
+        for which, file in (("resume", "resume.previous.md"), ("letter", "cover-letter.previous.md"), ("again", "cover-letter.previous.md")):
+            with self.subTest(which):
+                found = self.asked(f"startRefresh(job, '{which}')")
+                self.check(found, "Have Claude ")
+                self.assertEqual(len(found), 4)
+                self.assertIn("only if it passes the assay", found[1])
+                self.assertIn(file, found[1])
+
+    def test_what_only_this_draft_needs_said_stays(self):
+        found = self.asked("startRefresh(job, 'letter', { value: 'Lead with the test rig' })", hand_edited=True)
+        self.assertEqual(found[1], "Your line for it: “Lead with the test rig”")
+        self.assertIn("your edits won't be kept", found[2])
+        self.check([found[0], *found[3:]], "Have Claude ")
+        found = self.asked("startRefresh(job, 'letter')", resume_blocks=True)
+        self.assertTrue(found[0].startswith("The resume is blocked"))
+        self.check(found[1:], "Have Claude rewrite the cover letter anyway?")
+
+    def test_the_prep_brief(self):
+        self.assertIn("kept only if it passes the assay.", self.asked("startPrep(job)")[1])
+        self.check(self.asked("startPrep(job)", prep_file="prep.md"), "Have Claude write an interview prep brief")
+
+    def test_the_same_questions_elsewhere_and_draft_answers_have_the_same_middle(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        for name, text in {"app": app, **self.STAGES}.items():
+            for found in re.finditer(r'spendLead\((?:kind\.spend|"prep"|"answers")\)[^`]*`', text):
+                with self.subTest(name, found=found.group(0)[:60]):
+                    self.assertNotIn("uses your Claude plan", found.group(0))
+                    self.assertRegex(found.group(0), r"\\n\\n(?:[^.`]+\.|\$\{(?:kind\.)?kept\})\$\{spendSaid")
 
 
 class OnThePage(unittest.TestCase):

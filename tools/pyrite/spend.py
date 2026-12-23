@@ -193,8 +193,8 @@ def _limit_said(room: int | None, which: str, high: int, when: str = "") -> tupl
 def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch: int = 0) -> dict[str, Any]:
     """What each Claude button would spend, for the dashboard: by run, its calls low and high and `said`, the sentences
     its question adds. `lead` is the first of them, the estimate with any limit that would stop the run, which the
-    question puts straight after itself, and `more` the rest, what the last run used and the week's, which follow what
-    the run does (#574). `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find
+    question puts straight after itself, and `more` what follows what the run does: what the last run used and the
+    week's (#574), or on a run on one job the week's alone. `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find
     in line, and `batch` how many Tailor these now would write."""
     week = week_said(conn)
     found: dict[str, Any] = {}
@@ -212,8 +212,10 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
         none = ("No earlier Tailor these now to go by." if key == tasks.TAILOR else "No earlier run to go by." if key == tasks.CLAUDE
                 else "No earlier run of this kind to go by.")
         lead = " ".join(part for part in (head, stops) if part)
-        more = " ".join(part for part in (_history(last, none), week, tail) if part)
-        found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {more}",
+        rest = " ".join(part for part in (_history(last, none), week, tail) if part)
+        # A one-job run is small and asked for often, so its question has the week's use alone (#608).
+        more = week if key in ACTIONS and ACTIONS[key].started else rest
+        found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {rest}",
                       "short": _short(low, high, last, passing), **({"room": room} if key in LIMITED else {})}
 
     keep(tasks.CLAUDE, *_daily(cfg, judge, in_line))

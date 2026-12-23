@@ -4578,13 +4578,13 @@ const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).joi
 const REWRITES = {
   resume: { action: "refresh_resume", spend: "refresh", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
     question: "Have Claude rewrite this resume from the posting and your fact bank?",
-    kept: "The resume now is kept as resume.previous.md in its folder." },
+    kept: "The new resume replaces this one only if it passes the assay, and this one is kept as resume.previous.md." },
   letter: { action: "refresh_letter", spend: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
     question: "Have Claude rewrite this cover letter from the posting and your fact bank?",
-    kept: "The letter now is kept as cover-letter.previous.md in its folder." },
+    kept: "The new letter replaces this one only if it passes the assay, and this one is kept as cover-letter.previous.md." },
   again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
-    kept: "The resume and letter now are kept as resume.previous.md and cover-letter.previous.md in its folder." },
+    kept: "The new draft replaces this one only if it passes the assay, and this one is kept as resume.previous.md and cover-letter.previous.md." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
@@ -4619,9 +4619,9 @@ async function startRefresh(job, which, askEl) {
   const resumeFirst = which === "letter" && job.resume_blocks;
   const lead = resumeFirst ? "The resume is blocked, so this draft can't pass until the resume is fixed: Refresh resume or "
     + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
-  const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
-    + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
-  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
+  const kept = resumeFirst ? "The new letter is kept only if it passes the assay, with this one as cover-letter.previous.md, and a failed try "
+    + "doesn't count against the daily run's tries." : kind.kept;
+  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\n${kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
@@ -4683,7 +4683,7 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nEach answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
@@ -4894,8 +4894,8 @@ function draftEditor(job) {
 }
 
 async function startPrep(job) {
-  const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`;
+  const kept = job.prep_file ? "The new brief replaces this one only if it passes the assay." : "The brief is kept only if it passes the assay.";
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     // The brief it writes opens unfolded, where the run's note now is, rather than folded below the draft (round 3's

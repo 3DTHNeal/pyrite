@@ -384,7 +384,7 @@ function tailoringRefresh(job, detail) {
   const kind = busy ? rewriteOf(job) : REWRITES[(detail && detail.rewrite_fix) || "resume"];
   const button = stageAct(job, busy ? kind.running : kind.label, { action: kind.action }, {
     cls: "btn small", done: `Claude is rewriting the ${kind.noun} for ${job.company}. It replaces the draft only if it passes.`,
-    ask: `${kind.question}${spendLead(kind.spend)}${editsLost(detail || job)}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`,
+    ask: `${kind.question}${spendLead(kind.spend)}${editsLost(detail || job)}\n\n${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`,
     title: inDemo() ? DEMO_NO_RUNS : waits || `Claude rewrites the ${kind.noun} now, told what the assay found, up to three tries. Uses your Claude plan.` });
   button.disabled = busy || inDemo() || !detail || Boolean(waits);
   return tailoringNamed(button, job);
