@@ -7,7 +7,9 @@ which was sent. What's kept is one draft whole, never a mix, and a copy that giv
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
+import sys
 import unittest
 import unittest.mock as mock
 from contextlib import closing
@@ -121,15 +123,9 @@ class ACopyNothingRecorded(Copies):
 
     def left_by_an_undo_that_stopped(self):
         self.assertIsNone(self.press())
-        real = store.take_back_sent
-
-        def stops(*args):
-            real(*args)
-            raise Killed
-        with mock.patch.object(store, "take_back_sent", side_effect=stops), self.assertRaises(Killed):
+        with mock.patch.object(store, "take_back_sent", side_effect=Killed), self.assertRaises(Killed):
             self.undo()
-        self.assertEqual(self.which(), None)
-        self.undo()
+        self.assertEqual(self.which(), "v1")
 
     def left_by_an_undo_of_another(self):
         # The database put back is of the first I applied, and sent/ holds the second.
@@ -479,6 +475,137 @@ class TheRecordWinsOverTheFolder(Copies):
     def test_one_never_sent_has_nothing_to_settle(self):
         with self.assertRaisesRegex(ValueError, "hasn't been applied to"):
             self.keeps(keep="sent")
+
+
+class StoppedAtAnyStep(Copies):
+    """Undo and I applied, stopped at each line of tracking.py and store.py they run (#701). On record as sent, the files
+    are there; and no copy made before is ever lost."""
+
+    def stopped(self, **body):
+        """Press it from the same start again and again, stopped one line later each time, until it runs through. Yields
+        how many lines it ran."""
+        put_back, start = self.backup(), self.root / f"start-{'-'.join(body.values())}"
+        shutil.copytree(self.folder, start)
+        self.addCleanup(shutil.rmtree, start, True)
+        ours = {tracking.__file__, store.__file__}
+        for steps in range(1, 2000):
+            left = steps
+
+            def trace(frame, event, _arg):
+                nonlocal left
+                if frame.f_code.co_filename not in ours:
+                    return None
+                if event == "line":
+                    left -= 1
+                    if not left:
+                        raise Killed
+                return trace
+            was = sys.gettrace()
+            with closing(store.connect(self.db)) as page:
+                sys.settrace(trace)
+                try:
+                    server.apply_action(page, self.job, body, CFG)
+                    page.commit()
+                except Killed:
+                    pass
+                finally:
+                    sys.settrace(was)
+            yield steps
+            if left > 0:
+                return
+            put_back()
+            for path in self.folder.iterdir():
+                store._remove_folder(path) if path.is_dir() else path.unlink()
+            shutil.copytree(start, self.folder, dirs_exist_ok=True)
+        self.fail("it never ran through")
+
+    def kept_somewhere(self):
+        """Every draft held in the job's folder, wherever it is."""
+        return {self.which(path) for path in [self.folder, *(path for path in self.folder.iterdir() if path.is_dir())]}
+
+    def edited(self):
+        """The draft changed since, so what's in sent/ is the only copy of what went."""
+        self.resume.write_text("Edited since. <!-- v2 -->", encoding="utf-8")
+
+    def test_undo(self):
+        self.assertIsNone(self.press())
+        self.edited()
+        for steps in self.stopped(action="undo"):
+            with self.subTest(steps=steps):
+                row = self.row()
+                if row["applied_at"]:
+                    self.assertRecordIs("v1")
+                else:
+                    self.assertFalse(row["sent_files"])
+                # Whatever a stop left, the next I applied keeps the draft when you say so.
+                if self.row()["status"] == "ready" and self.which():
+                    self.assertIn("Which did you send", self.press() or "")
+        self.assertEqual((self.row()["status"], self.which()), ("ready", None))
+
+    def test_undo_of_a_copy_kept_over_one_you_made(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="draft"))
+        self.edited()
+        for steps in self.stopped(action="undo"):
+            with self.subTest(steps=steps):
+                self.assertIn("hand", self.kept_somewhere())
+                if self.row()["applied_at"]:
+                    self.assertRecordIs("v1")
+        self.assertEqual((self.row()["status"], self.which(), self.aside()), ("ready", "hand", {}))
+
+    def test_undo_of_one_you_made_yourself(self):
+        self.by_hand()
+        self.assertIsNone(self.press(keep="sent"))
+        for steps in self.stopped(action="undo"):
+            with self.subTest(steps=steps):
+                self.assertEqual(self.which(), "hand")
+        self.assertEqual(self.row()["status"], "ready")
+
+    def test_i_applied_over_a_copy(self):
+        self.by_hand()
+        for keep, kept in (("draft", "v1"), ("sent", "hand")):
+            for steps in self.stopped(**APPLIED, keep=keep):
+                with self.subTest(keep, steps=steps):
+                    self.assertIn("hand", self.kept_somewhere())
+                    if self.row()["applied_at"]:
+                        self.assertRecordIs(kept)
+            self.assertRecordIs(kept)
+            self.undo()
+            self.assertEqual(self.which(), "hand")
+
+    def test_the_files_on_record_put_back(self):
+        put_back = self.backup()
+        self.assertIsNone(self.press())
+        applied = self.backup()
+        put_back()
+        self.mark("v2")
+        self.assertIsNone(self.press(keep="draft"))
+        applied()
+        self.edited()
+        for steps in self.stopped(action="keep_sent"):
+            with self.subTest(steps=steps):
+                self.assertIn("v1", self.kept_somewhere())
+        self.assertRecordIs("v1")
+
+    def test_a_second_i_applied_as_undo_is_at_work_keeps_its_files(self):
+        self.assertIsNone(self.press())
+        real = store.connect
+        pressed = []
+
+        class Page(sqlite3.Connection):
+            def commit(page):
+                super().commit()
+                if not pressed and not self.row()["applied_at"]:
+                    pressed.append(self.press())  # Another tab, the moment Undo is on record.
+        with mock.patch.object(sqlite3, "connect", side_effect=lambda *a, **kw: self.connect(*a, factory=Page, **kw)):
+            page = real(self.db)
+        with closing(page):
+            server.apply_action(page, self.job, {"action": "undo"}, CFG)
+            page.commit()
+        self.assertEqual(pressed, [None])
+        self.assertRecordIs("v1")
+
+    connect = staticmethod(sqlite3.connect)
 
 
 class ACheckAgainReadsTheDraft(Copies):

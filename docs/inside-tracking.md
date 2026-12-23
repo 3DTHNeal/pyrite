@@ -49,7 +49,7 @@ The last row is deliberate: a match only adds a `reply_detected` line to the job
 
 Three things move a job backwards, each narrower than the last:
 
-- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** leaves `sent/` as it was before the press, and is refused once the job has rounds or people.
+- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** leaves `sent/` as it was before the press. It commits first and deletes the copies after (#701), since until then they may be the only copy of what you sent; one a stop leaves behind has nothing on record, as [below](#when-sent-and-the-database-disagree). It's refused once the job has rounds or people.
 - **Back a stage** (`back_a_stage()`) works only from Replied, Interviewing or Offer, and goes to the stage the timeline says came before.
 - **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, an accepted offer to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
 

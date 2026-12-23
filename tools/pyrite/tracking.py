@@ -7,6 +7,7 @@ sent one's, it can't be refreshed or edited from the dashboard any more.
 """
 import json
 import re
+import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -281,7 +282,7 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
 
 def undo(conn, job_id: int) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
-    most. Answers the status it went back to."""
+    most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
     try:
         kept = json.loads(job["undo"] or "null")
@@ -308,10 +309,23 @@ def undo(conn, job_id: int) -> str:
     log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
     copies = kept.get("sent")
     if not fields["sent_files"] and job["sent_files"] and job["app_folder"] and copies:
-        # The copies I applied made. Nothing went, so they aren't a record of anything. Last, and stopped before the
-        # commit, they're put back from the folder by their fingerprints (store.freeze_sent).
-        store.take_back_sent(job, copies["put"], copies["aside"])
+        _take_back(conn, job, copies)
     return str(fields["status"])
+
+
+def _take_back(conn, job, copies: dict[str, Any]) -> None:
+    """Delete the copies I applied made, once it's on record that nothing went (#701). While a job is on record as sent they
+    may be the only copy of what was: a stop before the commit leaves both, and one after it leaves a copy with nothing on
+    record, which the job says it has (store.kept_copy)."""
+    conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")  # So I applied, pressed again meanwhile, can't be recording these files.
+        if not get_job(conn, job["id"])["applied_at"]:
+            store.take_back_sent(job, copies["put"], copies["aside"])
+    except sqlite3.OperationalError:
+        pass  # The database is busy or its disk is full. It's undone, and the copy stays.
+    finally:
+        conn.rollback()  # Nothing was written: this only lets go.
 
 
 # The stages after hearing back, each with the one before it, for a job moved forward by mistake.
