@@ -145,7 +145,7 @@ def added_lines(old: str, new: str) -> list[str]:
 
 def confirmed_line(line: str) -> str:
     """What confirming a line lets drafts do, as a phrase that finishes "This code will ..."."""
-    return f"let drafts use the line “{line}” exactly as written, past the title and role checks, as a confirmed line"
+    return f"let drafts use the line “{line}” exactly as written, past the title, role and win checks, as a confirmed line"
 
 
 def summary(changes: dict[str, str], current: dict[str, str]) -> list[str]:

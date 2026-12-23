@@ -2724,7 +2724,7 @@ def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
 
 def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     """Confirm a line of a blocked draft as honest (#417): it goes into facts.md under "Confirmed lines", where it lets
-    that exact line through the title and role checks, and no other. Only a line the check blocks for a title or a role
+    that exact line through the title, role and win checks, and no other. Only a line the check blocks for one of them
     now, in the draft on disk, can be confirmed, and the line written is the one read from the draft, never text the
     page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused.
 
@@ -2755,7 +2755,7 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         entry = next((found for found in offered if found["text"] == line.strip()
                       and (not isinstance(where, str) or found.get("where") == where)), None)
         if entry is None:
-            raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
+            raise ValueError(f"That line isn't blocked for a title, a role or a win in {drafts.FILES[kind]} now, so there's "
                              "nothing to confirm. Reload the job to see where its draft stands.")
         if entry.get("refused"):
             raise ValueError(entry["refused"])

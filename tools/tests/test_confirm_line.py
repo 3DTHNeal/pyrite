@@ -440,6 +440,72 @@ class TheCheck(unittest.TestCase):
         self.assertTrue(any("'Firmware lead'" in error for error in check(smuggled)))
 
 
+FINALIST = "Best Paper finalist, ICRA 2024"
+WON_FACTS = FACTS.replace("## Leadership\n", f"- {FINALIST}\n\n## Leadership\n", 1)
+WON = "- Won Best Paper at ICRA 2024."
+WON_RESUME = RESUME.replace(FALSE_TITLE_LINE, WON, 1)
+
+
+class AWinTheRecordCallsLess(unittest.TestCase):
+    """A win the record gives only as a finalist blocks a draft, and the line can be confirmed as a title's can (#736)."""
+
+    def test_it_blocks_until_you_confirm_it_and_then_passes_as_written(self):
+        [error] = check(WON_RESUME, WON_FACTS)
+        self.assertIn("claims a win in", error)
+        self.assertEqual([(entry["text"], entry["errors"], entry["still"]) for entry in listed(WON_RESUME, WON_FACTS)], [(WON, [error], [])])
+        facts = confirmed.add(WON_FACTS, WON)
+        self.assertEqual(check(WON_RESUME, facts), [])
+        self.assertEqual(listed(WON_RESUME, facts), [])
+        for line in ("- Took Best Paper at ICRA 2024.", "- Won Best Paper at ICRA 2024"):
+            with self.subTest(line):
+                self.assertEqual(len(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts)), 1)
+
+    def test_a_letter_is_blocked_for_it_and_can_confirm_it_too(self):
+        line = "I won Best Paper at ICRA 2024."
+        letter = support.LETTER.replace("I would welcome a conversation", f"\n\n{line}\n\nI would welcome a conversation", 1)
+        self.assertIn(line, letter)
+        self.assertEqual(len(check(letter, WON_FACTS, kind="cover-letter.md")), 1)
+        self.assertEqual([entry["text"] for entry in offered(letter, WON_FACTS, "cover-letter.md")], [line])
+        self.assertEqual(check(letter, confirmed.add(WON_FACTS, line), kind="cover-letter.md"), [])
+
+    def test_the_line_that_says_what_the_record_says_isnt_offered(self):
+        # The finding quotes the record's own words, and a line that says them claims nothing.
+        resume = WON_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", f"- {FINALIST}", 1)
+        self.assertEqual([entry["text"] for entry in listed(resume, WON_FACTS)], [WON])
+
+    def test_a_line_whose_quote_isnt_as_written_is_still_offered(self):
+        # With a citation in it, or longer than a finding quotes, or naming the company applied to.
+        facts = WON_FACTS.replace(f"- {FINALIST}", f"- {FINALIST} {{#paper}}", 1)
+        for line in ("- Won Best Paper at ICRA 2024 [#paper].", "- Won the **ICRA 2024** Best Paper Award.",
+                     "- " + "Built and tested the firmware for the robots in the lab, " * 3 + "and won Best Paper at ICRA 2024."):
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+                self.assertEqual([entry["text"] for entry in offered(resume, facts) if any("win" in error for error in entry["errors"])], [line])
+
+    def test_a_line_blocked_for_a_title_and_a_win_is_offered_once_for_both(self):
+        line = "- Firmware lead who won Best Paper at ICRA 2024."
+        resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+        [entry] = listed(resume, WON_FACTS)
+        self.assertEqual(len(entry["errors"]), 2, entry)
+        self.assertEqual(check(resume, confirmed.add(WON_FACTS, line)), [])
+
+    def test_confirming_leaves_its_numbers_and_what_you_never_claim(self):
+        line = "- Won Best Paper at ICRA 2024 over 731 papers."
+        resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+        [entry] = offered(resume, WON_FACTS)
+        self.assertTrue(any("731" in still for still in entry["still"]), entry)
+        self.assertTrue(any("731" in error for error in check(resume, confirmed.add(WON_FACTS, line))))
+        line = f"- Won Best Paper at ICRA 2024 for {support.CONFIDENTIAL}."
+        self.assertIn("Do not use", refused(RESUME.replace(FALSE_TITLE_LINE, line, 1), WON_FACTS)[line])
+
+    def test_a_finding_says_what_the_record_calls_it(self):
+        [entry] = listed(WON_RESUME, WON_FACTS)
+        self.assertEqual(checks.wins_claimed([*entry["errors"], "Resume names terms not in your approved sources: Award."]),
+                         [{"called": "finalist", "fact": FINALIST}])
+        self.assertEqual(checks.titles_claimed(entry["errors"]), [])
+        self.assertEqual(checks.wins_claimed(check(BLOCKED_RESUME)), [])
+
+
 class TheFactBank(unittest.TestCase):
     def test_the_section_goes_before_do_not_use_with_a_note_saying_what_it_is(self):
         facts = confirmed.add(FACTS, HONEST)
@@ -488,7 +554,7 @@ class OnlyYou(unittest.TestCase):
     def test_adding_a_confirmation_loosens_the_check_and_taking_one_off_doesnt(self):
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(confirm.loosening("facts", FACTS, facts),
-                         [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title and role checks, as a "
+                         [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title, role and win checks, as a "
                           "confirmed line"])
         self.assertEqual(confirm.loosening("facts", facts, FACTS), [])
         # However it's written in: by hand, as text, without the note.
@@ -650,6 +716,20 @@ class Action(Dashboard):
         self.assertEqual(job["record_titles"], ["Principal Firmware Engineer", "Firmware Engineering Manager",
                                                 "Senior Firmware Engineer", "Embedded Software Engineer"])
 
+    def test_a_line_blocked_for_a_win_says_what_the_record_calls_it(self):
+        """The panel's question quotes the record, and To do says why, not that a role isn't on record (#736)."""
+        facts = WORKSPACE / "profile" / "facts.md"
+        facts.write_text(WON_FACTS.replace("\n", self.eol), encoding="utf-8", newline="")
+        (self.folder / "resume.md").write_text(WON_RESUME, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        job = self.call(f"/api/job/{self.job}")[1]
+        [entry] = job["confirmable"]["resume"]
+        self.assertEqual((entry["titles"], entry["wins"]), ([], [{"called": "finalist", "fact": FINALIST}]))
+        self.assertEqual(job["blocked_fix"], "confirm")
+        [item] = [order for order in server.build_state(self.conn, CFG)["orders"] if order["kind"] == "Blocked"]
+        self.assertEqual(item["detail"], "Confirm or change 1 line: it claims a win, but your record says finalist.")
+
     def test_the_titles_a_finding_names_are_read_back_as_written(self):
         said = ["Resume gives a title your record doesn't hold: 'Controls Engineer'. Use a title from your role headings.",
                 "Resume gives a title your record doesn't hold: \"Director's Deputy\", where it says 'the Director's Deputy'.",
@@ -661,8 +741,8 @@ class Action(Dashboard):
     def test_confirming_waits_for_the_code_then_writes_the_line_and_logs_it(self):
         status, data = self.call("/api/facts/confirm-line", self.body())
         self.assertEqual(status, 428)
-        self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title "
-                                           "and role checks, as a confirmed line"])
+        self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title, "
+                                           "role and win checks, as a confirmed line"])
         self.assertEqual(profile.read("facts"), self.facts)
         status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": data["request_id"], "code": "000000"})
         self.assertEqual((status, data.get("code_failed")), (403, True))

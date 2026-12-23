@@ -395,9 +395,9 @@ A draft that passed after the assay blocked a try at it says which try passed an
 
 A rewrite that ends with its note still on screen puts you on the verdict, or on why it failed. Once passed, one line under it says which file keeps the version before. If you've gone on to something else, you stay there.
 
-For a draft blocked for a title or a role, each line that's the cause has **This line is honest** right under it. For a line that gives a title your record doesn't hold, first comes the title it calls you and that you can say it as the work instead, with **Edit the draft** before **This line is honest**, whose question names that title and your record's titles.
+For a draft blocked for a title, a role or a win, each line that's the cause has **This line is honest** right under it. For a line that gives a title your record doesn't hold, first comes the title it calls you and that you can say it as the work instead, with **Edit the draft** before **This line is honest**, whose question names that title and your record's titles. For a line that claims a win your record calls less, such as finalist, both quote your record's line.
 
-**What it's blocked for** is folded, and what confirming does is in three points. Confirming asks for a code and adds the line to `facts.md` under **Confirmed lines**, past the title and role checks only, then checks the draft again by itself and says what that found. A line that can't be confirmed says why ([The assay](assay.md)).
+**What it's blocked for** is folded, and what confirming does is in three points. Confirming asks for a code and adds the line to `facts.md` under **Confirmed lines**, past the title, role and win checks only, then checks the draft again by itself and says what that found. A line that can't be confirmed says why ([The assay](assay.md)).
 
 The rest, in order:
 
@@ -424,7 +424,7 @@ The ways past a blocked number or term depend on who wrote the line. On a draft 
 
 **Save and go back to the job** checks the draft again by itself, which uses none of the daily run's tries, and opens the job at the verdict.
 
-A line your record goes against isn't offered: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead.
+A line your record goes against isn't offered to your fact bank: a win your sources call a finalist, a credit they say was shared, or anything under Do not use or Unsupported. The panel says why instead.
 
 ### Posting
 

@@ -803,7 +803,7 @@ class InTheBrowser(Base):
         # One sentence and three short points, what confirming allows, what's still checked and where it's kept, with
         # the rest folded under More.
         self.assertEqual(len(seen["points"]), 3, seen["points"])
-        self.assertIn("title and role checks", seen["points"][0])
+        self.assertIn("title, role and win checks", seen["points"][0])
         self.assertIn("numbers, terms and citations", seen["points"][1])
         self.assertIn("Confirmed lines", seen["points"][2])
         self.assertLessEqual(len(" ".join([seen["lead"], *seen["points"]]).split()), 70)

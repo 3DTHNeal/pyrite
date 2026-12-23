@@ -395,3 +395,25 @@ class TitleConfirm(Browser):
         self.assertTrue(focused)
         # Cancelled, so nothing was confirmed.
         self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+    def test_a_win_the_record_calls_less_is_asked_about_with_the_records_line(self):
+        facts = WORKSPACE / "profile" / "facts.md"
+        self.addCleanup(facts.write_bytes, facts.read_bytes())
+        facts.write_text(facts.read_text(encoding="utf-8").replace("## Leadership\n", "- Best Paper finalist, ICRA 2024\n\n## Leadership\n", 1), encoding="utf-8")
+        job = self.job("Kestrel Controls", RESUME.replace("- Software lead on 3 robot launches.", "- Won the ICRA 2024 Best Paper Award.", 1))
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            item = page.locator("#drawer .confirm-list li").first
+            note = item.locator(".confirm-as-work").inner_text()
+            buttons = item.locator(".row button").all_inner_texts()
+            item.locator("button:text-is('This line is honest')").click()
+            return note, buttons, dialogs, page.locator("#drawer .confirm-pointer").all_inner_texts()
+        note, buttons, dialogs, pointer = self.page(look)
+        self.assertEqual(note, "This line claims a win, and your record says finalist: “Best Paper finalist, ICRA 2024”. If that's right, "
+                               "say so in the line instead.")
+        self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
+        self.assertTrue(dialogs[0].startswith("Your record says finalist: “Best Paper finalist, ICRA 2024”. Confirm only if you won.\n\n"
+                                              "Confirm this line of resume.md as honest, exactly as written?"), dialogs[0])
+        self.assertEqual(pointer, ["1 line to confirm, below. It's blocked for a win your record doesn't give."])

@@ -1,14 +1,14 @@
-"""Lines you confirmed as honest: a line of a draft the fact check blocked for a title or a role, which you said is
-true as written.
+"""Lines you confirmed as honest: a line of a draft the fact check blocked for a title, a role or a win, which you
+said is true as written.
 
-The title and role rules lean one way on purpose, so now and then they block a true line. Rather than loosen a rule for
+The title, role and win rules lean one way on purpose, so now and then they block a true line. Rather than loosen a rule for
 every draft, you confirm that one line, and it's written into the fact bank under its own heading, "Confirmed lines",
 where you can read it, change it or take it off like any other line there.
 
 A confirmed line is no source. Its words, titles and numbers approve nothing anywhere else, so it's left out of the
 sources every check reads, as "Do not use" and "Unsupported" are. It only lets through a line of a draft that reads the
-same, character for character once markup and citations are out: that line skips the title and role checks, and
-nothing else. Its numbers still need the fact bank, its terms a source and its citations a fact, and "Do not use" and
+same, character for character once markup and citations are out: that line skips the title, role and win
+checks, and nothing else. Its numbers still need the fact bank, its terms a source and its citations a fact, and "Do not use" and
 "Unsupported" stay absolute, so a line that names either can't be confirmed, and a confirmed line that names one is
 still blocked for it.
 
@@ -24,9 +24,9 @@ from assay.text import disguises
 TITLE = "Confirmed lines"
 # The section, at any heading level, as the assay finds "Do not use": its heading starts with these words.
 SECTION = re.compile(r"\W*confirmed[- ]lines?\b", re.I)
-EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when the fact check blocked them for a title "
-           "or a role. Each lets through only a draft line that reads exactly the same, where the note after it says it "
-           "sat, past the title and role checks, and "
+EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when the fact check blocked them for a title, "
+           "a role or a win. Each lets through only a draft line that reads exactly the same, where the note after it says it "
+           "sat, past the title, role and win checks, and "
            "approves nothing else: not its titles, words or numbers anywhere else. Take a line off to block it again. -->")
 # A resume line is a sentence or two. One this long was pasted, and is too long to read through before confirming it.
 MAX_LINE = 600

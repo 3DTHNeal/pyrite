@@ -3758,7 +3758,7 @@ function stuckBlock(job) {
 // as each does, and says the draft now is kept beside the new one.
 const BLOCKED_FIX = {
   confirm: { label: (job) => (blockedLines(job) > 1 ? "Review the blocked lines" : "Review the blocked line"),
-    title: "A line was blocked for a title or a role. If it's true as written, confirm it; if not, change it.",
+    title: "A line was blocked for a title, a role or a win. If it's true as written, confirm it; if not, change it.",
     // The box, not its button: This line is honest lets a claim past the check, so the line is read first (#641).
     run: (job) => goToFix(job, "#drawer .confirm-lines") },
   resume: { label: () => REWRITES.resume.label, title: "Have Claude rewrite the resume, with what to change from Documents if you typed it. "
@@ -3771,7 +3771,16 @@ const BLOCKED_FIX = {
     run: recheck },
 };
 
-const blockedLines = (job) => Object.values(job.confirmable || {}).flat().filter((entry) => !entry.refused && !entry.later).length;
+// What lines to confirm are blocked for, in a few words. A win is one the record calls less, as "finalist".
+function blockedFor(entries) {
+  const wins = entries.some((entry) => (entry.wins || []).length);
+  const others = entries.some((entry) => entry.errors.length > (entry.wins || []).length);
+  return wins && others ? "a title, a role or a win" : wins ? "a win your record doesn't give" : "a title or a role";
+}
+
+const toConfirmLines = (job) => Object.values(job.confirmable || {}).flat().filter((entry) => !entry.refused && !entry.later);
+
+const blockedLines = (job) => toConfirmLines(job).length;
 
 function blockedFixButton(job) {
   const fix = BLOCKED_FIX[job.blocked_fix];
@@ -4497,7 +4506,7 @@ function blockedList(job, list) {
   if (job.status !== "needs_fix") return list(job.check_result.errors, (job.check_where || {}).errors);
   const confirm = (job.confirm_covers || []).some(Boolean) ? blockedLines(job) : 0;
   const pointer = confirm ? h("p", { class: "confirm-pointer" }, `${plural(confirm, "line")} to confirm, below. `
-    + `${confirm === 1 ? "It's" : "They're"} blocked for a title or a role.`) : null;
+    + `${confirm === 1 ? "It's" : "They're"} blocked for ${blockedFor(toConfirmLines(job))}.`) : null;
   const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
     .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
   const item = (line) => blockedLine(line, below.has(`${line.file}:${line.line}`));
@@ -4697,8 +4706,8 @@ function verdictBox(kind, heading, ...rest) {
 const confirmedLines = new Map();
 const confirmedOthers = new Map();
 
-// A line of a blocked draft that the title and role checks stop, which you can confirm as honest (#417). It goes into
-// facts.md under "Confirmed lines", where only that exact line passes those two checks: its numbers, terms and
+// A line of a blocked draft that the title, role and win checks stop, which you can confirm as honest (#417). It goes into
+// facts.md under "Confirmed lines", where only that exact line passes those checks: its numbers, terms and
 // citations are checked as before. The server decides which lines can be, and says why when one can't: a bare title,
 // or a line naming anything under Do not use or Unsupported, is listed without a button, and those past the first ten
 // are counted in one note.
@@ -4717,11 +4726,18 @@ function titleQuestion(titles, record) {
   return `This line calls you ${listed(titles.map(withArticle))}. ${held} Confirm only if you held ${titles.length === 1 ? "this title" : "these titles"}.\n\n`;
 }
 
-// The way past a title block that isn't confirming it: a note on saying it as the work, and Edit the draft before This
-// line is honest, so it's offered first (#580).
+// The same for a line that claims a win: what the record calls it, in its own words.
+const winQuestion = (wins) => (wins.length
+  ? `${wins.map((win) => `Your record says ${win.called}: “${win.fact}”.`).join(" ")} Confirm only if you won.\n\n` : "");
+
+// The way past a title or win block that isn't confirming it: a note on saying it as the work, or as the record has it,
+// and Edit the draft before This line is honest, so it's offered first (#580).
 function asWorkBlock(job, entry) {
-  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(entry.titles[0])}, a title your record doesn't hold. `
-    + "If you didn't hold it, say it as the work you did, not as the title.");
+  const note = [
+    entry.titles.length ? h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(entry.titles[0])}, a title your record doesn't hold. `
+      + "If you didn't hold it, say it as the work you did, not as the title.") : null,
+    ...entry.wins.map((win) => h("p", { class: "confirm-as-work" },
+      `This line claims a win, and your record says ${win.called}: “${win.fact}”. If that's right, say so in the line instead.`))].filter(Boolean);
   const edit = job.can_edit && !inDemo() ? h("button", { class: "btn", type: "button",
     title: "Change the line yourself. Saving checks it again, and keeps the file from before.",
     onclick: () => openEditor(job, true) }, "Edit the draft") : null;
@@ -4786,8 +4802,8 @@ function confirmLinesBlock(job) {
       const sits = entry.where ? ` It holds only there, ${entry.where}: moved anywhere else, it's checked as before.` : "";
       // A line that gives a title the record doesn't hold says which, and the record's, where the question is read
       // aloud, not only in the box above it (#580). Confirming stays your choice.
-      const titled = titleQuestion(entry.titles || [], job.record_titles || []);
-      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
+      const titled = titleQuestion(entry.titles, job.record_titles || []) + winQuestion(entry.wins);
+      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title, role and win checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
       if (!window.confirm(question)) {
         button.focus();
         return;
@@ -4831,35 +4847,36 @@ function confirmLinesBlock(job) {
         li.append(prompt);
       }
     } }, "This line is honest");
-    // The other honest way first, for a line that gives a title: say it as the work, in the editor (#580).
-    const asWork = (entry.titles || []).length ? asWorkBlock(job, entry) : null;
-    li.append(h("span", { class: "muted" }, where), quote, asWork ? asWork.note : null,
+    // The other honest way first, for a line that gives a title or claims a win: say what's true, in the editor (#580).
+    const asWork = entry.titles.length || entry.wins.length ? asWorkBlock(job, entry) : null;
+    li.append(h("span", { class: "muted" }, where), quote, ...(asWork ? asWork.note : []),
       h("div", { class: "row" }, asWork ? asWork.edit : null, button), error, ...still, findings);
     return li;
   };
   // The lines past the first ten offered are said once for each document, right after its own (#472, #484).
   const laterNote = (kind) => {
-    const lines = entries.filter((entry) => entry.later && entry.kind === kind).map((entry) => entry.line);
+    const later = entries.filter((entry) => entry.later && entry.kind === kind);
+    const lines = later.map((entry) => entry.line);
     if (!lines.length) return null;
     const one = lines.length === 1;
     const shown = lines.slice(0, 12).join(", ");
     return h("li", { class: "stack confirm-later" },
-      h("strong", {}, one ? "1 more line is blocked for a title or a role" : `${lines.length} more lines are blocked for a title or a role`),
+      h("strong", {}, `${one ? "1 more line is" : `${lines.length} more lines are`} blocked for ${blockedFor(later)}`),
       h("span", { class: "muted" }, `${DRAFT_FILES[kind]}, line${one ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`),
       h("p", {}, "They're offered once you've dealt with the lines above: confirm the ones that are true, then Check again. This many usually means the draft needs rewriting more than confirming line by line."));
   };
   const listed = Object.keys(DRAFT_FILES).flatMap((kind) => [
     ...entries.filter((entry) => !entry.later && entry.kind === kind).map(item), laterNote(kind)]);
-  const heading = offered.length === 0 ? "Blocked for a title or a role"
+  const heading = offered.length === 0 ? `Blocked for ${blockedFor(entries)}`
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   // The lines and their buttons first, then one sentence and three short points, and the rest under More (#532), so the
   // line in question is in view at 150% zoom.
   const block = h("div", { class: "stack" }, doneBlock, verdictBox("confirm-lines", heading,
     h("ul", { class: "confirm-list" }, listed),
     offered.length ? [
-      h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
+      h("p", { class: "confirm-lead" }, "The title, role and win checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },
-        h("li", {}, "lets that exact line, where it sits, pass the title and role checks;"),
+        h("li", {}, "lets that exact line, where it sits, pass the title, role and win checks;"),
         h("li", {}, "still checks its numbers, terms and citations, and nothing under Do not use or Unsupported can be confirmed;"),
         h("li", {}, "puts it in facts.md under “Confirmed lines”: take it off there, or under Advanced in Profile › Achievements.")),
       h("details", { class: "confirm-more" }, h("summary", {}, "More"),

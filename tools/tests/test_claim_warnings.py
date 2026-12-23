@@ -271,9 +271,9 @@ class WinsOverALesserHonour(unittest.TestCase):
     )
 
     def found(self, line, sources=None):
-        return checks.award_warnings(line, self.RECORD if sources is None else sources, "Resume")
+        return checks.award_errors(line, self.RECORD if sources is None else sources, "Resume")
 
-    def test_a_win_claimed_with_any_verb_warns_and_quotes_the_finalist_line(self):
+    def test_a_win_claimed_with_any_verb_is_found_and_quotes_the_finalist_line(self):
         for line, called in self.CLAIMED:
             with self.subTest(line):
                 warnings = self.found(line)
@@ -281,7 +281,7 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.assertIn("claims a win in", warnings[0])
                 self.assertIn(f"your sources say {called}: ", warnings[0])
 
-    def test_the_warning_quotes_the_whole_line_with_the_placing_in_it(self):
+    def test_it_quotes_the_whole_line_with_the_placing_in_it(self):
         line = "Took second place in 2021 and won the 2022 Madison robotics hackathon."
         self.assertIn(repr(line), self.found(f"- {line}")[0])
 
@@ -306,25 +306,26 @@ class WinsOverALesserHonour(unittest.TestCase):
             for line in ("- Won the Best Paper Award.", "- Took Best Paper.", "- Won the Best Paper Award at ICRA 2024."):
                 with self.subTest(term=term, line=line), mock.patch.object(checks, "_source_text", approved):
                     errors, warnings = corpus.draft_result("resume", line, (fact, "Award", term))
-                    self.assertEqual(len([warning for warning in warnings if "claims a win" in warning]), 1, warnings)
-                    self.assertFalse([error for error in errors if "Award" in error], errors)
+                    self.assertEqual(len([error for error in errors if "claims a win" in error]), 1, errors)
+                    self.assertFalse([error for error in errors if "Award" in error and "claims a win" not in error], errors)
         # The same words in the fact bank are a record of it.
         errors, warnings = corpus.draft_result("resume", "- Won the Best Paper Award at ICRA 2024.",
                                                (fact, "- Best Paper Award at ICRA 2024, for the second paper"))
-        self.assertFalse([warning for warning in warnings if "claims a win" in warning], warnings)
+        self.assertFalse([found for found in errors + warnings if "claims a win" in found], errors + warnings)
 
     def test_a_win_the_sources_hold_in_any_words_is_left_alone(self):
         for won in ("- Took Best Paper at IROS 2022", "- Best Paper, IROS 2022", "- Received Best Paper at IROS"):
             with self.subTest(won):
                 self.assertEqual(self.found("- Received Best Paper at IROS.", self.RECORD + won + "\n"), [])
 
-    def test_it_never_blocks_a_draft(self):
+    def test_it_blocks_a_draft_and_only_warns_on_an_answer(self):
+        # #736: the owner's choice. An answer has no line to confirm, so it would have no way past.
         facts = ("- Best Paper finalist, ICRA 2024",)
-        for kind in ("resume", "letter", "answer"):
+        for kind, blocks in (("resume", 1), ("letter", 1), ("answer", 0)):
             with self.subTest(kind=kind):
-                errors, warnings = corpus.draft_result(kind, "- Took Best Paper at ICRA 2024.", facts)
-                self.assertFalse([error for error in errors if "win" in error], errors)
-                self.assertEqual(len([warning for warning in warnings if "claims a win" in warning]), 1, warnings)
+                found = [len([said for said in part if "claims a win" in said])
+                         for part in corpus.draft_result(kind, "- Took Best Paper at ICRA 2024.", facts)]
+                self.assertEqual(found, [blocks, 1 - blocks])
 
     def test_a_long_line_takes_linear_time(self):
         for piece in ("Took Best Paper at ICRA 2024, ", "best ", "Best Paper ", "took the ", "Engineer of the ", "first Lakeshore ",
