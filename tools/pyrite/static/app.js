@@ -3816,14 +3816,16 @@ function passNotes(job) {
 }
 
 // Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no
-// longer covers the files, or passed them with something to read. It's the last moment that can reach you, and never
+// longer covers the files, or passed them with something to read. "Anyway" is for a warning, not for a line you confirmed
+// (#637). It's the last moment that can reach you, and never
 // more than a question: OK records it either way.
 function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
   const notes = passNotes(job);
+  const warned = ((job.check_result || {}).warnings || []).length > 0;
   return changed.length
     ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    : `${notes}Record that you applied to ${job.company} today${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: the files its pass covered, and those the question named as changed since.
@@ -4414,10 +4416,17 @@ function passedBlock(job) {
     // A pass with warnings says so in its first words, as the lists of drafts to send mark it (#582).
     ...(warned ? [`Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look`, h("p", {}, `Checked${when}. ${SINCE_CHECKED}`)]
       : ["The assay passed this draft", `${when}. ${SINCE_CHECKED}`]),
-    lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
-      + othersChecked(confirmedOthers.get(job.id))) : null,
+    confirmedNote(job.confirmed_in_draft || []),
+    lines.length && othersChecked(confirmedOthers.get(job.id)) ? h("p", {}, othersChecked(confirmedOthers.get(job.id))) : null,
     // Just confirmed here, the note above says why it passed now, and what blocked it was that line.
     lines.length ? null : retriedNote(job));
+}
+
+// The lines this draft passed with because you confirmed them, for as long as it holds them (#637).
+function confirmedNote(lines) {
+  if (!lines.length) return null;
+  if (lines.length === 1) return h("p", {}, `1 line passed because you confirmed it: “${lines[0]}”`);
+  return h("div", {}, h("p", {}, `${lines.length} lines passed because you confirmed them:`), h("ul", {}, lines.map((line) => h("li", {}, `“${line}”`))));
 }
 
 // 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.

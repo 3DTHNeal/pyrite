@@ -138,9 +138,11 @@ class AppliedQuestion(unittest.TestCase):
     def test_a_line_you_confirmed_is_named(self):
         said = self.ask(confirmed_in_draft=["Firmware lead on 3 launches."])
         self.assertTrue(said.startswith("It passed with a line you confirmed as honest: “Firmware lead on 3 launches.”\n\n"
-                                        "Record that you applied to Acme today anyway?"), said)
+                                        "Record that you applied to Acme today?"), said)
+        # "Anyway" is for a warning: confirming a true line is nothing to go against (#637).
         both = self.ask(confirmed_in_draft=["A lead.", "B lead.", "C lead."], check_result={"warnings": ["w"]})
         self.assertIn("worth a look: w.\n\nIt passed with 3 lines you confirmed as honest: “A lead.”, “B lead.” and 1 more\n\nRecord", both)
+        self.assertIn("today anyway?", both)
 
     def test_a_long_warning_is_cut_at_a_word(self):
         said = self.ask(check_result={"warnings": ["Resume " + "word " * 200, "x"]})
@@ -1016,6 +1018,41 @@ class BackFromTheFactBank(BlockedPanel):
             return (page.locator("#drawer .blocked-line").count(), page.evaluate("() => document.getElementById('said').textContent"),
                     page.locator("#toast").inner_text())
         self.assertEqual(self.panel(look), (1, *["Checked again. 1 line still blocked."] * 2))
+
+
+class ConfirmedInTheVerdict(Panel):
+    """The verdict on a draft that passed with a line you confirmed says so whenever you open it, not only right after (#637)."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def verdict(self) -> str:
+        return self.panel(lambda page, _dialogs: page.locator("#drawer .verdict").inner_text())
+
+    def test_it_keeps_the_line(self):
+        self.confirm(HONEST)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.verdict(), "The assay passed this draft just now. Nothing it was checked against has changed since.\n\n"
+                                         f"1 line passed because you confirmed it: “{HONEST[2:]}”")
+
+    def test_two_are_listed_and_none_says_nothing(self):
+        self.confirm(HONEST)
+        self.confirm(self.SECOND)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME.replace(HONEST, f"{HONEST}\n{self.SECOND}"))["ok"])
+        said = self.verdict()
+        self.assertIn("2 lines passed because you confirmed them:", said)
+        self.assertEqual((said.count(HONEST[2:]), said.count(self.SECOND[2:])), (1, 1))
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertNotIn("confirmed", self.verdict())
+
+    def test_right_after_confirming_it_says_it_once(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+
+        def look(page, _dialogs):
+            page.locator("#drawer .confirm-lines button[data-line]").first.click()
+            page.wait_for_selector("#drawer .callout.passed")
+            return page.locator("#drawer .callout.passed").inner_text()
+        said = self.panel(look)
+        self.assertEqual(said.count(HONEST[2:]), 1)
+        self.assertIn("1 line passed because you confirmed it", said)
 
 
 class ReviewTheLine(Panel):
