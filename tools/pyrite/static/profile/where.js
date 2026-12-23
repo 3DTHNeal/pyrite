@@ -24,11 +24,11 @@ profileStep("where", {
       elsewhere: ["", "kept, industry anywhere"], out: ["bad", "dropped"],
     };
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
-    const counted = h("div", { "aria-live": "polite" });
+    const counted = h("div", {});
     const around = h("div", { "aria-live": "polite" });
-    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack" });
     let last = null;
     let refused = "";
     const send = profileDrafter(ctx, (result, err) => {
@@ -92,20 +92,11 @@ profileStep("where", {
       callout.append(h("p", {}, h("a", { href: "#settings/ranking" }, "Settings › Cities and industries")));
     }
 
-    const adder = (placeholder, button, list) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
-        field.value = "";
-        field.focus();
-        draw();
-        changed(true);
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
+    const adder = (placeholder, button, list) => profileAdder(ctx, placeholder, button, (value) => {
+      if (!list.some((item) => item.toLowerCase() === value.toLowerCase())) list.push(value);
+      draw();
+      changed(true);
+    }, { whole: () => list === form.places });
 
     const toggle = (key, label) => {
       const box = h("input", { type: "checkbox", checked: form[key], disabled: off });
@@ -119,10 +110,10 @@ profileStep("where", {
     function showTest() {
       const test = last && last.test;
       if (!form.test.trim() || !test) {
-        fill(tested, h("p", { class: "muted" }, "Type a location to see how the filters would judge it."));
+        profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a location to see how the filters would judge it."));
         return;
       }
-      fill(tested,
+      profileFillTried(tested, form.test,
         h("p", { class: "row" }, kindPill(test.after),
           test.now !== test.after ? h("span", { class: "muted" }, "Before this change: ", kindPill(test.now)) : null),
         h("p", { class: "muted" }, test.why));
@@ -257,13 +248,13 @@ profileStep("where", {
       const near = last && last.where ? last.where.nearby : data.nearby;
       const reach = last && last.where ? last.where.radius_miles : data.radius_miles;
       if (!form.home.trim()) {
-        fill(around, h("small", { class: "muted" }, "Set where you live and how many miles count, and every town that close counts as local, without listing each one."));
+        profileFillLive(around, h("small", { class: "muted" }, "Set where you live and how many miles count, and every town that close counts as local, without listing each one."));
         return;
       }
       if (!near || !near.found) {
         // With the miles set too, the list is downloaded when you set them here or at the next check of the boards. Only
         // a try that failed says so: miles copied by init or written by hand haven't been tried yet.
-        fill(around, h("small", { class: "muted" }, near && near.unmeasured && near.failed
+        profileFillLive(around, h("small", { class: "muted" }, near && near.unmeasured && near.failed
           ? "Pyrite finds home on the Census Bureau's list of places, which couldn't be downloaded. The next check of the boards tries again."
           : near && near.unmeasured
             ? "Pyrite finds home on the Census Bureau's list of places, which the next check of the boards downloads."
@@ -273,7 +264,7 @@ profileStep("where", {
         return;
       }
       const towns = near.near ? near.near.towns : [];
-      fill(around,
+      profileFillLive(around,
         h("p", {}, "Home is ", h("b", {}, near.label), "."),
         reach && near.near ? h("p", { class: "muted" }, `${profileCount(near.near.count, "other place")} on the Census list ${near.near.count === 1 ? "is" : "are"} within ${reach} miles of home`,
           towns.length ? [", nearest first: ", towns.map((t) => `${t.name} (${t.miles} mi)`).join(", "), near.near.count > towns.length ? ", and more." : "."] : ".")

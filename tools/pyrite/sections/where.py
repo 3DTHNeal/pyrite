@@ -123,6 +123,8 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
             return mine
     if kind == "remote":
         return "It reads as a remote role open to you."
+    if kind == "unknown" and not remote and score.names_your_town(location, loc):
+        return "It names your town but no state, so it's kept as a place Pyrite isn't sure of."
     if kind == "unknown":
         return "It names no place to judge, so it's kept." if not location.strip() or score.MULTI_LOCATION.match(location) \
             else "It isn't one of your places, but you'll relocate, so it's kept."

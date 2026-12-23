@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import tomllib
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforc
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, backspaced, command_line
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, ConfigError, backspaced, command_line, parse_config
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -107,7 +108,7 @@ def example_settings_left(cfg: dict[str, Any], example: dict[str, Any]) -> str:
 
 def _text(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+        return util.read_edited(path).replace("\r\n", "\n").strip()
     except (OSError, UnicodeError):
         return None
 
@@ -681,6 +682,38 @@ def seed_still_example(root: Path) -> bool:
     return root.resolve() != EXAMPLE_ROOT and path.exists() and _text(path) == _text(EXAMPLE_ROOT / "profile" / "seed.toml")
 
 
+def read_seed(root: Path) -> list[dict[str, str]]:
+    """The applications in profile/seed.toml, each with its company and title. ConfigError says what's wrong with the
+    file in words that name it, for `pyrite seed` to stop on before any is imported and `pyrite doctor` to list."""
+    name = "profile/seed.toml"
+    try:
+        text = util.read_edited(root / name)
+    except UnicodeDecodeError:
+        raise ConfigError(f"{name} isn't saved as UTF-8. Save it as UTF-8 and try again.") from None
+    except OSError as err:
+        raise ConfigError(f"{name} can't be read ({err.strerror or err}).") from None
+    raws = parse_config(text, name).get("application", [])
+    if not isinstance(raws, list) or not all(isinstance(raw, dict) for raw in raws):
+        raise ConfigError(f"{name} needs [[application]], in two pairs of brackets, above each application.")
+    found = []
+    for at, raw in enumerate(raws, 1):
+        for key in ("company", "title"):
+            if not isinstance(raw.get(key), str) or not raw[key].strip():
+                raise ConfigError(f"Application {at} in {name} has no {key} in quotes, which each one needs.")
+        seed = dict(raw)
+        if seed.get("applied_on"):
+            try:
+                seed["applied_on"] = date.fromisoformat(str(seed["applied_on"])).isoformat()
+            except ValueError:
+                raise ConfigError(f"applied_on for {seed['company']} in {name} is {seed['applied_on']!r}, which needs to be a "
+                                  "day, as \"2026-11-02\".") from None
+        wrong = next((key for key in ("location", "url", "note", "folder", "pattern") if not isinstance(seed.get(key, ""), str)), None)
+        if wrong:
+            raise ConfigError(f"{wrong} for {seed['company']} in {name} needs to be text in quotes.")
+        found.append(seed)
+    return found
+
+
 def _seed_todos(root: Path) -> list[dict[str, Any]]:
     path = root / "profile" / "seed.toml"
     if not path.exists():
@@ -691,10 +724,10 @@ def _seed_todos(root: Path) -> list[dict[str, Any]]:
                  "title": "The applications you made before Pyrite are still the fictional example's.",
                  "detail": "They're only in the file profile/seed.toml. List yours there in a text editor, or delete it."}]
     try:
-        with path.open("rb") as handle:
-            seeds = tomllib.load(handle).get("application", [])
-    except (OSError, tomllib.TOMLDecodeError) as err:
-        return [{"what": "profile/seed.toml can't be read.", "fix": str(err), "detail": f"{err}. Fix it in a text editor."}]
+        seeds = read_seed(root)
+    except ConfigError as err:
+        fix = "`pyrite seed` imports none of it until it's fixed in a text editor."
+        return [{"what": str(err), "fix": fix, "detail": fix}]
     return [{"what": f"profile/seed.toml names the folder {seed['folder']}, which isn't in your workspace.",
              "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then.",
              "detail": "Fix its path in a text editor, or remove `folder` from that entry. `pyrite seed` skips it until then."}

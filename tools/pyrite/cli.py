@@ -10,7 +10,6 @@ import sqlite3
 import sys
 import textwrap
 import threading
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
@@ -1564,8 +1563,10 @@ def cmd_seed(args, conn):
     if doctor.seed_still_example(ROOT):
         sys.exit(f"{seed_path} is still the fictional example's, so its applications aren't yours and nothing was imported.\n"
                  "List the applications you made before Pyrite there, or delete it.")
-    with seed_path.open("rb") as handle:
-        seeds = tomllib.load(handle).get("application", [])
+    try:
+        seeds = doctor.read_seed(ROOT)
+    except store.ConfigError as err:
+        sys.exit(str(err))
     added, skipped = 0, []
     for seed in seeds:
         company, title = seed["company"], seed["title"]

@@ -66,6 +66,55 @@ class Seed(unittest.TestCase):
         self.assertIn("fictional example's", str(caught.exception.code))
         self.assertEqual(self.statuses(), {})
 
+    def seed_said(self, data):
+        """What `pyrite seed` and `pyrite doctor` say of a seed.toml that's these bytes."""
+        (self.root / "profile" / "seed.toml").write_bytes(data)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                cli.main(["seed"])
+                said = out.getvalue().strip()
+            except SystemExit as stop:
+                said = str(stop.code)
+        return said, [todo["what"] for todo in doctor._seed_todos(self.root)]
+
+    def test_a_seed_saved_by_a_windows_program_is_read(self):
+        # #700: a byte-order mark, as Windows PowerShell 5.1 writes, or \r\r\n ended in a traceback.
+        plain = SEED.replace("\r\n", "\n").encode()
+        for name, data in (("a byte-order mark", b"\xef\xbb\xbf" + plain.replace(b"\n", b"\r\n")),
+                           ("doubled line endings", plain.replace(b"\n", b"\r\r\n"))):
+            with self.subTest(name):
+                said, todos = self.seed_said(data)
+                self.assertRegex(said, r"^Added \d existing applications?\.$")
+                self.assertEqual(todos, [])
+                self.assertEqual(self.statuses(), {"Acme Robotics": "applied", "Hooli": "shortlisted"})
+                with contextlib.closing(store.connect(self.path)) as conn:
+                    conn.execute("DELETE FROM events")
+                    conn.execute("DELETE FROM jobs")
+                    conn.commit()
+
+    def test_a_seed_that_cant_be_read_says_why_in_a_sentence_naming_it(self):
+        one = b'[[application]]\ncompany = "Initech"\ntitle = "Engineer"\n'
+        for name, data, why in (
+            ("not TOML", b"[[application]]\ncompany Initech\n", "profile/seed.toml line 2: "),
+            ("left open", b'[[application]]\ncompany = """Initech\n', "profile/seed.toml: "),
+            ("UTF-16, as a redirect in PowerShell 5.1 saves", one.decode().encode("utf-16"), "profile/seed.toml isn't saved as UTF-8"),
+            ("no title", one + b'[[application]]\ncompany = "Hooli"\n', "Application 2 in profile/seed.toml has no title"),
+            ("a blank company", b'[[application]]\ncompany = " "\ntitle = "Engineer"\n', "Application 1 in profile/seed.toml has no company"),
+            ("a day that isn't one", one + b'applied_on = "last May"\n', "applied_on for Initech in profile/seed.toml is 'last May'"),
+            ("a number for a link", one + b"url = 4\n", "url for Initech in profile/seed.toml "),
+            ("one table, not a list", b'[application]\ncompany = "Initech"\ntitle = "Engineer"\n', "profile/seed.toml needs [[application]]"),
+        ):
+            with self.subTest(name):
+                said, todos = self.seed_said(data)
+                self.assertTrue(said.startswith(why), said)
+                self.assertNotIn("\n", said)
+                self.assertEqual(todos, [said])
+                self.assertEqual(self.statuses(), {})  # None of it is imported, not the ones above the fault either.
+
+    def test_a_day_written_without_quotes_is_a_day(self):
+        said, todos = self.seed_said(b'[[application]]\ncompany = "Initech"\ntitle = "Engineer"\napplied_on = 2026-11-02\n')
+        self.assertEqual((said, todos, self.statuses()), ("Added 1 existing application.", [], {"Initech": "applied"}))
+
     def test_a_folder_that_isnt_there_is_skipped_and_named_not_a_crash(self):
         (self.root / "profile" / "seed.toml").write_text(
             '[[application]]\ncompany = "Initech"\ntitle = "Engineer"\nfolder = "applications/gone"\n\n'
@@ -590,6 +639,20 @@ class NewWorkspace(unittest.TestCase):
     def test_a_guard_source_that_isnt_there_is_named(self):
         self.edit_config("heading_source = 'profile/resume.md'", "heading_source = 'profile/master.md'")
         self.assertTrue(any("heading_source" in what and "profile/master.md" in what for what in self.todos()))
+
+    def test_a_master_saved_with_a_mark_or_doubled_endings_reads_as_it_did(self):
+        # #700: a byte-order mark hid the name on the first line, so doctor and To do said it was missing.
+        for rel in ("resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            was = path.read_bytes()
+            path.write_bytes(was.replace(b"\r\n", b"\n") + b"\n")
+            before = self.todos()
+            plain = path.read_bytes()
+            for data in (b"\xef\xbb\xbf" + plain.replace(b"\n", b"\r\n"), plain.replace(b"\n", b"\r\r\n")):
+                with self.subTest(file=rel, start=data[:3]):
+                    path.write_bytes(data)
+                    self.assertEqual(self.todos(), before)
+            path.write_bytes(was)
 
     def test_a_seed_folder_that_isnt_there_is_named(self):
         (self.root / "profile" / "seed.toml").write_text(

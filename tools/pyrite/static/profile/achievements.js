@@ -76,7 +76,7 @@ profileStep("achievements", {
     }
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const built = h("div", { "aria-live": "polite" });
     const rules = h("ul", { class: "profile-rules" });
     let composed = null;
@@ -204,7 +204,7 @@ profileStep("achievements", {
     const inputs = {};
     function showBuilt() {
       if (!composed || !composed.text) {
-        fill(built, h("p", { class: "muted" }, "The fact line appears here as you type."));
+        profileFillLive(built, h("p", { class: "muted" }, "The fact line appears here as you type."));
         return;
       }
       const add = h("button", { class: "btn primary", type: "button", disabled: off || !form.sections.length, onclick: () => {
@@ -218,7 +218,7 @@ profileStep("achievements", {
         draw();
         changed(true);
       } }, "Add to the fact bank");
-      fill(built, h("div", { class: `callout ${composed.flags.length ? "" : "good"}` },
+      profileFillLive(built, h("div", { class: `callout ${composed.flags.length ? "" : "good"}` },
         h("b", {}, composed.text),
         composed.flags.length ? h("ul", {}, composed.flags.map((flag) => h("li", {}, flag))) : null,
         composed.where ? h("p", { class: "muted" }, `Saved with it as a wording rule: drafts keep “${composed.where}”.`) : null),

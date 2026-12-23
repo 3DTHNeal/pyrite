@@ -1371,6 +1371,11 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     kept = dropped = held = 0
     removed = []
     _fill_in_existing(conn, cfg)
+    if scoring_version(conn) < scoring.TOWN_ALONE_VERSION:
+        # No setting changed, so nothing else would have the next pan read these again (_let_in_again).
+        for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall():
+            if scoring.names_your_town(row["location"] or "", cfg.get("location") or {}):
+                conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
     rows = conn.execute(
         "SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')"
     ).fetchall()

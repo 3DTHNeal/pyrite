@@ -257,9 +257,12 @@ class Filtering(unittest.TestCase):
                          "Jakarta", "Bogota, Colombia", "Haifa, Israel", "Haifa"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
-        for location in ("Wilmington", "Wilmington, Germany", "Chicago", "Boise, Indonesia"):
+        for location in ("Wilmington, Germany", "Boise, Indonesia"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
+        for location in ("Wilmington", "Chicago"):  # With no state, kept as a place it isn't sure of (#695).
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "unknown")
         # "Remote, UK" names no town, so a remote role anywhere isn't local by it, though "UK - Remote" still is.
         cfg["location"]["places"] = ["Remote - UK", "Remote, Germany"]
         for location in ("UK - Remote", "Remote, United Kingdom", "Germany - Remote"):

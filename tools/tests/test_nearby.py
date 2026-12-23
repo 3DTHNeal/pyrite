@@ -230,9 +230,10 @@ class WithoutTheList(NoList):
         for location in ("Madison, WI", "Madison, Wisconsin", "Hybrid in Madison, WI 53703", "US-WI-Madison"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
-        for location in ("Madison, AL", "Middleton, WI", "Madison"):
+        for location in ("Madison, AL", "Middleton, WI"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
+        self.assertEqual(score.classify_location("Madison", "", cfg), "unknown")  # Kept, since it may well be yours (#695).
         # Home without the miles makes nothing local, nor does a home written as a ZIP code say which town it is.
         self.assertEqual(score.classify_location("Madison, WI", "", config(home="Madison, WI")), "out")
         self.assertEqual(score.classify_location("Madison, WI", "", config(home="53703", radius_miles=25)), "out")

@@ -26,7 +26,7 @@ const AI_USAGE_LISTS = [
 
 profileStep("ai_usage", {
   render(ctx) {
-    const box = h("div", { class: "stack", "aria-live": "polite" });
+    const box = h("div", { class: "stack" });
     const error = h("p", { class: "error", role: "alert" });
     let timer = null;
     const settingsPanel = aiUsageSettings(ctx);
@@ -179,7 +179,7 @@ function aiUsageSettings(ctx) {
   if (!memo.form) memo.form = { transcripts: [...saved.transcripts], repos: [...saved.repos], authors: [...saved.authors] };
   const form = memo.form;
   const off = !ctx.editable;
-  const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+  const review = h("div", { class: "profile-review" }, profileReview(null));
   const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
   const changed = () => send({ transcripts: form.transcripts, repos: form.repos, authors: form.authors }, true);
 
@@ -214,20 +214,14 @@ function aiUsageSettings(ctx) {
   };
   const adder = (key, placeholder, button) => {
     const list = form[key];
-    const field = fields[key] = h("input", { type: key === "authors" ? "email" : "text", placeholder, "aria-label": placeholder, disabled: off,
-      spellcheck: "false", autocomplete: "off" });
-    const go = () => {
-      const value = field.value.trim();
-      if (!value) return;
+    const box = profileAdder(ctx, placeholder, button, (value) => {
       const same = key === "authors" ? (item) => item.toLowerCase() === value.toLowerCase() : (item) => item === value;
       if (!list.some(same)) list.push(value);
-      field.value = "";
-      field.focus();
       draw();
       changed();
-    };
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
+    }, { attrs: { type: key === "authors" ? "email" : "text", spellcheck: "false", autocomplete: "off" } });
+    fields[key] = box.querySelector("input");
+    return box;
   };
 
   const boxes = {};

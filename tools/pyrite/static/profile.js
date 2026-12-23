@@ -31,6 +31,8 @@ let profileFactsToAdd = [];
 let profileFactsFrom = null;
 // Asks before a save, where the open section has something to ask, and says whether to go on.
 let profileSaveAsks = () => true;
+// Goes to what a refused save needs, where the open section knows where that is, and says whether it did.
+let profileRefused = () => false;
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.
@@ -40,11 +42,18 @@ let profileSaveAsks = () => true;
 // before, as after Discard or leaving the section, changes nothing.
 let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
-let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
+let profileDrafting = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
+let profileHolding = () => false; // Whether it's holding back an edit you're partway through.
+let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
+// The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
+const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting());
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
-const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(!profileTyping()));
+const profileSettled = () => {
+  profileAddLeft();
+  return profileSettling ? profileSettling() : Promise.resolve(!profileDrafting());
+};
 
 function profileDrafter(ctx, show) {
   const generation = profileGeneration;
@@ -97,10 +106,55 @@ function profileDrafter(ctx, show) {
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
-    profileTyping = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
+    profileDrafting = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
+}
+
+// ---- A box that adds to a list ----
+// Text left in one is added when you leave it, or save, as if you'd pressed its button: a first job title or a skill
+// was lost without a word (#709). A pattern is never added that way, since it may be half typed: `whole(text)` says
+// which text may be, and all of it may when it's left out.
+let profilePressed = false; // Whether the mouse, or a finger, is down.
+document.addEventListener("pointerdown", () => { profilePressed = true; }, true);
+["pointerup", "pointercancel"].forEach((type) => document.addEventListener(type, () => { profilePressed = false; }, true));
+// Adding moves the page, so with the mouse it waits for the press to land, and comes before what was pressed acts on it.
+document.addEventListener("click", (e) => profileAddLeft(e.target), true);
+
+// Whether text is words and not a pattern, for a box that takes either.
+const profilePlainWords = (text) => !/[\\^$*+?()[\]{}|]/.test(text);
+
+// Adds what's in every box but the one `target` is in.
+function profileAddLeft(target) {
+  profileAddBoxes = profileAddBoxes.filter((each) => each.box.isConnected);
+  profileAddBoxes.filter((each) => !target || !each.box.contains(target)).forEach((each) => each.left());
+}
+
+function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} } = {}) {
+  const off = !ctx.editable;
+  const field = h("input", { type: "text", placeholder: label, "aria-label": label, disabled: off, ...attrs });
+  const put = () => {
+    const value = field.value.trim();
+    field.value = "";
+    add(value);
+  };
+  const go = () => {
+    if (!field.value.trim()) return;
+    put();
+    field.focus();
+  };
+  const box = h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
+  const waiting = () => box.isConnected && Boolean(field.value.trim()) && whole(field.value.trim());
+  const left = () => { if (waiting()) put(); };
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  field.addEventListener("input", () => ctx.typing());
+  box.addEventListener("focusout", () => {
+    // Its button is still in the box, and so is the box when another window comes to the front.
+    if (!profilePressed) setTimeout(() => { if (!box.contains(document.activeElement)) left(); });
+  });
+  profileAddBoxes.push({ box, waiting, left });
+  return box;
 }
 
 // What a draft would do: why it can't, anything to know first, whether saving needs a code, and each file's diff.
@@ -122,13 +176,27 @@ function profileReview(result, err) {
 
 // A press that can't save says why in the review, which may be off the screen.
 function profileShowRefusal() {
+  if (profileRefused()) return;
   const why = $("profile-view").querySelector(".profile-review [role=alert]");
   if (why) why.scrollIntoView({ block: "center" });
 }
 
+// Fills a live region, unless it says so already: drawn again with every answer, it would be read out each time (#715).
+function profileFillLive(el, ...children) {
+  const next = h("div", {}, children);
+  if (next.innerHTML !== el.innerHTML) el.replaceChildren(...next.childNodes);
+}
+
+// The same for the answer about something typed to try, which is said again for something else though the words match.
+function profileFillTried(el, about, ...children) {
+  if (el.dataset.about !== about) fill(el);
+  el.dataset.about = about;
+  profileFillLive(el, ...children);
+}
+
 // Draws a draft's review into `box`, keeping the file changes open if you had opened them.
 function profileShowReview(box, result, err) {
-  // Still nothing to save, so what's there stays, and a screen reader isn't told so again.
+  // Still nothing to save, so what's there stays.
   if (!err && !(result && result.count) && box.firstChild && box.textContent === profileReview(null).textContent) return;
   const was = box.querySelector(".profile-changes");
   fill(box, profileReview(result, err));
@@ -392,7 +460,7 @@ async function profileAskForFacts(memo, body, buttons, status) {
 // changed since, it says how many would move and offers to score them again as `pyrite rescore` does, backing up the
 // database first. It goes by the settings as saved, so a change waiting to be saved doesn't count yet.
 function profileRescore() {
-  const box = h("div", { class: "stack", "aria-live": "polite" });
+  const box = h("div", { class: "stack" });
   const draw = (state, done) => {
     const due = state.due;
     if (due.error) {
@@ -519,6 +587,22 @@ async function loadProfile() {
     profileError = err.message;
   }
   renderProfile();
+}
+
+// Reads the profile again after something done in the open section that draws itself, such as a backup, and shows it in
+// the list of sections, without drawing the section again under the keyboard (#715).
+async function profileReread() {
+  const at = profileAt;
+  let data;
+  try {
+    data = await api("/api/profile");
+  } catch (err) {
+    return; // The next look says so.
+  }
+  if (profileAt !== at) return; // Left meanwhile, and read again on the way.
+  profileTake(data);
+  const rail = $("profile-view").querySelector(".profile-rail");
+  if (rail && profileSection(profileAt) && !rail.contains(document.activeElement)) rail.replaceWith(profileRail(profileSection(profileAt)));
 }
 
 // Called by showTab with whatever follows "profile/" in the address. Returns the section that's open afterwards, which
@@ -909,7 +993,7 @@ function profileFoot(step, built) {
   const save = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
-    status.textContent = count ? `${profileCount(count, "unsaved change")}` : built ? "No changes" : "Nothing to save here";
+    profileFillLive(status, count ? profileCount(count, "unsaved change") : built ? "No changes" : "Nothing to save here");
     status.classList.toggle("dirty", Boolean(count));
     const typing = !count && profileTyping();
     const from = profileFrom(step);
@@ -952,9 +1036,9 @@ function profileSetupFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
-    status.textContent = count ? profileCount(count, "unsaved change")
+    profileFillLive(status, count ? profileCount(count, "unsaved change")
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
-        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
+        : step.required && step.status !== "set" && !typing ? "Required: setup comes back to this until it's set." : "");
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
@@ -1285,8 +1369,11 @@ function renderProfileStep(root, step) {
   // A new drawing: whatever an earlier one's drafter sends from here on changes nothing.
   profileGeneration += 1;
   profileSettling = null;
-  profileTyping = () => false;
+  profileDrafting = () => false;
+  profileHolding = () => false;
+  profileAddBoxes = [];
   profileSaveAsks = () => true;
+  profileRefused = () => false;
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
@@ -1323,7 +1410,7 @@ function renderProfileStep(root, step) {
         heading, h("p", { class: "muted" }, step.why)),
       h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
         h("div", { class: "profile-main" }, profileImportedOffer(step), profileImportOffered(step) ? profileImporter() : null, drawn.main),
-        drawn.aside ? h("aside", { class: "profile-aside", "aria-live": "polite" }, drawn.aside) : null),
+        drawn.aside ? h("aside", { class: "profile-aside" }, drawn.aside) : null),
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));

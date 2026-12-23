@@ -13,7 +13,7 @@ profileStep("offlimits", {
     if (!memo.form) memo.form = { never: blank(), nottrue: blank(), test: "" };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
     const byName = h("div");
     let last = null;
@@ -72,18 +72,6 @@ profileStep("offlimits", {
       }
     };
 
-    const adder = (placeholder, button, onAdd) => {
-      const field = h("input", { type: "text", placeholder, "aria-label": placeholder, disabled: off });
-      const go = () => {
-        const value = field.value.trim();
-        if (!value) return;
-        onAdd(value);
-        field.value = "";
-        field.focus();
-      };
-      field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-      return h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
-    };
 
     const panel = (kind) => {
       const k = KINDS[kind];
@@ -92,7 +80,7 @@ profileStep("offlimits", {
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, k.title), h("span", { class: "spacer" }), pill(k.tone, k.pill)),
         h("small", { class: "muted" }, k.help),
         panels[kind],
-        adder(k.placeholder, "Block it", (term) => {
+        profileAdder(ctx, k.placeholder, "Block it", (term) => {
           if (!form[kind].add.includes(term)) form[kind].add.push(term);
           draw();
           changed(true);
@@ -102,11 +90,11 @@ profileStep("offlimits", {
     const advancedPanel = (kind) => {
       advanced[kind] = h("div", { class: "profile-chips" });
       return h("div", { class: "stack" }, h("b", {}, `${KINDS[kind].title}: ${KINDS[kind].key} under [guard]`), advanced[kind],
-        adder("A pattern, such as \\bOsprey\\b", "Add pattern", (pattern) => {
+        profileAdder(ctx, "A pattern, such as \\bOsprey\\b", "Add pattern", (pattern) => {
           if (!form[kind].add_patterns.includes(pattern)) form[kind].add_patterns.push(pattern);
           draw();
           changed(true);
-        }));
+        }, { whole: () => false }));
     };
 
     // Names under Do not use with no pattern of their own. The fact check blocks them by name, except any your sources
@@ -134,7 +122,7 @@ profileStep("offlimits", {
     function showTest() {
       const test = last && last.test;
       if (!form.test.trim() || !test) {
-        fill(tested, h("p", { class: "muted" }, "Type a sentence to see it as the fact check does."));
+        profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a sentence to see it as the fact check does."));
         return;
       }
       const parts = [];
@@ -147,7 +135,7 @@ profileStep("offlimits", {
       }
       parts.push(test.text.slice(at));
       const said = { never: "is never to be mentioned", claim: "is claimed here, and you haven't done it", denied: "is allowed here: the sentence says you haven't done it" };
-      fill(tested,
+      profileFillTried(tested, form.test,
         h("p", { class: "profile-testline" }, parts),
         h("p", { class: test.blocked ? "error" : "profile-ok" }, test.blocked ? "A draft with this sentence would be blocked." : "This sentence would pass these checks."),
         test.hits.length ? h("ul", { class: "muted" }, [...new Set(test.hits.map((hit) => `“${test.text.slice(hit.start, hit.end)}” ${said[hit.kind]}.`))].map((line) => h("li", {}, line))) : null);

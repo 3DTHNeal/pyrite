@@ -23,7 +23,7 @@ profileStep("companies", {
     const form = memo.form;
     const off = !ctx.editable;
     const known = Object.fromEntries(data.boards.map((b) => [b.was, b]));
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const pasted = h("div", { class: "stack", "aria-live": "polite" });
     let lastPasted = null;
     const send = profileDrafter(ctx, (result, err) => {

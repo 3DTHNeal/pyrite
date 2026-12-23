@@ -7,10 +7,12 @@
 const profileSize = (bytes) => (bytes >= 999.5e3 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 const profileDay = (iso) => new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+const WENT_WRONG = "The last copy there went wrong.";
+
 profileStep("workspace", {
   readOnly: true,
   render() {
-    const box = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Loading…"));
+    const box = h("div", { class: "stack" }, h("p", { class: "muted" }, "Loading…"));
 
     const gitPanel = (about) => {
       const git = about.git;
@@ -56,9 +58,13 @@ profileStep("workspace", {
           const done = await api("/api/profile/backup", {});
           toast(`Copied data/pyrite.db to ${kept.folder}/${done.made.name}.`);
           draw(done, Boolean(done.second.folder));
-          loadProfile();
           // Asked for by itself, so a slow drive holds up nothing that's done already.
-          if (done.second.folder) draw(await api("/api/profile/backup/second", {}).catch(() => done));
+          if (done.second.folder) {
+            const sent = await api("/api/profile/backup/second", {}).catch(() => done);
+            draw(sent);
+            if (sent.second.error) announce(`${WENT_WRONG} ${sent.second.error}`);
+          }
+          if (box.isConnected) await profileReread();
         } catch (err) {
           error.textContent = err.message;
           make.disabled = false;
@@ -121,6 +127,7 @@ profileStep("workspace", {
               h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" },
                 ` · ${profileSize(copy.bytes)}${copy.mine ? "" : ` · from ${copy.workspace}`} · ${copy.name} `), putBack(copy, error))))
             : h("p", { class: "empty" }, "No backups there."));
+          announce(copies.length ? `${profileCount(copies.length, "backup")} there.` : "No backups there.");
         } catch (err) {
           error.textContent = err.message;
         }
@@ -136,7 +143,7 @@ profileStep("workspace", {
           : !second.at ? "No copy there yet." : `The newest copy there is from ${profileDay(second.at)}.`
             + (second.whole === second.at ? "" : second.whole ? ` The last whole zip is from ${profileDay(second.whole)}.`
               : " It has no whole zip yet.")), look),
-        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, "The last copy there went wrong. "), second.error) : null,
+        second.error && !copying ? h("div", { class: "callout bad" }, h("b", {}, `${WENT_WRONG} `), second.error) : null,
         list);
     };
 
