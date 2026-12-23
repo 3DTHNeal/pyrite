@@ -3488,6 +3488,13 @@ async function dismissAlert(id) {
   }
 }
 
+// A refusal, shown in the open panel and read out: its box isn't a live region, and focus is somewhere else (#726, #729).
+function panelRefused(what, why) {
+  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, why)));
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+  announce(`${what}. ${why}`);
+}
+
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
 // Answers whether it went through.
 async function tryAct(id, body, what = "That didn't go through", saves = []) {
@@ -3495,8 +3502,7 @@ async function tryAct(id, body, what = "That didn't go through", saves = []) {
     await act(id, body, saves);
     return true;
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    panelRefused(what, err.message);
     return false;
   }
 }
@@ -3510,7 +3516,7 @@ async function startAutofill(job) {
   try {
     await act(job.id, { action: "autofill" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't start filling the form"), h("p", {}, err.message)));
+    panelRefused("Couldn't start filling the form", err.message);
   }
 }
 
@@ -3607,11 +3613,9 @@ async function backToVerdict(id, saved) {
   else if (here) await redrawInPlace(id);
   if (refused) {
     const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
+    if (here) return panelRefused(what, refused);
     announce(`${what}: ${refused}`);
-    if (!here) return toast(`${what}: ${refused}`, null, false);
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, refused)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
-    return;
+    return toast(`${what}: ${refused}`, null, false);
   }
   const job = state.jobs.find((j) => j.id === id);
   const lead = `${saved ? "Saved, and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
@@ -3860,7 +3864,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (err.status === 409) await showWhatChanged(job.id);
     if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
+    panelRefused("That didn't go through", err.message);
     return;
   }
   const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
@@ -3896,7 +3900,7 @@ async function removeJob(job) {
   try {
     await jobAction(job.id, { action: "remove" });
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
+    panelRefused("Couldn't remove it", err.message);
     return;
   }
   // Whatever was typed for it goes with it.
@@ -4897,10 +4901,7 @@ function rewriteWaits(job) {
   return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
 }
 
-function rewriteRefused(kind, why) {
-  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, why)));
-  $("refresh-error").scrollIntoView({ block: "nearest" });
-}
+const rewriteRefused = (kind, why) => panelRefused(`Couldn't start ${kind.label}`, why);
 
 // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
 // the question of any rewrite, here and on Being tailored.
@@ -4993,8 +4994,7 @@ function answersBlock(job) {
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
-        fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't draft the answers"), h("p", {}, err.message)));
-        $("refresh-error").scrollIntoView({ block: "nearest" });
+        panelRefused("Couldn't draft the answers", err.message);
       }
     };
     form = h("div", { class: "stack" }, box, h("div", { class: "row" },
@@ -5159,9 +5159,7 @@ function draftEditor(job) {
       await act(job.id, { action: "edit_draft", base, ...edits() }, saves);
     } catch (err) {
       editingDrafts.set(job.id, base);
-      fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
-      $("refresh-error").scrollIntoView({ block: "nearest" });
-      announce(`Couldn't save the draft: ${err.message}`);
+      panelRefused("Couldn't save the draft", err.message);
       return;
     }
     // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
@@ -5197,8 +5195,7 @@ async function startPrep(job) {
     if (going) going.focus();
     announce("Claude is writing the interview prep brief. It takes a few minutes, and this says when it's done.");
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't write the interview prep"), h("p", {}, err.message)));
-    announce(`Couldn't write the interview prep: ${err.message}`);
+    panelRefused("Couldn't write the interview prep", err.message);
   }
 }
 
