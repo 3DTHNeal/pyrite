@@ -3397,13 +3397,37 @@ const fillButton = (job) => (job.can_fill
 async function recheck(job) {
   if (!(await tryAct(job.id, { action: "recheck" }, "Couldn't check this draft")) || openJobId !== job.id) return;
   goToFix(job, "#drawer .verdict");
-  announce(`Checked again. ${checkedSaid(job.id, job.status)}`);
+  sayChecked(`Checked again. ${await checkFound(job.id, job.status)}`);
 }
 
-// What a check again found, for a job that was at `status` before it.
-function checkedSaid(id, status) {
-  const said = verdictSaid(state.jobs.find((j) => j.id === id));
-  return status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said;
+// A check's end, shown for a moment and said once.
+function sayChecked(said) {
+  announce(said);
+  toast(said, null, false);
+}
+
+// What a check found, for a job that was at `was` before it, read from its own record, which has the verdict's box.
+async function checkFound(id, was) {
+  const job = await api(`/api/job/${id}`).catch(() => state.jobs.find((j) => j.id === id));
+  return foundSaid(job, was);
+}
+
+// It counts what the verdict's box lists, each line once whatever it's blocked for, and leaves the reasons to the box,
+// which has focus (#686). A finding about no one line, such as a PDF too long, is counted as a problem.
+function foundSaid(job, was) {
+  const result = job && job.check_result;
+  if (!result) return "The check didn't finish. Documents says why.";
+  if (!(result.errors || []).length) {
+    const warned = (result.warnings || []).length;
+    return `It passes now${warned ? `, with ${plural(warned, "thing")} worth a look` : ""}.`;
+  }
+  const box = job.blocked_box || { lines: [], other: [] };
+  const lines = new Set([...box.lines.map((line) => `${line.file}:${line.line}`),
+    ...Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`))]).size;
+  const other = box.other.length;
+  const still = was === "needs_fix";
+  if (!lines) return `${still ? "Still blocked" : "It's blocked now"}${other ? `: ${plural(other, "problem")}` : ""}.`;
+  return `${plural(lines, "line")} ${still ? "still" : lines === 1 ? "is" : "are"} blocked${other ? `, and ${plural(other, "other problem")}` : ""}.`;
 }
 
 // What a job's panel says where its verdict goes while the draft is checked again by itself, by job.
@@ -3440,11 +3464,8 @@ async function backToVerdict(id, saved) {
     return;
   }
   const job = state.jobs.find((j) => j.id === id);
-  const lead = `${saved ? "Saved to your fact bank and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
-  const verdict = checkedSaid(id, status);
-  announce(`${lead} ${verdict}`);
-  // On the page, only how it went: what still blocks it is in the panel.
-  toast(`${lead} ${verdict.split(". ")[0].replace(/\.$/, "")}.`, null, false);
+  const lead = `${saved ? "Saved, and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
+  sayChecked(`${lead} ${await checkFound(id, status)}`);
 }
 
 const recheckButton = (job) => (job.can_recheck
@@ -4502,8 +4523,7 @@ function confirmLinesBlock(job) {
         const note = document.querySelector("#drawer .confirm-done, #drawer .callout.passed");
         if (note) note.focus();
         // Said as Save and check says its own: this is the click that can turn a block into a pass (#597).
-        const now = state.jobs.find((j) => j.id === job.id);
-        const found = data.check ? verdictSaid(now) : "The resume being refreshed is checked with it when the refresh is done.";
+        const found = data.check ? await checkFound(job.id, "needs_fix") : "The resume being refreshed is checked with it when the refresh is done.";
         announce(["Confirmed.", found, othersChecked(data.rechecked)].filter(Boolean).join(" "));
       };
       const send = async (extra) => {
@@ -4758,33 +4778,6 @@ async function redrawInPlace(id) {
   $("drawer").scrollTop = at;
 }
 
-// The verdict on file in a line, as Save and check says it (#577): passed, with what's worth a look, or blocked, with
-// each problem and where it sits, as the box it's focused on lists them.
-function verdictSaid(job) {
-  const result = job && job.check_result;
-  if (!result) return "The check didn't finish. Documents says why.";
-  const warned = (result.warnings || []).length ? ` ${plural(result.warnings.length, "thing")} worth a look.` : "";
-  if (!(result.errors || []).length) return `The assay passed this draft.${warned}`;
-  const at = (job.check_where || {}).errors || [];
-  const said = result.errors.map((error, i) => {
-    const lines = ((at[i] || {}).values || []).flatMap((value) => value.lines.map((line) => line.line));
-    // Where it sits goes before the finding's own full stop, not after it (r4 QA 8).
-    const where = lines.length ? `, on ${at[i].file}, ${lines.length === 1 ? "line" : "lines"} ${[...new Set(lines)].join(", ")}` : "";
-    return sentence(where ? `${error.replace(/[.\s]+$/, "")}${where}` : error);
-  });
-  const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed in the verdict.` : "";
-  // Which documents they're in, as the check found them, when the verdict says.
-  const documents = result.documents || {};
-  const found = Object.entries(DRAFT_FILES).filter(([, file]) => documents[file] && documents[file].errors.length)
-    .map(([kind, file]) => [kind, documents[file].errors.length]);
-  const all = found.reduce((sum, [, count]) => sum + count, 0) === result.errors.length;
-  const total = plural(result.errors.length, "problem");
-  const head = !found.length ? total
-    : all && found.length === 1 ? `${total} in ${theDraft(found[0][0])}`
-    : `${total}${all ? ":" : ","} ${found.map(([kind, count]) => `${count} in ${theDraft(kind)}`).join(" and ")}`;
-  return `The assay blocked this draft: ${head}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
-}
-
 // The live check's verdict on the whole draft in one line, as a screen reader is told it (#578): the draft's verdict
 // first, then what blocks it, document by document, then the documents with nothing to fix, as in "Blocked: the resume
 // has 1 problem. Line 6: Resume has numbers not in the fact bank: 5. The cover letter has no problems." A draft that's
@@ -4876,13 +4869,12 @@ function draftEditor(job) {
       return;
     }
     // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
-    const saved = state.jobs.find((j) => j.id === job.id);
     const verdict = $("drawer").querySelector(".verdict");
     if (verdict) {
       verdict.scrollIntoView({ block: "nearest" });
       verdict.focus();
     }
-    announce(`Saved. ${verdictSaid(saved)}`);
+    announce(`Saved. ${await checkFound(job.id, job.status)}`);
   };
   const cancel = () => { clearTimeout(draftCheckTimer); editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
   check();

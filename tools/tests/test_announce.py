@@ -193,39 +193,6 @@ class CheckSaid(unittest.TestCase):
         self.assertEqual(self.say({"resume": self.CLEAN}), "Passes: the resume.")
 
 
-class VerdictSaid(CheckSaid):
-    """Save and check's line: which document each problem is in, and where it sits before its own full stop (r4 QA 8)."""
-
-    def verdict(self, job):
-        import json
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        plural = APP[APP.index("const plural"):].split("\n", 1)[0]
-        start = APP.index("const DRAFT_NAMES")
-        end = APP.index("\nfunction draftEditor(")
-        verdict = APP[APP.index("function verdictSaid("):]
-        verdict = verdict[:verdict.index("\n}\n") + 3]
-        code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
-                f"{APP[start:end]}\n{verdict}\nconsole.log(verdictSaid({json.dumps(job)}));")
-        return subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
-
-    def test_a_term_finding_with_its_line_reads_as_one_sentence(self):
-        error = "Resume names terms not in your approved sources: Award. Remove them, or add them if they're true."
-        job = {"check_result": {"errors": [error], "warnings": ["a", "b"],
-                                "documents": {"resume.md": {"errors": [error]}, "cover-letter.md": {"errors": []}}},
-               "check_where": {"errors": [{"file": "resume.md", "values": [{"value": "Award", "lines": [{"line": 20}]}]}]}}
-        self.assertEqual(self.verdict(job), "The assay blocked this draft: 1 problem in the resume. Resume names "
-                                            "terms not in your approved sources: Award. Remove them, or add them if they're "
-                                            "true, on resume.md, line 20. 2 things worth a look.")
-        both = {"check_result": {"errors": ["Build failed: x", "Resume a", "Cover letter b"], "warnings": [],
-                                 "documents": {"resume.md": {"errors": ["Resume a"]}, "cover-letter.md": {"errors": ["Cover letter b"]}}}}
-        self.assertTrue(self.verdict(both).startswith(
-            "The assay blocked this draft: 3 problems, 1 in the resume and 1 in the cover letter. Build failed: x."))
-
-
 class SaveAndCheck(InTheBrowser):
     """#577: Save and check puts focus on the verdict and says it in one line."""
 
@@ -246,18 +213,17 @@ class SaveAndCheck(InTheBrowser):
             return self.focused(page), "Saved." + self.said(page).partition("Saved.")[2]
         return self.browse(look, f"#job-{job}")
 
-    def test_a_blocked_save_focuses_the_block_and_says_what_blocked_it(self):
+    def test_a_blocked_save_focuses_the_block_and_counts_its_lines(self):
         focused, said = self.save(BLOCKED_LINE)
         self.assertIn("The assay blocked this draft", focused["text"])
-        self.assertRegex(said, r"^Saved\. The assay blocked this draft: \d+ problems? in the resume\.")
-        self.assertNotIn(".,", said)
-        self.assertIn("12", said)
-        self.assertRegex(said, r"resume\.md, line \d+")
+        # What for is in the box, which has focus (#686).
+        self.assertIn("12", focused["text"])
+        self.assertEqual(said, "Saved. 1 line is blocked.")
 
     def test_a_passing_save_focuses_the_pass(self):
         focused, said = self.save(None)
         self.assertIn("The assay passed this draft", focused["text"])
-        self.assertTrue(said.startswith("Saved. The assay passed this draft."), said)
+        self.assertTrue(said.startswith("Saved. It passes now"), said)
 
 
 class AddRound(InTheBrowser):
