@@ -1,4 +1,5 @@
 """The database's version: older ones brought up to date once and whole, and one from newer code refused (#246)."""
+import errno
 import json
 import multiprocessing
 import os
@@ -18,6 +19,7 @@ from unittest import mock
 from support import CODE_ROOT, store
 
 from pyrite import backup, server, update
+from test_upkeep import damage
 
 FIXTURES = Path(__file__).with_name("fixtures")
 # Databases older code made: the oldest in the history, and the last release's.
@@ -183,6 +185,181 @@ class Stopped(Database):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 4)
 
 
+class CopiedFirst(Database):
+    """Before an update changes a database, a copy of it goes in data/backups, or it isn't changed (#702)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.path.parents[1]
+        self.folder = self.root / backup.FOLDER
+
+    def names(self) -> list[str]:
+        return [copy["name"] for copy in backup.copies(self.root)]
+
+    def broken(self):
+        """A step after today's that fails, as on a disk that gives out."""
+        def step(conn) -> None:
+            conn.execute("UPDATE jobs SET company = 'gone'")
+            raise sqlite3.OperationalError("disk I/O error")
+        both = mock.patch.multiple(store, MIGRATIONS=(*store.MIGRATIONS, (store.DB_VERSION + 1, step)), DB_VERSION=store.DB_VERSION + 1)
+        return both
+
+    def refused(self) -> str:
+        """What the refusal says, with the database as it was and nothing left half made."""
+        before = held(self.path)
+        with self.assertRaises(store.Unusable) as raised:
+            store.connect(self.path)
+        self.assertEqual((held(self.path), version(self.path)), (before, 0))
+        said = str(raised.exception)
+        self.assertIn("Nothing was changed.", said)
+        self.assertNotRegex(said, r"Errno|WinError")
+        return said
+
+    def test_a_copy_of_it_as_it_was_is_there(self):
+        for name in OLDER:
+            with self.subTest(name):
+                self.older(name)
+                before, had = held(self.path), self.names()
+                store.connect(self.path).close()
+                self.assertEqual(version(self.path), store.DB_VERSION)
+                (made,) = set(self.names()) - set(had)
+                self.assertTrue(made.endswith("-auto.db"))
+                self.assertEqual((held(self.folder / made), version(self.folder / made)), (before, 0))
+                self.assertEqual(sorted(path.name for path in self.folder.iterdir()), sorted(self.names()))
+
+    def test_only_an_older_database_of_a_workspaces_own_is_copied(self):
+        with mock.patch.object(backup, "make", side_effect=AssertionError("copied")):
+            store.connect(self.path).close()  # A new one.
+            store.connect(self.path).close()  # One that's up to date.
+            aside = self.older().rename(self.path.with_name("other.db"))
+            store.connect(aside).close()
+            self.older()
+            with mock.patch.object(store, "EXAMPLE_ROOT", self.root.resolve()):  # The demo's.
+                store.connect(self.path).close()
+        self.assertFalse(self.folder.exists())
+
+    def test_it_isnt_changed_while_the_copy_cant_be_made(self):
+        self.older()
+        self.folder.write_text("in the way", encoding="utf-8")
+        said = self.refused()
+        self.assertIn(str(self.path), said)
+        self.assertIn(str(self.folder), said)
+        self.folder.unlink()
+        store.connect(self.path).close()  # And once it can, the next start does it.
+        self.assertEqual((version(self.path), len(self.names())), (store.DB_VERSION, 1))
+
+    def test_what_stopped_the_copy_is_said_in_plain_words(self):
+        self.older()
+
+        def sqlite(text, code):
+            err = sqlite3.OperationalError(text)
+            err.sqlite_errorcode = code
+            return err
+        for error, said in ((OSError(errno.ENOSPC, "No space left on device"), "is full.*Free some space"),
+                            (sqlite("database or disk is full", sqlite3.SQLITE_FULL), "is full.*Free some space"),
+                            (PermissionError(errno.EACCES, "Access is denied"), "can't write in"),
+                            (OSError(errno.EROFS, "Read-only file system"), "can't write in"),
+                            (sqlite("unable to open database file", sqlite3.SQLITE_CANTOPEN), "can't write in")):
+            with self.subTest(error=str(error)), mock.patch.object(backup.sqlite3, "connect", side_effect=self.failing(error)):
+                self.assertRegex(self.refused(), said)
+            self.assertEqual(list(self.folder.iterdir()), [])  # Nor what SQLite leaves beside one: a page asks again and again.
+
+    def failing(self, error):
+        real = sqlite3.connect
+
+        def connect(target, *args, **kwargs):
+            if str(target).endswith(".partial"):
+                Path(f"{target}-journal").write_bytes(b"left by a full disk")
+                raise error
+            return real(target, *args, **kwargs)
+        return connect
+
+    def test_a_damaged_one_is_said_to_be_and_left_alone(self):
+        self.older()
+        damage(self.path)
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(store.Unusable, r"(?s)damaged.*Put back a copy.*pyrite restore"):
+            store.connect(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_an_update_that_keeps_failing_makes_one_copy_and_pushes_out_none(self):
+        # A dashboard asks every few seconds, so ten more copies would be every one Pyrite had made.
+        store.connect(self.path).close()
+        for _ in range(backup.KEEP_AUTO):
+            backup.make(self.root, "auto")
+        had = self.names()
+        self.path.unlink()
+        self.older()
+        for _ in range(3):
+            with self.broken(), self.assertRaises(store.Unusable):
+                store.connect(self.path)
+        made = self.names()
+        self.assertEqual((len(made), made[1:]), (len(had) + 1, had))
+        self.assertEqual(version(self.path), 0)
+        with closing(sqlite3.connect(self.path)) as conn:  # As older code still running does.
+            conn.execute("UPDATE jobs SET company = 'Quill' WHERE id = 1")
+            conn.commit()
+        store.connect(self.path).close()
+        self.assertEqual(len(self.names()), len(made) + 1)  # It had changed, so that's another copy.
+
+    def test_putting_back_an_older_copy_makes_no_second_copy_of_it(self):
+        self.older()
+        copy = backup.make(self.root)["name"]
+        store.connect(self.path).close()
+        self.assertEqual(self.names(), [copy])  # The one you had just made is the copy.
+        for number in range(1, 4):
+            backup.restore(self.root, copy)
+            store.connect(self.path).close()
+            self.assertEqual(version(self.path), store.DB_VERSION)
+            self.assertEqual(len(self.names()), 1 + number)  # Put back's own, of the database it replaced.
+
+    def test_putting_one_back_never_deletes_it_for_the_copy_before_an_update(self):
+        self.older()
+        for _ in range(backup.KEEP_AUTO):
+            backup.make(self.root, "auto")
+        oldest = self.names()[-1]
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("DELETE FROM events")
+            conn.commit()
+        backup.restore(self.root, oldest)
+        self.assertIn(oldest, self.names())
+
+    def test_a_write_going_is_waited_for_and_in_the_copy(self):
+        self.older()
+        with closing(sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("UPDATE jobs SET company = 'Written last' WHERE id = 1")
+            done = threading.Timer(0.4, other.commit)
+            done.start()
+            self.addCleanup(done.join)
+            store.connect(self.path).close()
+        with closing(sqlite3.connect(self.folder / self.names()[0])) as conn:
+            self.assertEqual(conn.execute("SELECT company FROM jobs WHERE id = 1").fetchone()[0], "Written last")
+
+    def test_what_is_only_in_the_write_ahead_log_is_in_the_copy(self):
+        # As a computer that stopped leaves one: every older workspace's database is in WAL mode.
+        self.older()
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("UPDATE jobs SET company = 'In the log' WHERE id = 1")
+            conn.commit()
+            store.connect(self.path).close()
+        with closing(sqlite3.connect(self.folder / self.names()[0])) as conn:
+            self.assertEqual(conn.execute("SELECT company FROM jobs WHERE id = 1").fetchone()[0], "In the log")
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+
+    def test_a_command_says_it_in_a_line(self):
+        (self.root / "profile").mkdir()
+        (self.root / "profile" / "search.toml").write_bytes((CODE_ROOT / "example/profile/search.toml").read_bytes())
+        self.older()
+        self.folder.write_text("in the way", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(CODE_ROOT / "tools/pyrite.py"), "queue"], capture_output=True, text=True,
+                              encoding="utf-8", env={**os.environ, "PYRITE_HOME": str(self.root)}, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Pyrite was updated", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+
 def _open(path: str, start, answers) -> None:
     start.wait()
     try:
@@ -212,6 +389,7 @@ class AtOnce(Database):
     def test_processes_that_open_an_older_one_together_all_get_it(self):
         self.older()
         self.assertEqual(self.opened(), [4] * 6)
+        self.assertEqual(len(backup.copies(self.path.parents[1])), 1)
         with closing(store.connect(self.path)) as conn:
             # Brought up to date once: a second pass would mark the cut reason twice.
             self.assertEqual(conn.execute("SELECT length(fit_reason) FROM jobs WHERE id = 1").fetchone()[0], 301)

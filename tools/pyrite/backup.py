@@ -97,10 +97,37 @@ def clear_unfinished(folder: Path) -> None:
             pass  # Gone already, or in use: the next copy tries again.
 
 
-def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
+# Where two copies of one database differ with nothing in it changed: the journal mode, and the counts SQLite moves when
+# it writes a file or copies over one.
+_HEADER = 100
+_NOT_CONTENT = ((18, 20), (24, 28), (40, 44), (92, 100))
+
+
+def _same(one: Path, other: Path) -> bool:
+    """Whether two copies hold the same database, page for page."""
+    if one.stat().st_size != other.stat().st_size:
+        return False
+    with open(one, "rb") as first, open(other, "rb") as second:
+        heads = [bytearray(file.read(_HEADER)) for file in (first, second)]
+        for head in heads:
+            for start, end in _NOT_CONTENT:
+                head[start:end] = bytes(end - start)
+        if heads[0] != heads[1]:
+            return False
+        while piece := first.read(1 << 20):
+            if piece != second.read(1 << 20):
+                return False
+    return True
+
+
+def make(root: Path, kind: str = "", spare: str = "", updating: bool = False) -> dict[str, Any]:
     """Copy data/pyrite.db into data/backups, and delete the copies of the same kind beyond the newest it keeps: KEEP of
     yours, KEEP_DAILY of the pan's daily ones ("daily"), KEEP_AUTO of those Pyrite makes before a change ("auto").
     `spare` names a copy that's never deleted, such as the one being put back. Returns the new copy.
+
+    `updating` is for the copy before an update changes the database, which any connection can ask for: when a copy that's
+    there already is the same, as after a Put back or a change that failed, that one is returned and no other is made, and
+    none is ever deleted for it.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
     copying the file wouldn't: a copy taken halfway through a write can't be opened. The copy is written under a
@@ -129,13 +156,20 @@ def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
         if problem:
             raise ValueError(f"data/pyrite.db is damaged, so no copy was made and none were deleted. SQLite's check says: "
                              f"{problem}. Put back a copy from before it was damaged.")
+        if updating:
+            for there in copies(root):
+                if _same(partial, folder / there["name"]):
+                    return there
         os.replace(partial, target)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
-        partial.unlink(missing_ok=True)
+        for extra in ("", "-journal"):  # SQLite leaves its own beside a copy that a full disk stopped.
+            partial.with_name(partial.name + extra).unlink(missing_ok=True)
     (root / DAILY_FAILED).unlink(missing_ok=True)
     made = copies(root)
+    if updating:
+        return next(copy for copy in made if copy["name"] == target.name)
     keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
     alike = [copy for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
     for old in alike[keep:]:

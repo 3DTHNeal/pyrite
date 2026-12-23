@@ -1,4 +1,5 @@
 """SQLite storage and the application state machine."""
+import errno
 import json
 import os
 import re
@@ -825,6 +826,8 @@ def _migrate(conn, path: Path | None = None) -> None:
         conn.execute("BEGIN IMMEDIATE")
         try:
             found = version(conn)  # Again, now that nothing else can write: another process may have got here first.
+            if found < DB_VERSION and path:  # As connect() always gives it.
+                _copy_first(conn, path)
             for number, step in MIGRATIONS:
                 if number > found:
                     step(conn)
@@ -836,6 +839,41 @@ def _migrate(conn, path: Path | None = None) -> None:
             raise
     if found > DB_VERSION:
         raise Newer(_newer_said(path or DB_PATH, found))
+
+
+def _copy_first(conn, path: Path) -> None:
+    """A copy in data/backups of a workspace's database, before the steps change it, so there's one to go back to (#702).
+    While it can't be made, they don't run. Called with the database held for writing, which still lets it be read: the
+    copy has every write before them, and of two processes one makes it. A new database, the demo's, and one that isn't
+    where a workspace keeps its own have none."""
+    root = path.absolute().parents[1]
+    if (path.parent.name, path.name) != ("data", "pyrite.db") or root.resolve() == EXAMPLE_ROOT:
+        return
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone() is None:
+        return
+    from . import backup  # Here, since it's built on this module.
+
+    folder = root / backup.FOLDER
+    try:
+        backup.make(root, "auto", updating=True)
+        return
+    except (OSError, ValueError, sqlite3.Error) as err:
+        cause = err.__cause__ if isinstance(err.__cause__, sqlite3.Error) else err
+        if busy(cause):
+            raise cause from None
+        code = (getattr(cause, "sqlite_errorcode", 0) or 0) & 0xFF
+        if getattr(err, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) or disk_full(cause, path):
+            why = ("The disk is full. Free some space on it, such as by emptying the recycle bin or deleting old downloads, "
+                   "then try again.")
+        elif getattr(err, "errno", None) in (errno.EACCES, errno.EPERM, errno.EROFS) or code in (
+                sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM):
+            why = f"Pyrite can't write in {folder}. Make it a folder you can write in, then try again."
+        elif isinstance(err, OSError):
+            why = f"{folder} couldn't be used: {err.strerror or type(err).__name__}."
+        else:
+            why = str(err) if err.__cause__ else f"{err} `pyrite restore` lists them."  # Damaged.
+        raise Unusable("Pyrite was updated and has to change its database to match. It copies the database first, and couldn't, "
+                       f"so the change waits. {why} The database is {path}. Nothing was changed.") from err
 
 
 def _code_on_disk() -> int:
