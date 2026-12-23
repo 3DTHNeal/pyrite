@@ -1059,6 +1059,18 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Each finding worth a look with its Allow, the box for why, and what you've allowed. */
+.findings-box > ul, .allowed-findings > ul { display: grid; gap: 10px; }
+.finding, .allowed-finding { overflow-wrap: anywhere; }
+.finding-acts { margin-top: 4px; }
+.allowed-findings { margin: 8px 0; }
+.allowed-findings > summary { cursor: pointer; color: var(--ink-2); width: max-content; max-width: 100%; }
+.allowed-findings > ul { margin: 6px 0 0; padding-left: 18px; }
+.approve-terms > .row { margin: 6px 0; flex-wrap: wrap; }
+.reason-form { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.reason-form > label { font-weight: 600; }
+.reason-form > input { width: 100%; }
+
 /* What confirming does, in three points under the lines, the rest folded (#532). */
 .confirm-lead { margin: 12px 0 0; }
 .callout ul.confirm-points { margin: 2px 0 0; }

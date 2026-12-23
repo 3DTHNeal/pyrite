@@ -15,4 +15,6 @@ def one_line(value, what: str, bullet: bool = False) -> str:
     if "\n" in value or "\r" in value or any(ord(c) < 32 and c != "\t" for c in value):
         raise ValueError(f"{what} can't hold a line break or control characters.")
     text = value.strip()
+    if len(text.splitlines()) > 1:  # The breaks above ASCII too, such as U+2028, which end a line where the file is read.
+        raise ValueError(f"{what} can't hold a line break or control characters.")
     return BULLET.sub("", text).strip() if bullet else text

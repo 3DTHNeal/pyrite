@@ -250,10 +250,9 @@ function readyDesk(ctx, job) {
 
   const items = ["Read it through: you'll be asked about every line.", ...(ctx.state.before_send || [])];
   const allTicked = () => items.every((_, i) => ticks.has(i));
-  const warnings = (job.check_result && job.check_result.warnings) || [];
   const checkStep = readyStep(3, "Before you send", allTicked(),
     readyOverlap(job),
-    warnings.length ? h("div", { class: "callout" }, h("strong", {}, "Worth a look"), h("ul", {}, warnings.map((w) => h("li", {}, w)))) : null,
+    worthALook(job, (job.check_where || {}).warnings),
     h("ul", { class: "ready-checklist" }, items.map((item, i) => {
       const box = h("input", { type: "checkbox", checked: ticks.has(i) });
       box.addEventListener("change", () => {

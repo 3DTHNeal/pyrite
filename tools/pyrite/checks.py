@@ -125,8 +125,10 @@ DRAFTER_VERSION = "3"
 # you confirmed counts (#570).
 # 17: a win over an event the sources give as less, "Won the ICRA 2024 Best Paper Award" where they say finalist, blocks
 # a draft instead of warning, and a line confirmed as honest passes it as it does a title (#736).
+# 18: a letter that asks for a meeting may say how long, "Could we take 30 minutes to talk", which claims nothing, and
+# a title you told things to or that work went to, "gave project updates to the VP", is someone else's.
 # After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "17"
+CHECKS_VERSION = "18"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -660,6 +662,62 @@ def _set_aside_requisitions(body: str, idents: list[str]) -> str:
         body = re.sub(rf"(?<!\w){re.escape(ident)}(?!\w)", " ", body, flags=re.I)
         if digits != ident and len(digits) >= 4:
             body = re.sub(rf"\b{REQUISITION_LABEL}{re.escape(digits)}(?!\w)", " ", body, flags=re.I)
+    return body
+
+
+# The length of the meeting a letter asks for measures nothing: "Could we take 30 minutes to talk?", "I would welcome a
+# 30-minute call", "I am glad to walk through it in a 30-minute call". It's read only in these shapes, each a request with
+# a meeting in it, since the number is let by unchecked: "I cut a 30-minute call to 5" and "Could we take 30 minutes out of
+# your nightly run?" are read as ever.
+_LENGTH = (r"(?P<length>\d{1,2}(?:\s?(?:-|–|to|or)\s?|-\s(?:to|or)\s)\d{1,2}[\s-]?(?:minutes?|mins?)|"
+           r"\d{1,2}[\s-]?(?:minutes?|mins?)|[12][\s-]?hours?)\b")
+_ABOUT = r"(?:(?:about|around|just|only|even|maybe|perhaps|some|a|an|another|the)\s+){0,2}"
+_MEETING = (r"\s+(?:(?:quick|short|brief|intro|introductory|first|initial|phone|video|zoom|teams|informal|virtual)\s+){0,2}"
+            r"(?:call|chat|conversation|discussion|meeting|talk|screen|coffee)\b")
+# What may follow a meeting that's asked for. "A 30-minute call to 5", "into" and "with every customer" say something else.
+_MEETING_ENDS = (r"(?=\s*(?:[.?!,;:)]|$)|\s+(?:to\s+[a-z]|with\s+(?:you|your|the\s+(?:team|hiring))\b|(?:about|on|at|this|next|"
+                 r"tomorrow|when|whenever|if|where|and|or|so|soon|sometime|early|later|in\s+the)\b))")
+_YOU_OR_WE = r"\b(?:could|can|may|might|would|will|shall|should|do)\s+(?:we|you|I)\s+(?:please\s+|possibly\s+|perhaps\s+)?"
+_WOULD_LIKE = (r"(?:\b(?:would|will)|['’]d|['’]ll)\s+(?:(?:gladly|really|very\s+much|also|be)\s+){0,2}"
+               r"(?:welcome|appreciate|love|like|value|enjoy|grateful\s+for|glad\s+of)\s+")
+# Within the thing to be talked through: no "I", so "the outage I resolved in a 45-minute call" is read as the claim it is.
+_TOPIC = r"(?:(?!\bI\b|\bwe\b)(?:[^.?!;\n]|\.(?=\w))){0,240}?(?<!ed)(?<!\bwon)(?<!\bbuilt)(?<!\bfixed)"
+_TALK = (r"(?:(?:walk|talk|take|run)\s+(?:you|your\s+team|the\s+team|(?:it|them|this|that)\s+through|through|about|over)|go\s+(?:through|over|into)|"
+         r"show\s+you|tell\s+you|share|discuss|explain|describe|hear|compare)\b(?!\s+(?:how\s+I\s+)?(?:cut|saved))")
+_WHEN = r"(?:this\s+(?:week|month)|next\s+(?:week|month)|sometime|soon|together|on\s+the\s+phone)"
+_TO_TALK = (r"(?:to|for\s+(?:a|an))\s+(?:quick\s+|short\s+|brief\s+|phone\s+|video\s+)?"
+            r"(?:talk|speak|chat|meet|discuss|connect|go\s+(?:through|over)|walk\s+through|hear|compare|call|conversation|discussion|meeting)\b")
+MEETING_ASKED = tuple(re.compile(pattern, re.I) for pattern in (
+    # "Could we take 30 minutes to talk?", "Do you have 20 minutes this week?".
+    rf"{_YOU_OR_WE}(?:take|find|have|spare|set\s+aside|make|grab|get|schedule|book|share|borrow|use|offer)\s+{_ABOUT}{_LENGTH}"
+    rf"(?=(?:\s+(?:of\s+your\s+time|with\s+you))?(?:\s+{_WHEN}){{0,2}}(?:\s*(?:[.?!]|$)|\s+{_TO_TALK}))",
+    # "If you have 15 minutes, I would like to hear ...".
+    rf"\bif\s+you\s+(?:have|had|can\s+spare|could\s+spare|can\s+find|could\s+find)\s+{_ABOUT}{_LENGTH}"
+    rf"(?=(?:\s+(?:of\s+your\s+time|with\s+you))?(?:\s+{_WHEN}){{0,2}}(?:\s*(?:[.?!,]|$)|\s+{_TO_TALK}))",
+    # "I would appreciate 30 minutes of your time."
+    rf"{_WOULD_LIKE}{_ABOUT}{_LENGTH}(?=\s+(?:of\s+your\s+time|with\s+you|to\s+(?:talk|speak|chat|meet|discuss|connect))\b)",
+    # "Can we talk for 30 minutes?", "I would welcome the chance to talk for 30 minutes."
+    rf"(?:{_YOU_OR_WE}|{_WOULD_LIKE}(?:(?:the|a)\s+(?:chance|opportunity)\s+)?to\s+)(?:talk|speak|chat|meet|connect)\s+"
+    rf"(?:with\s+you\s+)?for\s+{_ABOUT}{_LENGTH}",
+    # "Could we set up a 30-minute call?", "Would you be open to a 30-minute call?", "I would welcome a 30-minute call."
+    rf"(?:{_YOU_OR_WE}(?:set\s+up|schedule|have|find\s+time\s+for|arrange|book|do|hold|make\s+time\s+for|be\s+(?:open|free|up|available)"
+    rf"\s+(?:to|for)|have\s+time\s+for)\s+|{_WOULD_LIKE}|\b(?:open|available|free)\s+(?:to|for)\s+)(?:a|an|another)\s+"
+    rf"(?:quick\s+|short\s+|brief\s+)?{_LENGTH}{_MEETING}{_MEETING_ENDS}",
+    # "Would a 30-minute call next week work for you?"
+    rf"\b(?:would|might|could)\s+(?:a|an)\s+(?:quick\s+|short\s+|brief\s+)?{_LENGTH}{_MEETING}"
+    rf"(?=(?:\s+{_WHEN}){{0,2}}\s+(?:work|suit|fit|be|help|make\s+sense)\b)",
+    # "I am glad to walk through the pipeline and its measurements in a 30-minute call."
+    rf"(?:\bI\s+(?:can|could)\s+|(?:\b(?:am|would\s+be|will\s+be|be)|['’]m|['’]d\s+be)\s+(?:glad|happy|pleased|delighted)\s+to\s+|"
+    rf"{_WOULD_LIKE}to\s+){_TALK}{_TOPIC}\s(?:in|over|on|during)\s+(?:a|an)\s+(?:quick\s+|short\s+|brief\s+)?{_LENGTH}{_MEETING}{_MEETING_ENDS}",
+))
+
+
+def set_aside_meetings(body: str) -> str:
+    """A letter's body with the length of each meeting it asks for blanked out, and nothing else of the line: every other
+    number in it is checked as ever. Blanked to spaces, so each row and each word stays where it was."""
+    for pattern in MEETING_ASKED:
+        body = pattern.sub(lambda m: (m.group(0)[:m.start("length") - m.start()] + " " * len(m["length"])
+                                      + m.group(0)[m.end("length") - m.start():]), body)
     return body
 
 
@@ -1518,6 +1576,8 @@ def check_text(
         # A letter may cite the job's requisition number, as an application form asks. It measures nothing, and only a
         # letter needs it: on a resume it would be a claim.
         body = _set_aside_requisitions(body, requisition or [])
+        # Nor does the length of the meeting it asks for.
+        body = set_aside_meetings(body)
     # A confidential term or a disclaimed claim has been dealt with above, so its own words aren't judged again.
     for pattern, _where in blocked:
         body = re.sub(pattern, " ", body, flags=re.I)
@@ -1548,7 +1608,7 @@ def check_text(
     def set_aside_text(sentence: str, denials: bool = True) -> str:
         sentence = set_aside(_set_aside_title(sentence, title, kind), company)
         if kind == "letter":
-            sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
+            sentence = set_aside_meetings(_set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or []))
         if not denials:
             # A denial's own numbers, read as the body's are: a confidential term is reported above.
             for pattern, _where in blocked:
@@ -3725,9 +3785,11 @@ MOVED_BEFORE = re.compile(r"\b(?:from|re[- ]?titled|regraded|reclassified|promot
 STANDS_IN = re.compile(rf"\b(?:{'|'.join(sorted(STAND_IN))})\s+for\s+\S+(?:\s+\S+){{0,3}}\s+\Z", re.I)
 # Words a title owns that are the role itself: "the VP's duties", "filled the director's shoes".
 OWNS_ROLE = re.compile(rf"\s+(?:{'|'.join(sorted(TAKEN_ROLES))})\b", re.I)
-# What may join two titles, so the second is read as the first is: "the VP and the CTO", "VP, CTO or COO".
+# What may join two titles, so the second is read as the first is: "the VP and the CTO", "VP, CTO or COO", "directors, vice
+# presidents and later the CTO", "at VP level, and later the CTO".
 JOINED_TITLES = re.compile(r"\s*(?:,|,?\s*(?:and|or|nor|&))\s+(?:(?:the|a|an|their|its|his|her|our|your|my|\d+|two|"
-                           r"three|four|five|several|many|some|various)\s+)?", re.I)
+                           r"three|four|five|several|many|some|various)\s+)?"
+                           r"|(?:\s+(?:levels?|leadership)\b)?\s*,?\s*and\s+later\s+(?:the|its|our|their)\s+", re.I)
 
 
 # "In the VP of Engineering role, I built ...": a role a clause says something was done in, in the past.
@@ -4131,6 +4193,62 @@ def _someone_between(words: str, person: bool) -> bool:
     return False
 
 
+# A level an update was given at or to, whose title is the audience's: "Reported project status at director and VP level",
+# "phase-gate reviews at VP level", "briefed leadership at director and VP level". The update has to be said, since "worked
+# at VP level" and "led programs at VP level" may be the candidate's own (_level_told).
+# Verbs of giving an update, as a line about yourself has them. "Present role" and "a brief stint" aren't among them.
+_UPDATE_VERB = (r"(?:(?:report|present|communicat|escalat|brief|updat)(?:ed|ing|ting)|gave|giving|sent|sending|took|taking|carried|carrying|"
+                r"(?<=\bI\s)(?:report|present|communicate|give|send|take)|(?<=\bwe\s)(?:report|present|communicate|give|send|take))")
+# What's given. A bare "reports" may be people, and "status" may be a rank, so each needs the verb above, or what comes here.
+_UPDATES = (r"(?:updates?|status(?:es)?|(?:status|executive|regular|program|project|leadership)\s+reporting|communications?|reports|"
+            r"escalations|proposals|briefings?|presentations?|(?:gate|launch|program|project|status|business)\s+reviews|audiences?)")
+_OFTEN_TOLD = r"(?:\s+(?:\w+ly|every\s+\w+|each\s+\w+|on\s+a\s+\w+\s+(?:cadence|basis)))?"
+# The levels named before this one: "at director and VP level", "to director, VP and later CTO level".
+_LEVELS_BEFORE = r"(?:\s+(?:the|an?|senior|executive|both))?(?:\s+[\w]+(?:\s*,|\s+(?:and|or|&)|\s*,\s*(?:and|or))(?:\s+(?:later|then|even|senior))?){0,3}\s+"
+_NO_VERB = (r"(?!(?:while|when|whilst|as|then|who|where|after|before|my|to|until|since|became|become|was|am|is|were)\b)"
+            r"(?!(?!reporting\b)[a-z]{2,}(?:ed|ing)\b)" + "".join(f"(?!{word}\\b)" for word in sorted(IRREGULAR_VERBS)) + r"[\w'’&]+")
+LEVEL_TOLD = re.compile(
+    # "Reported project status at", "gave updates to": the verb, then what was given. A person told isn't it: "briefed the CEO at".
+    rf"(?:\b{_UPDATE_VERB}(?:,?\s+{_NO_VERB}){{0,16}}?\s+{_UPDATES}(?:,?\s+{_NO_VERB}){{0,16}}?\s+(?:at|to)|"
+    rf"\b(?:report|communicat|escalat)(?:ed|ing)(?!\s+\w+ly\s+(?:at|to)\b)(?:,?\s+{_NO_VERB}){{1,16}}?\s+(?:at|to)|"
+    # "Status reporting at", "an audience at", "with regular updates at", "phase-gate reviews with", "proposals taken to".
+    rf"\b(?:(?:status|executive|regular|program|project)\s+reporting|audiences?){_OFTEN_TOLD}\s+(?:at|to|for)|"
+    rf"\b(?:with|through)\s+(?:[\w-]+\s+){{0,3}}(?:updates|reviews|briefings){_OFTEN_TOLD}\s+(?:at|to|for|with)|"
+    rf"\breviews{_OFTEN_TOLD}\s+with|"
+    rf"\b{_UPDATES}\s+(?:taken|given|presented|sent)\s+to|"
+    # Leadership at that level, told or present: "briefed leadership at", "reported status to leadership at".
+    r"\b(?:briefed|briefing|kept|keeping|updated|updating|informed|informing|in\s+front\s+of)\s+(?:senior\s+|company\s+|the\s+|our\s+)?leadership\s+at|"
+    rf"\b{_UPDATE_VERB}(?:,?\s+{_NO_VERB}){{0,16}}?\s+(?:to|for)\s+(?:senior\s+|company\s+|the\s+|our\s+)?leadership\s+at|"
+    rf"\b(?:briefed|briefing|informed|informing|(?P<then>gave|giving|kept|keeping|updated|updating))){_LEVELS_BEFORE}\Z", re.I)
+# After "gave" or "kept" and the level, what it was given or kept: "gave VP leadership regular updates", "kept ... informed".
+_KEPT_TOLD = re.compile(r"[^.;:]{0,80}\b(?:updates?|briefings?|status|informed|updated|posted|current|up\s+to\s+date)\b", re.I)
+# People an update was given to, named in a list: "reported to directors, vice presidents and later the CTO".
+TOLD_SEVERAL = re.compile(rf"\b(?:{_UPDATES}|{_UPDATE_VERB}(?:,?\s+{_NO_VERB}){{0,16}}?)\s+to\s+(?:senior\s+)?(?:directors|managers|executives|leaders)\s*"
+                          r"(?:,|,?\s*and)\s+(?:senior\s+)?\Z", re.I)
+# What makes it a level: "VP level", "VP and C-level", "VP and later CTO level", "VP leadership". Not "VP level leader".
+LEVEL_NEXT = re.compile(r"(?:\s*(?:,|,?\s*(?:and|or|&))\s+(?:(?:later|then|even|senior)\s+)?\w+){0,2}\s+"
+                        r"(?:levels?|leadership|audiences?)\b(?!\s+(?:lead|leader|manager|role|title|position|job|post|employee|hire|responsib\w*)\b)", re.I)
+
+
+# Words shortly before the update that make the level one the candidate rose to.
+_ROSE = re.compile(r"\b(?:promoted|elevated|advanced|moved|rose|risen|progressed|climbed|appointed|transitioned|stepped)\b", re.I)
+# "An audience that grew to include the CTO", but not "my duties grew to include the VP role" or "the titles I held grew to".
+GREW_TO_INCLUDE = re.compile(r"\b(?:grew|grown|growing|expanded|widened)\s+(?:over\s+time\s+)?to\s+include\s+(?:the|our|its|their|[\w-]+['’]s)\s+"
+                             r"(?:[\w-]+['’]s\s+)?\Z", re.I)
+_MY_WORK = re.compile(r"\b(?:roles?|titles?|duties|jobs?|positions?|responsibilit\w+|remit|scope|career|work|I|me|mine|my)\b", re.I)
+# Whom the updates went to, which is what may grow to include a title: "an audience", "reviews", or "This" of a line before.
+_WHO_HEARD = re.compile(r"\b(?:audiences?|readers|readership|attendees|reviews|updates|reporting|briefings)\b|^\W*(?:this|that|it)\b", re.I)
+
+
+def _level_told(before: str, after: str) -> bool:
+    """Whether a title names the level an update was given at or to, rather than one the candidate held."""
+    clause = re.split(r"[;:]", before)[-1]
+    told = LEVEL_TOLD.search(clause) if LEVEL_NEXT.match(after) else None
+    if told is None or _ROSE.search(clause, max(0, told.start() - 60)):
+        return False
+    return not told["then"] or _KEPT_TOLD.match(after) is not None
+
+
 def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
              own: frozenset[str] = frozenset(), pointers: bool = True) -> str:
     """CLAIMED, OTHERS_TITLE or UNSURE for the title at text[start:end], in the sentence at text[low:high], as the
@@ -4259,6 +4377,13 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     if (_taken_over(after) or _taken_over(re.sub(r"^\s*[,)—–]\s*", " ", after)) or TAKEN_LATER.search(after)
             or _bare(phrase.split()[0]) in PEERS):
         return UNSURE  # "When the VP left, I took the role", "...; I was her successor", "my peer directors".
+    if plural and TOLD_SEVERAL.search(before) and not OWNS_ROLE.match(after) and not ROLE_NOUN_AFTER.match(after):
+        return OTHERS_TITLE  # "Reported to directors, vice presidents and later the CTO".
+    if (GREW_TO_INCLUDE.search(before) and _WHO_HEARD.search(before) and not _MY_WORK.search(before)
+            and not ROLE_NOUN_AFTER.match(after) and not OWNS_ROLE.match(after)):
+        return OTHERS_TITLE  # "An audience that grew over time to include the company's CTO".
+    if _level_told(before, after):
+        return OTHERS_TITLE  # "Reported project status at director and VP level".
     if RECRUITED_FOR.search(before) and ROLE_NOUN_AFTER.match(after):
         return OTHERS_TITLE
     person = _set_off_before().search(before)

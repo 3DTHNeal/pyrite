@@ -177,7 +177,9 @@ EVENT_NAMES = {
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
     "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
     "draft_again_started": "Draft again started", "refresh_done": "Rewrite finished", "refresh_failed": "Rewrite failed",
-    "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest", "answers_started": "Drafting answers to the form's questions",
+    "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest",
+    "finding_allowed": "Allowed a finding", "finding_unallowed": "Stopped allowing a finding", "term_approved": "Approved a term",
+    "answers_started": "Drafting answers to the form's questions",
     "answers_done": "Answers to the form's questions drafted", "answers_failed": "Answers to the form's questions failed",
     "note_started": "Picking facts for a note", "note_done": "Facts picked for a note", "note_failed": "Picking facts for a note failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
@@ -262,6 +264,10 @@ def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = No
         for warning, at in zip(warnings, warned or [None] * len(warnings), strict=True):
             lines.append(f"  - {plain(warning)}")
             lines += _flagged_lines(at)
+    fine = report.get("allowed") or []
+    if fine:
+        lines.append(f"{plural(len(fine), 'finding')} you allowed:")
+        lines += [f"  - {plain(row['finding'])}\n      Your reason: {plain(row['reason'])}" for row in fine]
     overlap = report.get("overlap") or {}
     if overlap.get("pct") is not None:
         wanted = len(overlap["covered"]) + len(overlap["missing"])

@@ -15,6 +15,7 @@ from typing import Any
 
 from . import (
     aiusage,
+    allowed,
     calllimit,
     checks,
     claude_code,
@@ -329,7 +330,8 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             _undo(conn, cfg, job_id, files, kept, job["check_result"])  # You moved it on while Claude wrote.
             return False
         say(f"checking draft {attempt}")
-        report = finish_job(conn, cfg, job_id)
+        # What you allowed on an earlier draft is no reason to write the line again.
+        report = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             return True
@@ -364,7 +366,7 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
         _profile_unchanged(conn, job_id, profile, files, kept)
         if get_job(conn, job_id)["status"] == "ready":
             say("checking the cleared draft")
-            checked = finish_job(conn, cfg, job_id)
+            checked = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
@@ -644,7 +646,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         if done:
             written.add(job["id"])
             ready.append(name)
-            if checks.title_warnings(json.loads(get_job(conn, job["id"])["check_result"] or "{}")):
+            if checks.title_warnings(allowed.sort_out(json.loads(get_job(conn, job["id"])["check_result"] or "{}"), job["id"])):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             (retrying if budget.cut > cut else blocked).append(name)

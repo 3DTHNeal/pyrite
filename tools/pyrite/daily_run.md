@@ -82,7 +82,7 @@ Word a gap so the sentence plainly denies it: "I have not worked under that stan
 
 ### `notes.md`
 
-Follow the model notes: the posting link, the role in brief, a table mapping what the company wants to the evidence and its strength, every gap to prepare for, including those the letter leaves out and any that rest only on the record being silent (mark those so the candidate can correct them), and claims to word carefully in an interview. Be candid: this file is for the candidate alone. Mention anything odd in the posting.
+Follow the model notes: the posting link, the role in brief, a table mapping what the company wants to the evidence and its strength, every gap to prepare for, including those the letter leaves out and any that rest only on the record being silent (mark those so the candidate can correct them), and claims to word carefully in an interview. Be candid: this file is for the candidate alone. Mention anything odd in the posting. Pay is never a gap: what the job pays, or a level that may pay less, is the candidate's decision and nothing their record could meet, so leave it out of the gaps. When the pay could rule the job out, give it a **Check before applying:** line.
 
 ### Build and check
 

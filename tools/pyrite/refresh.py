@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code, drafthold, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -432,7 +432,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
-        checked = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
+        checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
             log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
@@ -476,7 +476,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             continue
         missing = None
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
-        report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
+        report = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
         if get_job(conn, job_id)["applied_at"]:
             raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:

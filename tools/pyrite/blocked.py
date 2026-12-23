@@ -7,11 +7,15 @@ into the fact bank) or once the person says to leave it blocked. Approving one g
 which asks for a code as Skills and terms does. Leaving one blocked changes no file the assay reads.
 """
 import json
+import re
 from typing import Any
 
 from . import checks, store
 
 EVENT = "terms_blocked"
+APPROVED = "term_approved"
+# A finding that lists terms no source has, each of which approving can clear.
+_NAMES_TERMS = re.compile(r" (?:names terms not in your approved sources|repeats terms from the posting that aren't in your approved sources): ")
 LEFT_KEY = "blocked_terms_left"
 MAX_TERM = 80
 
@@ -48,6 +52,28 @@ def approve(text: str, terms: list[str]) -> str:
     if text and not text.endswith("\n"):
         text += eol
     return text + "".join(term + eol for term in dict.fromkeys(terms))
+
+
+def asked(result: dict[str, Any] | None) -> dict[str, list[str]]:
+    """The terms a check's findings ask about, the ones that block and the ones only worth a look, in order, each with
+    the lines it's on, or none when that can't be said. The terms are those the check noted (checks.note_terms), since a
+    finding's text can hold more than their list."""
+    result = result or {}
+    where: dict[str, Any] = result.get("where") or {}
+    findings = [finding for key in ("errors", "warnings") for finding in result.get(key) or [] if _NAMES_TERMS.search(finding)]
+    terms: dict[str, list[str]] = {}
+    for finding in findings:
+        for term, lines in ((where.get(finding) or {}).get("values") or {}).items():
+            terms.setdefault(term, []).extend(line["text"] for line in lines or [])
+    return terms
+
+
+def approve_noted(text: str, term: str, note: str) -> str:
+    """approved-terms.txt with one term under a note of why, which the assay leaves out as it does any # line. A blank
+    line on each side keeps the note to that term, where the Skills and terms section shows it."""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    gap = "" if not text or text.endswith(eol * 2) else eol if text.endswith("\n") else eol * 2
+    return f"{text}{gap}# {note}{eol}{term}{eol}{eol}"
 
 
 def left(conn) -> list[str]:

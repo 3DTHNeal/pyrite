@@ -3629,7 +3629,7 @@ async function redrawKeeping(id) {
   const was = JSON.parse(panelDrawn.says || "[]")[0];
   let kept = null;
   const still = () => {
-    if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
+    if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input, .reason-form")) return false;
     const had = drawer.contains(document.activeElement) ? document.activeElement : null;
     kept = { had, place: focusPlace, rounds: [...drawer.querySelectorAll("li.round > .stack")].map((box) => !box.hidden), top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
       folds: [...drawer.querySelectorAll("details[open] > summary")].map(focusName),
@@ -4570,11 +4570,11 @@ function notSourcedBlock(job) {
   return h("div", { class: "not-sourced" },
     h("ul", {}, ways.map((way) => h("li", {}, way))),
     lost.length ? h("p", { class: "muted" }, `${lost.join(" and ")} would throw away your edit${lost.length > 1 ? "s" : ""}.`) : null,
-    h("div", { class: "row" }, add, recheck ? recheck.firstChild : null),
+    approveTerms(job, [add, recheck ? recheck.firstChild : null].filter(Boolean)),
     !offered.length ? null : h("details", {}, h("summary", {}, "True, but still blocked?"),
       numbers ? h("p", {}, "A number has to be in your fact bank as written, so a sum or a rounded figure blocks. Give its parts, such as "
         + "“3 PhD students and 2 MSc theses” rather than “5 researchers”.") : null,
-      terms ? h("p", {}, "A term passes in words your fact bank uses, or once you add it under Profile › Skills and terms.") : null,
+      terms ? h("p", {}, "A term passes in words your fact bank uses, or once you approve it, here or under Profile › Skills and terms.") : null,
       h("p", {}, "Confirming a line as honest covers only titles, roles and wins.")));
 }
 
@@ -4592,14 +4592,147 @@ function checkBlock(job) {
   }
   const confirming = confirmLinesBlock(job);
   if (confirming) blocks.push(confirming);
-  if (result.warnings && result.warnings.length) {
-    blocks.push(h("div", { class: "callout" }, h("strong", {}, "Worth a look"), list(result.warnings, where.warnings)));
-  }
+  blocks.push(...worthALook(job, where.warnings));
   // The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
   if (job.frozen && (job.older_drafter || []).length) {
     blocks.push(h("p", { class: "muted" }, `Sent with drafter ${job.older_drafter.join(" and ")}. What was sent is the record, so it isn't rebuilt.`));
   }
   return blocks;
+}
+
+// A box for why, opened under what it's about, with Save and Cancel. Enter saves, Escape closes it, and either way focus
+// goes back to the button that opened it unless what it did redraws the page. `send(reason, extra)` does the work, and
+// may answer that it needs a code. An open one holds off redraws of the panel (redrawKeeping), as a code's box does.
+let reasonForms = 0;
+function askReason(opener, holder, { label, note, go, send }) {
+  // One at a time. What was typed in another is kept for when it's opened again.
+  document.querySelectorAll(".reason-form").forEach((other) => other.putAway());
+  const id = `reason-${++reasonForms}`;
+  const error = h("p", { class: "error", role: "alert" });
+  const input = h("input", { id, maxlength: "300", autocomplete: "off", "aria-describedby": `${id}-note` });
+  input.value = opener.typedReason || "";
+  const save = h("button", { class: "btn primary", type: "button" }, go);
+  const close = () => { form.remove(); opener.typedReason = ""; opener.disabled = false; opener.focus(); };
+  const run = (extra) => send(input.value.trim(), extra);
+  save.addEventListener("click", async () => {
+    error.textContent = "";
+    if (!input.value.trim()) {
+      error.textContent = "Say why, in a few words. It's kept beside this so you can see later why it was fine.";
+      input.focus();
+      return;
+    }
+    save.disabled = true;  // Until it's answered, and for as long as a code's box is open under it.
+    try {
+      await run({});
+    } catch (err) {
+      if (err.status !== 428) {
+        error.textContent = err.message;
+        save.disabled = false;
+        input.focus();
+        return;
+      }
+      input.disabled = cancel.disabled = true;
+      const prompt = codePrompt(err.data, (requestId, code) => run({ request_id: requestId, code }), close);
+      form.append(prompt);
+    }
+  });
+  const cancel = h("button", { class: "btn", type: "button", onclick: close }, "Cancel");
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing && !save.disabled) save.click();
+    if (e.key === "Escape") {
+      e.stopPropagation();  // Closes this, not the panel it's in.
+      close();
+    }
+  });
+  const form = h("div", { class: "reason-form stack" }, h("label", { for: id }, label), input,
+    h("p", { class: "muted", id: `${id}-note` }, note), h("div", { class: "row" }, save, cancel), error);
+  form.putAway = () => { opener.typedReason = input.value; form.remove(); opener.disabled = false; };
+  opener.disabled = true;
+  holder.append(form);
+  input.focus();
+}
+
+// After a finding is allowed or a term approved: the page and, if it's open, the panel, drawn from the new record, with
+// focus on what says so and the result read out.
+async function findingSettled(job, said) {
+  document.querySelectorAll(".reason-form").forEach((form) => form.remove());  // Or it would hold off the redraw.
+  await refresh();
+  const panel = openJobId === job.id && !$("drawer").hidden;
+  if (panel) await openJob(job.id);
+  const within = $(panel ? "drawer" : "stage-page");
+  const box = within.querySelector(".findings-box") || within.querySelector(".allowed-findings > summary") || within.querySelector(".verdict");
+  if (box) box.focus();
+  announce(said);
+}
+
+// What the assay warns about, each with Allow, which keeps your reason and stops it asking (allowed.py), then what you've
+// allowed, folded, each with its reason and a way back. A term it asks about can be approved from here too. Once sent it's
+// a record, so there's nothing to press.
+function worthALook(job, at = []) {
+  const result = job.check_result || {};
+  const warnings = result.warnings || [];
+  const fine = result.allowed || [];
+  const acts = !job.frozen;
+  const item = (finding, i) => {
+    const li = h("li", { class: "finding" }, h("span", {}, finding), flaggedLines(at[i]));
+    if (!acts) return li;
+    const line = (job.warns_of_line || [])[i];
+    const button = h("button", { class: "btn small", type: "button", disabled: inDemo(), title: demoTitle(), "aria-label": `Allow: ${clip(finding, 160)}`,
+      onclick: () => askReason(button, li, {
+        label: "Why is this fine?", go: "Allow",
+        note: line ? "It stops asking about this line in every draft, until the line changes." : "It stops asking about this in this draft.",
+        send: async (reason) => {
+          await api("/api/findings/allow", { job: job.id, finding, reason });
+          await findingSettled(job, `Allowed. ${line ? "This line isn't asked about again, in any draft." : "It isn't asked about again in this draft."}`);
+        } }) }, "Allow");
+    li.append(h("div", { class: "row finding-acts" }, button));
+    return li;
+  };
+  // A draft blocked for a number or term has them with its verdict (notSourcedBlock).
+  const terms = job.status === "needs_fix" && (result.errors || []).some((error) => NOT_SOURCED.test(error)) ? null : approveTerms(job);
+  const kept = (row) => {
+    const error = h("p", { class: "error", role: "alert" });
+    const stop = h("button", { class: "btn small", type: "button", disabled: inDemo(), title: demoTitle(), "aria-label": `Stop allowing: ${clip(row.finding, 160)}`,
+      onclick: async () => {
+        stop.disabled = true;
+        try {
+          await api("/api/findings/stop", { job: job.id, finding: row.finding });
+          await findingSettled(job, "It's back under Worth a look.");
+        } catch (err) {
+          error.textContent = err.message;
+          stop.disabled = false;
+        }
+      } }, "Stop allowing");
+    return h("li", { class: "allowed-finding" }, h("span", {}, row.finding),
+      h("p", {}, h("strong", {}, "Your reason: "), row.reason, h("span", { class: "muted" }, ` ${shortDate(row.at)}, ${row.everywhere ? "for this line in every draft" : "for this draft"}.`)),
+      acts ? h("div", { class: "row finding-acts" }, stop) : null, error);
+  };
+  return [
+    warnings.length ? h("div", { class: "callout findings-box", tabindex: "-1" }, h("strong", {}, "Worth a look"), h("ul", {}, warnings.map(item)), terms) : null,
+    fine.length ? h("details", { class: "allowed-findings" }, h("summary", {}, `Allowed by you (${fine.length})`), h("ul", {}, fine.map(kept))) : null].filter(Boolean);
+}
+
+// A button for each term the findings ask about that no source has, which adds it to your approved terms with your
+// reason. It asks for a code, since it holds for every draft, then checks this one again. `beside` are buttons it goes
+// in one row with, so the ways out of a block stay in view together.
+function approveTerms(job, beside = []) {
+  const terms = job.frozen ? [] : job.terms_asked || [];
+  if (!terms.length) return beside.length ? h("div", { class: "row" }, beside) : null;
+  const holder = h("div", { class: "approve-terms" });
+  holder.append(h("div", { class: "row" }, beside, terms.map((term) => {
+    const button = h("button", { class: beside.length ? "btn" : "btn small", type: "button", disabled: inDemo(), title: demoTitle() || `If ${term} is true of you, add it to your approved terms`, onclick: () => {
+      askReason(button, holder, {
+        label: `How is ${term} true of you?`, go: `Approve ${term}`,
+        note: "It goes into your approved terms with your reason, for every draft. Take it out in Profile › Skills and terms.",
+        send: async (reason, extra) => {
+          const data = await api("/api/blocked-terms/approve", { job: job.id, term, reason, ...extra });
+          const found = data.check ? await checkFound(job.id, job.status) : "";
+          await findingSettled(job, [`Approved ${term}.`, found, othersChecked(data.rechecked)].filter(Boolean).join(" "));
+        } });
+    } }, `Approve ${term}`);
+    return button;
+  })));
+  return holder;
 }
 
 // How much of the posting's skill terms the resume uses, under the resume itself.

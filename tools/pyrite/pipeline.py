@@ -657,9 +657,10 @@ def added_only(before: bytes | None, after: bytes | None) -> bool:
     return len(new) > len(old) and all(any(line == other for other in rest) for line in old)
 
 
-def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict[str, Any] | None:
+def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source: str = checks.FACTS_FILE) -> dict[str, Any] | None:
     """After a change to facts.md that only added lines, such as a line you confirmed as honest (#525) or a new fact,
     check each ready draft again whose pass that change alone took away. None when facts.md wasn't only added to.
+    `source` names another approved source changed that way, such as approved-terms.txt for a term you approved.
 
     A pass records the hash of the fact bank it was judged against, so any change to facts.md, a confirmation of a line
     in another draft included, stops it vouching for a draft. Rather than mark every ready draft "Changed since checked"
@@ -670,7 +671,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict
     Only a draft whose pass was current until this change is checked: one passed against `before`, the fact bank as it
     was, with nothing else changed since, neither its files, the other sources, the [guard] rules nor the checker. Any
     other is left marked, as is every ready draft after an edit or a removal in facts.md: those are for you to look at."""
-    path = checks.ROOT / checks.FACTS_FILE
+    path = checks.ROOT / source
     try:
         after = path.read_bytes() if path.exists() else None
     except OSError:
@@ -685,11 +686,11 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict
             continue  # Being written now, and judged by that run when it's done (#616).
         result = json.loads(row["check_result"]) if row["check_result"] else {}
         checked, recorded = result.get("checked"), result.get("checked_sources")
-        if not result.get("ok") or not checked or not recorded or recorded.get(checks.FACTS_FILE) != was:
+        if not result.get("ok") or not checked or not recorded or recorded.get(source) != was:
             continue
         folder = store.ROOT / row["app_folder"]
         if not folder.is_dir() or checks.changed_since(folder, checked) \
-                or checks.sources_changed(cfg, recorded) != [checks.FACTS_FILE]:
+                or checks.sources_changed(cfg, recorded) != [source]:
             continue
         report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
                                           row["source_key"], row["source_id"], sent=False)
