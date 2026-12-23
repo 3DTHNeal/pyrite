@@ -1,3 +1,7 @@
+### Added
+
+- **Edit time** on an interview round moves it to another day or time and keeps its notes. The timeline says from when to when.
+
 ### Fixed
 
 - A job's open panel follows its draft: when a check that ran by itself blocks it, the panel says so within a minute, and keeps what you're typing. It went on saying **Ready to send**.
@@ -9,3 +13,4 @@
 - **Check again** treats a draft with an old `sent/` in its folder as a draft, not as the record of an application.
 - If the database was busy or the disk full just as a check ended, that draft said it was being checked until the dashboard restarted. It's let go at the next look.
 - A run that finds `search.toml` can't be read is recorded as failed, with why, so the next run starts. It left itself going for most of an hour. The same goes for one killed as it starts from a terminal or a schedule.
+- **Remove** on an interview round offers **Undo**, which brings back the round, your notes on it, its place in the work search record and the next step. One press used to delete the notes for good.

@@ -3509,7 +3509,7 @@ async function redrawKeeping(id) {
   const still = () => {
     if (openJobId !== id || drawer.hidden || buttonsHeld || drawer.querySelector(".code-input")) return false;
     const had = drawer.contains(document.activeElement) ? document.activeElement : null;
-    kept = { had, top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
+    kept = { had, place: focusPlace, rounds: [...drawer.querySelectorAll("li.round > .stack")].map((box) => !box.hidden), top: had && had.getBoundingClientRect().top, scroll: drawer.scrollTop, inside: had && had.scrollTop,
       folds: [...drawer.querySelectorAll("details[open] > summary")].map(focusName),
       forms: [".edit-form", ".applied-form"].filter((form) => drawer.querySelector(`${form}:not([hidden])`)).map((form) => [form, drawer.querySelector(form)]) };
     return true;
@@ -3519,7 +3519,12 @@ async function redrawKeeping(id) {
     if (kept.folds.includes(focusName(summary))) summary.parentNode.open = true;
   });
   kept.forms.forEach(([form, box]) => drawer.querySelector(form)?.replaceWith(box));
+  drawer.querySelectorAll("li.round > .stack").forEach((box, i) => { if (kept.rounds[i]) box.hidden = false; });
   if (kept.had && kept.had.isConnected) kept.had.focus({ preventScroll: true });
+  else if (kept.had && document.activeElement === drawer) {
+    const again = focusAgain(kept.place);  // In a fold or a box that was shut until now.
+    if (again) focusPut(again, kept.had);
+  }
   drawer.scrollTop = kept.scroll;
   const now = document.activeElement;
   if (kept.had && now !== drawer && drawer.contains(now)) {
@@ -5396,6 +5401,49 @@ function keepForm(id, boxes) {
   return Object.keys(boxes).some((field) => field in (drafts.get(id) || {}));
 }
 
+// A round's words, as its line on the panel has them: "Phone screen, Thu, Dec 10, 2:30 PM".
+const roundSaid = (job, r) => `${(job.round_kinds || {})[r.kind] || "Interview"}, ${roundWhen(r.at)}`;
+
+// Remove takes a round's notes with it and sits beside Edit notes, so it offers Undo, as Take off does (#677). What you
+// typed and hadn't saved comes back too.
+async function removeRound(job, r) {
+  if (!(await tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off"))) return;
+  toast(`${job.company}: took off ${roundSaid(job, r)}.`, () => api(`/api/job/${job.id}/action`, { action: "undo_round", id: r.id }));
+}
+
+// A round moved to another day or time keeps its notes. The boxes keep what's picked through a redraw, as its notes do.
+function roundMover(job, r) {
+  const [wasDay, wasTime = ""] = r.at.split("T");
+  const fields = [`round${r.id}Day`, `round${r.id}Time`];
+  const day = h("input", { type: "date", "aria-label": "Round's new day" });
+  const time = h("input", { type: "time", "aria-label": "Round's new time (optional)" });
+  keepDraft(job.id, fields[0], day, wasDay);
+  keepDraft(job.id, fields[1], time, wasTime);
+  const error = h("p", { class: "error", role: "alert" });
+  const save = async () => {
+    if (!day.value) {
+      error.textContent = "Pick the round's day first. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const at = time.value ? `${day.value}T${time.value}` : day.value;
+    if (await actHere(job, { action: "update_round", id: r.id, fields: { at } }, error, fields)) {
+      announce(`Round moved: ${roundSaid(job, { ...r, at })}.`);
+      $("drawer").querySelector(`li.round[data-round="${r.id}"]`)?.focus();
+    }
+  };
+  const form = h("div", { class: "stack", hidden: !fields.some((field) => field in (drafts.get(job.id) || {})) },
+    h("div", { class: "row" }, day, time, h("button", { class: "btn small primary", type: "button", onclick: save }, "Save time"),
+      h("button", { class: "btn small", type: "button", onclick: () => {
+        forgetDraft(job.id, fields);
+        [day.value, time.value] = [wasDay, wasTime];
+        form.hidden = true;
+        button.focus();
+      } }, "Cancel")), error);
+  const button = h("button", { class: "btn small", type: "button", onclick: () => { form.hidden = false; day.focus(); } }, "Edit time");
+  return { button, form };
+}
+
 function roundsBlock(job) {
   if (!job.applied_at) return null;
   const kinds = job.round_kinds || {};
@@ -5407,15 +5455,17 @@ function roundsBlock(job) {
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
+    const { button: move, form: mover } = roundMover(job, r);
     return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
       h("div", { class: "row" },
         h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = false; notes.focus(); } }, r.notes ? "Edit notes" : "How it went"),
+        move,
         calendarLink(`/api/job/${job.id}/round-${r.id}.ics`, "Add this round to your calendar"),
-        h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off") }, "Remove")),
-      editor);
+        h("button", { class: "btn small danger", type: "button", onclick: () => removeRound(job, r) }, "Remove")),
+      mover, editor);
   });
   const day = h("input", { type: "date", "aria-label": "Round's day" });
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
@@ -5433,6 +5483,11 @@ function roundsBlock(job) {
       return;
     }
     const had = new Set((job.rounds || []).map((r) => r.id));
+    // A new round can be given the number of one taken off, whose unsaved notes aren't its own.
+    forgetDraft(job.id, Object.keys(drafts.get(job.id) || {}).filter((field) => {
+      const [, number] = field.match(/^round(\d+)/) || [];
+      return number && !had.has(Number(number));
+    }));
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
     if (!added) {
@@ -5448,7 +5503,7 @@ function roundsBlock(job) {
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
     h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next one becomes the next step, unless you wrote your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
 }

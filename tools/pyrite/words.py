@@ -184,6 +184,7 @@ EVENT_NAMES = {
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "terms_blocked": "The assay blocked terms", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
     "edited": "Edited", "undone": "Undone", "round_added": "Interview round added", "round_removed": "Interview round taken off",
+    "round_moved": "Interview round moved",
     "person_added": "Person added", "person_removed": "Person taken off",
 }
 

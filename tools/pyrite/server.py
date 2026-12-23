@@ -1481,7 +1481,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
-    elif action in ("add_round", "update_round", "delete_round", "add_person", "delete_person"):
+    elif action in ("add_round", "update_round", "delete_round", "undo_round", "add_person", "delete_person"):
         fields = body.get("fields") or {}
         if not isinstance(fields, dict):
             raise ValueError("Say what to record.")
@@ -1505,6 +1505,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             interviews.update_round(conn, job_id, which, fields)
         elif action == "delete_round":
             interviews.delete_round(conn, job_id, which)
+        elif action == "undo_round":
+            interviews.undo_round(conn, job_id, which)
         elif action == "add_person":
             interviews.add_person(conn, job_id, fields)
         else:

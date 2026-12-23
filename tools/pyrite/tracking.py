@@ -239,7 +239,7 @@ def remove(conn, job_id: int) -> None:
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
     store.forget_job(conn, job_id)
-    conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
+    conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (f"round_step:{job_id}", f"{interviews.REMOVED}{job_id}"))
 
 
 # ---- Undo and back a stage (#158) ----

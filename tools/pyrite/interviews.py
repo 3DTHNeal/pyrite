@@ -12,6 +12,7 @@ catches outside recruiters and personal addresses that the employer's own domain
 Nothing here sends anything. A calendar file is a download for your own calendar, and pausing stops Pyrite's own
 scheduled runs, nothing else.
 """
+import json
 import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -151,16 +152,81 @@ def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> No
     if "at" in values and values["at"][:10] != str(row["at"])[:10]:
         release_rounds(conn, [round_id])
     conn.execute(f"UPDATE rounds SET {', '.join(f'{key} = ?' for key in values)} WHERE id = ?", (*values.values(), round_id))
+    if values.get("at", row["at"]) != row["at"]:
+        log_event(conn, job_id, "round_moved", f"{label(row, clock=False)}: {_at_words(row['at'])} → {_at_words(values['at'])}")
     sync_next_step(conn, job_id)
 
 
+# The round last taken off a job, in `meta` by job, with what went with it, for Undo (#677).
+REMOVED = "round_removed:"
+# How long Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
+UNDO_MINUTES = 10
+
+
+def _around(conn, job_id: int, round_ids: list[int], day: str) -> dict[str, Any]:
+    """What taking a round off changes besides the round: the job's next step, and the notes that the interviews of
+    these rounds, on `day`, are off the work search record."""
+    job = get_job(conn, job_id)
+    marks = ", ".join("?" * len(round_ids))
+    off = conn.execute(f"SELECT activity, day, removed_at FROM work_search_off WHERE activity IN ({marks}) ORDER BY activity",
+                       [f"round-{number}" for number in round_ids]).fetchall()
+    return {"step": [job["next_action"], job["next_action_date"], get_meta(conn, f"round_step:{job_id}")],
+            "off": [list(row) for row in off if row["day"] == day]}
+
+
 def delete_round(conn, job_id: int, round_id: int) -> None:
+    """Take a round off, keeping it for `undo_round` until the next one goes or UNDO_MINUTES pass."""
     row = _own_round(conn, job_id, round_id)
+    day = str(row["at"])[:10]
+    beside = day_rounds(conn, round_id, day)
+    before = _around(conn, job_id, beside, day)
     # Its interview leaves the work search record with it, unless another round that day keeps it there.
     release_rounds(conn, [round_id])
     conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
     log_event(conn, job_id, "round_removed", label(row, day=True))
+    event = conn.execute("SELECT MAX(id) FROM events").fetchone()[0]
     sync_next_step(conn, job_id, gone=[label(row)])
+    # Only the latest is kept, over every job, so what you took off for good doesn't stay in the database.
+    conn.execute("DELETE FROM meta WHERE key LIKE ?", (REMOVED + "%",))
+    set_meta(conn, f"{REMOVED}{job_id}", json.dumps({"round": dict(row), "before": before, "at": now(), "event": event,
+                                                     "after": _around(conn, job_id, beside, day)}))
+
+
+def undo_round(conn, job_id: int, round_id: int, moment: datetime | None = None) -> None:
+    """Put back the round just taken off, with its notes, its place on the work search record and the next step it set,
+    and take its line off the timeline. What you've changed since, such as a next step you wrote, stays."""
+    key = f"{REMOVED}{job_id}"
+    try:
+        kept = json.loads(get_meta(conn, key) or "null")
+    except ValueError:
+        kept = None
+    if not kept or kept["round"]["id"] != round_id:
+        raise ValueError("Nothing to undo: only the round just taken off can be put back.")
+    if (moment or datetime.now(UTC)) - datetime.fromisoformat(kept["at"]) > timedelta(minutes=UNDO_MINUTES):
+        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        conn.commit()
+        raise ValueError("That was too long ago to undo. Add the round again.")
+    _sent(conn, job_id)
+    row, before, after = kept["round"], kept["before"], kept["after"]
+    # A round added since may have been given its number.
+    number = None if conn.execute("SELECT 1 FROM rounds WHERE id = ?", (round_id,)).fetchone() else round_id
+    number = conn.execute("INSERT INTO rounds (id, job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (number, *(row[name] for name in ("job_id", "at", "kind", "with_whom", "notes", "created_at")))).lastrowid
+    names = {f"round-{round_id}": f"round-{number}"}
+    for activity, day, _at in after["off"]:
+        if [activity, day] not in [entry[:2] for entry in before["off"]]:
+            conn.execute("DELETE FROM work_search_off WHERE activity = ? AND day = ?", (activity, day))
+    conn.executemany("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                     [(names.get(activity, activity), day, at) for activity, day, at in before["off"]])
+    conn.execute("DELETE FROM events WHERE id = ? AND kind = 'round_removed'", (kept["event"],))
+    conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    if _around(conn, job_id, [number], row["at"][:10])["step"] == after["step"]:
+        action, on, step = before["step"]
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (action, on, job_id))
+        if step is not None:
+            set_meta(conn, f"round_step:{job_id}", step)
+    else:
+        sync_next_step(conn, job_id)
 
 
 def rounds(conn, job_id: int) -> list[dict[str, Any]]:
@@ -170,6 +236,12 @@ def rounds(conn, job_id: int) -> list[dict[str, Any]]:
 def _clock(at: str) -> str:
     moment = datetime.fromisoformat(at)
     return moment.strftime("%I:%M %p").lstrip("0")
+
+
+def _at_words(at: str) -> str:
+    """A round's day, and its time if it has one: "Thu Dec 10, 9:00 AM"."""
+    on = date.fromisoformat(at[:10])
+    return f"{on:%a %b} {on.day}" + (f", {_clock(at)}" if "T" in at else "")
 
 
 def label(row, clock: bool = True, day: bool = False) -> str:
