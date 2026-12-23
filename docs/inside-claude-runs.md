@@ -37,7 +37,7 @@ A run that can touch files has no web access, and a run with web access touches 
 4. If `research` is on under `[skills]`, has a web run date any young skills the postings ask years of (`_research_skills()`), then queues again. A failed lookup costs only itself.
 5. Reads what came back from your earlier applications once, with `outcomes.prompt_section()`.
 6. Judges each posting in turn (`judge()`), saying "Judging posting 3 of 12: …" on the dashboard before each.
-7. Queues again, since judging has just shortlisted more, and takes up to `tailor_per_day` drafts from `to_tailor`, ordered by `tailor_line()`: your picks, then postings you added, then deadlines, then strong before good, then rank. A stretch you haven't picked never takes a place, even one you added.
+7. Queues again, since judging has just shortlisted more, and takes up to `tailor_per_day` drafts from `to_tailor`, ordered by `tailor_line()`: your picks, then postings you added, then deadlines, then strong before good, then rank. A stretch you haven't picked, or a score under `tailor_min_score`, comes after all of those (`written_last()`).
 8. Writes each draft in turn (`tailor()`), with the assay after every attempt.
 9. Writes the field report with `briefing()`, adds what the run's own Claude calls used from `claude_runs` (`spend.run_said()`), stores it in the `briefings` table, and returns it.
 

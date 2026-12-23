@@ -2,7 +2,7 @@
 [dealbreakers] in search.toml, or on the dashboard's Settings › Dealbreakers, which shows what each holds back now.
 
 A job with a dealbreaker isn't judged by the daily run, isn't written under Being tailored and isn't offered as a new
-listing, unless you pick it with Tailor or Tailor this one first, which overrides them all. Nothing is dropped and no score
+listing, unless you pick it with Tailor or Tailor it anyway, which overrides them all. Nothing is dropped and no score
 changes: it stays in Prospects, marked Dealbreaker with why, so a rule that catches too much is easy to see and to
 undo. The filters under [location], [[track]] and [scoring] still decide what's kept at all.
 
@@ -66,7 +66,7 @@ CONTRACT_TEXT = re.compile(
 # What a new [dealbreakers] says above itself, when a save from the page is the first to write one.
 HEADER = (
     "# What you'd rather not apply to. A job with one of these stays in Prospects, marked Dealbreaker with why, but the",
-    "# daily run doesn't judge or tailor it, unless you pick it with Tailor or Tailor this one first. Settings ›",
+    "# daily run doesn't judge or tailor it, unless you pick it with Tailor or Tailor it anyway. Settings ›",
     "# Dealbreakers on the dashboard sets them and shows what each holds back now.",
     "[dealbreakers]",
 )

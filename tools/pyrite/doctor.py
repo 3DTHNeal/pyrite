@@ -418,56 +418,44 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     return todos
 
 
-# What Roles you want calls each limit under [run], for a finding that says where to change it.
-SCORE_LIMIT_NAMES = {"min_score": "The least a board check keeps", "tailor_min_score": "The least a draft is written for"}
+# What Roles you want calls min_score, for a finding that says where to change it.
+KEEP_LIMIT_NAME = "The least a board check keeps"
 
 
 def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """The limits under [run] that no posting, or no plain one, can reach with the settings as they are. Each stops a
-    search without saying so: under min_score a posting isn't stored, and under tailor_min_score no draft is written
-    for it. A search.toml with no points for skills yet is where it happens, since the example's limits count on them."""
+    """min_score under [run], when no posting, or no plain one, can reach it with the settings as they are. It stops a
+    search without saying so, since a posting under it isn't stored. A search.toml with no points for skills yet is where
+    it happens, since the example's limit counts on them. tailor_min_score stops nothing: it only says which drafts go last."""
     run = cfg.get("run", {})
-    limits = [run.get("min_score"), run.get("tailor_min_score")]
-    if not cfg.get("track") or not all(isinstance(limit, int) and not isinstance(limit, bool) for limit in limits):
+    keep = run.get("min_score")
+    if not cfg.get("track") or not isinstance(keep, int) or isinstance(keep, bool):
         return []  # No role types yet keeps nothing, and a limit that isn't a number stops a board check: each is named already.
     try:
         plain, best = score.reach(cfg)
     except (TypeError, ValueError):
         return []  # A setting of the wrong kind, which is named as such.
-    keep, write = limits
     parts = (f"A title that matches a role type is worth {score.TITLE_POINTS}, a senior word "
              f"{' or '.join(str(points) for points in sorted(score.LEVEL_POINTS.values()))}, a place "
              f"{score.PLACE_POINTS['remote']} if it's remote or {score.PLACE_POINTS['local']} if it's local, and skills "
              f"up to {score.KEYWORD_CAP}.")
 
-    def fix(limit: str) -> str:
-        return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, in Score limits, under Advanced there ({limit} under [run] in "
-                "profile/search.toml).")
-
+    fix = (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
+           f"or lower {KEEP_LIMIT_NAME.lower()}, in Score limits, under Advanced there (min_score under [run] in "
+           "profile/search.toml).")
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."
     if best < keep:
         return [{"what": f"No posting can score {keep}, the least a board check keeps (min_score): with your settings the most "
                          f"one can score is {best}. So a board check keeps none.",
-                 "fix": fix("min_score"), "step": "roles", "severity": "bad",
+                 "fix": fix, "step": "roles", "severity": "bad",
                  "title": f"No posting can score {keep}, the least a board check keeps: with your settings the most one "
                           f"can score is {best}. So a board check keeps none.", "detail": shown}]
-    todos = []
-    if best < write:
-        todos.append({"what": f"No posting can score {write}, the least the daily run writes a draft for "
-                              f"(tailor_min_score): with your settings the most one can score is {best}. So no draft is "
-                              "written unless you pick the job yourself.",
-                      "fix": fix("tailor_min_score"), "step": "roles",
-                      "title": f"No posting can score {write}, the least the morning run writes a draft for: with your "
-                               f"settings the most one can score is {best}. So no draft is written unless you pick the job "
-                               "yourself.", "detail": shown})
     if plain < keep and not cfg.get("scoring", {}).get("keywords"):
-        todos.append({"what": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
-                              f"points, under the {keep} a board check keeps (min_score). So it's dropped.",
-                      "fix": fix("min_score"), "step": "roles",
-                      "title": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
-                               f"points, under the {keep} a board check keeps. So it's dropped.", "detail": shown})
-    return todos
+        return [{"what": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
+                         f"points, under the {keep} a board check keeps (min_score). So it's dropped.",
+                 "fix": fix, "step": "roles",
+                 "title": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
+                          f"points, under the {keep} a board check keeps. So it's dropped.", "detail": shown}]
+    return []
 
 
 # The pattern Pyrite shipped for Clearance or citizenship before it kept its own phrases for it, which misses "U.S.

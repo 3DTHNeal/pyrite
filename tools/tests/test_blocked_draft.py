@@ -678,6 +678,9 @@ class InTheBrowser(Base):
         return primary, page.locator("#drawer .job-actions .more-menu button").all_inner_texts()
 
     def test_a_blocked_drafts_main_button_names_its_fix(self):
+        # One ahead of it, since the first in line has nothing to be put ahead of.
+        self.add(source_id="ahead", company="Quill", status="shortlisted", fit="strong", score=99, priority=1)
+        self.conn.commit()
         self.assertEqual(self.panel(self.buttons, "Overview")[0], "Tailor this one first")
         self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")["ok"])
         primary, more = self.panel(self.buttons, "Overview")

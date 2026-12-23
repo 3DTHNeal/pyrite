@@ -1,5 +1,5 @@
-/* Being tailored: the line Claude writes in, run by run, and beside it on a wide page what needs you: the drafts that
-   failed the fact check and the jobs the daily run leaves to you. A narrow page stacks them, the line first. Each part
+/* Being tailored: the line Claude writes in, run by run, ending in what your own rules hold back, and beside it on a wide
+   page the drafts that failed the fact check. A narrow page stacks them, the line first. Each part
    sizes itself to the room it has, not the window's, since the rail takes some of a wide window and none of a phone's.
    Every selector starts at .tailoring-page, so nothing here reaches another page. */
 .tailoring-page { container: tailoring-page / inline-size; }
@@ -43,7 +43,7 @@
 .tailoring-page .tailoring-ti { color: var(--ink-2); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
 .tailoring-page .tailoring-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 5px; font-size: 12px; color: var(--ink-3); }
 .tailoring-page .tailoring-meta:empty { display: none; }
-.tailoring-page .tailoring-why { display: grid; gap: 2px; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+.tailoring-page .tailoring-why { display: grid; gap: 2px; margin-top: 6px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .tailoring-page .tailoring-acts { align-self: start; justify-content: flex-end; flex-wrap: nowrap; }
 /* In a narrow column the buttons go under the job rather than squeezing its name. */
 @container tailoring-column (max-width: 520px) {

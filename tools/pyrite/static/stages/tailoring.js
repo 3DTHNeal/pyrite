@@ -4,9 +4,11 @@
 // what order, which drafts failed the fact check and why, and whether any posting closes before its turn comes.
 //
 // The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks,
-// then postings you added, then any closing within decide_days, then strong fits before good, then by priority, or why
-// it has none, such as a stretch fit you haven't picked. A run writes the first tailor_per_day of that line, so the
-// page lays it out a run at a time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
+// then postings you added, then any closing within decide_days, then strong fits before good, then by priority, with
+// stretch fits and low scores after the rest, or why it has none, such as a dealbreaker of yours. There's one list: a
+// job is in line as soon as it's here, and what your own rules hold back ends the same list. A run writes the first
+// tailor_per_day of that line, so the page lays it out a run at a time. A run stopping at its time limit is the one thing
+// it can't foresee, and it says so.
 
 // The daily run's schedule comes from the Settings tab's own endpoint and is kept a while, since it changes only when
 // you change it, and asking Task Scheduler takes a few seconds.
@@ -31,7 +33,7 @@ function tailoringFetch(kind, path, keepFor, read) {
 }
 
 // How many drafts a run writes, how many failed tries it gives one, how near a deadline counts as closing soon, the
-// score a job needs before a run writes it unpicked, and whether a letter is written too, as the state has them. Null
+// score under which a draft goes last, and whether a letter is written too, as the state has them. Null
 // for a copy of the page kept from an older Pyrite, which the server's answer replaces in a few seconds.
 function tailoringSettings() {
   const run = state && state.run;
@@ -80,30 +82,36 @@ function tailoringRunWhen(k, next) {
 // The jobs the run leaves out, your picks first and then by priority, as the line would have them.
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
-// Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back,
-// it scores under tailor_min_score, it's a stretch fit you haven't picked, you edited its draft by hand, or its documents
-// couldn't be built. A sent job is never rewritten, whatever its status says.
-function tailoringLeftWhy(job, settings) {
+// Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back, you
+// edited its draft by hand, or its documents couldn't be built. A sent job is never rewritten, whatever its status says.
+function tailoringLeftWhy(job) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
-    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Pick it if the posting is still open.`;
+    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Tailor it anyway if the posting is still open.`;
   }
   if (job.queue_skip === "dealbreaker") {
     const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
-    return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or pick it to have it written anyway.`;
-  }
-  if (job.queue_skip === "score") {
-    const bar = settings && settings.minScore !== null && settings.minScore !== undefined ? ` of ${settings.minScore}` : "";
-    return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before the morning run writes it. Pick it to have it written, or add the skills you'd like to use in Roles you want, so jobs like it score higher.`;
+    return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or tailor it anyway.`;
   }
   if (job.queue_skip === "edited") return "You edited this one, so the daily run leaves it to you.";
-  if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
   if (job.queue_skip === "build") {
     return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you, even if you picked it. "
       + "Fix what the message says, then Check again. To have Claude rewrite it anyway, use Tailor this one first.";
   }
   return "";
 }
+
+// Why better fits go ahead of a job in line, as the server says. Said of the first in line too, since a posting judged in
+// the next run can still go ahead of it.
+function tailoringLastWhy(job, settings) {
+  if (!job.queue_last) return "";
+  if (job.queue_last === "stretch") return `A stretch, so better fits go ahead of it${job.fit_reason ? `: ${clip(job.fit_reason, 240)}` : "."}`;
+  const mark = settings && settings.minScore ? `, under your mark of ${settings.minScore}` : "";
+  return `Scores ${job.score}${mark}, so better fits go ahead of it.`;
+}
+
+// Whether a job has Tailor this one first, or Tailor it anyway: not your pick, which has been asked for, nor the first in line.
+const tailoringCanGoFirst = (job) => !job.priority && !firstInLine(job);
 
 // The line as the daily run would work through it if nothing new came: which run writes each job, and what it leaves.
 // runs: [{ jobs }], one for each run from the next, or a single { jobs, whole } without the day's limit. left: jobs the
@@ -124,7 +132,7 @@ function tailoringLine(jobs, settings) {
   const place = new Map();
   runs.forEach((run, index) => run.jobs.forEach((job) => place.set(job.id, { position: job.queue_place, run: run.whole ? null : index + 1 })));
   const left = jobs.filter((j) => !stuck.has(j.id) && !place.has(j.id)).sort(tailoringBefore)
-    .map((job) => ({ job, why: tailoringLeftWhy(job, settings) }));
+    .map((job) => ({ job, why: tailoringLeftWhy(job) }));
   return { runs, left, stuck, place, perDay };
 }
 
@@ -153,9 +161,10 @@ function tailoringRiskWhy(job, at, next) {
     : job.deadline_firm === false
       ? `The posting takes applications at least until ${dayName(job.deadline)}, ${dueText(job.deadline)}, and may close after that`
       : `The posting closes ${dayName(job.deadline)}, ${dueText(job.deadline)}`;
-  if (!at || !at.run) return `${closes}, and the daily run won't write it by itself. Tailor this one first puts it at the front of the line.`;
+  const way = job.queue_place && !tailoringCanGoFirst(job) ? "Tailor these now writes it now." : `${tailorFirstLabel(job)} puts it at the front of the line.`;
+  if (!at || !at.run) return `${closes}, and the daily run won't write it by itself. ${way}`;
   const when = tailoringRunWhen(at.run, next);
-  return `${closes}, and its turn may not come until ${tailoringRunPhrase(at.run)}${when ? `, ${when}` : ""}. Tailor this one first puts it at the front of the line.`;
+  return `${closes}, and its turn may not come until ${tailoringRunPhrase(at.run)}${when ? `, ${when}` : ""}. ${way}`;
 }
 
 // The pill on a job whose posting may close before it's written, `when` being "its turn" or "it's written". A floor to
@@ -173,7 +182,7 @@ function tailoringNamed(button, job) {
   return button;
 }
 
-const tailoringFirst = (job) => tailoringNamed(stageTriage(job, "tailor_next", "Tailor this one first", "btn small"), job);
+const tailoringFirst = (job) => tailoringNamed(stageTriage(job, "tailor_next", tailorFirstLabel(job), "btn small"), job);
 const tailoringPass = (job) => tailoringNamed(stageTriage(job, "pass", "Pass", "btn small"), job);
 const tailoringRefreshing = (job) => Boolean(job.refresh && job.refresh.state === "running");
 const tailoringRewriting = (job) => pill("info", rewriteOf(job).running.replace("…", ""));
@@ -194,8 +203,9 @@ function tailoringPills(job, risk) {
   return [...pills, ...historyPills(job)].filter(Boolean);
 }
 
-// One job in a list: its place in line if it has one, what it is, why it's there, and Tailor this one first and Pass.
-// A blocked draft's buttons are on its card under Failed the fact check, once (#661).
+// One job in the list: its place in line if it has one, what it is, why it's there, and Tailor this one first and Pass.
+// The first in line has nothing to go ahead of, so it has Pass alone. A blocked draft's buttons are on its card under
+// Failed the fact check, once (#661).
 function tailoringRow(job, { at = null, risk = null, why = null } = {}) {
   const where = job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "";
   return h("li", { class: `tailoring-item${at ? "" : " loose"}` },
@@ -204,7 +214,7 @@ function tailoringRow(job, { at = null, risk = null, why = null } = {}) {
     h("div", { class: "tailoring-meta" }, tailoringPills(job, risk), where ? h("span", {}, where) : null,
       h("span", { class: "score", title: TAILORING_PRIORITY_WHY }, `Priority ${job.rank}`)),
     why ? h("div", { class: "tailoring-why" }, why) : null,
-    job.status === "needs_fix" ? null : h("div", { class: "row tailoring-acts" }, job.priority ? null : tailoringFirst(job), tailoringPass(job)));
+    job.status === "needs_fix" ? null : h("div", { class: "row tailoring-acts" }, tailoringCanGoFirst(job) ? tailoringFirst(job) : null, tailoringPass(job)));
 }
 
 // ---- The line ----
@@ -225,13 +235,27 @@ function tailoringHeldNote() {
   return h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " keeps places, employers and kinds of posting you'd rather skip, such as possible ghosts or old listings, from being judged or written.");
 }
 
+// The end of the list: what no run writes by itself, since a dealbreaker of yours holds it back or its deadline has
+// passed. A blocked draft has its card under Failed the fact check, which says why, so it isn't listed twice (#628).
+function tailoringHeldGroup(line, risky, next) {
+  const left = line.left.filter(({ job }) => job.status !== "needs_fix");
+  if (!left.length) return null;
+  return h("div", { class: "tailoring-run" },
+    h("h4", {}, "Held back", h("span", { class: "muted" }, plural(left.length, "job"))),
+    h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, {
+      risk: risky.has(job.id) ? tailoringRiskPill(job, null, next, "it's written") : null, why: why || null }))),
+    left.some(({ job }) => job.queue_skip === "dealbreaker")
+      ? h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " sets what holds a job back.") : null);
+}
+
 function tailoringLineSection(line, settings, next, risky) {
   const decide = settings && settings.decideDays !== null ? `within ${plural(settings.decideDays, "day")}` : "soon";
-  const pace = line.perDay ? ` It writes up to ${line.perDay} a run, and postings it judges that morning join the line by the same rules, so a later place can slip.` : "";
-  const hint = `The daily run's order: your picks, then postings you added, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
+  const pace = line.perDay ? ` It writes up to ${line.perDay} a run, and postings it judges that morning join the line by the same rules, so a place can slip.` : "";
+  const hint = `The daily run's order: your picks, then postings you added, then any closing ${decide}, then strong fits before good, then by priority. Stretch fits and low scores go after all of those.${pace}`;
   const row = (job) => {
     const at = line.place.get(job.id);
-    return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null });
+    return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null,
+      why: tailoringLastWhy(job, settings) || null });
   };
   const groups = line.runs.map((run, index) => {
     const k = index + 1;
@@ -242,9 +266,10 @@ function tailoringLineSection(line, settings, next, risky) {
       h("ol", { class: "tailoring-line", start: String(line.place.get(run.jobs[0].id).position) }, run.jobs.map(row)));
   });
   return stageSection("In line", hint,
-    groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run: every job waits on you. Tailor this one first puts one in line."),
+    groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run. Each job says what it waits for."),
     groups.length ? h("p", { class: "muted tailoring-foot" }, "A run also stops after two hours, leaving the rest for the next. ",
       tailoringToSettings(), " sets how many a run writes.") : null,
+    tailoringHeldGroup(line, risky, next),
     tailoringHeldNote());
 }
 
@@ -291,7 +316,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   else if (stuck) {
     said = `It has failed the fact check ${plural(tries, "time")}, so the daily run has stopped retrying it. Fix the draft yourself and check it again, `
       + `or use Tailor this one first for another ${limit} tries at the front of the line.`;
-  } else if (edited) said = tailoringLeftWhy(job, settings);
+  } else if (edited) said = tailoringLeftWhy(job);
   else {
     const used = !tries ? "" : limit ? `Tried ${plural(tries, "time")} of ${limit}.` : `Failed the fact check ${plural(tries, "time")}.`;
     const left = line.left.find((entry) => entry.job.id === job.id);
@@ -362,7 +387,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     h("div", { class: "row" }, edited
       ? [tailoringEdit(job, detail), tailoringRecheck(job, detail), tailoringPass(job), tailoringRefresh(job, detail)]
       : [tailoringRefresh(job, detail), tailoringEdit(job, detail), tailoringRecheck(job, detail),
-        stuck || job.queue_skip === "build" || (!job.priority && !(at && at.position === 1)) ? tailoringFirst(job) : null, tailoringPass(job)]));
+        stuck || job.queue_skip === "build" || tailoringCanGoFirst(job) ? tailoringFirst(job) : null, tailoringPass(job)]));
 }
 
 // Edit the draft, in the job's panel with focus in its editor. The record is read afresh, so the edit starts from the
@@ -425,21 +450,16 @@ function tailoringFailedSection(ctx, line, settings, next) {
     h("div", { class: "tailoring-fixes" }, failed.map((job) => tailoringFixCard(job, ctx, line, settings, next))));
 }
 
-function tailoringLeftSection(line, risky, next) {
-  // A blocked draft has its card under Failed the fact check, which says why, so it isn't listed twice (#628).
-  const left = line.left.filter(({ job }) => job.status !== "needs_fix");
-  if (!left.length) return null;
-  const held = left.some(({ job }) => job.queue_skip === "dealbreaker");
-  const stretch = left.some(({ job }) => job.queue_skip === "stretch");
-  return stageSection("Waits for your pick", `The daily run leaves these until you pick them.${stretch ? " Tailor these now writes the stretch fits too." : ""}`,
-    h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, {
-      risk: risky.has(job.id) ? tailoringRiskPill(job, null, next, "it's written") : null,
-      why: [why && job.queue_skip !== "stretch" ? h("p", {}, why) : null, job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
-    }))),
-    held ? h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " sets what holds a job back.") : null);
-}
-
 // ---- Above the line: what's running, and what stops the line moving ----
+
+// What you can do about the postings closing soon: only what one of them offers.
+function tailoringClosingWays(closing) {
+  const can = closing.filter(tailoringCanGoFirst);
+  const ways = [can.some((job) => tailorFirstLabel(job) === "Tailor this one first") ? "Tailor this one first puts a job at the front of the line" : "",
+    can.some((job) => tailorFirstLabel(job) === "Tailor it anyway") ? "Tailor it anyway has one that's held back written" : "",
+    closing.some((job) => job.queue_place) ? "Tailor these now writes the line now" : ""].filter(Boolean);
+  return ways.length ? `${ways.join(", ")}, or pass on any you've cooled on.` : "Pass on any you've cooled on.";
+}
 
 function tailoringNotices(ctx, line, settings, next, risky) {
   const notices = [];
@@ -471,7 +491,7 @@ function tailoringNotices(ctx, line, settings, next, risky) {
         ? `${closing.length === 1 ? "A posting's date" : `${closing.length} postings' dates`} to apply by may pass before ${closing.length === 1 ? "its draft is" : "their drafts are"} written`
         : `${closing.length === 1 ? "A posting" : `${closing.length} postings`} may close before ${closing.length === 1 ? "its draft is" : "their drafts are"} written`),
       h("p", {}, closing.map((job) => `${job.company}, ${tailoringCloses(job)}`).join("; "), "."),
-      h("p", {}, "Tailor this one first puts a job at the front of the line, Tailor these now writes the line now, or pass on any you've cooled on.")));
+      h("p", {}, tailoringClosingWays(closing))));
   }
   return notices;
 }
@@ -493,7 +513,10 @@ stagePage("tailoring", {
     const pace = settings && settings.perDay ? `, up to ${settings.perDay} each daily run` : "";
     if (inDemo()) return `Claude writes ${what} for each job in line. The demo runs nothing, so the line stays as it is.`;
     const yours = ctx.jobs.filter((job) => job.status === "needs_fix" && tailoringYours(job)).length;
-    if (!yours) return `Claude writes ${what} for each job in line${pace}. Put one first, pass on any you've cooled on, or write the line now.`;
+    const first = ctx.jobs.some((job) => job.queue_place && tailoringCanGoFirst(job));
+    const ways = !ctx.jobs.length ? "" : first ? " Put one first, pass on any you've cooled on, or write the line now."
+      : " Pass on any you've cooled on, or write the line now.";
+    if (!yours) return `Claude writes ${what} for each job in line${pace}.${ways}`;
     // The drafts no run will touch can sit below a long line on a narrow screen, so this goes to the first of them.
     const jump = () => {
       const first = document.querySelector(".tailoring-fix.yours .tailoring-open");
@@ -521,12 +544,12 @@ stagePage("tailoring", {
     // Nothing writes these by itself when no daily run starts, when it writes none a day, or when Claude can't run.
     const never = Boolean((next && next.problem) || line.perDay === 0 || (!inDemo() && notReady("claude")));
     const risky = new Set(ctx.jobs.filter((job) => tailoringAtRisk(job, line.place.get(job.id), next, never)).map((job) => job.id));
-    const side = [tailoringFailedSection(ctx, line, settings, next), tailoringLeftSection(line, risky, next)].filter(Boolean);
+    const failed = tailoringFailedSection(ctx, line, settings, next);
     const notices = tailoringNotices(ctx, line, settings, next, risky);
     return h("div", { class: "tailoring-page" },
       notices.length ? h("div", { class: "tailoring-notices" }, notices) : null,
-      h("div", { class: `tailoring-body${side.length ? " with-side" : ""}` },
+      h("div", { class: `tailoring-body${failed ? " with-side" : ""}` },
         h("div", { class: "tailoring-main" }, tailoringLineSection(line, settings, next, risky)),
-        side.length ? h("div", { class: "tailoring-side" }, side) : null));
+        failed ? h("div", { class: "tailoring-side" }, failed) : null));
   },
 });

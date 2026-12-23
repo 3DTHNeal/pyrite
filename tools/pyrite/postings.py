@@ -92,7 +92,7 @@ class SameRole(ValueError):
 
 def add_manual_job(conn, cfg, company, title, url="", location="", description="", anyway=False) -> int:
     """A posting you found yourself always goes in, whatever the filters think, judged ahead of the boards' postings,
-    and marked as added by you, which isn't a pick: a stretch you add waits for Tailor this one first (#539). One already
+    and marked as added by you, which isn't a pick: a stretch you add is still written after the better fits (#539). One already
     tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
     title, place and text is the same posting. Another link, place or text with a company and title already tracked
     raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""

@@ -914,28 +914,40 @@ class TailoringLine(Base):
             store.log_event(self.conn, stuck, "needs_fix", "Failed the assay")
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
         line = [job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]]
-        self.assertEqual(line, [picked_low, strong, good])
-        self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3])
-        self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (low, stuck)}, {low: (None, "score"), stuck: (None, "stuck")})
+        self.assertEqual(line, [picked_low, strong, good, low])
+        self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3, 4])
+        self.assertEqual((jobs[stuck]["queue_place"], jobs[stuck]["queue_skip"]), (None, "stuck"))
 
-    def test_a_stretch_fit_you_havent_picked_takes_no_place_but_the_batch_still_writes_it(self):
+    def test_every_judged_job_is_in_line_and_a_low_score_or_a_stretch_goes_last(self):
+        """Being tailored was two steps: a job under the score mark, or a stretch, sat to the side until Tailor this one
+        first picked it, even with nothing else in line. Now each has a place, after the rest."""
+        under = CFG["run"]["tailor_min_score"] - 1
+        soon = datetime.now().date() + timedelta(days=1)
+        closes = f"Applications accepted until {soon:%B} {soon.day}, {soon.year}."
         stretch = self.add(source_id="1", status="shortlisted", score=95, fit="stretch")
-        picked = self.add(source_id="2", status="shortlisted", score=60, fit="stretch", priority=1)
-        good = self.add(source_id="3", status="shortlisted", score=70, fit="good")
-        # Under the bar too, so Tailor these now leaves it as well, and that's the reason given.
-        low = self.add(source_id="4", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, fit="stretch")
+        closing_stretch = self.add(source_id="2", status="shortlisted", score=70, fit="stretch", description=closes)
+        low = self.add(source_id="3", status="shortlisted", score=under, fit="strong")
+        low_stretch = self.add(source_id="4", status="shortlisted", score=under, fit="stretch")
+        good = self.add(source_id="5", status="shortlisted", score=70, fit="good")
+        closing = self.add(source_id="6", status="shortlisted", score=60, fit="good", description=closes)
+        picked = self.add(source_id="7", status="shortlisted", score=60, fit="stretch", priority=1)
+        line = [picked, closing, good, closing_stretch, low, stretch, low_stretch]
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], line)
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
-        self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (picked, good, stretch, low)},
-                         {picked: (1, None), good: (2, None), stretch: (None, "stretch"), low: (None, "score")})
-        # Tailor these now writes it after the fits a run writes first, as the line had it before it was left out.
-        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
+        self.assertEqual([jobs[i]["queue_place"] for i in line], list(range(1, 8)))
+        self.assertEqual({jobs[i]["queue_skip"] for i in line}, {None})
+        # Why each of the last ones is last, for its row to say. The mark comes first, since it's yours to change.
+        self.assertEqual([jobs[i]["queue_last"] for i in line], [None, None, None, "stretch", "score", "stretch", "score"])
+
+    def test_the_only_job_waiting_is_first_in_line_whatever_its_score(self):
+        only = self.add(source_id="1", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 14, fit="strong")
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]], [only])
 
 
 class AddedByYou(Base):
     """#539: a posting you add yourself is "Added by you", not "Your pick". It's judged ahead of the postings the boards
     found, and the board filters don't hold it back, as before. But a pick is only what you put first, with Tailor this
-    one first, so a stretch you added waits for that, as any stretch does, and so does one your dealbreakers hold."""
+    one first, so a stretch you added goes last, as any stretch does, and one your dealbreakers hold waits for that."""
 
     def added(self, title="Firmware Lead", **fields):
         job = server.add_manual_job(self.conn, CFG, "Initech", title, "", "Madison, WI", "Builds sensors.")
@@ -958,13 +970,10 @@ class AddedByYou(Base):
         added = self.added(score=10)
         self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_triage"]], [picked, added, board])
 
-    def test_a_stretch_you_added_waits_for_your_pick(self):
+    def test_a_stretch_you_added_goes_after_the_better_fits(self):
         stretch = self.added(status="shortlisted", fit="stretch", score=95)
         good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
-        queued = pipeline.queue(self.conn, CFG, limit=100)
-        self.assertEqual([j["id"] for j in queued["to_tailor"]], [good])
-        shown = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        self.assertEqual(shown[stretch]["queue_skip"], "stretch")
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [good, stretch])
         # Tailor this one first picks it, and it goes first.
         server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
         self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [stretch, good])
@@ -974,9 +983,8 @@ class AddedByYou(Base):
         board_low = self.add(source_id="l", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
         good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
         queued = pipeline.queue(self.conn, CFG, limit=100)
-        # Ahead of a board's posting of the same fit, as it's judged ahead, and the score floor doesn't leave it out.
-        self.assertEqual([j["id"] for j in queued["to_tailor"]], [low, good])
-        self.assertNotIn(board_low, [j["id"] for j in queued["to_tailor"]])
+        # Ahead of a board's posting of the same fit, as it's judged ahead, and a low score doesn't put it last.
+        self.assertEqual([j["id"] for j in queued["to_tailor"]], [low, good, board_low])
 
     def test_an_older_database_unpicks_what_was_only_added(self):
         only_added = self.added()

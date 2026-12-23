@@ -517,20 +517,18 @@ class NewWorkspace(unittest.TestCase):
             self.assertEqual(doctor.unwritten(text), empty, text[-30:])
 
     def test_a_limit_no_posting_can_reach_is_named(self):
-        # The example's limits count on points for skills. With none, nothing reaches the score a draft is written at,
-        # and a remote posting with exactly the title asked for is dropped.
+        # The example's limits count on points for skills. With none, a remote posting with exactly the title asked for is
+        # dropped. Nothing reaches tailor_min_score either, which stops nothing: it only says which drafts go last.
         self.assertFalse([what for what in self.todos() if "can score" in what or "scores" in what])
         cfg = self.cfg()
         cfg["scoring"]["keywords"] = []
         self.assertEqual(score.reach(cfg), (35, 50))
         todos = [todo for todo in WORKSPACE_TODOS(self.root, cfg) if todo.get("step") == "roles" and "score" in todo["what"]]
         self.assertEqual([todo["what"] for todo in todos], [
-            "No posting can score 55, the least the daily run writes a draft for (tailor_min_score): with your settings the "
-            "most one can score is 50. So no draft is written unless you pick the job yourself.",
             "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a board check "
             "keeps (min_score). So it's dropped."])
-        self.assertIn("lower the least a draft is written for, in Score limits, under Advanced there (tailor_min_score under [run]", todos[0]["fix"])
-        self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[1]["fix"])
+        self.assertIn("lower the least a board check keeps, in Score limits, under Advanced there (min_score under [run]", todos[0]["fix"])
+        self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[0]["fix"])
         # Limits a title and place can reach are left alone, with skills or without.
         cfg["run"].update(min_score=25, tailor_min_score=35)
         self.assertFalse([todo for todo in WORKSPACE_TODOS(self.root, cfg) if "score" in todo["what"]])
@@ -1043,7 +1041,7 @@ class Init(unittest.TestCase):
 
     def test_a_blank_search_keeps_a_plain_match_and_can_draft_it(self):
         # A blank search.toml has no points for skills, so the example's limits would drop a remote posting with exactly
-        # the title asked for, and no posting at all could reach the score a draft is written at.
+        # the title asked for, and put every draft last.
         self.init("--name", "Sam Doe", "--blank")
         cfg = self.cfg()
         cfg["track"] = [{"name": "Design", "titles": ["product designer"]}, {"name": "Data", "titles": ["data analyst"]}]
