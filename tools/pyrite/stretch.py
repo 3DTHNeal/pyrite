@@ -14,8 +14,8 @@ doesn't hold, a term only the posting holds only where the sentence denies it, n
 unless it's denied, no name under "Do not use", no link. One that fails isn't shown, and the page says which was held
 back.
 
-It also marks a keyword you listed under [scoring] that the fact bank doesn't hold, as "manage a team (not found as
-written in your fact bank)", in Why it ranks here. A singular counts for its plural, and a plural for its singular.
+It also lists the keywords under [scoring] that the fact bank doesn't hold, as "not found as written in your fact bank:
+manage a team", in Why it ranks here. A singular counts for its plural, and a plural for its singular.
 Score is what you asked for, so its arithmetic doesn't change: this only shows which of its points your record doesn't
 back.
 """
@@ -178,15 +178,10 @@ def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
 
 
 def marked_reasons(reasons: list[str], unheld: set[str]) -> list[str]:
-    """The Score's reasons with each listed keyword the fact bank doesn't hold marked so, and nothing else changed."""
-    if not unheld:
-        return reasons
+    """The Score's reasons as they are, then the listed keywords the fact bank doesn't hold, once for them all (#638)."""
     lead = f"{scoring.KEYWORDS_SAID} "
-    out = []
-    for reason in reasons:
-        if isinstance(reason, str) and reason.startswith(lead) and ": " in reason:
-            points, _, words = reason.partition(": ")
-            reason = points + ": " + ", ".join(f"{word} ({NOT_HELD})" if word in unheld else word for word in words.split(", "))
-        out.append(reason)
-    return out
+    listed = [word for reason in reasons if isinstance(reason, str) and reason.startswith(lead)
+              for word in reason.partition(": ")[2].split(", ")]
+    missing = [word for word in dict.fromkeys(listed) if word in unheld]
+    return [*reasons, f"{NOT_HELD}: {', '.join(missing)}"] if missing else reasons
 

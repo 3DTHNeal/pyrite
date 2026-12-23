@@ -284,7 +284,7 @@ function readyWhy(ctx, job, send) {
   // The numbers that decided it, against the second in line, follow (#548).
   const against = job.send_why ? ` ${job.send_why}` : "";
   if (!job.fit) return `First in line, and none of the others closes soon.${against}`;
-  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.${against}`;
+  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.`;
   return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
 }
 

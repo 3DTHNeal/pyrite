@@ -1005,9 +1005,15 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 
 /* A draft's own text on its panel, and the boxes that edit it. */
 .draft-text summary { cursor: pointer; padding: 4px 0; }
-.draft-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); background: var(--surface-2); padding: 8px 12px; border-radius: 4px; max-height: 420px; overflow: auto; }
+.draft-pre { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); background: var(--surface-2); padding: 8px 12px; border-radius: 4px; max-height: 420px; overflow: auto; }
 .draft-edit { width: 100%; font: 12.5px/1.5 var(--mono); }
 .draft-lines > li { margin-bottom: 6px; }
+.sent-box > .row, .sent-box > .more-files { margin-top: 6px; }
+.draft-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.draft-head h3, .panel-fold > summary h3 { margin: 0; }
+.panel-fold > summary { cursor: pointer; }
+.panel-fold > summary h3 { display: inline; }
+.panel-fold > summary + * { margin-top: 6px; }
 .rewrite-row { flex-wrap: wrap; }
 .rewrite-row + .row { margin-top: 6px; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }

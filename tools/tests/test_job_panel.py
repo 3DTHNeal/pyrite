@@ -139,9 +139,11 @@ class AppliedQuestion(unittest.TestCase):
     def test_a_line_you_confirmed_is_named(self):
         said = self.ask(confirmed_in_draft=["Firmware lead on 3 launches."])
         self.assertTrue(said.startswith("It passed with a line you confirmed as honest: “Firmware lead on 3 launches.”\n\n"
-                                        "Record that you applied to Acme today anyway?"), said)
+                                        "Record that you applied to Acme today?"), said)
+        # "Anyway" is for a warning: confirming a true line is nothing to go against (#637).
         both = self.ask(confirmed_in_draft=["A lead.", "B lead.", "C lead."], check_result={"warnings": ["w"]})
         self.assertIn("worth a look: w.\n\nIt passed with 3 lines you confirmed as honest: “A lead.”, “B lead.” and 1 more\n\nRecord", both)
+        self.assertIn("today anyway?", both)
 
     def test_a_long_warning_is_cut_at_a_word(self):
         said = self.ask(check_result={"warnings": ["Resume " + "word " * 200, "x"]})
@@ -405,8 +407,13 @@ class BlockedLines(BlockedPanel):
     def test_each_blocked_number_carries_the_fact_it_contradicts(self):
         job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
         values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
-        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers"})
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "says": "3"})
         self.assertNotIn("fact", values["12"])
+
+    def test_to_do_says_the_number_your_facts_give(self):
+        self.blocked("- Mentored 5 junior firmware engineers.")
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Blocked")
+        self.assertEqual(item["detail"], "Refresh resume: 5 isn't in your facts, which say 3.")
 
     def test_each_line_is_listed_once_with_the_section_it_fits(self):
         job = self.blocked("- Taught 240 undergraduate students and ran 77 Kubernetes labs.", "- Mentored 5 junior firmware engineers.",
@@ -708,7 +715,7 @@ class SavedFromABlockedDraft(BlockedPanel):
         (tab, focused, at, toast, said), asked = self.panel(saved)
         self.assertEqual(len(asked), 1, asked)
         self.assertEqual((tab, focused, at), ("Documents", True, f"#job-{self.job}"))
-        self.assertEqual(said, "Saved to your fact bank and checked again. The assay passed this draft.")
+        self.assertEqual(said, "Saved, and checked again. It passes now.")
         self.assertNotIn("Check again", toast)
         self.assertIn(self.NUMBER, self.facts.read_text(encoding="utf-8"))
 
@@ -736,10 +743,10 @@ class SavedFromABlockedDraft(BlockedPanel):
             page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
             page.click(".profile-foot button.primary")
             return self.back(page)
-        tab, focused, _at, _toast, said = self.panel(look)
+        tab, focused, _at, toast, said = self.panel(look)
         self.assertEqual((tab, focused), ("Documents", True))
-        self.assertTrue(said.startswith("Saved to your fact bank and checked again. Still blocked: 1 problem in the resume. "
-                                        "Resume has numbers not in the fact bank: 77"), said)
+        # What it's blocked for is in the box, which has focus (#686).
+        self.assertEqual((said, toast), ("Saved, and checked again. 1 line still blocked.",) * 2)
         self.assertEqual(self.tries(), before)
 
     def test_while_it_checks_the_panel_says_so_rather_than_the_old_verdict(self):
@@ -864,7 +871,7 @@ class SavedFromABlockedDraft(BlockedPanel):
         (tab, focused, _at, _toast, said), asked = self.panel(look)
         self.assertEqual((tab, focused, asked), ("Documents", True, []))
         # Nothing was saved just now, so it doesn't say so.
-        self.assertEqual(said, "Checked again. The assay passed this draft.")
+        self.assertEqual(said, "Checked again. It passes now.")
 
 
 class ConfirmSaid(Panel):
@@ -894,15 +901,14 @@ class ConfirmSaid(Panel):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, other)["ok"])
         self.conn.commit()
         seen = self.confirmed(CONFIRMABLE_RESUME)
-        self.assertEqual(seen["said"], "Confirmed. The assay passed this draft. Your other ready draft was checked again with it "
+        self.assertEqual(seen["said"], "Confirmed. It passes now. Your other ready draft was checked again with it "
                                        "too, and it still passes.")
         self.assertEqual((seen["role"], seen["name"]), ("group", "The assay passed this draft"))
         self.assertIn("passed", seen["cls"])
 
     def test_a_draft_still_blocked_says_for_what(self):
         seen = self.confirmed(CONFIRMABLE_RESUME.rstrip("\n") + "\n- Ran 77 rigs.\n")
-        self.assertTrue(seen["said"].startswith("Confirmed. The assay blocked this draft: 1 problem in the resume. Resume has "
-                                                "numbers not in the fact bank: 77, on resume.md, line "), seen["said"])
+        self.assertEqual(seen["said"], "Confirmed. 1 line still blocked.")
         self.assertEqual((seen["role"], seen["name"]), ("group", "Line confirmed"))
         # One region says it, so the box focus lands on isn't a second one.
         self.assertEqual(seen["live"], 0)
@@ -942,14 +948,13 @@ class CheckAgain(Panel):
     def test_a_draft_that_passes_now_is_said_to(self):
         self.blocked()
         seen = self.again(RESUME)
-        self.assertEqual(seen["heard"], ["Checked again. The assay passed this draft."])
+        self.assertEqual(seen["heard"], ["Checked again. It passes now."])
         self.assertEqual(seen["name"], "The assay passed this draft")
 
     def test_a_draft_still_blocked_says_for_what(self):
         self.blocked()
         seen = self.again()
-        self.assertEqual(len(seen["heard"]), 1, seen["heard"])
-        self.assertTrue(seen["heard"][0].startswith("Checked again. Still blocked: 1 problem in the resume. Resume has numbers"), seen["heard"])
+        self.assertEqual(seen["heard"], ["Checked again. 1 line still blocked."])
         self.assertEqual(seen["name"], "The assay blocked this draft")
         self.assertGreaterEqual(seen["top"], 0)
 
@@ -957,7 +962,7 @@ class CheckAgain(Panel):
         self.assertTrue(self.draft(RESUME)["ok"])
         (self.folder / "resume.md").write_text(RESUME.rstrip("\n") + f"\n{self.NUMBER}\n", encoding="utf-8")
         seen = self.again(tab="Overview")
-        self.assertTrue(seen["heard"][0].startswith("Checked again. The assay blocked this draft: 1 problem in the resume."), seen["heard"])
+        self.assertEqual(seen["heard"], ["Checked again. 1 line is blocked."])
         self.assertEqual(seen["name"], "The assay blocked this draft")
 
     def test_a_check_that_was_refused_says_why_and_nothing_else(self):
@@ -965,6 +970,95 @@ class CheckAgain(Panel):
         seen = self.again(refuse=True)
         self.assertEqual(seen["heard"], [])
         self.assertIn("Not now.", seen["error"])
+
+
+class FoundSaid(unittest.TestCase):
+    """What a check found, counted as the verdict's box counts it, for each shape of the box (#686)."""
+
+    def said(self, was="needs_fix", errors=("e",), warnings=(), lines=(), other=(), confirmable=None):
+        job = {"check_result": {"errors": list(errors), "warnings": list(warnings)},
+               "blocked_box": {"lines": [{"file": file, "line": line} for file, line in lines], "other": list(other)},
+               "confirmable": confirmable or {}}
+        return node(["plural", "DRAFT_FILES", "foundSaid"], f"foundSaid({json.dumps(job)}, {json.dumps(was)})")
+
+    def test_each_shape_of_the_box(self):
+        resume, letter = ("resume.md", 4), ("cover-letter.md", 4)
+        to_confirm = {"resume": [{"line": 4}, {"line": 9, "later": True}], "letter": [{"line": 2, "refused": "no"}]}
+        for case, said in (
+            # Four findings over one line are one line.
+            ({"errors": ("a", "b", "c", "d"), "lines": (resume,)}, "1 line still blocked."),
+            ({"lines": (resume, letter)}, "2 lines still blocked."),
+            # A line quoted below to confirm is in the box's count, once, though it's also blocked for a number.
+            ({"lines": (resume,), "confirmable": to_confirm}, "3 lines still blocked."),
+            ({"lines": (resume,), "other": ("a",)}, "1 line still blocked, and 1 other problem."),
+            # A finding about no one line, such as a PDF too long.
+            ({"other": ("a", "b")}, "Still blocked: 2 problems."),
+            ({}, "Still blocked."),
+            ({"was": "ready", "lines": (resume,)}, "1 line is blocked."),
+            ({"was": "ready", "lines": (resume, letter)}, "2 lines are blocked."),
+            ({"was": "ready", "other": ("a",)}, "It's blocked now: 1 problem."),
+            ({"errors": ()}, "It passes now."),
+            ({"errors": (), "warnings": ("w", "v")}, "It passes now, with 2 things worth a look."),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.said(**case), said)
+
+    def test_a_check_with_no_verdict_says_so(self):
+        for job in ({}, None):
+            self.assertEqual(node(["plural", "DRAFT_FILES", "foundSaid"], f"foundSaid({json.dumps(job)}, 'ready')"),
+                             "The check didn't finish. Documents says why.")
+
+
+class BackFromTheFactBank(BlockedPanel):
+    """Findings on one line are counted as the one line the box shows, wherever the check was asked for (#686)."""
+    CLAIMS = "- Led IEC 62304 work, cutting audit findings by 71% over 78 rigs."
+
+    def test_four_findings_on_one_line_are_one_line(self):
+        job = self.blocked(self.CLAIMS)
+        self.assertGreater(len(job["check_result"]["errors"]), 1)
+        self.assertEqual(len(job["blocked_box"]["lines"]), 1)
+
+        def look(page, dialogs):
+            page.click("#drawer button:text-is('Check again')")
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Checked again')")
+            return (page.locator("#drawer .blocked-line").count(), page.evaluate("() => document.getElementById('said').textContent"),
+                    page.locator("#toast").inner_text())
+        self.assertEqual(self.panel(look), (1, *["Checked again. 1 line still blocked."] * 2))
+
+
+class ConfirmedInTheVerdict(Panel):
+    """The verdict on a draft that passed with a line you confirmed says so whenever you open it, not only right after (#637)."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def verdict(self) -> str:
+        return self.panel(lambda page, _dialogs: page.locator("#drawer .verdict").inner_text())
+
+    def test_it_keeps_the_line(self):
+        self.confirm(HONEST)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.verdict(), "The assay passed this draft just now. Nothing it was checked against has changed since.\n\n"
+                                         f"1 line passed because you confirmed it: “{HONEST[2:]}”")
+
+    def test_two_are_listed_and_none_says_nothing(self):
+        self.confirm(HONEST)
+        self.confirm(self.SECOND)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME.replace(HONEST, f"{HONEST}\n{self.SECOND}"))["ok"])
+        said = self.verdict()
+        self.assertIn("2 lines passed because you confirmed them:", said)
+        self.assertEqual((said.count(HONEST[2:]), said.count(self.SECOND[2:])), (1, 1))
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertNotIn("confirmed", self.verdict())
+
+    def test_right_after_confirming_it_says_it_once(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+
+        def look(page, _dialogs):
+            page.locator("#drawer .confirm-lines button[data-line]").first.click()
+            page.wait_for_selector("#drawer .callout.passed")
+            return page.locator("#drawer .callout.passed").inner_text()
+        said = self.panel(look)
+        self.assertEqual(said.count(HONEST[2:]), 1)
+        self.assertIn("1 line passed because you confirmed it", said)
 
 
 class ReviewTheLine(Panel):
@@ -1067,27 +1161,20 @@ class SaidOnce(Panel):
         self.assertNotIn("Counts ", said)
 
 
-class SaidAsWork(unittest.TestCase):
-    """The example of a title said as the work is offered only where it reads as English, since people copy it (#605)."""
+class SaidAsWork(Panel):
+    """A title your record doesn't hold is answered with the rule and no example: one made from the line was broken
+    English for one title after another (#605, #675)."""
 
-    def said(self, title, rest):
-        return node(["TITLE_RANKS", "NO_FIELD", "asWorkLine"], f"asWorkLine({json.dumps(f'- {title} {rest}')}, {json.dumps(title)})")
-
-    def test_a_title_that_names_a_field_is_said_as_its_work(self):
-        for title, rest, work in (("Controls Engineer", "for 3 drive families.", "Controls work for 3 drive families"),
-                                  ("Staff Robotics Engineer", "at Initech Controls", "Robotics work at Initech Controls"),
-                                  ("Firmware lead", "on 3 robot launches.", "Firmware work on 3 robot launches"),
-                                  ("Technical Program Manager", "for the drive line", "Technical Program work for the drive line")):
+    def test_every_title_gets_the_rule_alone(self):
+        for title, rest in (("Acting Director of Firmware", "for the warehouse program"), ("VP of Engineering", "for a 40-person group"),
+                            ("Head of Robotics", "for the program"), ("Controls Engineer", "for 3 drive families"),
+                            ("Tech lead", "of a 6-person team")):
             with self.subTest(title=title):
-                self.assertEqual(self.said(title, rest), work)
-
-    def test_one_that_names_none_or_a_team_of_people_gets_the_rule_alone(self):
-        for title, rest in (("Tech lead", "of a 6-person robotics software team."), ("Tech lead", "for the drive line"), ("Technical Lead", "on 3 launches"),
-                            ("Vice President", "at Initech Controls"), ("General Manager", "for 2 sites"), ("Senior Technical Lead", "for 2 sites"),
-                            ("Lead Engineer", "at Initech Controls"), ("Director", "of robotics"), ("Controls lead", "of a 6-person team"),
-                            ("Robotics Tech Lead", "at Initech Controls")):
-            with self.subTest(title=title, rest=rest):
-                self.assertEqual(self.said(title, rest), "")
+                self.assertFalse(self.draft(RESUME.replace("- Software lead on 3 robot launches.", f"- {title} {rest}.", 1))["ok"])
+                notes = self.panel(lambda page, _dialogs: page.locator("#drawer .confirm-as-work").all_inner_texts())
+                self.assertEqual(len(notes), 1)
+                self.assertTrue(notes[0].endswith(" a title your record doesn't hold. If you didn't hold it, say it as the work you did, "
+                                                  "not as the title."), notes)
 
 
 if __name__ == "__main__":

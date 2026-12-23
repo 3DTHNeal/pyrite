@@ -177,6 +177,29 @@ def send_order(jobs) -> list[dict[str, Any]]:
     return sorted(jobs, key=key)
 
 
+# What each of priority's own points says of the job it's on, {name}, or of what its reason lists, {what}.
+_POINT_SAID = (
+    (re.compile(r"Preferred city (?P<what>.+)"), "{what} is a city you prefer", "{what} are cities you prefer"),
+    (re.compile(r"Preferred industry (?P<what>.+)"), "{what} is an industry you prefer", "{what} are industries you prefer"),
+    (re.compile(r"Posted (?P<what>.+)"), "{name} was posted {what}", None),
+    (re.compile(r"Reposted "), "{name} has been reposted or re-dated", None),
+    (re.compile(r"Rare near you"), "{name} is a kind of job that's rare near you", None),
+    (re.compile(r"Outside your area"), "{name} is outside your area", None),
+    (re.compile(r"Turned down here before"), "{name} turned you down before", None),
+    (re.compile(r"Pay .*-\d+$"), "{name} pays under the going rate", None),
+)
+
+
+def _point_said(reason: str, name: str) -> str:
+    """A priority reason as a clause about the job it's on, or "" for one there are no words for."""
+    for pattern, one, several in _POINT_SAID:
+        if found := pattern.match(reason):
+            what = _POINTS.sub("", found["what"]).strip() if "what" in pattern.groupindex else ""
+            listed = what.split(", ") if several else [what]
+            return (several if several and len(listed) > 1 else one).format(name=name, what=_joined(listed))
+    return ""
+
+
 # A priority reason ends in the points it gave, such as "Preferred city Sunnydale +10" or "Reposted 1, re-dated 0 -15".
 _POINTS = re.compile(r"([+-]\d+)$")
 
@@ -208,7 +231,7 @@ def _fit_said(job: dict[str, Any], name: str) -> str:
 
 
 # The same, once for two drafts that share it.
-_FITS_SAID = {"strong": "both strong fits", "good": "both good fits", "stretch": "both a stretch", "skip": "Claude said skip both",
+_FITS_SAID = {"strong": "both are strong fits", "good": "both are good fits", "stretch": "both are stretches", "skip": "Claude said skip both",
               "": "neither has a fit yet"}
 
 
@@ -224,8 +247,9 @@ def _told_apart(ahead: dict[str, Any], behind: dict[str, Any]) -> tuple[str, str
 
 def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str:
     """What put `ahead` before `behind` in send_order(), the key that decided it: said on the first in line (`first`),
-    against the one after it, or on any other, against the one just before it. Every figure has its job's name beside it
-    and never "its" or "this one's", which leave you to work out whose they are, through a translation above all (#609).
+    against the one after it, or on any other, against the one just before it. One sentence, with what decided it before
+    any figure (#635), and names rather than "its" or "this one's", which leave you to work out whose they are, through a
+    translation above all (#609).
     No name is made possessive, which reads badly after one ending in s."""
     a, b = _told_apart(ahead, behind)
     lead = f"Ahead of {b}" if first else f"After {a}"
@@ -240,21 +264,22 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
         return f"{lead}: {fits}."
     rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
     score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
-    scores = f"Score: {a} {score_a}, {b} {score_b}."
     if rank_a != rank_b:
-        said = f"{lead}: {fits}. Priority: {a} {rank_a}, {b} {rank_b}."
+        higher = f"{lead}: {fits}; {a} has the higher priority ({rank_a} to {rank_b})."
         if score_a >= score_b:
-            return said
-        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them, each with its job.
-        # Only the points they don't share: one both drafts have decides nothing between them.
-        points = ([f"{reason} ({a})" for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
-                  + [f"{reason} ({b})" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
-        return f"{said} {scores} What decides it: {_joined(points) if points else 'the points Priority adds to the Score'}."
+            return higher
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so say the one that weighs most, of
+        # those the two don't share, since one both have decides nothing between them.
+        points = ([(reason, a) for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+                  + [(reason, b) for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
+        weight = {reason: abs(int(found[1])) for reason, _ in points if (found := _POINTS.search(reason))}
+        said = next(filter(None, (_point_said(*point) for point in sorted(points, key=lambda point: -weight[point[0]]))), "")
+        return f"{lead}: {fits}, and {said} (priority {rank_a} to {rank_b})." if said else higher
     if score_a != score_b:
-        return f"{lead}: same fit and priority. {scores}"
+        return f"{lead}: the same fit and priority; {a} has the higher Score ({score_a} to {score_b})."
     # Then the one waiting longer, then the older row, as send_order() breaks a tie.
     waited = "has waited longer" if (ahead.get("first_seen") or "") != (behind.get("first_seen") or "") else "was added first"
-    return f"{lead}: same fit, priority and Score. {a} {waited}."
+    return f"{lead}: the same fit, priority and Score; {a} {waited}."
 
 
 def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:

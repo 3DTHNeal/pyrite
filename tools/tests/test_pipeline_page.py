@@ -394,6 +394,7 @@ class RewriteRows(Pipeline):
 
         def look(page, dialogs):
             self.drawer(page, job)
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
             page.wait_for_selector("#drawer .rewrite-row")
             return page.evaluate("""() => {
               const row = document.querySelector('#drawer .rewrite-row'), box = (el) => el.getBoundingClientRect();

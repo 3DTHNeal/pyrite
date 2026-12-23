@@ -418,44 +418,19 @@ def _history_text(job: dict[str, Any]) -> str:
     return ""
 
 
-# What fixes a blocked draft now, in the words of its main button (#533).
-BLOCKED_FIX_WORDS = {"resume": "Refresh resume or Edit fixes it now", "letter": "Refresh cover letter or Edit fixes it now",
-                     "confirm": "If the line is true as written, confirm it; if not, Edit or Refresh resume fixes it now",
-                     "edit": "Edit the draft fixes it now", "recheck": "Fix what it names, then Check again"}
-# And when nothing here can fix it now, as in the demo or while the daily run may be rewriting it.
-BLOCKED_NO_FIX = "Tailor this one first puts it at the front of the next run"
-
-
-def _blocked_words(job: dict[str, Any], fix_limit: int) -> dict[str, str]:
-    """To do's words for a blocked draft (#533): what blocked it first, and what fixes it now, in the words of its main
-    button, with the next run trying again as the fallback rather than the advice. `own` is its words in a group."""
-    errors = (job["check_result"] or {}).get("errors") or []
-    first = shorten(f"Blocked for: {errors[0]}", ORDER_REASON) if errors else ""
-    if first and first.rstrip("'\"’”")[-1:] not in ".?!…":
-        first += "."
+def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
+    """To do's words for a blocked draft: the step, in the words of its main button, then why (drafts.step_now, #636),
+    then what the daily run won't do about it, when it won't."""
     if job.get("refreshing"):
-        own = _joined(first, "Claude is rewriting it now, and it's checked again when that's done.")
-        return {"own": own, "detail": own}
-    if job.get("queue_skip") == "edited":
-        # The run won't write over an edit of yours, so it isn't the fallback here (#569).
-        fix = job["blocked_fix"] if "blocked_fix" in job else drafts.blocked_fix(job)
-        now = BLOCKED_FIX_WORDS[fix] if fix else BLOCKED_NO_FIX
-        own = _joined(first, f"You edited it by hand, so the daily run leaves it to you rather than write over your "
-                             f"edit. {now}.")
-        return {"own": own, "detail": own}
+        return "Claude is rewriting it now, and it's checked again when that's done."
     if job.get("queue_skip") == "build":
-        own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
-               "Open it to see why, fix that, then Check again.")
-        return {"own": own, "detail": own}
-    # The main button's fix, as build_state reads it with drafts.fix_now, or from the verdict alone without it.
-    fix = job["blocked_fix"] if "blocked_fix" in job else drafts.blocked_fix(job)
-    now = BLOCKED_FIX_WORDS[fix] if fix else BLOCKED_NO_FIX
-    tries = job.get("fix_attempts", 0)
-    if tries >= fix_limit:
-        said = _joined(f"Failed {tries} times, so the daily run has stopped retrying it.", first, f"{now}.")
-        return {"own": said, "detail": said}
-    return {"own": _joined(first, f"{now}."),
-            "detail": _joined(first, f"{now}; otherwise the next run tries again." if fix not in ("recheck", None) else f"{now}.")}
+        return "Open it to see why its documents couldn't be built, then Check again. The daily run leaves it to you."
+    if job.get("queue_skip") == "edited":
+        # The run won't write over an edit of yours (#569).
+        return _joined(job["blocked_step"], "The daily run leaves your edit alone.")
+    if job.get("fix_attempts", 0) >= fix_limit:
+        return _joined(job["blocked_step"], "The daily run has stopped retrying it.")
+    return job["blocked_step"]
 
 
 def _joined(*parts: str) -> str:
@@ -566,7 +541,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
             orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
-                           **{key: joined(closes, said) for key, said in _blocked_words(job, fix_limit).items()}})
+                           "detail": joined(closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -598,11 +573,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
-        # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548).
-        detail = joined(detail, job.get("send_why", ""))
+        # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548). The first
+        # is tagged Send first, and the one after it says the comparison (#635).
+        why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
+        detail = joined(detail, why)
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
-                       "whole": bool(job.get("send_why"))})  # Its reason is shown whole, not cut to two lines (#609).
+                       "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
@@ -961,6 +938,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     rework = gaps.rework(conn, jobs, ROOT)
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
+    facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
@@ -974,6 +952,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         if job["status"] == "needs_fix":
             # What fixes a blocked draft now, as its main button names it, so To do says the same (#533).
             job["blocked_fix"] = drafts.fix_now(conn, job, cfg)
+            job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order. A job with no place says why: "edited", "stuck", "expired", "build",
     # "dealbreaker", "score" or "stretch".
@@ -1292,7 +1271,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
-    job["draft_text"] = drafts.texts(job)
+    job["draft_text"] = drafts.shown(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
     # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).

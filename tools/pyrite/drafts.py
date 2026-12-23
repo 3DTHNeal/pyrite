@@ -8,12 +8,13 @@ can't be edited at all.
 import ast
 import hashlib
 import re
+from pathlib import Path
 from typing import Any
 
 from . import checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
-from .store import IS_EXAMPLE, ROOT, get_job, log_event
+from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
@@ -27,11 +28,21 @@ MAX_DOCUMENT = 100_000
 def texts(job) -> dict[str, str | None]:
     """The draft's documents as they are on disk, by kind, with None for one that isn't there. Line endings are shown
     as plain newlines, since a file written on Windows has CRLFs and a text box gives back newlines."""
+    return _read(ROOT / job["app_folder"]) if job["app_folder"] else {kind: None for kind in FILES}
+
+
+def shown(job) -> dict[str, str | None]:
+    """The documents a job's panel shows: its draft's, or once it's sent, the copies kept of what went, since the folder's
+    may have changed after (#687). With no copy on record, the folder's are all there is."""
+    if job["applied_at"] and job["app_folder"] and sent_copies(ROOT / job["app_folder"]):
+        return _read(ROOT / job["app_folder"] / SENT_FOLDER)
+    return texts(job)
+
+
+def _read(folder: Path) -> dict[str, str | None]:
     found: dict[str, str | None] = {kind: None for kind in FILES}
-    if not job["app_folder"]:
-        return found
     for kind, name in FILES.items():
-        path = ROOT / job["app_folder"] / name
+        path = folder / name
         if path.exists():
             found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     return found
@@ -95,7 +106,7 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
                 if fact is None:
                     continue
                 entry["facts"].append(fact)
-                value.setdefault("fact", {"text": fact["text"]})
+                value.setdefault("fact", {"text": fact["text"], "says": fact["says"]})
     order = list(FILES.values())
     return [{"file": file, "line": number, "text": _claim(entry["text"], entry["values"]),
              # Beside the fact it disagrees with, or where its words are most at home.
@@ -153,7 +164,7 @@ def _cut(text: str, about: list[str]) -> str:
 
 def blocked_box(job) -> dict[str, Any]:
     """What blocked a draft, by the line it's about, so its panel says each line once with every reason after it (#625):
-    "lines", in order, each {"file", "line", "text", "reasons": the numbers, terms and claims, "notes": what else a
+    "lines", in order, each {"file", "line", "text", "reasons": the "claims" and "values", numbers and terms, "notes": what else a
     finding says of it, "facts": as in blocked_lines(), "record": what your sources say instead, if they do}; and
     "other", the findings that are about no one line, as they are. A finding a line to confirm would clear is in neither,
     since the panel says it with that line (#564). It only arranges the verdict: every other finding is in it."""
@@ -198,7 +209,8 @@ def blocked_box(job) -> dict[str, Any]:
         fact = held.get((file, number)) or {"facts": [], "against": ""}
         says = RECORD_SAYS.search(fact["against"])
         found.append({"file": file, "line": number, "text": _cut(_claim(line["text"], set(line["values"]), line["quotes"]), line["values"]),
-                      "reasons": [*line["claims"], *line["values"]], "notes": line["notes"], "facts": fact["facts"],
+                      "reasons": [*line["claims"], *line["values"]], "claims": line["claims"], "values": line["values"],
+                      "notes": line["notes"], "facts": fact["facts"],
                       "record": f"Your sources say {fact['against'][says.end():]}" if says else ""})
     return {"lines": found, "other": other}
 
@@ -289,6 +301,71 @@ def panel_fix(job) -> str | None:
     if fix == "resume" and not job.get("can_refresh"):
         return "edit" if job.get("can_edit") else None
     return fix
+
+
+# What To do says of a blocked draft for each fix, before why (#636). {lines} is how many it's about.
+STEPS = {"resume": "Refresh resume", "letter": "Refresh cover letter", "edit": "Edit {lines}", "confirm": "Confirm or change {lines}",
+         "recheck": "Fix this, then Check again", None: "Tailor this one first"}
+NOT_IN = "aren't in your facts"
+# As much of a finding as To do gives, since its line is cut short on a phone and the panel has it whole.
+STEP_WHY = 120
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _confirm_why(offered: list[dict[str, Any]]) -> str:
+    """Why the lines the panel offers to confirm are blocked: the titles they give, or that a role isn't on record."""
+    titles = list(dict.fromkeys(title for entry in offered for title in entry["titles"]))
+    one = len(offered) == 1
+    if one and titles:
+        return f"it gives you the title{'' if len(titles) == 1 else 's'} {' and '.join(repr(title) for title in titles[:2])}."
+    return f"{'it names a role' if one else 'they give titles or roles'} your record doesn't hold."
+
+
+def _box_why(box: dict[str, Any], facts: dict[tuple[str, int], str]) -> str:
+    """Why a draft is blocked, in a few words, from its panel's box: the numbers and terms of its one line, or how many
+    lines, or the finding itself when it's about no line. `facts` holds the number your facts give instead, by line."""
+    lines, others = box["lines"], len(box["other"])
+    if len(lines) > 1:
+        missing = all(line["values"] and not line["claims"] and not line["notes"] for line in lines)
+        why = f"{len(lines)} lines {NOT_IN if missing else 'are blocked'}."
+    elif lines:
+        line = lines[0]
+        values = line["values"]
+        if len(values) == 1:
+            says = facts.get((line["file"], line["line"]), "")
+            why = f"{values[0]} isn't in your facts{f', which say {says}' if says else ''}."
+        elif values:
+            why = f"{', '.join(values[:-1])} and {values[-1]} {NOT_IN}." if len(values) < 5 else f"{len(values)} things in it {NOT_IN}."
+        else:
+            why = "it makes an unsupported claim." if line["claims"] else shorten(line["notes"][0], STEP_WHY)
+    elif box["other"]:
+        why, others = shorten(box["other"][0], STEP_WHY), others - 1
+    else:
+        return ""
+    if why[-1:] not in ".?!…":
+        why += "."
+    return f"{why} {_count(others, 'other problem')}." if others else why
+
+
+def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str:
+    """To do's words for a blocked draft: what to do first, in the words of its main button, then why (#636). It counts
+    the lines as the panel's box does (#625, #686), without the lines it could confirm unless confirming is the fix."""
+    if fix == "confirm":
+        offered = [entry for entries in _confirmable_now(conn, job, cfg).values() for entry in entries
+                   if not entry.get("refused") and not entry.get("later")]
+        return f"{STEPS[fix].format(lines=_count(len(offered), 'line'))}: {_confirm_why(offered)}"
+    view = {**job, "draft_text": texts(job), "confirm_covers": [None] * len((job["check_result"] or {}).get("errors") or [])}
+    view["check_where"] = check_where(view["draft_text"], job["check_result"])
+    view["blocked_lines"] = blocked_lines(view, facts)
+    says = {(at["file"], line["line"]): value["fact"]["says"] for at in view["check_where"]["errors"] if at
+            for value in at["values"] if value.get("fact") for line in value["lines"]}
+    box = blocked_box(view)
+    lines = _count(len(box["lines"]), "line") if box["lines"] else "the draft"
+    why = _box_why(box, says)
+    return f"{STEPS[fix].format(lines=lines)}{f': {why}' if why else '.'}"
 
 
 def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:

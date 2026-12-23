@@ -415,5 +415,91 @@ class OnePlace(unittest.TestCase):
         self.assertNotIn("paletteFrom", app)
 
 
+class InsideAFold(Focus):
+    """A control drawn again inside a closed fold can't take focus, so the panel's own next nearest thing does (#674)."""
+
+    def person(self, name: str) -> int:
+        added = interviews.add_person(self.conn, self.jobs["Alder"], {"name": name, "role": "recruiter"})
+        self.conn.commit()
+        return added
+
+    def open_people(self, page) -> None:
+        page.wait_for_selector("#drawer:not([hidden]) .people-block")
+        page.click("#drawer [role=tab]:text-is('Overview')")
+
+    def people(self, steps) -> list:
+        def look(page):
+            page.set_default_timeout(8000)
+            self.open_people(page)
+            return steps(page)
+        return self.browse(look, f"#job-{self.jobs['Alder']}")
+
+    def test_adding_a_person_leaves_you_under_people(self):
+        def steps(page):
+            page.focus("#drawer .add-person summary")
+            page.keyboard.press("Enter")
+            page.fill("#drawer [aria-label='Their name']", "Dana Reyes")
+            self.press(page, "Add person")
+            page.wait_for_selector("#drawer li[data-person]")
+            return self.on(page)
+        self.assertEqual(self.people(steps)[:2], ["H3", "People"])
+
+    def test_removing_the_only_person_never_lands_on_another_kind_of_remove(self):
+        # A round's Remove deletes the round and its notes, and Enter is still under the finger.
+        self.person("Dana Reyes")
+        interviews.add_round(self.conn, self.jobs["Alder"], {"at": "2026-01-20", "kind": "phone_screen"})
+        self.conn.commit()
+
+        def steps(page):
+            page.focus("#drawer li[data-person] button")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => !document.querySelector('#drawer li[data-person]')")
+            return self.on(page)
+        self.assertEqual(self.people(steps)[:2], ["H3", "People"])
+
+    def test_removing_one_of_two_goes_to_the_next(self):
+        self.person("Dana Reyes")
+        self.person("Lin Park")
+
+        def steps(page):
+            page.focus("#drawer li[data-person] button")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.querySelectorAll('#drawer li[data-person]').length === 1")
+            return [*self.on(page), page.evaluate("() => Boolean(document.activeElement.closest('li[data-person]'))")]
+        self.assertEqual(self.people(steps), ["BUTTON", "Remove", None, True])
+
+
+class PlaceInThePanel(Focus):
+    """The panel drawn again for the same job stays where it was, so you see what the button did (#678)."""
+
+    def test_saving_something_low_doesnt_jump_to_the_top(self):
+        def steps(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer [role=tab]:text-is('Overview')")
+            found = []
+            for fill, button, done in (("#drawer [aria-label='Your notes']", "Save notes", "() => state.jobs.some((job) => job.notes === 'Typed.')"),
+                                       ("#drawer [aria-label='Note about reaching out']", "Reached out",
+                                        "() => state.jobs.some((job) => job.company === 'Alder' && job.reached_out)")):
+                page.fill(fill, "Typed.")
+                target = page.locator(f"#drawer button:visible:text-is('{button}')").first
+                target.scroll_into_view_if_needed()
+                before = page.evaluate("() => document.getElementById('drawer').scrollTop")
+                target.click()
+                page.wait_for_function(done)
+                page.wait_for_timeout(300)
+                after, most = page.evaluate("() => { const d = document.getElementById('drawer'); return [d.scrollTop, d.scrollHeight - d.clientHeight]; }")
+                # "Not saved yet" is gone, so the panel may be shorter than where you were.
+                found.append((min(before, most), after))
+            page.evaluate("(id) => openJob(id)", self.jobs["Birch"])
+            page.wait_for_timeout(200)
+            return found, page.evaluate("() => document.getElementById('drawer').scrollTop")
+        found, other = self.browse(steps, f"#job-{self.jobs['Alder']}", width=1280, height=600)
+        for before, after in found:
+            self.assertGreater(before, 0)
+            self.assertAlmostEqual(before, after, delta=2)
+        self.assertEqual(other, 0, "another job's panel opens at its top")
+
+
 if __name__ == "__main__":
     unittest.main()

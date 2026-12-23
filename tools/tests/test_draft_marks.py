@@ -226,8 +226,7 @@ class WholeReason(Browser):
                     page.locator(self.WHY).evaluate_all(self.CUT), page.locator(self.WHY).last.inner_text(),
                     page.locator("#orders button:text-is('Full reason')").first.is_visible()), width=width, height=800)
                 self.assertEqual((cut, more), ([False, False], False))
-                self.assertRegex(said, r"Priority: Quill Robotics \d+, Halcyon Instruments \d+\. Score: Quill Robotics 70, Halcyon Instruments 75\.")
-                self.assertIn("Preferred city Sunnydale +10 (Quill Robotics)", said)
+                self.assertRegex(said, r"After Quill Robotics: both are strong fits, and Sunnydale is a city you prefer \(priority \d+ to \d+\)\.")
 
     def test_a_phone_shows_it_in_one_press_that_a_refresh_keeps(self):
         def look(page, dialogs):
@@ -240,9 +239,12 @@ class WholeReason(Browser):
             kept = page.locator(self.WHY).evaluate_all(self.CUT)
             wide = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.locator("#orders button:text-is('Less')").click()
-            return before, after, kept, focused, wide, page.locator(self.WHY).evaluate_all(self.CUT), page.locator("#drawer").is_visible()
-        before, after, kept, focused, wide, closed, drawer = self.page(look, width=390, height=844)
-        self.assertEqual((before, after, kept, closed), ([True, True], [True, False], [True, False], [True, True]))
+            toggles = page.locator("#orders button:text-is('Full reason')").count()
+            return before, after, kept, focused, wide, page.locator(self.WHY).evaluate_all(self.CUT), page.locator("#drawer").is_visible(), toggles
+        before, after, kept, focused, wide, closed, drawer, toggles = self.page(look, width=390, height=844)
+        # The first says nothing of its place, which its tag does (#635), so only the second has a reason to open.
+        self.assertEqual((before[1], after[1], kept[1], closed[1]), (True, False, False, True))
+        self.assertEqual(toggles, 1)
         self.assertEqual(focused, "Less")
         self.assertTrue(wide)
         self.assertFalse(drawer)  # The reason opens in place, not the job.
@@ -264,10 +266,31 @@ class CloseDeadline(Browser):
                 def look(page, dialogs):
                     first = page.locator("#orders .pill:text-is('Send first')").get_attribute("title")
                     self.drawer(page, self.quill, "Overview")
+                    # The definitions are folded: the same on every job, and read once (#638).
+                    page.locator("#drawer .rank-why summary:text-is('What these mean')").click()
                     return first, page.locator("#drawer .rank-why").inner_text()
                 said = f"a deadline within {within} (Settings › {section} › {field}) goes first, then"
                 for shown in self.page(look):
                     self.assertIn(said, shown)
+
+    def test_what_the_numbers_mean_is_folded_and_says_the_order_only_on_a_draft_in_line(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', score_reasons = '[\"local +15\"]' WHERE id = ?", (self.halcyon,))
+        self.conn.commit()
+
+        def look(page, dialogs):
+            said = []
+            for job in (self.quill, self.halcyon):
+                self.drawer(page, job, "Overview")
+                block = page.locator("#drawer .rank-why")
+                closed = block.inner_text()
+                block.locator("summary").click()
+                said.append((closed, block.inner_text()))
+            return said
+        for (closed, opened), in_line in zip(self.page(look), (True, False), strict=True):
+            self.assertNotIn("out of 100", closed)
+            self.assertIn("what you asked for in Roles you want, out of 100", opened)
+            self.assertNotIn("search.toml", opened)
+            self.assertEqual("Of the drafts ready to send" in opened, in_line)
 
     def test_help_and_the_setting_say_it_too(self):
         text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
@@ -297,8 +320,9 @@ class LetterOnABlockedResume(Browser):
 
         def look(page, dialogs):
             self.drawer(page, job)
-            page.click("#drawer button:text-is('Refresh cover letter')")
-            page.click("#drawer button:text-is('Refresh resume')")
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh cover letter')")
+            page.click("#drawer .rewrite-row button:text-is('Refresh resume')")
             self.drawer(page, job, "Overview")
             return dialogs, page.locator("#drawer .job-actions .btn.primary").inner_text()
         dialogs, primary = self.page(look)
@@ -329,7 +353,7 @@ class TitleConfirm(Browser):
             return note, buttons, dialogs, focused
         note, buttons, dialogs, focused = self.page(look)
         self.assertEqual(note, "This line calls you a Firmware lead, a title your record doesn't hold. If you didn't hold "
-                               "it, say it as the work you did, as in “Firmware work on 3 robot launches”.")
+                               "it, say it as the work you did, not as the title.")
         self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
         self.assertTrue(dialogs[0].startswith(
             "This line calls you a Firmware lead. Your record's titles are Principal Firmware Engineer, Firmware "

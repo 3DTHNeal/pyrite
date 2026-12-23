@@ -210,7 +210,7 @@ class GroupOrder(Base):
         self.assertEqual([g["kind"] for g in state["inbox"]][:2], ["Blocked", "Send"])
         item = next(o for o in state["orders"] if o["kind"] == "Blocked")
         self.assertTrue(item["detail"].startswith("Apply by tomorrow"), item["detail"])
-        self.assertTrue(item["own"].startswith("Apply by tomorrow"), item["own"])
+        self.assertNotIn("own", item)  # A group of them says the same of each (#636).
 
     def test_with_nothing_ready_setup_still_comes_first(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE status = 'ready'")

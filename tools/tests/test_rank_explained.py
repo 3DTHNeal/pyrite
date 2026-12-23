@@ -37,36 +37,33 @@ class SendReasons(unittest.TestCase):
         ("a pick judged skip", draft("Quill", "good", 50), draft("Skipped", "skip", 99), "Quill is a good fit, Claude said skip Skipped."),
         # A skip goes with the unjudged, so priority decides between them.
         ("a skip goes with the unjudged", draft("Unjudged", None, 90), draft("Skipped", "skip", 80),
-         "Unjudged has no fit yet, Claude said skip Skipped. Priority: Unjudged 90, Skipped 80."),
+         "Unjudged has no fit yet, Claude said skip Skipped; Unjudged has the higher priority (90 to 80)."),
         ("priority, scores agree", draft("Brightwater", "strong", 90, 85), draft("Halcyon", "strong", 80, 80),
-         "both strong fits. Priority: Brightwater 90, Halcyon 80."),
-        ("two stretches", draft("Kestrel", "stretch", 90), draft("Fenwick", "stretch", 80), "both a stretch. Priority: Kestrel 90, Fenwick 80."),
-        ("two skips", draft("Kestrel", "skip", 90), draft("Fenwick", "skip", 80), "Claude said skip both. Priority: Kestrel 90, Fenwick 80."),
-        ("two unjudged", draft("Kestrel", None, 90), draft("Fenwick", None, 80), "neither has a fit yet. Priority: Kestrel 90, Fenwick 80."),
-        # The points that decide it are named with their job, since either job's can.
+         "both are strong fits; Brightwater has the higher priority (90 to 80)."),
+        ("two stretches", draft("Kestrel", "stretch", 90), draft("Fenwick", "stretch", 80), "both are stretches; Kestrel has the higher priority (90 to 80)."),
+        ("two skips", draft("Kestrel", "skip", 90), draft("Fenwick", "skip", 80), "Claude said skip both; Kestrel has the higher priority (90 to 80)."),
+        ("two unjudged", draft("Kestrel", None, 90), draft("Fenwick", None, 80), "neither has a fit yet; Kestrel has the higher priority (90 to 80)."),
+        # What decided it over a higher Score comes first, in one sentence with one pair of figures (#635): the point that
+        # weighs most of those the two don't share, either job's.
         ("priority over a higher score", draft("Brightwater", "strong", 80, 70, reasons=["Preferred city Sunnydale +10", "Reposted 1, re-dated 0 -15"]),
          draft("Kestrel", "strong", 75, 75, reasons=["Posted 40 days ago -10", "Rare near you, 1 in 90 days +10"]),
-         "both strong fits. Priority: Brightwater 80, Kestrel 75. Score: Brightwater 70, Kestrel 75. "
-         "What decides it: Preferred city Sunnydale +10 (Brightwater) and Posted 40 days ago -10 (Kestrel)."),
+         "both are strong fits, and Sunnydale is a city you prefer (priority 80 to 75)."),
         ("one point decides it", draft("Quill Robotics", "strong", 80, 70, reasons=["Preferred industry Robotics +10"]),
          draft("Halcyon Instruments", "strong", 75, 75),
-         "both strong fits. Priority: Quill Robotics 80, Halcyon Instruments 75. Score: Quill Robotics 70, "
-         "Halcyon Instruments 75. What decides it: Preferred industry Robotics +10 (Quill Robotics)."),
+         "both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)."),
         ("no points of its own to name", draft("Quill", "strong", 80, 70, reasons=["Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 75, 75, reasons=["Posted 1 day ago +8"]),
-         "both strong fits. Priority: Quill 80, Halcyon 75. Score: Quill 70, Halcyon 75. "
-         "What decides it: the points Priority adds to the Score."),
-        # Points both drafts have decide nothing between them, so only the ones they don't share are named.
+         "both are strong fits; Quill has the higher priority (80 to 75)."),
+        # A point both drafts have decides nothing between them, so only one they don't share is named.
         ("shared points left out", draft("Quill", "strong", 88, 70, reasons=["Preferred industry Robotics +10", "Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 85, 75, reasons=["Preferred industry Robotics +10", "Posted 40 days ago -10"]),
-         "both strong fits. Priority: Quill 88, Halcyon 85. Score: Quill 70, Halcyon 75. "
-         "What decides it: Posted 1 day ago +8 (Quill) and Posted 40 days ago -10 (Halcyon)."),
+         "both are strong fits, and Halcyon was posted 40 days ago (priority 88 to 85)."),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
-         "same fit and priority. Score: Kestrel 78, Brightwater 72."),
+         "the same fit and priority; Kestrel has the higher Score (78 to 72)."),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),
-         "same fit, priority and Score. Older was added first."),
+         "the same fit, priority and Score; Older was added first."),
         ("a full tie", draft("Older", "good", 70, seen="2026-12-01"), draft("Newer", "good", 70, seen="2026-12-10"),
-         "same fit, priority and Score. Older has waited longer."),
+         "the same fit, priority and Score; Older has waited longer."),
     ]
 
     def test_each_key_of_the_order_is_named_from_both_places(self):
@@ -94,8 +91,27 @@ class SendReasons(unittest.TestCase):
         # The same title in two cities: with "this one" gone, the names alone would say "Acme 80, Acme 70".
         ordered = pipeline.send_order([dict(draft("Acme", "good", rank), id=job, title="Firmware Engineer") for job, rank in ((7, 80), (9, 70))])
         pipeline.send_reasons(ordered)
-        self.assertEqual(ordered[1]["send_why"], "After Firmware Engineer at Acme (job 7): both good fits. Priority: Firmware Engineer "
-                                                 "at Acme (job 7) 80, Firmware Engineer at Acme (job 9) 70.")
+        self.assertEqual(ordered[1]["send_why"], "After Firmware Engineer at Acme (job 7): both are good fits; Firmware Engineer "
+                                                 "at Acme (job 7) has the higher priority (80 to 70).")
+
+    def test_every_kind_of_point_has_its_words(self):
+        for reason, on_ahead, said in (
+            ("Preferred city Sunnydale, Oak Park +10", True, "Sunnydale and Oak Park are cities you prefer"),
+            ("Preferred industry Robotics, Medical devices +8", True, "Robotics and Medical devices are industries you prefer"),
+            ("Posted yesterday +8", True, "Ahead was posted yesterday"),
+            ("Rare near you, 1 in 90 days +10", True, "Ahead is a kind of job that's rare near you"),
+            ("Reposted 1, re-dated 0 -15", False, "Behind has been reposted or re-dated"),
+            ("Outside your area -10", False, "Behind is outside your area"),
+            ("Turned down here before, 20 days ago -10", False, "Behind turned you down before"),
+            ("Pay $90,000 to $100,000 -5", False, "Behind pays under the going rate")):
+            with self.subTest(reason=reason):
+                ahead = draft("Ahead", "good", 80, 60, reasons=[reason] if on_ahead else [])
+                behind = draft("Behind", "good", 70, 75, reasons=[] if on_ahead else [reason])
+                ordered = pipeline.send_reasons(pipeline.send_order([behind, ahead]))
+                self.assertEqual(ordered[1]["send_why"], f"After Ahead: both are good fits, and {said} (priority 80 to 70).")
+        # One it has no words for, as from a newer Pyrite's reasons, is left to the figures.
+        ordered = pipeline.send_reasons(pipeline.send_order([draft("Behind", "good", 70, 75), draft("Ahead", "good", 80, 60, reasons=["Something new +20"])]))
+        self.assertEqual(ordered[1]["send_why"], "After Ahead: both are good fits; Ahead has the higher priority (80 to 70).")
 
     def test_one_draft_alone_has_no_place_to_explain(self):
         alone = [draft("Quill", "strong", 90)]
@@ -156,12 +172,13 @@ class OnThePage(Base):
         state = server.build_state(self.conn, CFG)
         jobs = {j["company"]: j for j in state["jobs"]}
         self.assertEqual([jobs["Brightwater"]["send_place"], jobs["Kestrel"]["send_place"]], [1, 2])
-        self.assertIn("Score: Brightwater 70, Kestrel 75", jobs["Brightwater"]["send_why"])
-        self.assertIn("Preferred city Sunnydale +10", jobs["Brightwater"]["send_why"])
+        self.assertEqual(jobs["Brightwater"]["send_why"], "Ahead of Kestrel: both are strong fits, and Sunnydale is a city you prefer (priority 80 to 75).")
         self.assertIn("After Brightwater", jobs["Kestrel"]["send_why"])
         sends = {o["text"].split(":")[0]: o for o in state["orders"] if o["kind"] == "Send"}
         self.assertIn(jobs["Kestrel"]["send_why"], sends["Kestrel"]["detail"])
-        self.assertIn(jobs["Brightwater"]["send_why"], sends["Brightwater"]["detail"])
+        # The first is tagged Send first, so the same comparison from its side isn't said as well (#635).
+        self.assertTrue(sends["Brightwater"]["first"])
+        self.assertNotIn("Ahead of", sends["Brightwater"]["detail"])
 
     def test_the_job_panel_says_what_the_list_does(self):
         # The panel loads the job on its own, so it works out the same reason the page's list has.

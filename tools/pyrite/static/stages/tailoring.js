@@ -86,7 +86,7 @@ const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.ran
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
-    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next pan passes on it. Pick it if the posting is still open.`;
+    return `Its deadline, ${dayName(job.deadline)}, has passed, so the next board check passes on it. Pick it if the posting is still open.`;
   }
   if (job.queue_skip === "dealbreaker") {
     const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
@@ -508,7 +508,12 @@ stagePage("tailoring", {
     const tasks = state.tasks || {};
     return ctx.jobs.length || (tasks.tailor && tasks.tailor.state === "running") ? [tailoringBatchButton()] : [];
   },
-  empty: "Nothing is waiting to be written. A prospect comes here when Claude judges it a fit, or when you pick it with Tailor a resume next.",
+  empty() {
+    const ready = stageJobs(stageColumn("ready")).length;
+    if (!ready) return "Nothing is waiting to be written. A prospect comes here when Claude judges it a fit, or when you pick it with Tailor a resume next.";
+    return h("div", { class: "stack" }, h("p", {}, h("strong", {}, "Nothing left to write."), ` ${plural(ready, "draft")} ${ready === 1 ? "is" : "are"} ready.`),
+      h("p", {}, h("button", { class: "btn primary to-ready", type: "button", onclick: () => showTab("pipeline/ready") }, "Ready to send")));
+  },
   render(ctx) {
     const settings = tailoringSettings();
     const next = tailoringNextRun();
