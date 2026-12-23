@@ -441,7 +441,7 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     def fix(limit: str) -> str:
         return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, under Score limits there ({limit} under [run] in "
+                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, in Score limits, under Advanced there ({limit} under [run] in "
                 "profile/search.toml).")
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."

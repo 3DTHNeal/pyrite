@@ -358,7 +358,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     prospects = _place_prospects(old_cfg, new_cfg)
     if filters_changed and prospects and prospects["moved"]:
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
-                     "under Your prospects once you've saved, or else by the next pan, before it reads the boards. Either "
+                     "under Your prospects once you've saved, or else by the next board check. Either "
                      "drops the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
                      "The next check of the boards also reads again the postings left out before that these settings "
                      "let in.")

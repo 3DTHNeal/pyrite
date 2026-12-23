@@ -433,7 +433,8 @@ class RolesForm(support.ProfileSection):
         self.assertEqual(result["preview"]["blocked"],
                          [{"title": "sales engineer", "pattern": "sales", "track": "Technical program and product"}])
         self.assertTrue(any(note.startswith("Engineering leadership takes “software program manager” first") for note in notes), notes)
-        self.assertTrue(any("pyrite rescore" in note for note in notes))
+        # What a save does to the prospects is said under Your prospects, and only with some to rescore (#690).
+        self.assertFalse([note for note in notes if "escore" in note], notes)
 
     def test_trying_a_title_says_why(self):
         tried = roles_section.try_title("Data Engineer", tomllib.loads(profile.read("config")))

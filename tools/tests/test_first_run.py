@@ -784,6 +784,59 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Kubernetes", section)
         self.assertIn("search.toml", review)
 
+    def test_a_first_role_type_is_a_name_a_title_and_a_short_way_to_save(self):
+        # #690: 46 Tab stops past working defaults and regular expressions, a red line before the title could be typed,
+        # and a 60-word note about rescoring prospects nobody has yet.
+        def look(page, base):
+            page.goto(f"{base}/#profile/roles")
+            page.click("button:has-text('+ Add a role type')")
+            red = lambda: page.locator(".profile-review .callout.bad").all_inner_texts()
+            page.locator("[aria-label='Role type']").press_sequentially("Robotics", delay=15)
+            page.wait_for_timeout(700)
+            typing = red()
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(500)
+            within = red()  # Still in that role type, on its way to the titles.
+            page.focus("[aria-label='A job title to try']")
+            page.wait_for_selector(".profile-review .callout.bad")
+            left = red()
+            title = "[aria-label='A job title, such as data engineer']"
+            page.fill(title, "robotics engineer")
+            page.press(title, "Enter")
+            page.wait_for_selector(".profile-review details")
+            notes = page.locator(".profile-review .callout").all_inner_texts()
+            stops = 0
+            while not page.evaluate("() => document.activeElement.textContent.startsWith('Save and')") and stops < 80:
+                page.keyboard.press("Tab")
+                stops += 1
+            shown = page.inner_text(".profile-main")
+            fold = page.locator(".profile-main details", has_text="score limits").last
+            return typing, within, left, notes, stops, shown, fold.text_content()
+
+        typing, within, left, notes, stops, shown, fold = self.browse(look)
+        self.assertEqual((typing, within), ([], []))
+        self.assertIn("needs at least one job title", left[0])
+        self.assertEqual(notes, [])
+        self.assertLessEqual(stops, 26)
+        self.assertIn("Advanced: senior titles, words to drop, score limits, points and flags", shown)
+        self.assertIn("Not internships", shown)
+        for hidden in ("co-?op", "Top-level words", "The least a board check keeps"):
+            self.assertNotIn(hidden, shown)
+            self.assertIn(hidden, fold)
+
+    def test_a_role_type_left_half_filled_isnt_lost_without_a_word(self):
+        def look(page, base):
+            page.goto(f"{base}/#profile/roles")
+            page.click("button:has-text('+ Add a role type')")
+            page.locator("[aria-label='Role type']").press_sequentially("Robotics", delay=15)
+            page.wait_for_timeout(500)
+            page.click(".profile-foot .btn.primary")
+            page.wait_for_selector(".profile-review .callout.bad")
+            page.wait_for_timeout(300)
+            return page.evaluate("location.hash"), page.input_value("[aria-label='Role type']")
+
+        self.assertEqual(self.browse(look), ("#profile/roles", "Robotics"))
+
     def test_setup_done_names_what_makes_it_run_by_itself(self):
         def look(page, base):
             page.goto(f"{base}/#profile")

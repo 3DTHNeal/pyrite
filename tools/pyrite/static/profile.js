@@ -40,17 +40,18 @@ let profileSaveAsks = () => true;
 // before, as after Discard or leaving the section, changes nothing.
 let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
-let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet.
+let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
-const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(true));
+const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(!profileTyping()));
 
 function profileDrafter(ctx, show) {
   const generation = profileGeneration;
   const current = () => generation === profileGeneration;
   let timer = null;
   let sent = 0;
+  let refused = false; // Whether the latest edits were refused, so moving on would lose them without a word (#690).
   let waiting = false; // Whether there are edits not sent yet, while the pause after typing runs.
   let latest;
   let opening; // The edits sent as the section opened, as text: the same edits again aren't a change.
@@ -73,6 +74,7 @@ function profileDrafter(ctx, show) {
       show(null, err);
     } finally {
       if (mine === sent && !waiting && done) {
+        refused = !good;
         done(good);
         done = settled = null;
         if (profileSettling === settle) profileSettling = null;
@@ -95,7 +97,7 @@ function profileDrafter(ctx, show) {
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
-    profileTyping = () => current() && Boolean(settled) && JSON.stringify(latest) !== opening;
+    profileTyping = () => current() && (Boolean(settled) || refused) && JSON.stringify(latest) !== opening;
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
@@ -110,12 +112,18 @@ function profileReview(result, err) {
   if (!result || !result.count) return h("p", { class: "muted" }, "No changes yet. What you change is shown here before you save it.");
   return h("div", { class: "stack" },
     result.notes.length ? h("div", { class: "callout info" }, h("b", {}, "Before you save"),
-      h("ul", {}, result.notes.map((note) => h("li", {}, note)))) : null,
+      h("ul", {}, result.notes.map((note) => h("li", {}, withCode(note))))) : null,
     result.code.length ? h("div", { class: "callout" }, h("b", {}, "Saving asks for a code from this computer, because it will:"),
       h("ul", {}, result.code.map((change) => h("li", {}, change)))) : null,
     h("details", { class: "profile-changes" },
       h("summary", {}, `What changes in your files: ${result.diffs.map((d) => d.path.split("/").pop()).join(", ")}`),
       result.diffs.map((d) => h("div", {}, h("p", { class: "profile-file" }, d.path), profileDiff(d.lines, d.cut)))));
+}
+
+// A press that can't save says why in the review, which may be off the screen.
+function profileShowRefusal() {
+  const why = $("profile-view").querySelector(".profile-review [role=alert]");
+  if (why) why.scrollIntoView({ block: "center" });
 }
 
 // Draws a draft's review into `box`, keeping the file changes open if you had opened them.
@@ -392,8 +400,8 @@ function profileRescore() {
       due.held ? h("p", {}, `${profileCount(due.held, "prospect")} you've acted on would be kept as ${due.held === 1 ? "it is" : "they are"}.`) : null,
       h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, state.why_not || "It backs up data/pyrite.db first, as Back up now does.")),
       error,
-      h("p", { class: "muted" }, "Or leave them: the next pan scores them again before it reads the boards.",
-        state.last_pan ? ` The latest pan started ${profileWhen(state.last_pan)}.` : "")));
+      h("p", { class: "muted" }, "Or leave them: the next board check scores them again first.",
+        state.last_pan ? ` The latest one started ${profileWhen(state.last_pan)}.` : "")));
   };
   api("/api/profile/rescore").then((state) => draw(state, null), (err) => fill(box, h("p", { class: "error", role: "alert" }, err.message)));
   return box;
@@ -936,7 +944,10 @@ function profileSetupFoot(step, built) {
     if (!foot.isConnected) return;
     update();
     // The preview of the latest edits failed, and says why above: moving on would lose them without a word.
-    if (!answered) return;
+    if (!answered) {
+      profileShowRefusal();
+      return;
+    }
     if (profilePending) profileSave(step, foot, go, error, onward);
     else onward();
   });
@@ -956,6 +967,7 @@ async function profileSave(step, foot, button, error, then) {
   if (!foot.isConnected) return;
   if (!answered || !profilePending) {
     foot.update();
+    if (!answered) profileShowRefusal();
     return;
   }
   if (!profileSaveAsks()) {
