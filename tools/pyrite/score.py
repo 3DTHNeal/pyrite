@@ -210,19 +210,30 @@ def _table(value: Any) -> dict[str, Any]:
 def _city_pattern(name: str, _places: tuple[str, float]) -> str:
     """A preferred city's name as a pattern: with its state, written any way a board writes the two, as a place of yours
     is, and without one, the name as a whole word."""
-    return plain_pattern(name, place=True) if nearby.city(name) else _named(name)
+    return plain_pattern(name, place=True) if _qualified(name) else _named(name)
 
 
-def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False) -> list[dict[str, Any]]:
-    """The cities under [promote] a posting's place is in, or is in the area of (nearby.area). `sure` leaves out one with
-    neither its state nor a pattern to say which city of that name it is."""
-    found = []
+def _city_said(item: dict[str, Any]) -> bool:
+    """Whether a preferred city says which one of its name it is: by its state, its country, or a pattern."""
+    name = str(item.get("name") or "")
+    return bool(item.get("match") or nearby.city(name) or (name and _qualified(name)))
+
+
+def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False, description: str = "",
+                     link: str = "") -> list[dict[str, Any]]:
+    """The cities under [promote] a posting's place is in, or is in the area of (nearby.area), or may be, as "Chicago" may
+    be "Chicago, IL" (_only_your_town). `sure` leaves out one that doesn't say which city of its name it is."""
+    found: list[dict[str, Any]] = []
+    if not location:
+        return found
+    loc_cfg, stamp = _table(cfg.get("location")), nearby._stamp("place")
     for item in _tables(_table(cfg.get("promote")).get("cities")):
-        name, stated = str(item.get("name") or ""), nearby.city(str(item.get("name") or ""))
-        if not location or not (name or item.get("match")) or (sure and not stated and not item.get("match")):
+        name = str(item.get("name") or "")
+        if not (name or item.get("match")) or (sure and not _city_said(item)):
             continue
-        if (re.search(item.get("match") or _city_pattern(name, nearby._stamp("place")), location, re.I)
-                or (stated and nearby.area(location, (name,), _table(cfg.get("location"))))):
+        if (re.search(item.get("match") or _city_pattern(name, stamp), location, re.I)
+                or (nearby.city(name) and (nearby.area(location, (name,), loc_cfg, stamp)
+                                           or _only_your_town(location, (name,), description, link)))):
             found.append(item)
     return found
 
@@ -652,7 +663,7 @@ def your_place(location: str, cfg: dict[str, Any], description: str = "", link: 
     return matched_place(matchers, raw, *_readings(raw, description, link, cfg))
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=1024)
 def _your_towns(places: tuple[str, ...]) -> dict[str, list[tuple[str, str]]]:
     """Each town in these places that has its state with it, by its name as it's compared: as written, and the state."""
     found: dict[str, list[tuple[str, str]]] = {}
@@ -668,9 +679,14 @@ def names_your_town(location: str, loc_cfg: dict[str, Any], description: str = "
     sure of, and not even that where something says it's another: a town better known abroad, as Dublin is to someone in
     Dublin, OH; the posting's link or pay, as in `deadline.state_or_country`; or the town written with another state's
     code in the posting, and never with yours."""
-    from . import deadline  # Imported here, as it imports this module.
     home = [str(loc_cfg["home"])] if loc_cfg.get("home") and nearby.radius(loc_cfg) is not None else []
-    yours = _your_towns((*_plain(loc_cfg.get("places")), *home))
+    return _only_your_town(location, (*_plain(loc_cfg.get("places")), *home), description, link)
+
+
+def _only_your_town(location: str, places: tuple[str, ...], description: str = "", link: str = "") -> bool:
+    """names_your_town, of the places given."""
+    from . import deadline  # Imported here, as it imports this module.
+    yours = _your_towns(places)
     towns = nearby.towns_alone(location) if yours else ()
     if not towns or any(town not in yours for town in towns):
         return False
@@ -700,7 +716,7 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
             or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
         return "local"
     # In the area of a city you name, by the same list.
-    if nearby.area(text, _plain(loc_cfg.get("places")), loc_cfg):
+    if nearby.area(text, _plain(loc_cfg.get("places")), loc_cfg, stamp):
         return "local"
     # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded. Home itself is within any
     # radius, so it counts by name before then.
@@ -783,12 +799,27 @@ def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], 
             if i.get("anywhere") is True and _in_industry(i, job, 1)]
 
 
-def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> list[str]:
+def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", link: str = "", workplace: str = "") -> list[str]:
     """The preferred cities that keep a posting outside your area: the ones it's in the area of, each named with its state
-    or by a pattern. You'd move there for the right job, so it's marked as outside your area and held to more
-    (moving_score). Its place is read as classify_location reads it."""
-    return [str(item.get("name") or item.get("match"))
-            for item in preferred_cities(read_place(location or "", description, link, cfg), cfg, sure=True)]
+    or country, or by a pattern. You'd move there for the right job, so it's marked as outside your area and held to more
+    (moving_score). Its place is read as classify_location reads it. A remote role isn't kept when you take none, and a
+    place abroad is kept only for a city that is abroad, whatever a pattern matches."""
+    text = read_place(location or "", description, link, cfg)
+    loc_cfg = _table(cfg.get("location"))
+    if not loc_cfg.get("accept_remote", True) and (workplace.lower() == "remote" or REMOTE.search(text)):
+        return []
+    cities = preferred_cities(text, cfg, sure=True, description=description, link=link)
+    if cities and _abroad(text, loc_cfg):
+        cities = [item for item in cities if _foreign(str(item.get("name") or ""))]
+    return [str(item.get("name") or item.get("match")) for item in cities]
+
+
+def whereabouts(kind: str, location: str, cfg: dict[str, Any], cities: list[str], description: str = "", link: str = "") -> str:
+    """Where a posting is, as match_track takes it, from its classify_location kind and the preferred cities that keep it.
+    Your own town with no state is as near as can be told."""
+    if kind == "local" or (kind == "unknown" and names_your_town(location or "", _table(cfg.get("location")), description, link)):
+        return NEAR
+    return CITY if cities else ""
 
 
 def has_area(cfg: dict[str, Any]) -> bool:
@@ -796,8 +827,7 @@ def has_area(cfg: dict[str, Any]) -> bool:
     loc_cfg = _table(cfg.get("location"))
     return bool(any(loc_cfg.get(key) for key in ("places", "local", "local_exact"))
                 or (loc_cfg.get("home") and nearby.radius(loc_cfg) is not None)
-                or any(nearby.city(str(item.get("name") or "")) or item.get("match")
-                       for item in _tables(_table(cfg.get("promote")).get("cities"))))
+                or any(map(_city_said, _tables(_table(cfg.get("promote")).get("cities")))))
 
 
 def moving_score(cfg: dict[str, Any]) -> float:
@@ -1031,9 +1061,8 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     if not match_track(title, cfg, job, place=ANY) and not added:
         return Verdict(False, "title")
     kind = classify_location(location, workplace, cfg, description, link)
-    cities = kept_for_city(location, cfg, description, link) if kind in ("out", "unknown") else []
-    place = NEAR if kind == "local" else CITY if cities else ""
-    matched = match_track(title, cfg, job, place=place)
+    cities = kept_for_city(location, cfg, description, link, workplace) if kind in ("out", "unknown") else []
+    matched = match_track(title, cfg, job, place=whereabouts(kind, location, cfg, cities, description, link))
     if not matched and not added:
         return Verdict(False, "title")
     track, level_points = matched or ("", LEVEL_POINTS.get(level(title, cfg), 0))
@@ -1133,18 +1162,20 @@ def settings_used(cfg: dict[str, Any]) -> str:
             "relocate_min_score": (cfg.get("run") or {}).get("relocate_min_score")}
     if nearby.waiting(cfg):
         used["unmeasured"] = True
+    if nearby.outgrown(cfg):
+        used["no_edges"] = True
     return json.dumps(used, sort_keys=True, default=str)
 
 
 def settings_judged(used: str | None) -> dict[str, Any] | None:
     """A config holding the settings settings_used wrote, as much of one as judging a posting's title and place needs,
-    or None when they can't be read back, or were written while the Census list was missing: miles weren't measured
-    then, and judging with them now would measure them."""
+    or None when they can't be read back, or were written while the Census list was missing, or was one without
+    each place's land: miles, or a city's edge, weren't measured then, and judging with them now would measure them."""
     try:
         was = json.loads(used or "")
     except ValueError:
         return None
-    if not isinstance(was, dict) or was.get("unmeasured"):
+    if not isinstance(was, dict) or was.get("unmeasured") or was.get("no_edges"):
         return None
     promote = {key: was[key] for key in ("industry", "mentions_needed", "cities") if was.get(key) is not None}
     run = {key: was[key] for key in ("min_score", "relocate_min_score") if was.get(key) is not None}

@@ -206,6 +206,11 @@ class Where(unittest.TestCase):
             ensure.assert_not_called()
             result = self.where(places=["Rockford, IL"])
             ensure.assert_called()
+            # A download that just failed isn't waited on again with every change to the draft.
+            with mock.patch.object(where_section.nearby, "failed", return_value=True):
+                ensure.reset_mock()
+                self.assertTrue(any("judged by name alone" in note for note in self.where(places=["Rockford, IL", "Illinois"])["notes"]))
+                ensure.assert_not_called()
         self.assertTrue(any("judged by name alone" in note for note in result["notes"]), result["notes"])
 
     def test_a_promoted_city_is_named_only_when_the_filters_change_and_drop_it(self):

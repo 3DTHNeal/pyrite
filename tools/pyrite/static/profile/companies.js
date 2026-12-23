@@ -48,7 +48,6 @@ profileStep("companies", {
     };
     const boardId = (b) => [b.kind, b.key, b.wd, b.site, b.eu ? "eu" : ""].join(":");
     const where = (b) => (b.kind === "workday" ? `${b.key}.${b.wd}.myworkdayjobs.com/${b.site}`
-      : b.kind === "oracle" ? `${b.key}.oraclecloud.com, site ${b.site}`
       : `${kinds[b.kind]}${b.eu ? " EU" : ""} board ${b.key}`);
 
     // ---- Test: one board, once, as `pyrite sources` reads it ----
@@ -152,10 +151,7 @@ profileStep("companies", {
           ? [input(b.key, "Workday tenant", (v) => { b.key = v; }, { placeholder: "tenant", disabled: off || b.going }),
             input(b.wd, "Workday server, such as wd1", (v) => { b.wd = v; }, { placeholder: "wd1", class: "short", disabled: off || b.going }),
             input(b.site, "Workday site", (v) => { b.site = v; }, { placeholder: "site", disabled: off || b.going })]
-          : b.kind === "oracle"
-          ? [input(b.key, "Oracle host, up to .oraclecloud.com", (v) => { b.key = v; }, { placeholder: "acme.fa.us2", disabled: off || b.going }),
-            input(b.site, "Oracle careers site, such as CX_1", (v) => { b.site = v; }, { placeholder: "CX_1", class: "short", disabled: off || b.going })]
-          : [input(b.key, `${kinds[b.kind]} board`, (v) => { b.key = v; }, { placeholder: "board", disabled: off || b.going })];
+          : [input(b.key, `${kinds[b.kind]} board`, (v) => { b.key = v; }, { placeholder: b.kind === "oracle" ? "acme.fa.us2/CX_1" : "board", disabled: off || b.going })];
         if (b.kind === "lever") {
           // A board on Lever's EU site, jobs.eu.lever.co, is read from Lever's EU feed.
           const eu = h("input", { type: "checkbox", checked: Boolean(b.eu), disabled: off || b.going });
@@ -253,7 +249,7 @@ profileStep("companies", {
           pasteField, pasted),
         h("section", { class: "panel stack", "aria-label": "Watched boards" },
           heading,
-          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site. An Oracle one is the address up to .oraclecloud.com, and the part after /sites/."),
+          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site. An Oracle one is its address up to .oraclecloud.com, a slash, and the part after /sites/: acme.fa.us2/CX_1."),
           list),
         h("section", { class: "panel stack", "aria-label": "Check by hand" },
           h("h3", { class: "profile-sub" }, "Check by hand"),

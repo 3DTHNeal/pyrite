@@ -1936,7 +1936,7 @@ class WorkdaySweep(Base):
         self.listed, self.asked, self.answers = {}, [], {}
         fakes = {
             "workday_search": lambda spec, queries, pages: {path: {"title": p.title, "locationsText": p.location} for path, p in self.listed.items()},
-            "workday_near": lambda spec, wanted: {},
+            "workday_near": lambda spec, wanted, deadline: ({}, True),
             "workday_detail": lambda spec, company, path: self.listed[path],
             "is_workday_closed": self.is_closed,
         }

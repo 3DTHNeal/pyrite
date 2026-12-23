@@ -86,6 +86,42 @@ class Area(WithPlaces):
                 self.assertEqual(self.kind("Middleton, WI", places=[place]), "local" if place == "Wisconsin" and
                                  score.your_place("Middleton, WI", config(places=[place])) else "out")
 
+    def test_a_town_is_read_with_the_state_beside_it_and_no_other(self):
+        for location, kind in (("Madison, AL / Chicago, IL", "out"), ("Chicago, IL, Madison, AL", "out"), ("Chicago, IL / Madison, WI", "local"),
+                               ("WI - Middleton", "local"), ("US, WI, Middleton", "local"), ("Middleton, Dane County, WI", "local"),
+                               ("IL - Chicago / AL - Madison", "out"), ("Chicago / Middleton, WI", "local")):
+            with self.subTest(location):
+                self.assertEqual(self.kind(location, places=["Madison, WI"]), kind)
+        for location, towns in (("New York, NY", [("New York", "NY")]), ("Washington, DC", [("Washington", "DC")]),
+                                ("Chicago, Illinois / Washington, DC", [("Chicago", "IL"), ("Washington", "DC")]),
+                                ("New York, New York", [("New York", "NY")]), ("Wisconsin", []), ("", [])):
+            with self.subTest(location):
+                self.assertEqual(nearby.towns_beside(location), towns)
+
+    def test_a_list_kept_before_it_had_sizes_is_downloaded_again(self):
+        fresh = (self.folder / "places.tsv").read_text(encoding="utf-8")
+        old = "\n".join("\t".join(line.split("\t")[:4]) for line in fresh.splitlines()) + "\n"
+        (self.folder / "places.tsv").write_text(old, encoding="utf-8")
+        cfg = config(places=["Chicago, IL"])
+        with mock.patch.object(nearby, "fetch", side_effect=nearby.Unavailable("Down.")) as fetch:
+            nearby.ensure_for(config(home="Madison, WI", radius_miles=20))
+            fetch.assert_not_called()
+            self.assertIsNone(nearby.ensure_for(cfg))  # The old list still measures from each city's middle.
+        self.assertEqual(self.kind("Naperville, IL", places=["Chicago, IL"]), "out")
+        before = score.settings_used(cfg)
+
+        def again(kind):
+            (self.folder / "places.tsv").write_text(fresh + "WI\tVerona city\t42.98\t-89.53\t7.0\n", encoding="utf-8")
+            return self.folder / "places.tsv"
+        with mock.patch.object(nearby, "fetch", side_effect=again) as fetch:
+            nearby.ensure_for(cfg)
+            nearby.ensure_for(cfg)
+        fetch.assert_called_once()
+        self.assertEqual(self.kind("Naperville, IL", places=["Chicago, IL"]), "local")
+        # What was left out by the old list is read again.
+        self.assertNotEqual(score.settings_used(cfg), before)
+        self.assertIsNone(score.settings_judged(before))
+
     def test_a_list_kept_before_it_had_sizes_still_measures(self):
         old = "\n".join("\t".join(line.split("\t")[:4]) for line in PLACES.splitlines()) + "\n"
         (self.folder / "places.tsv").write_text(old, encoding="utf-8")
@@ -160,6 +196,24 @@ class Moving(WithPlaces):
         strong = signals.elsewhere({"location_kind": score.ELSEWHERE, "source_key": "lever:x", "fit": "strong"}, cfg)
         self.assertEqual(strong["elsewhere_points"], 0)
 
+    def test_a_city_named_without_its_state_may_be_yours(self):
+        for location in ("Chicago", "Greater Chicago Area", "Chicago HQ", "Chicago, United States"):
+            with self.subTest(location):
+                self.assertEqual(self.judged("Senior AI Engineer", location, cities=["Chicago, IL"]).location_kind, score.ELSEWHERE)
+                self.assertEqual(score.promotion({"location": location}, config(cities=["Chicago, IL"]))[0], 10)
+        self.assertFalse(self.judged("Senior AI Engineer", "Evanston", cities=["Chicago, IL"]).keep)
+
+    def test_a_pattern_or_a_remote_role_keeps_nothing_you_ruled_out(self):
+        cambridge = config(cities=[{"name": "Cambridge", "match": "cambridge"}])
+        self.assertTrue(score.kept_for_city("Cambridge, MA", cambridge))
+        self.assertFalse(score.kept_for_city("Cambridge, United Kingdom", cambridge))
+        for name in ("Toronto, Canada", "Berlin, Germany"):
+            self.assertTrue(score.kept_for_city(name, config(cities=[name])), name)
+        no_remote = config(cities=["Chicago, IL"], accept_remote=False)
+        self.assertFalse(score.evaluate("Senior AI Engineer", "Chicago, IL", "remote", GOOD, no_remote, "Initech").keep)
+        self.assertFalse(discover._is_candidate("Senior AI Engineer", "Chicago, IL", no_remote, "remote"))
+        self.assertTrue(discover._is_candidate("Senior AI Engineer", "Chicago, IL", no_remote, "onsite"))
+
     def test_a_job_abroad_in_a_namesake_stays_out(self):
         self.assertEqual(self.judged("Senior AI Engineer", "Madison, Canada", cities=["Madison, WI"]).reason, "location")
 
@@ -196,6 +250,8 @@ class NearHome(WithPlaces):
         tracks = [{"name": "AI", "titles": ["AI"], "needs_level": True},
                   {"name": "Software near home", "titles": ["software"], "needs_level": True, "local_only": True}]
         self.assertEqual(self.judged("Senior Software Engineer", "Middleton, WI", tracks=tracks).track, "Software near home")
+        # Your own town with no state is as near as Pyrite can tell.
+        self.assertEqual(self.judged("Senior Software Engineer", "Madison", tracks=tracks).track, "Software near home")
         for location in ("Remote - US", "Chicago, IL", "Austin, TX"):
             with self.subTest(location):
                 self.assertEqual(self.judged("Senior Software Engineer", location, tracks=tracks).reason, "title")
@@ -243,6 +299,14 @@ class ReadAgain(WithPlaces):
         self.left_out(*self.ROWS[1:])
         self.assertEqual(discover._let_in_again(self.conn, config(places=["Madison, WI"], cities=["Chicago, IL"])), 1)
         self.assertNotIn("Senior AI Engineer Evanston, IL", self.still_out())
+
+    def test_a_title_taken_near_home_waits_for_the_list_too(self):
+        cfg = config(places=["Madison, WI"])
+        rows = [{"title": title, "location": place, "company": "Initech", "description": GOOD}
+                for title, place in (("AI Engineer", "Middleton, WI"), ("Accountant", "Middleton, WI"), ("AI Engineer", "Remote - US"))]
+        self.assertFalse(any(discover._unmeasured_place("title", row, cfg) for row in rows))
+        (self.folder / "places.tsv").unlink()
+        self.assertEqual([discover._unmeasured_place("title", row, cfg) for row in rows], [True, False, False])
 
     def test_a_city_s_points_alone_rescore_nothing(self):
         cheap, dear = (config(cities=[{"name": "Chicago, IL", "points": n}]) for n in (5, 50))

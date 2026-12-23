@@ -1,6 +1,7 @@
 """Oracle Recruiting boards, read from the listing their own careers pages call. The answers here are fixtures in the
 shape Oracle sends, since a test never reaches a real board."""
 import json
+import re
 import tomllib
 import unittest
 import unittest.mock as mock
@@ -9,8 +10,7 @@ from support import CFG, Base, Clock, ProfileSection
 
 from pyrite import discover, fill, profile, server, sources
 
-KEY, SITE = "acme.fa.us2", "CX_1"
-SPEC = {"name": "Acme", "site": SITE}
+KEY = "acme.fa.us2/CX_1"
 LINK = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/"
 
 
@@ -42,7 +42,7 @@ class Board:
 
 
 class Reader(unittest.TestCase):
-    def read(self, board, fetch=lambda: sources.fetch_oracle(KEY, "Acme", SITE)):
+    def read(self, board, fetch=lambda: sources.fetch_oracle(KEY, "Acme")):
         with mock.patch.object(sources, "_request", side_effect=board.answer):
             return fetch()
 
@@ -50,14 +50,14 @@ class Reader(unittest.TestCase):
         board = Board([listed("101", secondaryLocations=[{"Name": "Austin, TX, United States"}, {"Name": None}, None]),
                        listed("102", "Staff Engineer", None, WorkplaceTypeCode="ORA_REMOTE")])
         first, second = self.read(board)
-        self.assertEqual((first.source_key, first.source_id, first.company, first.title), ("oracle:acme.fa.us2", "101", "Acme", "Principal Firmware Engineer"))
+        self.assertEqual((first.source_key, first.source_id, first.company, first.title), (f"oracle:{KEY}", "101", "Acme", "Principal Firmware Engineer"))
         self.assertEqual((first.location, first.workplace), ("Madison, WI, United States | Austin, TX, United States", ""))
         self.assertEqual((first.url, first.description, first.posted_at), (LINK + "101", "", "2026-12-01"))
         self.assertEqual((second.location, second.workplace), ("", "remote"))
         self.assertTrue(board.asked[0].startswith("https://acme.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?"))
         self.assertIn("siteNumber=CX_1,", board.asked[0])
 
-        full = self.read(board, lambda: sources.oracle_detail(KEY, "Acme", "101", SITE))
+        full = self.read(board, lambda: sources.oracle_detail(KEY, "Acme", "101"))
         self.assertEqual((full.source_id, full.title, full.workplace, full.url), ("101", "Principal Firmware Engineer", "hybrid", LINK + "101"))
         self.assertEqual(full.location, "Madison, WI, United States | Austin, TX, United States")
         for said in ("Firmware for robot hardware.", "Embedded C++", "We build robots."):
@@ -77,24 +77,34 @@ class Reader(unittest.TestCase):
     def test_a_posting_that_moved_a_page_while_it_was_read_is_listed_once(self):
         board = Board([listed(str(n)) for n in range(150)])
         board.jobs[100] = listed("99")
-        found = [posting.source_id for posting in self.read(board)]
-        self.assertEqual(len(found), len(set(found)))
+        found = self.read(board)
+        ids = [posting.source_id for posting in found]
+        self.assertEqual(len(ids), len(set(ids)))
+        # The one it pushed off the page was never read, so the board isn't whole and nothing on it counts as closed.
+        self.assertFalse(found.complete)
+
+    def test_a_site_that_sends_the_same_page_again_is_not_a_whole_board(self):
+        board = Board([listed(str(n)) for n in range(250)])
+        answer = board.answer
+        board.answer = lambda url, *args, **kwargs: answer(re.sub(r"offset=\d+", "offset=0", url), *args, **kwargs)
+        found = self.read(board)
+        self.assertEqual((len(found), found.complete), (100, False))
 
     def test_an_answer_in_another_shape_is_a_failure_and_not_an_empty_board(self):
         for answer in ({}, {"items": []}, {"items": [None]}, {"items": [{"TotalJobsCount": 5}]}, []):
             with self.subTest(answer), mock.patch.object(sources, "_request", return_value=answer), self.assertRaises(ValueError):
-                sources.fetch_oracle(KEY, "Acme", SITE)
+                sources.fetch_oracle(KEY, "Acme")
         none = {"items": [{"TotalJobsCount": 0, "requisitionList": []}]}
         with mock.patch.object(sources, "_request", return_value=none):
-            self.assertEqual((list(sources.fetch_oracle(KEY, "Acme", SITE)), sources.fetch_oracle(KEY, "Acme", SITE).complete), ([], True))
+            self.assertEqual((list(sources.fetch_oracle(KEY, "Acme")), sources.fetch_oracle(KEY, "Acme").complete), ([], True))
 
     def test_a_posting_that_is_gone_says_so(self):
         with self.assertRaises(ValueError):
-            self.read(Board([], detail=None), lambda: sources.oracle_detail(KEY, "Acme", "101", SITE))
+            self.read(Board([], detail=None), lambda: sources.oracle_detail(KEY, "Acme", "101"))
 
     def test_a_posting_s_id_stays_inside_its_own_address(self):
         board = Board([])
-        self.read(board, lambda: sources.oracle_detail(KEY, "Acme", '1",siteNumber=X&a=/../', SITE))
+        self.read(board, lambda: sources.oracle_detail(KEY, "Acme", '1",siteNumber=X&a=/../'))
         self.assertNotIn("&a=", board.asked[0])
         self.assertNotIn("siteNumber=X", board.asked[0])
 
@@ -106,8 +116,7 @@ class Address(unittest.TestCase):
                         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/sites/CX_1/jobs"):
             with self.subTest(address):
                 found = discover.board_from_url(address)
-                self.assertEqual({part: found[part] for part in ("kind", "key", "site", "name")},
-                                 {"kind": "oracle", "key": KEY, "site": SITE, "name": "Acme"})
+                self.assertEqual(found, {"kind": "oracle", "key": KEY, "name": "Acme"})
 
     def test_an_address_that_names_no_board_is_refused_saying_why(self):
         for address, said in (("https://acme.fa.us2.oraclecloud.com/", "no Oracle careers site"),
@@ -121,32 +130,31 @@ class Address(unittest.TestCase):
 
     def test_a_key_or_site_that_could_name_another_address_is_refused_before_anything_is_fetched(self):
         with mock.patch.object(sources, "_request") as fetch:
-            for key, site in (("acme", SITE), ("evil.test/x.fa.us2", SITE), ("a@evil.fa.us2", SITE), ("acme.fa.us2.evil", SITE), ("", SITE),
-                              (KEY, ""), (KEY, "CX,limit=1"), (KEY, "CX;x"), (KEY, "../x"), (KEY, "CX&x=1"), ("acme.fa.us2\n", SITE)):
-                with self.subTest(key=key, site=site):
-                    self.assertTrue(discover.board_problem("oracle", key, site=site))
-                    self.assertTrue(discover.watch_problem("oracle", key, {"name": "Acme", "site": site}))
-                    with self.assertRaises(ValueError):
-                        server._test_board({"kind": "oracle", "key": key.rstrip("\n") + ("!" if key.endswith("\n") else ""), "site": site, "name": "Acme"})
+            for key in ("acme", "acme.fa.us2", "acme.fa.us2/", "evil.test/x.fa.us2/CX", "a@evil.fa.us2/CX", "acme.fa.us2.evil/CX", "",
+                        "acme.fa.us2/CX,limit=1", "acme.fa.us2/CX;x", "acme.fa.us2/../x", "acme.fa.us2/CX/x", "acme.fa.us2/CX&x=1", KEY + "\n"):
+                with self.subTest(key=key):
+                    self.assertTrue(discover.board_problem("oracle", key))
+                    self.assertTrue(discover.watch_problem("oracle", key, "Acme"))
+                    if key.strip() != KEY:
+                        with self.assertRaises(ValueError):
+                            server._test_board({"kind": "oracle", "key": key, "name": "Acme"})
             fetch.assert_not_called()
 
     def test_an_entry_written_the_wrong_way_says_how_to_write_it(self):
-        self.assertEqual(discover.watch_problem("oracle", KEY, SPEC), "")
-        for spec in ("Acme", {"name": "Acme"}, {"site": SITE}, {"name": " ", "site": SITE}, {"name": "Acme", "site": 1}, None):
+        self.assertEqual(discover.watch_problem("oracle", KEY, "Acme"), "")
+        for spec in ({"name": "Acme"}, " ", 1, None):
             with self.subTest(spec=spec):
                 said = discover.watch_problem("oracle", KEY, spec)
-                self.assertIn('"acme.fa.us2" = { name = "Company", site = "CX_1" }', said)
-                example = said.split("written as ")[1].split(", with")[0]
-                self.assertEqual(tomllib.loads(example), {KEY: {"name": "Company", "site": "CX_1"}})
+                self.assertEqual(tomllib.loads(said.split("written as ")[1].removesuffix(".")), {KEY: "Company"})
 
     def test_test_reads_the_board_once(self):
         board = Board([listed("101"), listed("102")])
         with mock.patch.object(sources, "_request", side_effect=board.answer):
-            found = server._test_board({"kind": "oracle", "key": KEY, "site": SITE, "name": "Acme"})
+            found = server._test_board({"kind": "oracle", "key": KEY, "name": "Acme"})
         self.assertEqual((found["ok"], found["count"]), (True, 2))
 
     def test_it_is_the_company_s_own_site(self):
-        self.assertEqual(fill.posting_source("oracle:acme.fa.us2", LINK), "company site")
+        self.assertEqual(fill.posting_source(f"oracle:{KEY}", LINK), "company site")
         self.assertIn("[watch.oracle]", discover.watch_tables())
 
 
@@ -154,7 +162,7 @@ class Sweep(Base):
     def setUp(self):
         super().setUp()
         self.clock = Clock(self)
-        self.cfg = {**CFG, "watch": {"oracle": {KEY: SPEC}}}
+        self.cfg = {**CFG, "watch": {"oracle": {KEY: "Acme"}}}
 
     def sweep(self, board):
         self.clock.advance()
@@ -167,9 +175,14 @@ class Sweep(Base):
         self.assertEqual((stats["failed"], stats["new"], stats["rejected"]["title"]), (0, 1, 1))
         self.assertEqual(sum("Details" in url for url in board.asked), 1)
         job = self.conn.execute("SELECT * FROM jobs").fetchone()
-        self.assertEqual((job["source_key"], job["url"], job["posting_closed_at"]), ("oracle:acme.fa.us2", LINK + "101", None))
+        self.assertEqual((job["source_key"], job["url"], job["posting_closed_at"]), (f"oracle:{KEY}", LINK + "101", None))
         self.assertIn("robot hardware", job["description"])
         self.assertEqual(self.sweep(Board([listed("102", "Accountant")]))["closed"], 1)
+
+    def test_a_company_s_other_careers_site_is_another_board(self):
+        self.sweep(Board([listed("101")]))
+        self.cfg["watch"]["oracle"] = {"acme.fa.us2/CX_2": "Acme"}
+        self.assertEqual(self.sweep(Board([listed("201", "Accountant")]))["closed"], 0)
 
 
 class Watching(ProfileSection):
@@ -178,15 +191,15 @@ class Watching(ProfileSection):
         mine = [{part: board[part] for part in ("was", "kind", "key", "name", "wd", "site")} for board in companies["boards"]]
         form = lambda boards: {"boards": boards, "manual": [dict(entry) for entry in companies["manual"]],
                                "queries": list(companies["queries"]), "paste": "", "max_pages": companies["max_pages"]}
-        new = {"was": None, "kind": "oracle", "key": KEY, "name": "Acme", "wd": "", "site": SITE}
+        new = {"was": None, "kind": "oracle", "key": KEY, "name": "Acme", "wd": "", "site": ""}
         result = self.draft("companies", form([*mine, new]))
-        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["oracle"], {KEY: SPEC})
+        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["oracle"], {KEY: "Acme"})
         self.save(result)
         shown = next(board for board in self.view["companies"]["boards"] if board["kind"] == "oracle")
-        self.assertEqual((shown["was"], shown["site"], shown["problem"]), (f"oracle:{KEY}", SITE, ""))
-        changed = {**new, "was": f"oracle:{KEY}", "site": "CX_2"}
+        self.assertEqual((shown["was"], shown["key"], shown["problem"]), (f"oracle:{KEY}", KEY, ""))
+        changed = {**new, "was": f"oracle:{KEY}", "key": "acme.fa.us2/CX_2"}
         result = self.draft("companies", form([*mine, changed]))
-        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["oracle"][KEY]["site"], "CX_2")
+        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["oracle"], {"acme.fa.us2/CX_2": "Acme"})
         result = self.draft("companies", form(mine))
         self.assertFalse(tomllib.loads(result["changes"]["config"])["watch"]["oracle"])
         self.assertNotIn(json.dumps(KEY), result["changes"]["config"])

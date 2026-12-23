@@ -599,6 +599,8 @@ function renderSweep() {
     parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
+    // A Workday site whose jobs near you were read only in part: its searches still ran.
+    if ((run.stats.near_unread || []).length) parts.push(`Not every job near you at ${run.stats.near_unread.join(", ")} could be read. The next check tries again.`);
     // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
     // A check from before the reason was made a sentence may have kept it without its full stop.
     if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
@@ -2480,10 +2482,12 @@ function pointsPanel() {
 function cityParts(place) {
   const coded = /^(?:us|usa)\s*-\s*([a-z]{2})\s*-\s*(.+)$/i.exec(place);
   if (coded && settings.states[coded[1].toUpperCase()]) return { city: coded[2].trim(), state: coded[1].toUpperCase() };
-  const pieces = place.replace(/\s*\([^)]*\)\s*$/, "").split(",").map((piece) => piece.trim())
+  const pieces = place.replace(/\s*\([^)]*\)\s*$/, "").split(",").map((piece) => piece.replace(/\s+\d{5}(-\d{4})?$/, "").trim())
     .filter((piece, at, all) => piece && !(all.length > 1 && /^(us|usa|united states)$/i.test(piece)));
   const stateOf = (piece) => (settings.states[piece.toUpperCase()] ? piece.toUpperCase()
     : Object.keys(settings.states).find((code) => settings.states[code].toLowerCase() === piece.toLowerCase()) || "");
+  // "US, WI, Madison" puts the state first. In "New York, NY" the first is a state's name too, and the city's.
+  if (pieces.length > 1 && stateOf(pieces[0]) && !stateOf(pieces[1])) return { city: pieces[1], state: stateOf(pieces[0]) };
   const code = pieces.slice(1).map(stateOf).find(Boolean) || "";
   return { city: pieces[0] || "", state: code };
 }

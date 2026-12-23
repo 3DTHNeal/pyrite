@@ -26,6 +26,11 @@ class CityBox(unittest.TestCase):
     def test_a_city_is_offered_with_its_state(self):
         self.assertEqual(page("knownPlaces().map(([place]) => cityNamed(place))"),
                          ["Madison, WI", "Madison, WI", "Madison, WI", "Toronto", "Austin, TX", "Rockford", "Madison"])
+        for place, city in (("US, WI, Madison", "Madison, WI"), ("United States, Wisconsin, Madison", "Madison, WI"),
+                            ("Madison, WI 53703", "Madison, WI"), ("New York, NY", "New York, NY"), ("New York, New York", "New York, NY"),
+                            ("Washington, DC", "Washington, DC"), ("Wisconsin", "Wisconsin")):
+            with self.subTest(place):
+                self.assertEqual(page(f"cityNamed({json.dumps(place)})"), city)
 
     def test_a_name_with_its_state_counts_every_way_a_board_writes_it(self):
         said = page('cityFeedback("Madison, WI", "", 10)')

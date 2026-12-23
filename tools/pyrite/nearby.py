@@ -19,6 +19,7 @@ are worked out on this computer.
 Miles are as the crow flies, between the points the Census Bureau gives as each place's middle, so a large city's
 far side can be a few miles nearer or farther than it says. A road trip is usually longer.
 """
+import contextlib
 import io
 import math
 import re
@@ -361,17 +362,7 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
         if coded and coded.group(1) in score.US_STATES:
             found.append((coded.group(2), coded.group(1)))
             continue
-        parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
-        parts = [part for part in parts if part and not _COUNTRY.match(part)]
-        # "Madison WI" and "Madison Wisconsin", with no comma: the state is the last word or words.
-        split: list[str] = []
-        for part in parts:
-            tail = re.match(rf"^(.+?)\s+({'|'.join(score.US_STATES)})$", part) or re.match(
-                rf"^(.+?)\s+({'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})$", part, re.I)
-            if tail and not _state(part) and _state(tail.group(2)):
-                split += [tail.group(1), tail.group(2)]
-            else:
-                split.append(part)
+        split = _parts_of(place)
         # The last part that's a state first, as in "Washington, District of Columbia", where Washington is the town.
         states = [(at, _state(part)) for at, part in enumerate(split)][::-1]
         for at, state in states:
@@ -385,6 +376,47 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
                     if pair not in found:
                         found.append(pair)
     return found
+
+
+def _parts_of(place: str) -> list[str]:
+    """The parts of one place, without its country, and with a state run on to its town apart from it."""
+    parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
+    split: list[str] = []
+    # "Madison WI" and "Madison Wisconsin", with no comma: the state is the last word or words.
+    for part in (part for part in parts if part and not _COUNTRY.match(part)):
+        tail = re.match(rf"^(.+?)\s+({'|'.join(score.US_STATES)})$", part) or re.match(
+            rf"^(.+?)\s+({'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})$", part, re.I)
+        split += [tail.group(1), tail.group(2)] if tail and not _state(part) and _state(tail.group(2)) else [part]
+    return split
+
+
+@lru_cache(maxsize=20000)
+def towns_beside(location: str) -> list[tuple[str, str]]:
+    """Each (town, state) a posting's place names, each town with the state it's written beside and no other, nearest that
+    state first. "Madison, AL / Chicago, IL" names no Madison in Illinois, which towns_and_states would guess at."""
+    found: list[tuple[str, str]] = []
+    for place in map(_undot, _LISTED.split(location or "")):
+        coded = _CODED.match(place)
+        if coded and coded.group(1) in score.US_STATES:
+            # A site's name may follow its town, as in "US-WI-Middleton-Parmenter St", and a dash may be the town's own.
+            words = coded.group(2).split("-")
+            found += [("-".join(words[:size]).strip(), coded.group(1)) for size in range(len(words), 0, -1)]
+            continue
+        split = _parts_of(place)
+        states: list[str | None] = [None] * len(split)
+        for at in range(len(split) - 1, -1, -1):
+            # A state's name before a state is a town's: New York, NY and Washington, DC.
+            if not (at + 1 < len(split) and states[at + 1] and len(split[at]) > 2):
+                states[at] = _state(split[at])
+        first = bool(states and states[0])  # "US, WI, Madison" puts each state before its towns.
+        for at, state in enumerate(states):
+            if not state:
+                continue
+            step, near = 1 if first else -1, at
+            while 0 <= (near := near + step) < len(split) and not states[near]:
+                if not re.fullmatch(r"[A-Z]{2}", split[near]):
+                    found.append((split[near], state))
+    return list(dict.fromkeys(found))
 
 
 def towns(location: str) -> list[tuple[str, str]]:
@@ -513,12 +545,7 @@ def _distance(location: str, home_text: str, places_stamp: tuple[str, float], zi
     found = _home(home_text, places_stamp, zips_stamp)
     if not found:
         return None
-    best = None
-    for town, state in towns_and_states(location):
-        for point in points(town, state):
-            far = miles(found["point"], point)
-            best = far if best is None else min(best, far)
-    return None if best is None else round(best, 1)
+    return min((round(miles(found["point"], point), 1) for point in _points_beside(location, places_stamp)), default=None)
 
 
 def distance(location: str, loc_cfg: dict[str, Any]) -> float | None:
@@ -572,29 +599,30 @@ def city(place: str) -> tuple[str, str] | None:
     return found[0] if found and len(_LISTED.split(place)) == 1 else None
 
 
-@lru_cache(maxsize=50000)
-def _from_city(location: str, place: str, stamp: tuple[str, float]) -> tuple[float, float] | None:
-    """How far the nearest place a posting names is from a city, in miles, from its middle and from its edge."""
+@lru_cache(maxsize=1024)
+def _middle(place: str, stamp: tuple[str, float]) -> list[tuple[tuple[float, float], float]]:
+    """A city's middle and how far its edge is from it, more than once when a state has two of that name."""
     named = city(place)
-    best: tuple[float, float] | None = None
-    for middle in points(*named) if named else []:
-        edge = _edges(stamp).get(middle, 0.0)
-        for town, state in towns_and_states(location):
-            for point in points(town, state):
-                far = miles(middle, point)
-                if best is None or far - edge < best[1]:
-                    best = (far, far - edge)
-    return best
+    return [(point, _edges(stamp).get(point, 0.0)) for point in points(*named)] if named else []
 
 
-def area(location: str, places: Iterable[str], loc_cfg: dict[str, Any]) -> tuple[str, float] | None:
+@lru_cache(maxsize=20000)
+def _points_beside(location: str, stamp: tuple[str, float]) -> list[tuple[float, float]]:
+    """The point of each town a posting's place names (towns_beside)."""
+    return list(dict.fromkeys(point for town, state in towns_beside(location) for point in points(town, state)))
+
+
+def area(location: str, places: Iterable[str], loc_cfg: dict[str, Any],
+         stamp: tuple[str, float] | None = None) -> tuple[str, float] | None:
     """The city among `places` whose area a posting is in, and how many miles it is from the city's middle, or None. The
     nearest city, when it's in the area of more than one."""
     reach = area_miles(loc_cfg)
     if not reach or not location:
         return None
-    stamp = _stamp("place")
-    near = [(found[0], place) for place in places if (found := _from_city(location, place, stamp)) and found[1] <= reach]
+    stamp = stamp or _stamp("place")
+    found = _points_beside(location, stamp)
+    near = [(far, place) for place in (places if found else ()) for middle, edge in _middle(place, stamp) for point in found
+            if (far := miles(middle, point)) - edge <= reach]
     return (min(near)[1], round(min(near)[0], 1)) if near else None
 
 
@@ -613,6 +641,13 @@ def waiting(cfg: dict[str, Any]) -> bool:
     measures them isn't here yet, so places are judged by name alone for now."""
     loc = cfg.get("location")
     return unmeasured(loc if isinstance(loc, dict) else {}) or (not have("place") and bool(_cities(cfg)))
+
+
+def outgrown(cfg: dict[str, Any]) -> bool:
+    """Whether a city you name is measured by a list kept before Pyrite kept each place's land, so from its middle and not
+    its edge."""
+    stamp = _stamp("place")
+    return bool(stamp[1]) and not _edges(stamp) and bool(_cities(cfg))
 
 
 def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, Any] | None:
@@ -669,6 +704,10 @@ def ensure_for(cfg: dict[str, Any]) -> str | None:
         return None
     try:
         ensure("place")
+        if outgrown(cfg):
+            # Best effort: the list that's here still measures, from each city's middle.
+            with _lock, contextlib.suppress(Unavailable):
+                fetch("place")
         if from_home and ZIP.fullmatch(raw):
             ensure("zcta")
     except Unavailable as err:

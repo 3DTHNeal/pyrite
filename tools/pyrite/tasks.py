@@ -500,6 +500,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         count = stats["read_untitled"]
         said += (f" {words.plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read "
                  f"again, so today's filters judged {'it' if count == 1 else 'them'}.")
+    if stats.get("near_unread"):
+        said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
     if stats.get("rescored"):

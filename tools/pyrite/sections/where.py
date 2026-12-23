@@ -93,7 +93,7 @@ def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str
     """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
     area because it's in a preferred city or an industry kept anywhere."""
     kind = score.classify_location(location, workplace, cfg, description, link)
-    if kind == "out" and (score.kept_for_city(location, cfg, description, link)
+    if kind == "out" and (score.kept_for_city(location, cfg, description, link, workplace)
                           or (company and score.kept_anywhere(company, title, location, cfg, description, link))):
         return score.ELSEWHERE
     return kind
@@ -362,8 +362,14 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     new_cfg["location"] = new_cfg.get("location") or {}
     old_cfg = {**cfg, "location": loc}
     # The Census list that distances are measured with, downloaded the first time you set both home and a radius, or name a
-    # city with its state.
-    unmeasured = nearby.ensure_for(new_cfg) if distance_changed or (nearby.waiting(new_cfg) and not nearby.waiting(old_cfg)) else None
+    # city with its state. One that just failed for a city is left to the next check, rather than waited on again with every
+    # change to the draft.
+    unmeasured = None
+    named = nearby.waiting(new_cfg) and not nearby.waiting(old_cfg)
+    if named and not distance_changed and nearby.failed("place"):
+        unmeasured = "The Census Bureau's list of places couldn't be downloaded."
+    elif named or distance_changed:
+        unmeasured = nearby.ensure_for(new_cfg)
     if unmeasured:
         notes.append(f"{unmeasured} Places are judged by name alone until it's downloaded, which the next check of the "
                      "boards tries again.")

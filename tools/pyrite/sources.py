@@ -639,30 +639,37 @@ def _workday_places(facets: Any) -> list[tuple[str, list[tuple[str, str]]]]:
     return sorted(found, key=lambda each: each[0] != "locations")
 
 
-def workday_near(spec: dict[str, Any], wanted: Callable[[str], bool], max_pages: int = WORKDAY_NEAR_PAGES) -> dict[str, dict[str, Any]]:
-    """Every posting at the places `wanted` takes, by the site's own list of places, as workday_search gives them. A site
-    that lists no such place costs one request. One that won't filter by place gives nothing, and its searches still count."""
+def workday_near(spec: dict[str, Any], wanted: Callable[[str], bool], max_pages: int = WORKDAY_NEAR_PAGES,
+                 deadline: float = float("inf")) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Every posting at the places `wanted` takes, by the site's own list of places, as workday_search gives them, and
+    whether that's all of them. It's False when a page couldn't be read, there were more than `max_pages`, or `deadline`
+    went by, and what was read still counts, as the searches do. A site that lists no such place costs one request, and
+    one that won't filter by place has nothing more to give."""
     api, _ = workday_base(spec)
-
-    def ask(offset: int, applied: dict[str, list[str]]) -> dict[str, Any]:
-        return cast(dict[str, Any], _request(f"{api}/jobs", {"limit": 20, "offset": offset, "searchText": "", "appliedFacets": applied}))
-    applied = next(({name: ids} for name, places in _workday_places(ask(0, {}).get("facets"))
-                    if (ids := [ident for place, ident in places if wanted(place)])), None)
     found: dict[str, dict[str, Any]] = {}
-    if not applied:
-        return found
-    for page in range(max_pages):
+    applied: dict[str, list[str]] = {}
+    for page in range(-1, max_pages):  # The first request is for the list of places.
+        if time.monotonic() > deadline:
+            return found, False
         try:
-            jobs = ask(page * 20, applied).get("jobPostings") or []
+            answer = cast(dict[str, Any], _request(f"{api}/jobs", {"limit": 20, "offset": max(page, 0) * 20, "searchText": "",
+                                                                   "appliedFacets": applied}))
         except urllib.error.HTTPError as err:
-            if err.code not in (400, 422):
-                raise
             err.close()
-            break
+            return found, bool(applied) and err.code in (400, 422)
+        except (OSError, http.client.HTTPException, ValueError):
+            return found, False
+        if page < 0:
+            applied = next(({name: ids} for name, places in _workday_places(answer.get("facets"))
+                            if (ids := [ident for place, ident in places if wanted(place)])), {})
+            if not applied:
+                return found, True
+            continue
+        jobs = answer.get("jobPostings") or []
         found.update({job["externalPath"]: job for job in jobs if job.get("externalPath")})
         if len(jobs) < 20:
-            break
-    return found
+            return found, True
+    return found, False
 
 
 def workday_posted_date(text: str | None, today: date) -> str | None:
@@ -874,10 +881,12 @@ def fetch_workable(slug: str, company: str) -> list[Posting]:
 ORACLE_PAGES = 50
 
 
-def _oracle_address(host: str, site: str) -> tuple[str, str]:
-    """Where an Oracle board's listing is read, and what its jobs' own addresses start with."""
-    base = f"https://{host}.oraclecloud.com"
-    return f"{base}/hcmRestApi/resources/latest", f"{base}/hcmUI/CandidateExperience/en/sites/{_segment(site)}/job/"
+def _oracle_address(board: str) -> tuple[str, str, str]:
+    """Where an Oracle board's listing is read, its careers site, and what its jobs' own addresses start with. `board` is its
+    address before .oraclecloud.com and its site, as "acme.fa.us2/CX_1"."""
+    host, _, site = board.partition("/")
+    base, site = f"https://{host}.oraclecloud.com", _segment(site)
+    return f"{base}/hcmRestApi/resources/latest", site, f"{base}/hcmUI/CandidateExperience/en/sites/{site}/job/"
 
 
 def _oracle_item(answer: Any, what: str) -> dict[str, Any]:
@@ -888,51 +897,51 @@ def _oracle_item(answer: Any, what: str) -> dict[str, Any]:
     return items[0]
 
 
-def _oracle_posting(host: str, company: str, site: str, job: dict[str, Any], posted: Any, description: str = "") -> Posting:
+def _oracle_posting(board: str, company: str, job: dict[str, Any], posted: Any, description: str = "") -> Posting:
     others = [place.get("Name") for place in job.get("secondaryLocations") or [] if isinstance(place, dict)]
     kind = f"{job.get('WorkplaceTypeCode') or ''} {job.get('WorkplaceType') or ''}".lower()
     ident, title = str(job["Id"]), _text(job.get("Title"))
     return Posting(
-        f"oracle:{host}", ident, company, title, " | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others])))),
-        next((said for said in ("remote", "hybrid") if said in kind), ""), _oracle_address(host, site)[1] + _segment(ident),
+        f"oracle:{board}", ident, company, title, " | ".join(dict.fromkeys(filter(None, map(_text, [job.get("PrimaryLocation"), *others])))),
+        next((said for said in ("remote", "hybrid") if said in kind), ""), _oracle_address(board)[2] + _segment(ident),
         description, find_comp(description, title), posted,
     )
 
 
-def fetch_oracle(host: str, company: str, site: str) -> Listing:
-    """The light listing of an Oracle Recruiting careers site, newest first, a page of 100 at a time. `host` is the part of
-    its address before .oraclecloud.com. Descriptions come from oracle_detail, for candidates only."""
-    api, _ = _oracle_address(host, site)
+def fetch_oracle(board: str, company: str) -> Listing:
+    """The light listing of an Oracle Recruiting careers site, newest first, a page of 100 at a time. Descriptions come from
+    oracle_detail, for candidates only."""
+    api, site, _ = _oracle_address(board)
     postings: dict[str, Posting] = {}
-    offset = 0
+    offset = total = 0
     for _ in range(ORACLE_PAGES):
         found = _oracle_item(_request(
             f"{api}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
-            f"siteNumber={_segment(site)},facetsList=NONE,limit=100,offset={offset},sortBy=POSTING_DATES_DESC"), "listing")
-        jobs, total = found.get("requisitionList"), found.get("TotalJobsCount")
-        if not isinstance(total, int) or (jobs is None and total > offset):
+            f"siteNumber={site},facetsList=NONE,limit=100,offset={offset},sortBy=POSTING_DATES_DESC"), "listing")
+        jobs, listed = found.get("requisitionList"), found.get("TotalJobsCount")
+        if not isinstance(listed, int) or (jobs is None and listed > offset):
             raise ValueError("Oracle's answer had no list of jobs in it")
+        total = max(total, listed)
         for job in jobs or []:
             if isinstance(job, dict) and job.get("Id"):
-                posting = _oracle_posting(host, company, site, job, job.get("PostedDate"))
+                posting = _oracle_posting(board, company, job, job.get("PostedDate"))
                 postings.setdefault(posting.source_id, posting)
         offset += len(jobs or [])
-        if offset >= total:
-            return Listing(postings.values())
-        if not jobs:
-            # An empty page short of the total: the rest weren't read, so they aren't taken as closed.
+        if offset >= total or not jobs:
             break
-    return Listing(postings.values(), complete=False)
+    # The total is held against the jobs read and not the rows: one that moved a page while it was read is sent twice, and
+    # another not at all. A board read short takes nothing it didn't send as closed.
+    return Listing(postings.values(), complete=len(postings) >= total)
 
 
-def oracle_detail(host: str, company: str, job_id: str, site: str) -> Posting:
-    api, _ = _oracle_address(host, site)
+def oracle_detail(board: str, company: str, job_id: str) -> Posting:
+    api, site, _ = _oracle_address(board)
     job = _oracle_item(_request(
         f"{api}/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;"
-        f"Id=%22{_segment(job_id)}%22,siteNumber={_segment(site)}", retries=1), "posting")
+        f"Id=%22{_segment(job_id)}%22,siteNumber={site}", retries=1), "posting")
     description = "\n\n".join(filter(None, (html_to_text(_text(job.get(part))) for part in (
         "ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr", "CorporateDescriptionStr"))))
-    return _oracle_posting(host, company, site, {**job, "Id": job_id}, job.get("ExternalPostedStartDate"), description)
+    return _oracle_posting(board, company, {**job, "Id": job_id}, job.get("ExternalPostedStartDate"), description)
 
 
 FEEDS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch_ashby, "smartrecruiters": fetch_smartrecruiters,

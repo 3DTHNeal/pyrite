@@ -6,10 +6,14 @@ import urllib.error
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import discover, sources
+from pyrite import discover, sources, words
 from test_areas import WithPlaces, config
 
 SPEC = {"name": "Contoso", "tenant": "contoso", "wd": "wd1", "site": "Ext"}
+
+
+def failure(code):
+    return urllib.error.HTTPError("https://x.test", code, "No", None, None)
 
 
 def value(name, ident, count=1):
@@ -46,7 +50,8 @@ class Site:
 class Near(unittest.TestCase):
     def read(self, site, wanted=lambda place: "Madison" in place, **more):
         with mock.patch.object(sources, "_request", side_effect=site.answer):
-            return sources.workday_near(SPEC, wanted, **more)
+            found, self.whole = sources.workday_near(SPEC, wanted, **more)
+            return found
 
     def test_every_page_of_the_places_wanted_is_read_and_nothing_else(self):
         site = Site([("Madison, WI", "m", 45), ("Austin, TX", "a", 300), ("Madison, Wisconsin", "n", 3)])
@@ -63,10 +68,18 @@ class Near(unittest.TestCase):
     def test_a_site_with_a_great_many_near_you_is_read_so_far(self):
         site = Site([("Madison, WI", "m", 500)])
         self.assertEqual(len(self.read(site, max_pages=4)), 80)
+        self.assertFalse(self.whole)
 
     def test_an_exact_number_of_pages_ends(self):
         site = Site([("Madison, WI", "m", 40)])
         self.assertEqual(len(self.read(site)), 40)
+        self.assertTrue(self.whole)
+
+    def test_it_stops_at_the_board_check_s_time_limit(self):
+        site = Site([("Madison, WI", "m", 500)])
+        with mock.patch.object(sources.time, "monotonic", side_effect=[0, 1, 2, 99, 99, 99]):
+            self.assertEqual(len(self.read(site, deadline=50)), 40)
+        self.assertFalse(self.whole)
 
     def test_the_places_may_be_listed_at_the_top_or_only_by_region(self):
         for name in ("locations", "locationHierarchy1"):
@@ -83,11 +96,24 @@ class Near(unittest.TestCase):
                 self.assertEqual(self.read(site), {})
 
     def test_a_site_that_will_not_filter_by_place_keeps_what_its_searches_found(self):
-        refused = urllib.error.HTTPError("https://x.test", 400, "Bad Request", None, None)
-        self.assertEqual(self.read(Site([("Madison, WI", "m", 2)], broken=(refused,))), {})
-        busy = urllib.error.HTTPError("https://x.test", 503, "Busy", None, None)
-        with self.assertRaises(urllib.error.HTTPError):
-            self.read(Site([("Madison, WI", "m", 2)], broken=(busy,)))
+        self.assertEqual(self.read(Site([("Madison, WI", "m", 2)], broken=(failure(400),))), {})
+        self.assertTrue(self.whole)
+
+    def test_a_page_that_fails_keeps_the_ones_read(self):
+        for broken in (failure(503), OSError("reset"), ValueError("not JSON")):
+            with self.subTest(broken=broken):
+                site = Site([("Madison, WI", "m", 45)])
+                answer = site.answer
+
+                def late(url, payload=None, retries=3, answer=answer, broken=broken):
+                    if payload["appliedFacets"] and payload["offset"] >= 20:
+                        raise broken
+                    return answer(url, payload, retries)
+                site.answer = late
+                self.assertEqual((len(self.read(site)), self.whole), (20, False))
+        site = Site([("Madison, WI", "m", 45)])
+        site.answer = mock.Mock(side_effect=failure(500))
+        self.assertEqual((self.read(site), self.whole), ({}, False))
 
 
 class Check(WithPlaces):
@@ -113,6 +139,19 @@ class Check(WithPlaces):
         result, read = self.fetched(site, {**config(places=["Madison, WI"]), "workday": {"queries": ["AI"], "max_pages": 1}})
         self.assertEqual(len(result["seen"]), 5)
         self.assertEqual(sorted(read), ["/job/mid/0", "/job/mid/1"])
+
+    def test_a_sweep_that_fails_keeps_what_the_searches_found_and_says_so(self):
+        site = Site([("Middleton, WI", "mid", 2), ("Austin, TX", "aus", 3)], broken=(failure(503),))
+        result, read = self.fetched(site, {**config(places=["Madison, WI"]), "workday": {"queries": ["AI"], "max_pages": 1}})
+        self.assertEqual((result["error"], len(result["seen"]), len(read)), ("", 5, 2))
+        self.assertFalse(result["near_whole"])
+        said = words.discover({"sources": 1, "postings": 5, "new": 0, "near_unread": ["Contoso", "Initech"]}, [])
+        self.assertIn("Contoso and Initech", said)
+
+    def test_a_place_named_by_its_town_alone_or_its_site_is_read_too(self):
+        site = Site([("Madison", "m", 1), ("Madison Office", "o", 1), ("US-WI-Middleton-Parmenter St", "p", 1), ("Austin", "a", 1)])
+        result, _ = self.fetched(site, config(places=["Madison, WI"]))
+        self.assertEqual({path.split("/")[2] for path in result["seen"]}, {"m", "o", "p"})
 
     def test_with_nowhere_of_your_own_no_more_is_asked(self):
         site = Site([("Middleton, WI", "mid", 2)])

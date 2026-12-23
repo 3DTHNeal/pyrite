@@ -370,7 +370,7 @@ why = "Its terms forbid automated collection, so this stays manual"
 #   SmartRecruiters careers.smartrecruiters.com/<company>   Recruitee <company>.recruitee.com
 #   Personio <company>.jobs.personio.de      Teamtailor <company>.teamtailor.com
 #   Workable apply.workable.com/<company>    Oracle <company>.fa.<data centre>.oraclecloud.com
-# Each kind but Workday and Oracle goes under its own table, as [watch.recruitee], with the company's name: acme = "Acme".
+# Each kind but Workday goes under its own table, as [watch.recruitee], with the company's name: acme = "Acme".
 # The fictional candidate's companies are made up and have no boards, so none is watched here. Add your own.
 [watch.greenhouse]
 
@@ -382,4 +382,5 @@ why = "Its terms forbid automated collection, so this stays manual"
 # acme = { name = "Acme", wd = "wd1", site = "External" }
 
 [watch.oracle]
-# "acme.fa.us2" = { name = "Acme", site = "CX_1" }
+# The address up to .oraclecloud.com, a slash, and the part after /sites/.
+# "acme.fa.us2/CX_1" = "Acme"
