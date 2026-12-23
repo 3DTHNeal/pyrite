@@ -165,15 +165,14 @@ class Queue(Base):
         self.assertEqual(self.ids(pipeline.queue(self.conn, cfg, limit=100)["to_tailor"]), [held, good])
         self.assertTrue(server.build_state(self.conn, cfg)["jobs"][0]["dealbreakers"])
 
-    def test_tailor_these_now_takes_stretch_fits_but_not_held_ones(self):
+    def test_a_stretch_is_in_line_but_not_a_held_one(self):
         cfg = with_rules(companies=["Initech"])
         kept = self.add(source_id="1", status="shortlisted", score=90, fit="stretch")
         held = self.add(source_id="2", company="Initech", status="shortlisted", score=90, fit="stretch")
-        self.assertEqual(pipeline.queue(self.conn, cfg, limit=100)["to_tailor"], [])
-        found = pipeline.queue(self.conn, cfg, limit=100, stretch=True)
+        found = pipeline.queue(self.conn, cfg, limit=100)
         self.assertEqual((self.ids(found["to_tailor"]), found["held"]), ([kept], [held]))
         jobs = {job["id"]: job for job in server.build_state(self.conn, cfg)["jobs"]}
-        self.assertEqual((jobs[kept]["queue_skip"], jobs[held]["queue_skip"]), ("stretch", "dealbreaker"))
+        self.assertEqual((jobs[kept]["queue_place"], jobs[held]["queue_skip"]), (1, "dealbreaker"))
 
     def test_a_ready_or_sent_job_is_past_them(self):
         cfg = with_rules(companies=["Acme"])

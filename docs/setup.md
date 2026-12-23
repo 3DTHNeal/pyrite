@@ -101,7 +101,7 @@ Its last line says that the dashboard asks GitHub once an hour for a newer Pyrit
 With `--blank`, the profile files start with none of the fictional candidate's content: `facts.md` and `run-notes.md` have their headings and a comment under each on what goes there, the master resume has your name and its section headings and the letter your name, and `search.toml` keeps the example's comments and the settings for how Pyrite works, with every setting that describes the candidate emptied. Three start with values of their own:
 
 - **Never these titles** (`exclude_titles`) has only interns, co-ops and apprentices, since the example's list leaves out whole professions that aren't its candidate's.
-- `min_score` and `tailor_min_score` are both 25, which a title and place that match reach with no points for skills, so every match is kept and can be drafted.
+- `min_score` and `tailor_min_score` are both 25, which a title and place that match reach with no points for skills, so every match is kept and none is put last.
 - Your pay under `[relocation]` is left for you to give.
 
 The optional `workday-paste.md` isn't written. `doctor` then names what's still blank, and that `search.toml` has no roles or companies yet. Comments (`<!-- ... -->`) in a source approve nothing, so leaving them in is harmless.

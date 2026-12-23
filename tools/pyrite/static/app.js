@@ -1243,7 +1243,7 @@ function dealbreakerBlock(job) {
 
 // The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
 const dealbreakerOverride = (job) => (job.status === "new" ? "Tailor a resume next"
-  : job.status === "needs_fix" && job.blocked_fix ? "Retry on the next run" : "Tailor this one first");
+  : job.status === "needs_fix" && job.blocked_fix ? "Retry on the next run" : tailorFirstLabel(job));
 
 // Your dealbreakers, on a job a run could still judge or write. Picking the job overrides them, which the pill says.
 function dealbreakerPill(job) {
@@ -1271,7 +1271,7 @@ const priorityTitle = (job) => [priorityMeans(job), [`Score ${job.score}`, ...(j
 // A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
 // a run, where it decides the order, and not once a draft is written, where every card would carry it.
 const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of the boards' postings, and its Score, pay and "
-  + "deadline don't hold it back. A stretch fit still waits for Tailor this one first, as your dealbreakers do.";
+  + "deadline don't hold it back. A stretch fit still goes after the better ones, and your dealbreakers still hold it back.";
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
 
@@ -1289,10 +1289,16 @@ const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, fl
 // What happens next to a job under Being tailored, in To do's words (#575). It's said once on its card, the column
 // counts its cards by it, and the stage's page goes by the same. A job past the next run's share waits for a later one,
 // and all of them are only in line when a run writes none. In the order the column counts them.
-const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Waits for your pick", "Left to you",
+const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Held back", "Left to you",
   "Stopped retrying", "Deadline passed"];
-const TAILOR_SKIPPED = { stretch: "Waits for your pick", score: "Waits for your pick", dealbreaker: "Waits for your pick", edited: "Left to you",
-  build: "Left to you", stuck: "Stopped retrying", expired: "Deadline passed" };
+const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", stuck: "Stopped retrying",
+  expired: "Deadline passed" };
+// What Tailor this one first is called on a job with no line to be first in: one your dealbreakers or its passed deadline
+// hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
+const inLine = (job) => state.jobs.find((j) => j.id === job.id) || job;
+const tailorFirstLabel = (job) => (["dealbreaker", "expired"].includes(inLine(job).queue_skip) ? "Tailor it anyway" : "Tailor this one first");
+// The first in line has nothing to go ahead of, so nothing offers to put it first.
+const firstInLine = (job) => inLine(job).queue_place === 1;
 function tailorNext(job) {
   if (refreshing(job)) return "Being rewritten";
   if (!job.queue_place) return TAILOR_SKIPPED[job.queue_skip] || "Left to you";
@@ -1301,7 +1307,7 @@ function tailorNext(job) {
   return !perDay ? "In line" : job.queue_place <= perDay ? "Next run" : "Later run";
 }
 
-// Next run 2 · Waits for your pick 1, each kept whole where the line wraps.
+// Next run 2 · Held back 1, each kept whole where the line wraps.
 function tailorNextCounts(jobs) {
   const said = jobs.map(tailorNext);
   const counts = TAILOR_NEXT.map((next) => [next, said.filter((one) => one === next).length]).filter(([, count]) => count);
@@ -2778,7 +2784,7 @@ function dealbreakersSection() {
       shown));
   preview();
   return [
-    h("p", { class: "muted settings-lead" }, "What you'd rather not apply to. A job with a dealbreaker stays in Prospects, marked Dealbreaker, but the daily run doesn't judge or tailor it and it isn't offered as a new listing. Picking a job, with Tailor on Prospects or Tailor this one first, overrides them all."),
+    h("p", { class: "muted settings-lead" }, "What you'd rather not apply to. A job with a dealbreaker stays in Prospects, marked Dealbreaker, but the daily run doesn't judge or tailor it and it isn't offered as a new listing. Picking a job, with Tailor on Prospects or Tailor it anyway once it's being tailored, overrides them all."),
     h("details", { class: "more" }, h("summary", {}, "How this works"),
       h("p", { class: "muted" }, "Dealbreakers change no score and drop nothing: Roles you want and Where you'll work still decide what's kept. A draft that's ready to send, or anything you've sent, is past the point they act on, so it's left alone. Prospects can show only the jobs without one, or only the ones held back. They're saved under [dealbreakers] in profile/search.toml a setting at a time, so the rest of the file and its comments stay as they are.")),
     view.editable ? null : h("p", { class: "callout" }, "This is the demo, so dealbreakers can't be saved here. What they'd hold back still shows as you change them."),
@@ -2897,26 +2903,21 @@ function notReady(kind) {
   return (state.not_ready || {})[kind] || "";
 }
 
-// What Tailor these now would write: the jobs in line under Being tailored and the stretch fits, but not a draft Claude
-// is rewriting already. And that in words, for its tooltip and its question (#575).
-const tailorNow = () => state.jobs.filter((j) => (j.queue_place || (j.queue_skip === "stretch" && !j.applied_at)) && !refreshing(j));
-function tailorNowSaid() {
-  const all = tailorNow();
-  const stretch = all.filter((j) => j.queue_skip === "stretch").length;
-  const which = !stretch ? "" : `, ${stretch < all.length ? `${stretch} of them ` : ""}${stretch === 1 ? "a stretch fit" : "stretch fits"} you haven't picked`;
-  return `${plural(all.length, "draft")} now${which}`;
-}
+// What Tailor these now would write: the jobs in line under Being tailored, but not a draft Claude is rewriting already.
+// And that in words, for its tooltip and its question (#575).
+const tailorNow = () => state.jobs.filter((j) => j.queue_place && !refreshing(j));
+const tailorNowSaid = () => `${plural(tailorNow().length, "draft")} now`;
 
-// Why Tailor these now can't start, or "". One
-// under the score bar, held back by a dealbreaker, past its deadline or stuck waits until you pick it, so with only
-// those there it would write nothing, after asking to use your Claude plan. A Claude run writes drafts too, so it waits.
+// Why Tailor these now can't start, or "". One held back by a dealbreaker, past its deadline or stuck waits until you
+// pick it, so with only those there it would write nothing, after asking to use your Claude plan. A Claude run writes
+// drafts too, so it waits.
 function tailorWhy() {
   if (state.demo) return DEMO_NO_RUNS;
   const tasks = state.tasks || {};
   const why = notReady("tailor") || (tasks.claude && tasks.claude.state === "running" ? `${RUNS.claude.name} is going, and both write drafts, so this waits for it.` : "");
   if (why) return why;
   const waiting = state.jobs.some((j) => ["shortlisted", "needs_fix"].includes(j.status));
-  return tailorNow().length || !waiting ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
+  return tailorNow().length || !waiting ? "" : "Nothing here is in line, so this would write nothing. Each job says what it waits for.";
 }
 
 // Why a run your limits hold would make no Claude call now, and until about when, or "". Its button stays in the tab
@@ -3833,7 +3834,8 @@ function actionButtons(job, noteEl) {
     case "new":
       return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "shortlisted":
-      return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
+      return [firstInLine(job) ? null : triageButton(tailorFirstLabel(job), "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"),
+        appliedAnyway].filter(Boolean);
     case "needs_fix": {
       // A blocked draft's main button is what fixes it now (#533). Putting it first for the next run is still there,
       // under More, for a draft to leave to the run.
@@ -3841,7 +3843,7 @@ function actionButtons(job, noteEl) {
       retry.title = `Puts it first in line for the next daily run, with a fresh set of tries.${letterKeys() ? " Shortcut: T" : ""}`;
       const fix = blockedFixButton(job);
       return fix ? [fix, triageButton("Pass", "pass", "btn", "P"), retry, appliedAnyway]
-        : [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
+        : [triageButton(tailorFirstLabel(job), "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     }
     case "ready":
       return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
@@ -5978,6 +5980,8 @@ function drawerKeys(e) {
   const job = state.jobs.find((j) => j.id === openJobId);
   // Only before anything is written: a ready draft is passed on with the button, never a stray key.
   if (!job || !["new", "shortlisted", "needs_fix"].includes(job.status)) return;
+  // T stands for a button, and the first in line has none.
+  if (key === "t" && job.status === "shortlisted" && firstInLine(job)) return;
   e.preventDefault();
   triage(job, key === "p" ? "pass" : "tailor_next", true);
 }

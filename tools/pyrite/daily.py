@@ -600,7 +600,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         else:
             unjudged += 1
 
-    # Asked again, since judging has just shortlisted more. A stretch isn't in it unless you picked it yourself.
+    # Asked again, since judging has just shortlisted more.
     found = queue(conn, cfg)
     drafts = found["to_tailor"]
     ready: list[str] = []
@@ -710,7 +710,7 @@ BATCH_LIMIT = 1000  # a batch takes everything that's waiting, not the daily sha
 
 
 def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None = None) -> str:
-    """Write every draft waiting under Being tailored, stretch jobs included, and say how it went.
+    """Write every draft in line under Being tailored, and say how it went.
 
     The Tailor these now button. It judges nothing and leaves no briefing: the drafts land as ready
     or needs_fix like any other, and the summary returned is what the dashboard shows beside the button.
@@ -721,7 +721,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, ("tailor",))
-    found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
+    found = queue(conn, cfg, limit=BATCH_LIMIT)
     drafts = found["to_tailor"]
     stuck, edited = len(found["stuck"]), len(found["edited"])
     skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: open one to fix it now, or use Retry on the next run on it." if stuck else ""

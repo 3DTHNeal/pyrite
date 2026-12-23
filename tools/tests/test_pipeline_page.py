@@ -4,6 +4,7 @@ counts only what it would write (#575), and a draft you edited by hand is yours 
 header's ready count says what else is under Ready to send (#546). Nothing here changes what a run writes."""
 import json
 import unittest
+from datetime import datetime, timedelta
 from unittest import mock
 
 import support
@@ -106,7 +107,8 @@ class HandEditedDraft(Pipeline):
             return *said, list(dialogs)
         said, buttons, asked = self.page(look)
         self.assertIn("Tried 1 time of 6.", said)
-        self.assertEqual(buttons, ["Refresh resume", "Edit the draft", "Check again", "Tailor this one first", "Pass"])
+        # The only one in line, so there's nothing for it to go ahead of.
+        self.assertEqual(buttons, ["Refresh resume", "Edit the draft", "Check again", "Pass"])
         self.assertNotIn("your edits", asked[0])
 
 
@@ -208,28 +210,100 @@ class BlockedCards(Pipeline):
         self.assertNotIn("below", said)
 
 
-class WaitsForYourPick(Pipeline):
-    def section(self):
-        return self.page(lambda page, dialogs: (self.at(page, "#pipeline/tailoring", ".tailoring-page"),
-                         page.locator(".stage-section:has(> h3:text-is('Waits for your pick'))").inner_text())[1])
+class OneLine(Pipeline):
+    """Being tailored is one list. A stretch or a low score sat beside the line until you picked it, and Tailor this one
+    first was all it offered, even with nothing in line to go ahead of."""
+    LOW = CFG["run"]["tailor_min_score"] - 14
 
-    def test_a_stretch_says_only_claudes_reason(self):
-        for n in range(2):
-            self.add(source_id=f"s{n}", company=f"Kestrel {n}", status="shortlisted", fit="stretch", fit_reason=f"Gap number {n}.", score=80)
-        self.conn.commit()
-        said = self.section()
-        self.assertIn("The daily run leaves these until you pick them. Tailor these now writes the stretch fits too.", said)
-        self.assertEqual(said.count("Tailor these now"), 1)
-        self.assertNotIn("A stretch fit:", said)
-        self.assertIn("Gap number 1.", said)
+    def rows(self):
+        def look(page, dialogs):
+            self.at(page, "#pipeline/tailoring", ".tailoring-page")
+            rows = [(row.locator(".tailoring-co").inner_text(), row.locator(".tailoring-place").all_inner_texts(),
+                     row.locator(".tailoring-acts button").all_inner_texts(), row.locator(".tailoring-why").all_inner_texts())
+                    for row in page.locator(".tailoring-main .tailoring-item").all()]
+            return rows, page.locator("#stage-page .stage-section > h3").all_text_contents(), page.locator(".tailoring-side").count(), \
+                page.locator(".tailoring-main").inner_text()
+        return self.page(look)
 
-    def test_the_stretch_fits_are_said_only_when_there_are_some(self):
-        self.add(source_id="low", company="Fenwick", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+    def why(self):
+        return f"Scores {self.LOW}, under your mark of {CFG['run']['tailor_min_score']}, so better fits go ahead of it."
+
+    def test_the_only_job_is_in_line_with_nothing_to_go_ahead_of(self):
+        self.add(source_id="low", company="Fenwick", status="shortlisted", fit="strong", score=self.LOW)
         self.conn.commit()
-        said = self.section()
-        self.assertIn("The daily run leaves these until you pick them.", said)
-        self.assertNotIn("stretch", said)
-        self.assertIn("under the bar", said)
+        rows, sections, side, _said = self.rows()
+        self.assertEqual(rows, [("Fenwick", ["1"], ["Pass"], [self.why()])])
+        self.assertEqual((sections, side), (["In line"], 0))
+
+    def test_nothing_offers_to_put_the_first_in_line_first(self):
+        """Its panel, T, the intro and the closing notice named a button it doesn't have."""
+        soon = datetime.now().date() + timedelta(days=1)
+        only = self.add(source_id="low", company="Fenwick", status="shortlisted", fit="strong", score=self.LOW,
+                        description=f"Applications accepted until {soon:%B} {soon.day}, {soon.year}.")
+        self.conn.commit()
+
+        def look(page, dialogs):
+            self.at(page, "#pipeline/tailoring", ".tailoring-page")
+            page.evaluate("() => { state.demo = false; state.not_ready = {}; state.run.tailor_per_day = 0; renderStage(true); }")
+            stage = page.locator("#stage-page").inner_text(), page.locator(".tailoring-meta .pill.bad").first.get_attribute("title") or \
+                page.evaluate("() => tailoringRiskWhy(state.jobs.find((j) => j.queue_place), { position: 1, run: null }, null)")
+            page.evaluate("(id) => openJob(id)", only)
+            page.wait_for_selector("#drawer .job-actions")
+            shown = page.locator("#drawer .job-actions button").all_text_contents()
+            page.locator("#drawer").press("t")
+            page.wait_for_timeout(300)
+            return *stage, shown
+        said, tip, shown = self.page(look)
+        self.assertIn("Tailor these now writes the line now, or pass on any", said)
+        self.assertNotIn("Put one first", said)
+        self.assertIn("Tailor these now writes it now.", tip)
+        self.assertEqual(shown[:2], ["Pass", "I applied without a draft"])
+        for text in (said, tip, *shown):
+            self.assertNotIn("this one first", text)
+        self.assertEqual(store.get_job(self.conn, only)["priority"], 0)
+
+    def test_a_low_score_and_a_stretch_say_why_better_fits_go_ahead(self):
+        self.add(source_id="s", company="Kestrel", status="shortlisted", fit="stretch", fit_reason="No people management.", score=80)
+        self.add(source_id="low", company="Fenwick", status="shortlisted", fit="strong", score=self.LOW)
+        self.add(source_id="good", company="Quill", status="shortlisted", fit="good", score=70)
+        self.conn.commit()
+        rows, sections, _side, _said = self.rows()
+        both = ["Tailor this one first", "Pass"]
+        self.assertEqual(rows, [
+            ("Quill", ["1"], ["Pass"], []),
+            ("Fenwick", ["2"], both, [self.why()]),
+            ("Kestrel", ["3"], both, ["A stretch, so better fits go ahead of it: No people management."])])
+        self.assertEqual(sections, ["In line"])
+
+    def test_what_your_own_rules_hold_back_ends_the_same_list(self):
+        self.add(source_id="good", company="Quill", status="shortlisted", fit="good", score=70)
+        gone = datetime.now().date() - timedelta(days=2)
+        self.add(source_id="old", company="Halcyon", status="shortlisted", fit="good", score=70,
+                 description=f"Applications accepted until {gone:%B} {gone.day}, {gone.year}.")
+        self.conn.commit()
+        rows, sections, side, said = self.rows()
+        self.assertEqual([(co, place, acts) for co, place, acts, _why in rows],
+                         [("Quill", ["1"], ["Pass"]), ("Halcyon", [], ["Tailor it anyway", "Pass"])])
+        self.assertIn("has passed", rows[1][3][0])
+        self.assertEqual((sections, side), (["In line"], 0))
+        self.assertIn("Held back", said)
+
+    def test_the_panel_offers_a_held_job_the_same_button(self):
+        gone = datetime.now().date() - timedelta(days=2)
+        held = self.add(source_id="old", company="Halcyon", status="shortlisted", fit="good", score=70,
+                        description=f"Applications accepted until {gone:%B} {gone.day}, {gone.year}.")
+        self.add(source_id="good", company="Quill", status="shortlisted", fit="good", score=70)
+        line = self.add(source_id="s", company="Kestrel", status="shortlisted", fit="stretch", score=70)
+        self.conn.commit()
+
+        def look(page, dialogs):
+            said = []
+            for job in (held, line):
+                self.at(page, f"#job-{job}", "#drawer [data-key='T'], #drawer .btn.primary")
+                page.wait_for_function("(id) => openJobId === id", arg=job)
+                said.append(page.locator("#drawer .btn.primary").first.inner_text())
+            return said
+        self.assertEqual(self.page(look), ["Tailor it anyway", "Tailor this one first"])
 
 
 class TailoringStates(Pipeline):
@@ -242,6 +316,9 @@ class TailoringStates(Pipeline):
             self.add(source_id=f"good{n}", company=f"Line {n}", status="shortlisted", fit="good", score=90 - n)
         self.add(source_id="stretch", company="Kestrel Controls", status="shortlisted", fit="stretch", score=80)
         self.add(source_id="low", company="Fenwick Aerospace", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+        gone = datetime.now().date() - timedelta(days=2)
+        self.add(source_id="gone", company="Initech", status="shortlisted", fit="good", score=70,
+                 description=f"Applications accepted until {gone:%B} {gone.day}, {gone.year}.")
         self.edited = self.job("Halcyon Instruments", BLOCKED)
         drafts.save(self.conn, CFG, self.edited, {"resume": RESUME.rstrip("\n") + f"\n{EDIT}\n"})
         self.stuck = self.job("Pemberton Labs", BLOCKED)
@@ -262,13 +339,30 @@ class TailoringStates(Pipeline):
             page.evaluate("() => { state.spend.held = ''; state.run.tailor_per_day = 0; renderBoard(); }")
             return cards, note, held, column.locator(".column-hint").inner_text(), others
         cards, note, held, none_a_day, others = self.page(look)
-        self.assertEqual(cards, {**{f"Line {n}": "Next run" for n in range(5)}, "Line 5": "Later run", "Kestrel Controls": "Waits for your pick",
-                                 "Fenwick Aerospace": "Waits for your pick", "Halcyon Instruments": "Left to you",
+        self.assertEqual(cards, {**{f"Line {n}": "Next run" for n in range(5)}, "Line 5": "Later run", "Kestrel Controls": "Later run",
+                                 "Fenwick Aerospace": "Later run", "Initech": "Deadline passed", "Halcyon Instruments": "Left to you",
                                  "Pemberton Labs": "Stopped retrying"})
-        self.assertEqual(note, "Next run 5 · Later run 1 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
-        self.assertEqual(held, "Held by your limit 6 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
-        self.assertEqual(none_a_day, "In line 6 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
+        self.assertEqual(note, "Next run 5 · Later run 3 · Left to you 1 · Stopped retrying 1 · Deadline passed 1")
+        self.assertEqual(held, "Held by your limit 8 · Left to you 1 · Stopped retrying 1 · Deadline passed 1")
+        self.assertEqual(none_a_day, "In line 8 · Left to you 1 · Stopped retrying 1 · Deadline passed 1")
         self.assertEqual(others, 0)
+
+    def test_a_job_your_dealbreakers_hold_is_held_back_and_names_its_own_button(self):
+        held = self.add(source_id="held", company="Spacely Sprockets", status="shortlisted", fit="strong", score=95)
+        self.conn.commit()
+
+        def look(page, dialogs):
+            self.at(page, "#pipeline", "#board .card")
+            card = page.locator("#board .card:has-text('Spacely Sprockets')")
+            said = card.locator(".next-up").inner_text(), card.locator(".pill:text-is('Dealbreaker')").get_attribute("title")
+            page.evaluate("(id) => openJob(id)", held)
+            page.wait_for_selector("#drawer .job-actions")
+            return *said, page.locator("#drawer .btn.primary").first.inner_text(), page.locator("#drawer").inner_text()
+        state, tip, button, panel = self.page(look)
+        self.assertEqual((state, button), ("Held back", "Tailor it anyway"))
+        self.assertIn("unless you press Tailor it anyway", panel)
+        for text in (tip or "", panel):
+            self.assertNotIn("this one first", text)
 
     def test_tailor_these_now_counts_only_what_it_would_write(self):
         def look(page, dialogs):
@@ -280,19 +374,16 @@ class TailoringStates(Pipeline):
             page.evaluate("() => { state.demo = false; state.not_ready = {}; renderStage(true); }")
             return board, page.locator(".stage-actions .btn.primary").get_attribute("title"), page.evaluate("runQuestion('tailor')")
         board, stage, question = self.page(look)
-        said = "Have Claude write 7 drafts now, 1 of them a stretch fit you haven't picked"
+        said = "Have Claude write 8 drafts now"
         self.assertTrue(board.startswith(f"{said}."), board)
         self.assertTrue(stage.startswith(f"{said}."), stage)
         self.assertTrue(question.startswith(f"{said}?"), question)
-        self.assertIn(": 7 drafts at up to", question)  # The estimate counts the same ones.
+        self.assertIn(": 8 drafts at up to", question)  # The estimate counts the same ones.
 
-    def test_the_count_leaves_out_a_draft_being_rewritten_and_says_which_are_a_stretch(self):
-        cases = [([], "0 drafts now"), ([{"queue_place": 1}], "1 draft now"),
-                 ([{"queue_skip": "stretch"}], "1 draft now, a stretch fit you haven't picked"),
-                 ([{"queue_skip": "stretch"}, {"queue_skip": "stretch"}], "2 drafts now, stretch fits you haven't picked"),
-                 ([{"queue_place": 1}, {"queue_skip": "stretch"}, {"queue_skip": "stretch"}], "3 drafts now, 2 of them stretch fits you haven't picked"),
+    def test_the_count_leaves_out_a_draft_being_rewritten(self):
+        cases = [([], "0 drafts now"), ([{"queue_place": 1}], "1 draft now"), ([{"queue_place": 1}, {"queue_place": 2}], "2 drafts now"),
                  ([{"queue_place": 1}, {"queue_place": 2, "refresh": {"state": "running"}}, {"queue_skip": "edited"}, {"queue_skip": "stuck"},
-                   {"queue_skip": "score"}, {"queue_skip": "stretch", "applied_at": "2026-12-01"}], "1 draft now")]
+                   {"queue_skip": "dealbreaker"}], "1 draft now")]
         found = self.page(lambda page, dialogs: page.evaluate(
             "(cases) => cases.map((jobs) => { state.jobs = jobs; return tailorNowSaid(); })", [jobs for jobs, _said in cases]))
         for (jobs, said), got in zip(cases, found, strict=True):
@@ -317,7 +408,7 @@ class TailoringStates(Pipeline):
         lede, sections, pills, jumped = self.page(look)
         self.assertIn("for each job in line", lede)
         self.assertIn("2 blocked drafts need you.", lede)
-        self.assertEqual([title.lower() for title in sections], ["in line", "failed the fact check", "waits for your pick"])
+        self.assertEqual([title.lower() for title in sections], ["in line", "failed the fact check"])
         self.assertEqual(sorted(pills), ["Left to you", "Stopped retrying"])
         self.assertIn(int(jumped), (self.edited, self.stuck))
 

@@ -129,7 +129,7 @@ class SendReasons(unittest.TestCase):
 class FitDisagreement(unittest.TestCase):
     """#554: a high Score and a stretch or skip, or a low Score and a strong fit, gets one line naming Claude's reason.
     Score measures the posting against your own asks, Fit your record against the posting, so neither overrides the
-    other. With tailor_min_score 55 a high Score is 78 or more, the upper half of the scores a draft is written for."""
+    other. With tailor_min_score 55 a high Score is 78 or more, the upper half of the scores from it to 100."""
 
     RUN = {"tailor_min_score": 55}
 
@@ -145,7 +145,7 @@ class FitDisagreement(unittest.TestCase):
 
     def test_a_low_score_and_a_strong_fit(self):
         said = self.line(48, "strong", "Ten years of the same firmware work")
-        self.assertEqual(said, "Scores low on what you asked for (48, under the 55 a draft is written for), "
+        self.assertEqual(said, "Scores low on what you asked for (48, under your mark of 55), "
                                "but Claude calls it a strong fit: Ten years of the same firmware work.")
 
     def test_agreement_and_the_middle_say_nothing(self):

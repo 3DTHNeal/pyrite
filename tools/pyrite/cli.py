@@ -1803,7 +1803,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("triage", "record a fit judgment")
     p.add_argument("id", type=int, help=JOB_ID)
     p.add_argument("--fit", required=True, choices=["strong", "good", "stretch", "skip"],
-                   help="how well it fits: strong or good shortlists it to tailor, stretch waits for you to pick it, skip passes on it")
+                   help="how well it fits: strong or good puts it in line to tailor, stretch puts it in line after those, skip passes on it")
     p.add_argument("--reason", required=True, help="why, in a sentence, in quotes. It shows on the job's panel")
     p.set_defaults(func=cmd_triage)
 

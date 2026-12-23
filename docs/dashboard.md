@@ -99,7 +99,7 @@ Two buttons, under the status line at the top, start a run without waiting for t
 - **Check boards now** reads the job boards and checks mail, as the scheduled board check does. Reading the boards uses no AI. With Gmail as your mail, the mail check is a Claude Code run that reads your mail through the Gmail connector, which uses your Claude plan, and the line beside the button says what it sends. [Scheduling and Claude runs](schedule.md) sets both up to run by themselves.
 - **Run Claude now** judges the new postings and tailors the best, as the daily run does. It uses your Claude plan, so it asks first. The question leads with about how many Claude calls it would make, and whether a limit you set would stop it, then says what the run does, what the last run used and the last 7 days' ([Before and after a run](schedule.md#before-and-after-a-run)), and last, in one sentence, what it sends to Anthropic, with Help's [What leaves this computer](privacy.md#each-claude-run) for the full list. While postings wait to be judged, the **Judge** item on To do has the same button.
 
-A third, **Tailor these now**, sits in the **Being tailored** column of the Pipeline board and at the top of that stage's page. It has Claude write every draft in the daily run's line, stretch jobs included, without judging new postings and without the daily run's limit, and its result shows under the status line at the top. It uses your Claude plan, so it asks first, and the question says how many drafts it would write. Like the daily run, it leaves alone a posting whose deadline has passed or that scores under `tailor_min_score`, unless you picked it, and a draft that has used up its fix attempts; **Tailor this one first** on that job gives it another go.
+A third, **Tailor these now**, sits in the **Being tailored** column of the Pipeline board and at the top of that stage's page. It has Claude write every draft in the daily run's line, without judging new postings and without the daily run's limit, and its result shows under the status line at the top. It uses your Claude plan, so it asks first, and the question says how many drafts it would write. Like the daily run, it leaves alone a posting whose deadline has passed or that one of your dealbreakers holds back, unless you picked it, and a draft that has used up its fix attempts; **Tailor this one first** on that job gives it another go.
 
 Every other Claude button, such as **Refresh resume** or **Interview prep**, asks the same way, its estimate first and what its run sends last, and one that starts without asking, such as a web search, says both in the line beside it.
 
@@ -226,7 +226,7 @@ Each card under **Being tailored** says what happens to it next, and the column 
 | **Later run** | It's in line, past the number of drafts one run writes |
 | **In line** | It has a place, but the daily run is set to write no drafts |
 | **Held by your limit** | Your [limit on Claude calls](schedule.md#your-limits-on-claude-calls) would stop a run before it writes one |
-| **Waits for your pick** | A stretch fit, a score under the bar or a dealbreaker: **Tailor this one first** has it written |
+| **Held back** | One of your dealbreakers keeps it from being written: **Tailor it anyway** has it written |
 | **Left to you** | You edited the draft by hand, or its documents couldn't be built |
 | **Stopped retrying** | It used up its tries at the fact check |
 | **Being rewritten** | A refresh is running |
@@ -236,7 +236,7 @@ Each card under **Being tailored** says what happens to it next, and the column 
 
 It lists what Claude writes next.
 
-**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority.
+**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
 
 **In line** groups them by the run that would reach each, **Next run** first, with its day and time once the daily run is scheduled, as things stand now: postings the run judges that morning join the line by the same rules. Under the line, a note says how many prospects your dealbreakers keep from being judged.
 
@@ -246,9 +246,9 @@ One you edited by hand is yours to finish, since a run would write over the edit
 
 One whose every finding is on a line you could confirm as honest says so first, with **See the line to confirm**, which opens it in the job's panel, so you can settle that before you spend a refresh.
 
-**Waits for your pick** lists what the daily run won't write by itself: stretch fits you haven't picked, postings that score under `tailor_min_score`, postings whose deadline has passed and jobs your [dealbreakers](prospects.md#dealbreakers) hold back, each with why.
+**Held back** ends the same list with what no run writes by itself: jobs your [dealbreakers](prospects.md#dealbreakers) hold back and postings whose deadline has passed, each with why. **Tailor it anyway** has one written.
 
-A posting that may close before its turn is named at the top, and its pill says **Closes before its turn**; one whose date is only a floor to come, such as a priority date, says **Date passes before its turn** instead, since the posting may stay open after it, and each job has **Tailor this one first** and **Pass** beside it.
+A posting that may close before its turn is named at the top, and its pill says **Closes before its turn**; one whose date is only a floor to come, such as a priority date, says **Date passes before its turn** instead, since the posting may stay open after it. Each job has **Pass** beside it, and **Tailor this one first** unless it's first already.
 
 ### Ready to send
 
@@ -370,7 +370,7 @@ A note says which was held back, the gap or whether it's worth the try. A quoted
 
 - **Why it ranks here**, until it's sent: the Score and the points behind it, then the keywords you listed that your fact bank doesn't hold, in the singular or the plural, as **not found as written in your fact bank: manage a team**, which changes none of its points, the Priority and the points it adds or takes off, and, for a draft in line to send, what put it at its place. **What these mean** opens what each number measures.
 
-When Score and Fit fall far apart, a high Score with a stretch or a skip, or a Score under `tailor_min_score` with a strong fit, it says so first, with Claude's reason. A high Score here is one in the upper half of the scores a draft is written for, 78 or more with `tailor_min_score` at 55.
+When Score and Fit fall far apart, a high Score with a stretch or a skip, or a Score under `tailor_min_score` with a strong fit, it says so first, with Claude's reason. A high Score here is one in the upper half of the scores from there to 100, 78 or more with `tailor_min_score` at 55.
 
 - **Next step**, a line and a date of your own: the date is what **Follow up** and **Act now** go by, and a rescore keeps a job that has one.
 - **Interviews** and **People**, once it's sent ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)).
@@ -510,7 +510,7 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 | **/** | Anywhere but a text box | Opens Prospects with its search box ready to type in |
 | **J** and **K** | To do, the Pipeline board, a stage's page, Prospects or Closed, with no panel open | Moves down and up the list. **Enter** opens the one you're on. A folded group's items are skipped |
 | **J** and **K** | A job's panel | The next and previous job in the list you opened it from |
-| **T** | The panel of a job you haven't sent a draft for | Puts it in line for the next run: **Tailor a resume next** on a prospect, **Tailor this one first** on one already in line, and **Retry on the next run**, under **More**, on a blocked draft, whose main button is its fix. It never spends a Claude call: the next run, or **Tailor these now**, writes the draft. The button it stands for shows a **T** |
+| **T** | The panel of a job you haven't sent a draft for | Puts it in line for the next run: **Tailor a resume next** on a prospect, **Tailor this one first** on one further back in line, **Tailor it anyway** on one held back, and **Retry on the next run**, under **More**, on a blocked draft, whose main button is its fix. It never spends a Claude call: the next run, or **Tailor these now**, writes the draft. The button it stands for shows a **T** |
 | **P** | The panel of a job you haven't sent a draft for | **Pass**, with **Undo** for ten seconds. After **T** or **P**, a panel opened from Prospects or To do moves on to the next job. Opened from anywhere else, such as the Pipeline, it stays on this one |
 | **←** and **→** | A panel's tabs, once one has focus | The next and previous tab. **Home** and **End** go to the first and last |
 | **Esc** | A panel, or the status line's details | Closes it |

@@ -1278,16 +1278,13 @@ class RunClaudeNow(ClaudeRun):
         self.assertEqual(self.row()["status"], "passed")
         self.assertEqual(len(self.asked), 1)
 
-    def test_a_stretch_waits_unless_you_picked_it(self):
+    def test_a_stretch_is_written_without_a_pick(self):
         self.claude_says('{"fit": "stretch", "reason": "One big gap."}')
-        self.run_it()
-        self.assertEqual((self.row()["status"], len(self.asked)), ("shortlisted", 1))
-        self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (self.posting,))
         self.run_it()
         self.assertEqual(self.row()["status"], "ready")
 
-    def test_a_stretch_you_havent_picked_takes_none_of_the_days_places(self):
-        # Closing in two days puts it ahead of the posting judged strong this morning, in a line one draft a day long.
+    def test_a_stretch_never_takes_a_better_fits_place(self):
+        # Closing in two days doesn't put it ahead of the posting judged strong this morning, in a line one draft a day long.
         closes = datetime.now().date() + timedelta(days=2)
         stretch = self.add(source_id="stretch", status="shortlisted", fit="stretch", score=90, title="Stretch one",
                            description=f"Applications accepted until {closes:%B} {closes.day}, {closes.year}.")
@@ -1592,19 +1589,19 @@ class RunsYouStart(Base):
         batch.assert_called_once()
         self.assertEqual(self.state(tasks.TAILOR)["detail"], "Tailored 2 of 2 waiting drafts: 2 ready.")
 
-    def test_the_batch_takes_every_waiting_draft_including_stretch(self):
+    def test_the_batch_takes_every_waiting_draft(self):
         good = self.add(source_id="good", status="shortlisted", fit="good", score=70, title="Good one")
         stretch = self.add(source_id="stretch", status="shortlisted", fit="stretch", score=70, title="Stretch one")
-        self.add(source_id="low", status="shortlisted", fit="good", score=10, title="Below the line")
+        low = self.add(source_id="low", status="shortlisted", fit="good", score=10, title="Under the mark")
         self.add(source_id="ready", status="ready", fit="good", score=70, title="Already written")
         self.conn.commit()
         tailored = []
         with mock.patch.object(daily, "tailor", side_effect=lambda conn, cfg, job_id, claude, deadline, say, *budget: tailored.append(job_id) or True), \
                 mock.patch.object(daily, "find_claude", return_value="claude"):
             said = daily.tailor_batch(self.conn, CFG)
-        self.assertEqual(sorted(tailored), sorted([good, stretch]))
+        self.assertEqual(tailored, [good, low, stretch])
         # What the batch spent, from the usage table: the stand-in here makes no Claude call (#555).
-        self.assertEqual(said, "Tailored 2 of 2 waiting drafts: 2 ready. Used no Claude calls.")
+        self.assertEqual(said, "Tailored 3 of 3 waiting drafts: 3 ready. Used no Claude calls.")
 
     def test_a_batch_and_a_claude_run_never_write_drafts_at_the_same_time(self):
         tasks.begin(self.conn, tasks.CLAUDE)

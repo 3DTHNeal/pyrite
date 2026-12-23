@@ -101,7 +101,7 @@ week_starts = "sunday"        # the day the state's benefit week starts
 # model = "claude-sonnet-5-5" # which model looks up the state's rule
 
 # Priority = filter score + age points + promotion points + pay and rarity points - repost, place and rejection penalties. It only decides
-# the order you and the daily run see things in. The filter score still decides what's kept and tailored.
+# the order you and the daily run see things in. The filter score still decides what's kept, and which drafts go last.
 [freshness]
 new_days = 7                 # posted this recently and never reposted counts as New
 age_points = [[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]]  # [up to this many days old, points]
@@ -175,7 +175,7 @@ naics = ["334413", "333242"]
 
 # What you'd rather not apply to. A job with one of these stays in Prospects, marked Dealbreaker with why, but the
 # daily run doesn't judge or tailor it, and it isn't offered as a new listing, unless you pick it with Tailor or Tailor
-# this one first, which overrides them all. Settings › Dealbreakers on the dashboard sets them and shows what each holds
+# it anyway, which overrides them all. Settings › Dealbreakers on the dashboard sets them and shows what each holds
 # back now.
 [dealbreakers]
 # Plain names, matched as places under [location] are. A posting is held back only when every place it lists is one.

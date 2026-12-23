@@ -62,7 +62,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
 
 def _yours(job: dict[str, Any]) -> bool:
     """Whether you picked a job, or added its posting yourself: either way the boards' filters, its score, pay and
-    deadline, don't hold it back. Only a pick goes ahead of your dealbreakers and Claude's stretch (#539)."""
+    deadline, don't hold it back or put it last. Only a pick goes ahead of your dealbreakers and Claude's stretch (#539)."""
     return bool(job["priority"] or job.get("added"))
 
 
@@ -79,9 +79,8 @@ def worth_judging(job: dict[str, Any]) -> bool:
             and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
 
 
-def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
-    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
-    take in the stretch fits you haven't picked too, as Tailor these now does."""
+def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
+    """What a run should work on, best first: the postings to judge and the drafts to write."""
     run_cfg = cfg["run"]
     last = discover.last_full_sweep(conn)
     ranked = _ranker(conn, cfg, last)
@@ -95,7 +94,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
     edited = edited_by_hand(conn, waiting)
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch, edited=edited)
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), edited=edited)
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
@@ -117,20 +116,30 @@ def edited_by_hand(conn, jobs) -> set[int]:
 TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
 
 
-def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False,
+def written_last(job: dict[str, Any], run_cfg: dict[str, Any]) -> str | None:
+    """Why a draft goes after the rest of the line, or None: "score", under `tailor_min_score`, which doesn't count for
+    one you added (#539), or "stretch", a stretch fit. A job you picked is never last. Neither keeps a job from being
+    written: it takes a place the better fits leave, so nothing Claude judged worth a try waits on you to say so."""
+    if job["priority"]:
+        return None
+    if not job.get("added") and job["score"] < run_cfg["tailor_min_score"]:
+        return "score"
+    return "stretch" if job["fit"] == "stretch" else None
+
+
+def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
                 edited: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
-    own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
-    best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
+    own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits
+    before good, then the best of the rest, and after all of those the ones written_last() names, in the same order among
+    themselves. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
-    that still holds an edit you made by hand, which a run would write over (#569); "expired", a firm deadline that has passed,
-    which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
-    (#406), until you ask for it again after that failure (#428); "dealbreaker", one of yours under [dealbreakers];
-    "score", under `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A
-    job you picked is never left out for any of the last four, and one you added isn't for its deadline or score (#539).
-    The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes
-    them all, and asks for the stretch fits too with `stretch`, in their place by the same order, but never one your
-    dealbreakers hold back."""
+    that still holds an edit you made by hand, which a run would write over (#569); "build", a draft whose documents
+    couldn't be built, which no rewrite fixes (#406), until you ask for it again after that failure (#428); "expired", a
+    firm deadline that has passed, which waits for the sweep to pass on it; or "dealbreaker", one of yours under
+    [dealbreakers]. A job you picked is never left out for either of the last two, and one you added isn't for its
+    deadline (#539). The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor
+    these now takes them all."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
@@ -146,13 +155,10 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
             left[job["id"]] = "expired"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"
-        elif not _yours(job) and job["score"] < run_cfg["tailor_min_score"]:
-            left[job["id"]] = "score"
-        elif not job["priority"] and job["fit"] == "stretch" and not stretch:
-            left[job["id"]] = "stretch"
         else:
             line.append(job)
-    line.sort(key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    line.sort(key=lambda j: (-j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not j["decide_soon"],
+                             TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
     return line, left
 
 
@@ -313,8 +319,8 @@ def read_first(warned: int) -> str:
 def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
     """One line when Score and Fit fall far apart (#554), naming Claude's reason; empty when they don't. Score measures
     the posting against what you asked for in search.toml, Fit is Claude's read of your record against the posting, so
-    neither overrides the other and this changes neither. A high Score is in the upper half of the scores a draft is
-    written for, from `tailor_min_score` to 100, and a low one is under `tailor_min_score`. A high Score with a stretch
+    neither overrides the other and this changes neither. A high Score is in the upper half of the scores from
+    `tailor_min_score` to 100, and a low one is under `tailor_min_score`. A high Score with a stretch
     or a skip disagrees, and so does a low Score with a strong fit."""
     fit, score = job.get("fit"), job.get("score") or 0
     floor = run_cfg.get("tailor_min_score") or 0
@@ -324,7 +330,7 @@ def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
         claude = "Claude calls it a stretch" if fit == "stretch" else "Claude says skip it"
         return f"Scores high on what you asked for ({score}), but {claude}{because}"
     if score < floor and fit == "strong":
-        return f"Scores low on what you asked for ({score}, under the {floor} a draft is written for), but Claude calls it a strong fit{because}"
+        return f"Scores low on what you asked for ({score}, under your mark of {floor}), but Claude calls it a strong fit{because}"
     return ""
 
 
