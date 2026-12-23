@@ -123,6 +123,8 @@ UNSUPPORTED_CLAIM = re.compile(r"^(?:Resume|Cover letter) makes an unsupported c
 # approved line (#706). And what a finding can't end on without what it quotes, as "signs off as" can't.
 CONTACT_LINE = re.compile(r"contact line doesn't match the approved one\. It reads$")
 CONTACT_NOTE = "It isn't the contact line you've approved. If it's from before you changed it, change it to "
+# What the check says of a letter whose contact line isn't the approved one, however it goes on.
+LETTER_CONTACT = checks.contact_error(checks.DRAFT_LABELS["cover-letter.md"], None, "")
 NEEDS_QUOTE = re.compile(r" (?:reads|as|prints)$")
 # Shorter than this, what a finding quotes is a word or two of a line, and says which, so the finding keeps it.
 WHOLE_LINE = 30
@@ -294,7 +296,8 @@ def panel_fix(job) -> str | None:
     """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
     true; "edit" when the fix is a rewrite but none can run here, or the draft was edited by hand since Claude wrote it,
-    which a rewrite would throw away (#569); None for a draft that isn't blocked, or that has nothing to fix with, which
+    which a rewrite would throw away (#569), or its letter has a contact line that isn't the approved one, which Refresh
+    resume leaves as it is, so its three tries would all fail (#725); None for a draft that isn't blocked, or that has nothing to fix with, which
     keeps Tailor this one first."""
     if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
         return None
@@ -308,6 +311,8 @@ def panel_fix(job) -> str | None:
         # One blocked for titles and roles only, but for no line the panel offers, such as a bare title, is a rewrite's.
         fix = rewrite_fix(job)
     if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
+        return "edit"
+    if fix == "resume" and job.get("can_edit") and any(error.startswith(LETTER_CONTACT) for error in errors):
         return "edit"
     if fix == "resume" and not job.get("can_refresh"):
         return "edit" if job.get("can_edit") else None
