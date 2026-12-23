@@ -508,6 +508,14 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 
 The first **Tab** on the page offers **Skip to main content**, past the rail. Closing a job's panel or a box puts focus back on what opened it. If that has moved, as a card does after **I applied**, focus goes to the card where it is now, and if it's gone, to the view's heading. A list drawn again while you're on it keeps your place.
 
+## Using Pyrite with a screen reader
+
+- **Finding your place.** The page's title names the view and how many things need you, as *To do (6) · Pyrite*. The rail is a navigation landmark called **Views**, and the view itself is the main one. Its name is a level 2 heading, and the Pipeline board's stages and the parts of a job's panel are level 3.
+- **Getting there fast.** **Go to** (Ctrl+K, or ⌘K on a Mac) is the quickest way to a job, a view, a setting or a page of this guide: type a few letters, choose with **↑** and **↓**, and press **Enter**. The first **Tab** on the page offers **Skip to main content**.
+- **A job's panel** is a dialog, and focus goes into it. Its four tabs move with the arrow keys, the fact check's verdict is a heading on Documents, and **Esc** closes the panel and puts you back where you were.
+- **What's read out by itself.** That a run, a rewrite, an interview brief or a note has finished or failed, the verdict each time a draft is checked, and what a button just did. You can go on to something else while Claude works.
+- **Single letters.** J, K, T, P, / and ? are shortcuts here, and may clash with your screen reader's own. **Settings › Dashboard › Single-letter keys** turns them off, and [Keys](#keys) says what each does.
+
 ## Settings
 
 **Settings** is how Pyrite runs. It has a menu of its own under its name, and the address keeps the section you're on, as `#settings/mail`:

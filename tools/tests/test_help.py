@@ -164,6 +164,24 @@ class ShortParagraphs(unittest.TestCase):
         self.assertEqual(lost, [])
 
 
+class ScreenReader(unittest.TestCase):
+    """The guide says how to use Pyrite with a screen reader (#592), in words the page still bears out."""
+
+    def test_the_section_is_there_listed_and_true_of_the_page(self):
+        text = (GUIDE / "dashboard.md").read_text(encoding="utf-8")
+        self.assertIn("## Using Pyrite with a screen reader\n", text)
+        part = text.split("## Using Pyrite with a screen reader\n")[1].split("\n## ")[0]
+        self.assertLess(len(part.split()), 260)
+        self.assertIn("(dashboard.md#using-pyrite-with-a-screen-reader)", (GUIDE / "README.md").read_text(encoding="utf-8"))
+        page = "\n".join((server.STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "app.js"))
+        # What it names, and where the page has it, so a change to either shows here.
+        for said, there in (("**Views**", '<nav class="rail" aria-label="Views">'), ("**Skip to main content**", ">Skip to main content</button>"),
+                            ("**Go to**", '<dialog id="palette" class="dialog palette" aria-label="Go to">'),
+                            ("dialog", 'id="drawer" class="drawer" hidden role="dialog"'), ("read out", 'id="said" class="visually-hidden" role="status"')):
+            self.assertIn(said, part)
+            self.assertIn(there, page)
+
+
 class Served(Folder):
     @classmethod
     def setUpClass(cls):

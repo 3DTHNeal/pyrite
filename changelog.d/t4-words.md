@@ -2,6 +2,7 @@
 
 - **Words Pyrite uses**, first in Help, says what each word on the dashboard means in one sentence: board check, assay, strong, good and stretch fit, Score, Priority and each stage. A job's fit says its meaning on hover, and when its card has the keyboard, and so does **assay** in a draft's verdict (#572).
 - **Make your workspace** offers **Use that workspace** for a folder that already holds one, such as one copied from another computer, and says what's wrong with a folder or a name without terminal commands (#306).
+- **Using Pyrite with a screen reader**, on the dashboard's page of the guide and in Help, says how to get around, what's read out by itself and how to turn the letter keys off (#592).
 
 ### Changed
 
