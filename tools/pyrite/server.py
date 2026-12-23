@@ -535,7 +535,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            # A step of your own may be no note at all.
                            **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" else {}),
-                           "detail": f"{when} {job['next_action']}".strip()})
+                           # The pill says Follow up already, so only a step of your own is worth adding (#716).
+                           "detail": when if when and job["next_action"] == "Follow up" else f"{when} {job['next_action']}".strip()})
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
         elif job["status"] == "needs_fix":
@@ -792,7 +793,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     if not count:
         return []
     per_run = cfg["run"]["triage_per_day"]
-    them = "them" if count <= per_run else f"the best {per_run} of them"
+    them = f"the best {per_run} of them" if count > per_run else "it" if count == 1 else "them"
     does = f"Run Claude now judges {them} and writes drafts for the best."
     if IS_EXAMPLE:
         detail = f"In your own workspace, {does} The demo doesn't run Claude."
@@ -805,13 +806,12 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         # Such as Claude Code signed out, which the button would only meet again. Once it's fixed, it's the way to retry.
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
-        # The cost first: on a narrow window the item shows only two lines of this. An estimate, which stops nothing.
+        # What it does and its cost in the first two lines, which are all a narrow window shows (#716). An estimate, which
+        # stops nothing. The question the button asks says the rest before anything starts.
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
-        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate{stops}, and"
-                if estimate and estimate["high"] else " and")
-        detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
-                  f"{JUDGE_SENDS}")
+        size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}. {JUDGE_SENDS}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
