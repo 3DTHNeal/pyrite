@@ -30,10 +30,10 @@ profileStep("roles", {
     // With no role type yet, one is open to fill in, so it's the first box in sight (#714).
     if (!off && !form.tracks.length) form.tracks.push(newTrack());
     const original = (index) => data.tracks.find((t) => t.index === index) || { titles: [], patterns: [], industries: [] };
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
-    const prospects = h("div", { class: "stack", "aria-live": "polite" });
+    const review = h("div", { class: "profile-review" }, profileReview(null));
+    const prospects = h("div", { class: "stack" });
     const tested = h("div", { "aria-live": "polite" });
-    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack" });
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
@@ -373,7 +373,7 @@ profileStep("roles", {
     const blockedBox = h("div", { class: "stack", "aria-live": "polite" });
     function showBlocked() {
       const blocked = (last && last.blocked) || [];
-      fill(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
+      profileFillLive(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
         h("p", {}, `“${b.title}” has ${b.pattern} in it, which is under Never these titles, so ${b.track} will never take it.`),
         h("div", {}, takeOffButton(b.pattern)))));
     }
@@ -396,11 +396,11 @@ profileStep("roles", {
     function showTest() {
       const t = last && last.test;
       if (!form.test.trim() || !t) {
-        fill(tested, h("p", { class: "muted" }, "Type a job title to see which role type would take it, with the changes above."));
+        profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a job title to see which role type would take it, with the changes above."));
         return;
       }
       const level = { top: "a top-level title", mid: "a senior title", "": "neither top-level nor senior" }[t.level];
-      fill(tested,
+      profileFillTried(tested, form.test,
         t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)

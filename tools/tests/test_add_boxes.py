@@ -22,7 +22,9 @@ def box(label):
     return f"input[aria-label='{label}']"
 
 
-class AddBoxes(unittest.TestCase):
+class OnProfile(unittest.TestCase):
+    """A new workspace, and its Profile sections in Chromium. Skips without Playwright."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
@@ -76,6 +78,8 @@ class AddBoxes(unittest.TestCase):
         self.assertEqual(errors, [])
         return found
 
+
+class AddBoxes(OnProfile):
     def chips(self, page, label):
         """The words in the list a box adds to."""
         return page.locator(box(label)).evaluate(

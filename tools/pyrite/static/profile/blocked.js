@@ -10,7 +10,7 @@ profileStep("blocked", {
     if (!memo.form) memo.form = { approve: [] };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const error = h("p", { class: "error", role: "alert" });
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const changed = () => send({ approve: form.approve }, true);

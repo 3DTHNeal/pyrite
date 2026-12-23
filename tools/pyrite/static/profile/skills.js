@@ -10,7 +10,7 @@ profileStep("skills", {
     if (!memo.form) memo.form = { add: [], drop: [] };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const changed = () => send({ add: form.add, drop: form.drop }, true);
     const list = h("div", { class: "stack" });

@@ -13,7 +13,7 @@ profileStep("gaps", {
     if (!memo.form) memo.form = { answers: {}, once: false, reason: "" };
     const form = memo.form;
     const off = !ctx.editable;
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const error = h("p", { class: "error", role: "alert" });
     // h() wires only onclick, and the page's content security policy refuses inline handlers, so the rest are added here.
     const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };

@@ -7,7 +7,7 @@ const PROFILE_TOOL_TONES = { true: ["good", "found"], false: ["bad", "missing"],
 profileStep("tools", {
   readOnly: true,
   render() {
-    const list = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Checking…"));
+    const list = h("div", { class: "stack" }, h("p", { class: "muted" }, "Checking…"));
     const again = h("button", { class: "btn small", type: "button" }, "Check again");
 
     const row = (tool) => {
@@ -31,6 +31,8 @@ profileStep("tools", {
       try {
         const found = await api(`/api/profile/tools${fresh ? "?fresh=1" : ""}`);
         fill(list, found.tools.map(row));
+        const missing = found.tools.filter((tool) => tool.ok === false).length;
+        if (fresh) announce(`Checked again. ${missing || "Nothing"} missing.`);
       } catch (err) {
         fill(list, h("p", { class: "error", role: "alert" }, err.message));
       }

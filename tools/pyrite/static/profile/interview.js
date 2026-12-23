@@ -10,7 +10,7 @@ profileStep("interview", {
     memo.step = ctx.step.id;
     const off = !ctx.editable;
     const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
-    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const review = h("div", { class: "profile-review" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const list = profileSuggestions(ctx, memo, send, off);
     const status = profileFactStatus(memo);

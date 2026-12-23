@@ -26,7 +26,7 @@ const AI_USAGE_LISTS = [
 
 profileStep("ai_usage", {
   render(ctx) {
-    const box = h("div", { class: "stack", "aria-live": "polite" });
+    const box = h("div", { class: "stack" });
     const error = h("p", { class: "error", role: "alert" });
     let timer = null;
     const settingsPanel = aiUsageSettings(ctx);
@@ -179,7 +179,7 @@ function aiUsageSettings(ctx) {
   if (!memo.form) memo.form = { transcripts: [...saved.transcripts], repos: [...saved.repos], authors: [...saved.authors] };
   const form = memo.form;
   const off = !ctx.editable;
-  const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+  const review = h("div", { class: "profile-review" }, profileReview(null));
   const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
   const changed = () => send({ transcripts: form.transcripts, repos: form.repos, authors: form.authors }, true);
 

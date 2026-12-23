@@ -181,9 +181,22 @@ function profileShowRefusal() {
   if (why) why.scrollIntoView({ block: "center" });
 }
 
+// Fills a live region, unless it says so already: drawn again with every answer, it would be read out each time (#715).
+function profileFillLive(el, ...children) {
+  const next = h("div", {}, children);
+  if (next.innerHTML !== el.innerHTML) el.replaceChildren(...next.childNodes);
+}
+
+// The same for the answer about something typed to try, which is said again for something else though the words match.
+function profileFillTried(el, about, ...children) {
+  if (el.dataset.about !== about) fill(el);
+  el.dataset.about = about;
+  profileFillLive(el, ...children);
+}
+
 // Draws a draft's review into `box`, keeping the file changes open if you had opened them.
 function profileShowReview(box, result, err) {
-  // Still nothing to save, so what's there stays, and a screen reader isn't told so again.
+  // Still nothing to save, so what's there stays.
   if (!err && !(result && result.count) && box.firstChild && box.textContent === profileReview(null).textContent) return;
   const was = box.querySelector(".profile-changes");
   fill(box, profileReview(result, err));
@@ -447,7 +460,7 @@ async function profileAskForFacts(memo, body, buttons, status) {
 // changed since, it says how many would move and offers to score them again as `pyrite rescore` does, backing up the
 // database first. It goes by the settings as saved, so a change waiting to be saved doesn't count yet.
 function profileRescore() {
-  const box = h("div", { class: "stack", "aria-live": "polite" });
+  const box = h("div", { class: "stack" });
   const draw = (state, done) => {
     const due = state.due;
     if (due.error) {
@@ -574,6 +587,22 @@ async function loadProfile() {
     profileError = err.message;
   }
   renderProfile();
+}
+
+// Reads the profile again after something done in the open section that draws itself, such as a backup, and shows it in
+// the list of sections, without drawing the section again under the keyboard (#715).
+async function profileReread() {
+  const at = profileAt;
+  let data;
+  try {
+    data = await api("/api/profile");
+  } catch (err) {
+    return; // The next look says so.
+  }
+  if (profileAt !== at) return; // Left meanwhile, and read again on the way.
+  profileTake(data);
+  const rail = $("profile-view").querySelector(".profile-rail");
+  if (rail && profileSection(profileAt) && !rail.contains(document.activeElement)) rail.replaceWith(profileRail(profileSection(profileAt)));
 }
 
 // Called by showTab with whatever follows "profile/" in the address. Returns the section that's open afterwards, which
@@ -964,7 +993,7 @@ function profileFoot(step, built) {
   const save = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
-    status.textContent = count ? `${profileCount(count, "unsaved change")}` : built ? "No changes" : "Nothing to save here";
+    profileFillLive(status, count ? profileCount(count, "unsaved change") : built ? "No changes" : "Nothing to save here");
     status.classList.toggle("dirty", Boolean(count));
     const typing = !count && profileTyping();
     const from = profileFrom(step);
@@ -1007,9 +1036,9 @@ function profileSetupFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
-    status.textContent = count ? profileCount(count, "unsaved change")
+    profileFillLive(status, count ? profileCount(count, "unsaved change")
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
-        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
+        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "");
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
@@ -1381,7 +1410,7 @@ function renderProfileStep(root, step) {
         heading, h("p", { class: "muted" }, step.why)),
       h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
         h("div", { class: "profile-main" }, profileImportedOffer(step), profileImportOffered(step) ? profileImporter() : null, drawn.main),
-        drawn.aside ? h("aside", { class: "profile-aside", "aria-live": "polite" }, drawn.aside) : null),
+        drawn.aside ? h("aside", { class: "profile-aside" }, drawn.aside) : null),
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));
