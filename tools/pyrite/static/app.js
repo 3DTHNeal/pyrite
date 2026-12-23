@@ -722,8 +722,9 @@ function drawBriefing() {
   // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
   const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
   const body = reportWords(b.lost ? b.lost.detail : b.body);
-  // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), ...body);
+  // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
+  // "nowJudged". It's in that line, since at the start of the next one it shows.
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
   return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
@@ -931,7 +932,8 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" ? "whole-reason reason-open"
+    // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
