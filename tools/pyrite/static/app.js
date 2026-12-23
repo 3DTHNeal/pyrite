@@ -3692,7 +3692,7 @@ function frozenBlock(job) {
       : files.length ? "Kept as they were. Nothing changes them now."
         : !job.app_folder ? "It has no application folder, so Pyrite has no copy of what was sent."
           : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
-    known.length ? h("p", { class: "muted" }, `${known.join(", ")} in the folder ${known.length === 1 ? "isn't" : "aren't"} the same as what you sent. The sent copies are the record.`) : null,
+    known.length ? h("p", { class: "muted" }, `${known.length > 2 ? `${known.length} files` : known.join(" and ")} in the folder ${known.length === 1 ? "isn't" : "aren't"} the same as what you sent. The sent copies are the record.`) : null,
     gotIt ? h("div", { class: "row" }, gotIt) : null,
     shown.length ? h("div", { class: "row" }, shown.map((file) => fileLink(file, sentLabel(file)))) : null,
     files.length > shown.length ? keptFold(job.id, "files", { class: "more-files" }, `All files (${files.length})`,

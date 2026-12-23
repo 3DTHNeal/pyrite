@@ -714,6 +714,25 @@ class OnThePageWhichWasSent(OnThePage, Copies):
         for said in self.on_page(look, f"#job-{self.job}"):
             self.assertIn(kept, said)
 
+    def test_long_names_stay_in_the_question_on_a_phone_and_many_are_counted(self):
+        names = [f"Alex_Rivera_{kind}_Lakeshore_Instruments_and_Controls.docx" for kind in ("Resume", "Cover_Letter")]
+        for name in ("resume.md", *names):
+            self.by_hand(file=name)
+
+        def look(page, dialogs):
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_selector("#drawer .job-number")
+            page.click("#drawer button.primary:text-is('I applied')")
+            page.wait_for_selector("dialog.which-sent[open]")
+            fits = page.evaluate("(() => { const box = document.querySelector('dialog.which-sent'); return box.scrollWidth <= box.clientWidth; })()")
+            page.click("dialog.which-sent button:text-is('The copy in sent/')")
+            page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
+            page.click("#drawer [role=tab][data-tab=documents]")
+            return fits, page.inner_text("#drawer .sent-box")
+        fits, said = self.on_page(look, f"#job-{self.job}")
+        self.assertTrue(fits)
+        self.assertIn("3 files in the folder aren't the same as what you sent.", said)
+
     def test_the_copy_you_pick_is_what_you_sent_with_no_warning_till_a_file_changes(self):
         self.by_hand()
         self.assertIsNone(self.press(keep="sent"))

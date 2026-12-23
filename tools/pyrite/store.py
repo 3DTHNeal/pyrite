@@ -906,7 +906,7 @@ def _remove_folder(folder: Path) -> None:
         if path.is_dir():
             shutil.rmtree(path)
         else:
-            os.chmod(path, stat.S_IWRITE)
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
             path.unlink()
     folder.rmdir()
 
@@ -1226,7 +1226,7 @@ def take_back_sent(job, put: dict[str, str], aside: str) -> None:
     for name, print_ in put.items():
         with suppress(OSError):
             if _fingerprint(sent / name) == print_:
-                os.chmod(sent / name, stat.S_IWRITE)
+                os.chmod(sent / name, stat.S_IREAD | stat.S_IWRITE)  # Still readable, if it stops here.
                 (sent / name).unlink()
     with suppress(OSError):  # One that isn't empty has something else in it.
         sent.rmdir()
