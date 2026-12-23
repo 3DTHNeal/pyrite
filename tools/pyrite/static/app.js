@@ -4302,8 +4302,8 @@ const fileLink = (file, label = fileLabel(file), cls = "btn") => h("a", { class:
 // Workday mangles a PDF's line breaks, so it gets the Word file. Everywhere else the PDF looks the same for every reader.
 const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkdayjobs\.com/i.test(job.url || "") ? ".docx" : ".pdf");
 
-// The posting and the one file of each kind to upload, with every other file a click away.
-function applyRow(job, href) {
+// The posting and the one file of each kind to upload, with every other file a click away unless `rest` is false.
+function applyRow(job, href, rest = true) {
   const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
   // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
   const sent = sentDocs(job);
@@ -4324,8 +4324,20 @@ function applyRow(job, href) {
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
-    others.length ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
+    others.length && rest ? h("details", { class: "more-files" }, h("summary", {}, `All files (${others.length + [resume, letter].filter(Boolean).length})`),
       h("div", { class: "row" }, others.map((file) => fileLink(file, otherLabel(file))))) : null);
+}
+
+// Where Documents ends a draft to send: what To do's Send asks for once it's read (#728), with Overview's buttons. All are
+// plain, so I applied stays the one gold button.
+function sendBlock(job, href) {
+  const text = job.draft_text || {};
+  if (job.status !== "ready" || job.refreshing || job.posting_closed_at || (job.changed_since_check || []).length
+    || !(text.resume || text.letter) || (editingDrafts.has(job.id) && job.can_edit)) return null;
+  const buttons = applyRow(job, href, false);
+  if (!buttons.querySelector("a")) return null;
+  return h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
+    h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
 }
 
 // The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
@@ -5024,14 +5036,14 @@ function draftBlock(job) {
   const text = job.draft_text || {};
   if (!text.resume && !text.letter) return null;
   if (editingDrafts.has(job.id) && job.can_edit) return draftEditor(job);
-  // The resume is open, to read, or the letter where it's the one that's blocked, or all there is. It scrolls in its own
-  // box, so the keyboard needs a stop on it.
+  // The resume is open, to read, or the letter where it's the one that's blocked, or all there is.
   const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
   // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
-  // what's found names them by number, as the boxes under Edit have them.
+  // what's found names them by number, as the boxes under Edit have them. Only that one scrolls in a box of its own (#731),
+  // so the keyboard needs a stop on it.
   const reads = job.frozen || (job.status === "ready" && !(job.changed_since_check || []).length);
   const body = (kind, label) => (reads
-    ? h("div", { class: "prose markdown draft-drawn", tabindex: "0", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
+    ? h("div", { class: "prose markdown draft-drawn", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
     : h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind]));
   const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label, body(kind, label)) : null);
   const edit = job.can_edit ? h("button", { class: "btn small", type: "button",
@@ -5496,6 +5508,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       job.status === "ready" ? null : toolsRow(job),
       refreshBlock(job),
       draftBlock(job),
+      sendBlock(job, href),
       overlapNote(job),
       answersBlock(job),
       job.status === "ready" ? toolsRow(job) : null,

@@ -40,6 +40,14 @@ class Documents(Panel):
     def shown(self, page, _dialogs=None) -> tuple[list[str], list[str]]:
         return page.evaluate(PARTS), page.evaluate(BUTTONS)
 
+    def built(self, *suffixes: str) -> None:
+        """The draft's documents, in its folder and on the job as its build leaves them."""
+        paths = [self.folder / f"{name}{suffix}" for name in BUILT for suffix in suffixes]
+        for path in paths:
+            path.write_bytes(b"built")
+        self.conn.execute("UPDATE jobs SET files = ? WHERE id = ?", (json.dumps([path.relative_to(WORKSPACE).as_posix() for path in paths]), self.job))
+        self.conn.commit()
+
     def send(self, *suffixes: str) -> None:
         for name in BUILT:
             for suffix in suffixes:
@@ -342,14 +350,6 @@ class WhatYouSent(Documents):
                 page.locator("#job-panel-overview .more-files").count()
         return self.panel(look, "Overview")
 
-    def built(self, *suffixes: str) -> None:
-        """The draft's documents, in its folder and on the job as its build leaves them."""
-        paths = [self.folder / f"{name}{suffix}" for name in BUILT for suffix in suffixes]
-        for path in paths:
-            path.write_bytes(b"built")
-        self.conn.execute("UPDATE jobs SET files = ? WHERE id = ?", (json.dumps([path.relative_to(WORKSPACE).as_posix() for path in paths]), self.job))
-        self.conn.commit()
-
     def test_overviews_buttons_open_what_was_sent_not_the_folders_files_since(self):
         self.assertTrue(self.draft(RESUME)["ok"])
         self.built(".docx", ".pdf", ".txt")
@@ -464,18 +464,30 @@ class DrawnAsADocument(Documents):
                                ["ul", "C#: 9 yearsTwo", "strong"], ["h6", "Acme | 2019", ""], ["h6", "Lead | Mar 2019", ""], ["p", "Sincerely,", ""],
                                ["p", "Jordan", ""], ["p", "2. Second", ""], ["h5", "C#", ""]])
 
-    def test_the_box_is_named_and_the_keyboard_reaches_it_and_edit_has_the_markup(self):
+    def test_the_box_is_named_and_edit_has_the_markup(self):
         self.assertTrue(self.draft(RESUME)["ok"])
 
         def look(page, _dialogs):
             box = page.locator("#drawer .draft-drawn").first
-            named = [box.get_attribute(name) for name in ("role", "aria-label", "tabindex")]
+            named = [box.get_attribute(name) for name in ("role", "aria-label")]
             page.click("#job-panel-documents button:text-is('Edit')")
             page.wait_for_selector("#drawer textarea.draft-edit")
             return named, page.locator("#drawer textarea.draft-edit").first.input_value(), page.locator("#drawer .draft-drawn").count()
         named, source, drawn = self.panel(look)
-        self.assertEqual(named, ["region", "Resume", "0"])
+        self.assertEqual(named, ["region", "Resume"])
         self.assertEqual((source, drawn), (RESUME, 0))
+
+    def test_its_whole_with_no_scroll_of_its_own(self):
+        # It was cut at 420 px in a panel that scrolls too, and its end read as the resume's (#731). Lines to fix keep theirs.
+        self.assertTrue(self.draft(RESUME)["ok"])
+        boxes = """(all) => all.filter((el) => el.checkVisibility()).map((el) => [el.scrollHeight > el.clientHeight + 1, el.scrollWidth > el.clientWidth + 1,
+          el.tabIndex, getComputedStyle(el).overflowY])"""
+        for width in (1280, 390):
+            with self.subTest(width=width):
+                self.assertEqual(self.panel(lambda page, _dialogs: page.locator("#drawer .draft-drawn").evaluate_all(boxes), width=width),
+                                 [[False, False, -1, "visible"]])
+        self.assertFalse(self.draft(RESUME + "\n- Ran 77 rigs.\n" * 40)["ok"])
+        self.assertEqual(self.panel(lambda page, _dialogs: page.locator("#drawer .draft-pre").evaluate_all(boxes))[0][2:], [0, "auto"])
 
     def test_a_blocked_or_changed_draft_keeps_its_lines_as_written(self):
         def look(page, _dialogs):
@@ -501,6 +513,59 @@ class ReadEachThrough(Documents):
             page.wait_for_selector("#drawer:not([hidden]) .job-number")
             return page.locator("#drawer [role=tab][aria-selected=true]").inner_text(), page.locator("#drawer .draft-drawn").first.is_visible()
         self.assertEqual(self.panel(look, "Overview"), ("Documents", True))
+
+    def sendable(self, *suffixes: str) -> None:
+        self.conn.execute("UPDATE jobs SET url = 'https://example.com/jobs/1' WHERE id = ?", (self.job,))
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.built(*suffixes)
+        # The pass covers the documents its own build made, so these are recorded as those.
+        result = json.loads(store.get_job(self.conn, self.job)["check_result"])
+        result["checked"].update({path.name: checks.seal.file_digest(path) for path in self.folder.glob("Jordan_*")})
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(result), self.job))
+        self.conn.commit()
+
+    SEND = "Read it? Apply on the employer's site"
+
+    def test_the_draft_ends_with_what_you_send_it_with(self):
+        # To do says to read it, then send it, and this tab had nothing to send it with (#728).
+        self.sendable(".pdf", ".docx", ".txt")
+
+        def look(page, _dialogs):
+            block = page.locator("#job-panel-documents .send-it")
+            gold = page.locator("#drawer .btn.primary").evaluate_all("(all) => all.filter((el) => el.checkVisibility()).map((el) => el.innerText)")
+            return *self.shown(page), block.inner_text().split("\n")[-1], block.locator("details").count(), gold, \
+                block.locator("a").evaluate_all("(all) => all.map((a) => a.getAttribute('href').split('/').pop())")
+        parts, buttons, last, folds, gold, hrefs = self.panel(look)
+        at = parts.index(self.SEND.lower())
+        self.assertEqual(parts[at - 1:at + 2], ["cover letter (shut)", self.SEND.lower(), "application questions (shut)"])
+        self.assertEqual(buttons, ["Edit", "Open posting", "Resume (.pdf)", "Cover letter (.pdf)"])
+        self.assertEqual((last, folds, gold), ("Then press I applied. Pyrite never submits anything.", 0, ["I applied"]))
+        self.assertEqual(hrefs, ["1", f"{BUILT[0]}.pdf", f"{BUILT[1]}.pdf"])
+
+    def test_only_a_draft_to_send_now_offers_it(self):
+        self.sendable(".pdf")
+        count = lambda: self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .send-it").count())
+        self.assertEqual(count(), 1)
+
+        def edit(page, _dialogs):
+            page.click("#job-panel-documents button:text-is('Edit')")
+            page.wait_for_selector("#drawer textarea.draft-edit")
+            return page.locator("#job-panel-documents .send-it").count()
+        self.assertEqual(self.panel(edit), 0, "the files aren't what's in the boxes")
+        self.conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (store.now(), self.job))
+        self.conn.commit()
+        self.assertEqual(count(), 0, "the posting came down")
+        self.conn.execute("UPDATE jobs SET posting_closed_at = NULL WHERE id = ?", (self.job,))
+        self.conn.commit()
+        (self.folder / "resume.md").write_text(RESUME + "\n- Another line.\n", encoding="utf-8")
+        self.assertEqual(count(), 0, "it changed since it passed")
+        self.assertFalse(self.draft(RESUME + "\n- Ran 77 rigs.\n")["ok"])
+        self.assertEqual(count(), 0, "it's blocked")
+
+    def test_with_neither_a_posting_nor_files_it_says_nothing(self):
+        self.conn.execute("UPDATE jobs SET url = '' WHERE id = ?", (self.job,))
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertEqual(self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .send-it").count()), 0)
 
     def test_i_applied_is_the_one_gold_button(self):
         self.conn.execute("UPDATE jobs SET url = 'https://example.com/jobs/1' WHERE id = ?", (self.job,))
