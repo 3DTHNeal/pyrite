@@ -35,9 +35,12 @@ HISTORY_NOTE = ("The companies and titles came from job boards, and earlier runs
 
 
 def company_key(name: str) -> str:
-    """An employer's name without its legal suffix, case or punctuation, so "Acme, Inc." and "ACME" are one employer."""
-    name = re.sub(r"\b(inc|incorporated|corp|corporation|llc|ltd|co|company)\b\.?", " ", (name or "").lower())
-    return " ".join(re.findall(r"[a-z0-9]+", name))
+    """An employer's name without its legal suffix, case or punctuation, so "Acme, Inc." and "ACME" are one employer.
+    A name with nothing left, such as one in another script or "The Co", keeps its own words, or every such employer
+    would be one. Empty only for a name with no letters or digits."""
+    lower = (name or "").lower()
+    kept = re.findall(r"[a-z0-9]+", re.sub(r"\b(inc|incorporated|corp|corporation|llc|ltd|co|company)\b\.?", " ", lower))
+    return " ".join(kept or re.findall(r"[^\W_]+", lower))
 
 
 def settings(cfg: dict[str, Any]) -> tuple[int, int]:
@@ -73,6 +76,7 @@ def _times(count: int) -> str:
 
 def employer(job: dict[str, Any], cfg: dict[str, Any], found: dict[str, list[date]], today: date) -> dict[str, Any]:
     """Whether the job's employer turned the candidate down before an interview lately, and the priority that costs.
+    `found` leaves out an employer that has said it's interested since (companies.py), whose no wasn't about you.
     The reason has no subject, so it reads after "turned you down" or "turned the candidate down". Only for a job not
     yet sent: for one already sent, the order no longer matters."""
     result = {"turned_down": False, "turned_down_reason": "", "turned_down_points": 0}

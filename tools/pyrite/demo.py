@@ -8,13 +8,17 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import checks, mailtext, store
+from . import checks, companies, mailtext, store
 from . import score as scoring
 from .store import REPLY_DETECTED, ROOT, SCORING_SETTINGS, SCORING_VERSION, log_event, set_meta, set_status
 
 ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
 GLOBEX = "applications/2026-11-globex-automation-staff-firmware-engineer"
 GHOST = "Massive Dynamic"
+# The Companies view's two: one that said no and asked for more, with what it said, and one the candidate is after.
+ENCOURAGED = "Soylent Labs"
+ENCOURAGED_SAID = "The recruiter said to keep applying, and that a controls team is forming."
+KEEN_ON = "Cyberdyne Research"
 
 # company, title, location, fit, why, status, days ago found. The score, track and kind of place are the scorer's.
 JOBS = [
@@ -168,8 +172,8 @@ def _stamp(days_ago: float) -> str:
 
 
 def _clear(conn) -> None:
-    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "rounds", "people", "jobs", "rejected", "source_status",
-                  "runs", "briefings", "work_search", "work_search_off"):
+    for table in ("company_signs", "companies", "events", "reply_mail", "listings", "claude_runs", "tasks", "rounds", "people", "jobs",
+                  "rejected", "source_status", "runs", "briefings", "work_search", "work_search_off"):
         conn.execute(f"DELETE FROM {table}")
 
 
@@ -253,6 +257,11 @@ def load(conn, cfg: dict[str, Any]) -> str:
     for company, terms in OFFER_TERMS.items():
         dates = {key: (datetime.now().astimezone() + timedelta(days=terms[key])).date().isoformat() for key in ("start", "answer_by")}
         conn.execute("UPDATE jobs SET offer_terms = ? WHERE id = ?", (json.dumps({**terms, **dates}), ids[company]))
+
+    said_no = conn.execute("SELECT id, ts FROM events WHERE job_id = ? AND kind = 'rejected'", (ids[ENCOURAGED],)).fetchone()
+    companies.add_sign(conn, ENCOURAGED, companies.ENCOURAGED, store.local_day(said_no["ts"]).isoformat(), ENCOURAGED_SAID,
+                       ids[ENCOURAGED], said_no["id"])
+    companies.set_you(conn, KEEN_ON, True)
 
     # The real checker, on the deliberately bad draft and on the good ones.
     for company, folder in FOLDERS.items():

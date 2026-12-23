@@ -75,7 +75,7 @@ function readyHolds(job) {
   }
   const same = job.same_title_applied;
   if (same) add("bad", "Same title sent", `You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`, "history");
-  if (job.applied_here >= job.company_limit) {
+  if (job.over_limit) {
     add("warn", `${job.applied_here} sent here`, `You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`, "history");
   }
   if (job.ghost_risk) {
@@ -177,8 +177,8 @@ function readyHead(job) {
       job.age_days !== null && job.age_days !== undefined ? h("span", {}, `Posted ${daysAgo(job.age_days)}`) : null,
       job.ready_at ? h("span", {}, `Ready since ${shortDate(job.ready_at)}`) : null,
       // At the limit it's under Before you apply. Below it, it's worth knowing, as a card says.
-      job.applied_here && job.applied_here < job.company_limit
-        ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
+      job.applied_here && !job.over_limit
+        ? h("span", { title: `Applications already sent to ${job.company}. ${sentLimit(job)}` }, `${job.applied_here} sent here before`) : null),
     h("div", { class: "signals" }, deadlinePill(job),
       job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);

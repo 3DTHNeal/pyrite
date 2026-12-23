@@ -37,6 +37,7 @@ from . import (
     calllimit,
     checks,
     claude_code,
+    companies,
     confirm,
     confirmed,
     culture,
@@ -163,6 +164,7 @@ STATIC_FILES = {
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")
        for path in sorted((STATIC / "profile").glob("*.js"))},
+    "/static/companies.js": ("companies.js", "text/javascript; charset=utf-8"),
     "/static/stages.js": ("stages.js", "text/javascript; charset=utf-8"),
     # Each Pipeline stage's page is a script and a stylesheet of its own, and page() loads every one of them.
     **{f"/static/stages/{path.name}": (f"stages/{path.name}", STAGE_TYPES[path.suffix])
@@ -361,11 +363,13 @@ def _applied_by_company(conn) -> dict[str, list[dict[str, Any]]]:
     return history
 
 
-def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int) -> None:
-    """How many times you've applied to this employer, and whether one of them was this same job under another listing."""
+def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, keen: frozenset[str] = frozenset()) -> None:
+    """How many times you've applied to this employer, whether that's over your limit, and whether one of them was this
+    same job under another listing. An employer in `keen` has shown it's interested in you, so no number is too many."""
     sent = [a for a in history.get(outcomes.company_key(job["company"]), []) if a["id"] != job["id"]]
     job["applied_here"] = len(sent)
     job["company_limit"] = limit
+    job["over_limit"] = len(sent) >= limit and outcomes.company_key(job["company"]) not in keen
     same = None
     if not job["applied_at"]:
         title = _title_key(job["title"])
@@ -420,7 +424,7 @@ def _history_text(job: dict[str, Any]) -> str:
     if same:
         sent = local_day(same["applied_at"])
         return f"You applied for {same['title']} here on {sent:%b} {sent.day}: this may be another listing of it."
-    if job.get("applied_here", 0) >= job.get("company_limit", DEFAULT_MAX_PER_COMPANY):
+    if job.get("over_limit"):
         return f"You've already applied here {job['applied_here']} times."
     return ""
 
@@ -954,13 +958,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     rework = gaps.rework(conn, jobs, ROOT)
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
+    encouraged = companies.encouraged(conn)
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         job["note_run"] = noted.get(job["id"])
-        _attach_history(job, history, limit)
+        _attach_history(job, history, limit, context.keen)
+        job["encouraged"] = job["id"] in encouraged
         job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
         job["rework"] = rework.get(job["id"])
@@ -1105,8 +1111,18 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
     # Of those, how many have warnings under Worth a look, which the header's tooltip says (#582).
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
+    employers = companies.view(conn, jobs, source_rows, cfg.get("manual_check", []))
+    interest = {employer["key"]: employer for employer in employers}
+    for job in jobs:
+        # The company it's listed under on Companies, and whether either of you is interested in the other.
+        job["company_key"] = outcomes.company_key(job["company"])
+        found = interest.get(job["company_key"]) or {}
+        job["they_want"], job["you_want"] = bool(found.get("they_want")), bool(found.get("you_want"))
     return {
         "jobs": jobs,
+        # Every employer with a job here or an interest logged, with what's new and what's been done (companies.py).
+        "companies": employers,
+        "company_signs": companies.SIGNS,
         "stats": stats,
         "funnel": funnel,
         "closed": closed,
@@ -1252,7 +1268,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
     _attach_runs(job, possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
-    _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY))
+    _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
+                    companies.keen(conn))
+    job["encouraged"] = job_id in companies.encouraged(conn)
+    # Its employer: each other's interest, and how much has been done there (companies.py).
+    job["employer"] = companies.of_job(conn, get_job(conn, job_id))
     job["seen"] = bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job_id, SEEN)).fetchone())
     # Why it ranks here, as the page's own list has it (#548, #554): Score against Fit, and for a draft that can go,
     # what put it at its place in the order To do's Send items keep.
@@ -1469,8 +1489,15 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
+        encouraged = body.get("encouraged", False)
+        if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
+            raise ValueError("Only a rejection can come with encouragement to apply again.")
+        moved = None
         if job["status"] != HEARD_BACK[kind]:
             set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+            moved = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ?", (job_id,)).fetchone()[0]
+        if encouraged:
+            companies.encourage(conn, job_id, note, moved)
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":
@@ -2136,6 +2163,11 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            if path == "/api/company":
+                # What you say about a company: that you're interested, or a sign that it is.
+                answer = companies.act(conn, body)
+                conn.commit()
+                return self._json(answer)
             if path == "/api/jobs/bulk":
                 done = bulk_action(conn, body, cfg)
                 conn.commit()

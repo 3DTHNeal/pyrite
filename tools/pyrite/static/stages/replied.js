@@ -163,7 +163,7 @@ function repliedNewMail(ctx, job) {
       h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null,
     h("p", { class: "muted" }, `An automatic match on the sender and company, which changes nothing by itself.${more}`),
     h("div", { class: "row" },
-      reply.kind === "rejection" ? repliedRejected(job, "Log the rejection", "btn small primary") : null,
+      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")] : null,
       stageAct(job, "Dismiss", { action: "dismiss_reply" }, { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
         done: `Dismissed. The mail stays in ${job.company}'s timeline.` })));
 }
@@ -326,6 +326,10 @@ function repliedPrep(ctx, job, detail) {
 
 // ---- What happened, and reaching out ----
 
+const repliedEncouraged = (job, cls) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" }, {
+  cls, title: ENCOURAGED_MEANS, ask: `Log that ${job.company} turned you down and asked you to keep applying?\n\nIt moves to Closed, and the company goes under Interested in you.`,
+  done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` });
+
 const repliedRejected = (job, label, cls) => stageAct(job, label, { action: "heard_back", kind: "rejected", note: "" }, {
   cls, ask: `Log that ${job.company} turned you down?\n\nIt moves to Closed, and still counts as hearing back.`,
   done: `${job.company} moved to Closed as rejected.` });
@@ -340,6 +344,7 @@ function repliedFoot(ctx, job) {
         done: `${job.company} moved to Interviewing.` }),
       stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${job.company} moved to Offer.` }),
       repliedRejected(job, "Rejected", "btn"),
+      repliedEncouraged(job, "btn"),
       stageAct(job, "Withdraw", { action: "status", status: "withdrawn", note: "" }, {
         ask: `Withdraw from ${job.company}: ${job.title}?\n\nIt moves to Closed. Pyrite doesn't write to anyone, so tell them yourself.`,
         done: `${job.company} moved to Closed as withdrawn.` })),

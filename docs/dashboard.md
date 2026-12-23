@@ -27,7 +27,7 @@ To use another port, such as for a second copy of Pyrite with its own workspace,
 port = 8790
 ```
 
-A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Closed**, **Industries** and **Work search**, once it's on ([Turning it on and off](work-search.md#turning-it-on-and-off)), then the **Setup** views, **Profile**, **Sources** and **Settings**, and last **Help** ([Help](#help)).
+A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Companies**, **Closed**, **Industries** and **Work search**, once it's on ([Turning it on and off](work-search.md#turning-it-on-and-off)), then the **Setup** views, **Profile**, **Sources** and **Settings**, and last **Help** ([Help](#help)).
 
 Each shows a count where one helps, such as how many things need you beside To do, **Pipeline** opens the board with every stage side by side, and a stage under it opens that stage's own page ([The stage pages](#the-stage-pages)). To do also has the key numbers on one line beside its name, each with its detail in a tooltip.
 
@@ -59,6 +59,7 @@ The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md)
 | Pipeline | Claims | Jobs you're working: being tailored, ready, applied and beyond |
 | Ready to send | Nuggets | Drafts that passed the assay and are ready to send |
 | Prospects | | New postings you haven't judged yet |
+| Companies | | The employers interested in you and the ones you're interested in, with what's new and what's been done at each ([Companies](#companies)) |
 | Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
 | Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
@@ -310,6 +311,35 @@ Two or more offers start with **Terms**, a table of each one's terms side by sid
 
 Once you've accepted one, the page shows the offer you took, with its terms and notes and **Reopen as an offer** if it falls through, and beside it what's still open: the applications still in play and the drafts not sent, to withdraw from or pass on once you've told each employer, one at a time or all at once, and a link to turn off the daily run ([When an offer comes](applying.md#when-an-offer-comes)).
 
+## Companies
+
+**Companies** is for the question a list of postings can't answer: what's new at the companies that matter, and what have I already done there? One switch at the top picks the list:
+
+- **Interested in you**: companies you've logged a sign from. Pyrite never guesses this one.
+- **You're interested in**: companies you ticked, and any you've sent two or more applications to.
+- **Mutual**: both.
+- **All**: every company with a job in Pyrite, passed and closed ones included.
+
+The list starts with the companies you've applied to most. Search it by name, keep only those you've sent a number of applications to, or sort by what's new, by last contact or by name. Beside **Companies** in the rail is how many postings you haven't looked at yet at companies one of you is interested in.
+
+Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
+
+### When a company is interested in you
+
+A rejection isn't always the end: a recruiter may ask you to apply again. Log it when it happens or any time after:
+
+- **Rejected, but encouraged** closes the job as **Rejected** does and logs that the company asked you to keep applying. It's under **More** on the job's panel, and on the Waiting to hear, Replied and Interviewing pages. **Undo** takes back both.
+- **They're interested in me**, on any job's panel and on the company's page, logs a sign on a day you pick: they encouraged you to keep applying, a recruiter got in touch, they suggested a job to you, someone there is referring you, or another sign, with a note if you like.
+- **Add a company**, on the Companies view, is for one with no posting here yet.
+
+While a sign stands, the company's other openings gain `interest_points` in Priority, show **Interested in you**, and lose nothing for having turned you down before. Your limit on applications to one company doesn't warn you there either. **Remove** takes a sign off, with **Undo**.
+
+### When you're interested in a company
+
+Tick **I'm interested in this company** on any job's panel or on the company's page. Its openings gain `interest_points` in Priority too. Without a tick, a company counts once you've sent it two applications, and its box shows ticked and says why. Applying often adds nothing to Priority, since that would push you towards wherever you've already applied most. Untick the box and the company stays off the list however often you apply.
+
+Neither kind of interest changes a job's score, its fit or its status, or lets a draft claim more.
+
 ## The job panel
 
 Clicking a job anywhere opens its panel at the side. On a screen 1,600 pixels wide or more, such as a 1080p display, the panel is pinned beside the list or board instead of covering it: the list stays live, so clicking another job opens it in the same panel, and **Close** or **Esc** gives the room back. On a narrower screen it opens over the page, which waits behind it until it closes.
@@ -330,7 +360,7 @@ On a draft the assay blocked, it's what fixes the draft now, as its verdict read
 
 **Retry on the next run**, under **More**, puts it first in line for the next daily run instead, with a fresh set of tries.
 
-A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Ghosted** or **Withdraw**, are under **More**.
+A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Rejected, but encouraged**, **Ghosted** or **Withdraw**, are under **More**.
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
@@ -372,6 +402,7 @@ A note says which was held back, the gap or whether it's worth the try. A quoted
 
 When Score and Fit fall far apart, a high Score with a stretch or a skip, or a Score under `tailor_min_score` with a strong fit, it says so first, with Claude's reason. A high Score here is one in the upper half of the scores a draft is written for, 78 or more with `tailor_min_score` at 55.
 
+- **The company**: your tick, **I'm interested in this company**, the signs you've logged that it's interested in you, and a link to everything there ([Companies](#companies)).
 - **Next step**, a line and a date of your own: the date is what **Follow up** and **Act now** go by, and a rescore keeps a job that has one.
 - **Interviews** and **People**, once it's sent ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)).
 - **Reaching out**, with the first note, follow-up or thank-you the application is due, written and ready to copy ([After you apply](applying.md#after-you-apply)).

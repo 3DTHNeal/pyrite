@@ -458,6 +458,9 @@ function interviewingOutcomes(job) {
       { ask: `Log an offer from ${job.company}?\n\nThe job moves to Offer.`, done: `Logged the offer from ${job.company}. It's under Offer now.` }),
     stageAct(job, "Rejected", { action: "heard_back", kind: "rejected", note: "" },
       { ask: `Log that ${job.company} turned you down?\n\nThe job moves to Closed.`, done: `Logged the rejection from ${job.company}. It's under Closed now.` }),
+    stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" },
+      { title: ENCOURAGED_MEANS, ask: `Log that ${job.company} turned you down and asked you to keep applying?\n\nThe job moves to Closed, and the company goes under Interested in you.`,
+        done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` }),
     stageAct(job, "Withdraw", { action: "status", status: "withdrawn", note: "" },
       { ask: `Withdraw from ${job.company}?\n\nThe job moves to Closed.`, done: `Withdrew from ${job.company}. It's under Closed now.` }),
   ];

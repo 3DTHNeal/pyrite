@@ -24,6 +24,7 @@
     <button type="button" data-tab="pipeline"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="3.4" height="11" rx="1"/><rect x="6.3" y="2.5" width="3.4" height="7" rx="1"/><rect x="10.6" y="2.5" width="3.4" height="9" rx="1"/></svg></span><span class="rail-label">Pipeline</span></button>
     <div id="rail-stages" class="rail-stages"></div>
     <button type="button" data-tab="radar"><span class="rail-icon"><img src="/static/icons/pan-24.png" alt="" width="24" height="24"></span><span class="rail-label">Prospects</span><span id="count-radar" class="rail-count"></span></button>
+    <button type="button" data-tab="companies"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 14V3.2L9 2v12M9 6.5h4.5V14M1.5 14h13M5 5.6h1.5M5 8.3h1.5M5 11h1.5"/></svg></span><span class="rail-label">Companies</span><span id="count-companies" class="rail-count"></span></button>
     <button type="button" data-tab="archive"><span class="rail-icon"><img src="/static/icons/tarnished-24.png" alt="" width="24" height="24"></span><span class="rail-label">Closed</span><span id="count-archive" class="rail-count"></span></button>
     <button type="button" data-tab="industries"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V7l3.5 2.2V7L9 9.2V4h5v10z"/></svg></span><span class="rail-label">Industries</span></button>
     <button type="button" data-tab="worksearch"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10.5" rx="1"/><path d="M2.5 6.2h11M5.5 1.8v2.4M10.5 1.8v2.4M5 9.3l1.5 1.5L10.8 7.5"/></svg></span><span class="rail-label">Work search</span><span id="count-worksearch" class="rail-count"></span></button>
@@ -138,6 +139,34 @@
     <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
+  </section>
+
+  <!-- One list for both kinds of interest, and beside it the company picked from it. companies.js draws both. -->
+  <section id="view-companies" class="view" hidden>
+    <div class="view-head"><h2>Companies</h2><button id="company-add" class="btn" type="button" aria-expanded="false" aria-controls="company-add-box">Add a company</button></div>
+    <div id="company-add-box"></div>
+    <div id="company-lens" class="company-lens" role="group" aria-label="Which companies"></div>
+    <div class="filters">
+      <input id="company-search" type="search" placeholder="Search companies" aria-label="Search companies">
+      <select id="company-sent" aria-label="Filter by applications sent">
+        <option value="0">Any number sent</option>
+        <option value="1">1 or more sent</option>
+        <option value="2">2 or more sent</option>
+        <option value="3">3 or more sent</option>
+        <option value="5">5 or more sent</option>
+        <option value="10">10 or more sent</option>
+      </select>
+      <select id="company-sort" aria-label="Sort companies">
+        <option value="sent">Sort by most applied to</option>
+        <option value="new">Sort by most new</option>
+        <option value="last">Sort by last contact</option>
+        <option value="name">Sort by name</option>
+      </select>
+    </div>
+    <div class="company-split">
+      <div id="company-list"></div>
+      <div id="company-page"></div>
+    </div>
   </section>
 
   <section id="view-industries" class="view industries-tab" hidden>
@@ -320,6 +349,7 @@
      of the lines below, so adding a section's or a stage's file adds no line here. -->
 <script src="/static/profile.js"></script>
 <!-- profile sections -->
+<script src="/static/companies.js"></script>
 <script src="/static/stages.js"></script>
 <!-- stage pages -->
 <script src="/static/hint.js"></script>

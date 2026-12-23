@@ -56,6 +56,7 @@ The database is the one file that can't be regenerated: each job's history, what
 | `tasks` | Runs started from a button or the command line, with their progress, so the dashboard can show them |
 | `mail_alerts`, `reply_mail` | Scam warnings, and what a possible reply looked like |
 | `work_search`, `work_search_off` | Work search activities you logged, and ones you took off the record |
+| `companies`, `company_signs` | What you've said about an employer, by its name's key (`outcomes.company_key()`): your tick, and each sign that it's interested in you, with the day, a note, the job it came with and the rejection it was logged by, which Undo goes by. A sign you take off keeps its row, so it can be put back |
 | `rounds`, `people` | Interview rounds and the people on a job |
 | `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had, which run holds a draft |
 
