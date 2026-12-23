@@ -1204,7 +1204,7 @@ function profileImporter() {
     fill(box,
       h("h3", { tabindex: "-1" }, `What Pyrite read from ${read.file}`),
       askName({ read, names }, found),
-      h("div", { class: "prose markdown profile-import-read" }, markdown(found.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
+      h("div", { class: "prose markdown profile-import-read" }, resumeDrawn(found.text, { below: 2 })),
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
       found.count ? h("p", {}, "Saving makes it your master resume, and fills in Name and contact and Work history where "

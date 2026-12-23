@@ -165,13 +165,14 @@ const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
-// notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+// notes, `opts.link` is as mdInline's, and `opts.inline` draws the text inside a line instead of mdInline. Each heading
+// carries its address in data-heading.
 // A resume's heading as it reads: a field with nothing in it, as a role with no place has, goes with its separator.
 const plainHeading = (text) => text.replace(/\|\s+(?=\|)/g, "").replace(/\s*\|\s*$/, "");
 
 function markdown(text, opts = {}) {
   const below = opts.below ?? 3;
-  const inline = (part) => mdInline(part, opts);
+  const inline = opts.inline || ((part) => mdInline(part, opts));
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -219,6 +220,36 @@ function markdown(text, opts = {}) {
       for (i += 1; i < lines.length && !startsBlock(i); i += 1) para.push(lines[i].trim());
       blocks.push(h("p", {}, inline(para.join(" "))));
     }
+  }
+  return blocks;
+}
+
+// A resume or a letter as the document reads, from the few marks tools/build_resume.py knows: a name, headline, contact
+// line, headings, group labels, bullets and **bold**. Any other line is a paragraph of its own, as written, since that's
+// how it prints: Markdown's other marks would hide a stray one here and leave it in the PDF. Notes and citations, which
+// don't print, are shown muted. Every word of the file is there, and none of it can be a link or markup (#711).
+const RESUME_INLINE = /(\*\*.+?\*\*|<!--.{0,500}?-->|\[#[a-z0-9][a-z0-9-]{0,40}\])/;
+const resumeInline = (text, bold = true) => text.split(RESUME_INLINE).filter(Boolean).map((part) => (
+  bold && /^\*\*.+\*\*$/.test(part) ? h("strong", {}, resumeInline(part.slice(2, -2), false))
+    : /^(<!--.*-->|\[#.*\])$/.test(part) ? h("span", { class: "muted" }, part) : part));
+
+function resumeDrawn(text, opts = {}) {
+  const blocks = [];
+  let list = null;
+  // A note over several lines is one piece, so nothing inside it is drawn as part of the document.
+  const pieces = String(text || "").split(/^([^\S\n]*<!--(?:(?!-->)[^]){0,5000}-->)/m)
+    .flatMap((piece, at) => (at % 2 ? [piece.trim()] : piece.split(/\r\n|[\n\r\v\f\x85\u2028\u2029]/).map((line) => line.trim())));
+  for (const line of pieces) {
+    const [, mark, rest] = /^(#{1,4}|[=@~*+-])\s+(.+)$/.exec(line) || [];
+    const bullet = "*+-".includes(mark || "none");
+    if (bullet && !list) blocks.push(list = h("ul"));
+    if (!bullet) list = null;
+    if (bullet) list.append(h("li", {}, resumeInline(rest)));
+    // Closed with a mark of its own, which markdown() takes off, so the one in "C#" stays.
+    else if (mark && mark[0] === "#") blocks.push(...markdown(`${line} #`, { ...opts, inline: (part) => resumeInline(part, false) }));
+    else if (mark === "=" || mark === "~") blocks.push(h("p", {}, h("em", {}, resumeInline(rest, false))));
+    else if (mark) blocks.push(h("p", {}, resumeInline(rest, false)));
+    else if (line) blocks.push(h("p", {}, line.startsWith("<!--") && line.endsWith("-->") ? h("span", { class: "muted" }, line) : resumeInline(line)));
   }
   return blocks;
 }
@@ -808,6 +839,8 @@ function groupNames(orders) {
 // round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  // One to send asks you to read its draft, so it opens on that (#711).
+  if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -4258,7 +4291,7 @@ const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkday
 
 // The posting and the one file of each kind to upload, with every other file a click away.
 function applyRow(job, href) {
-  const posting = href ? h("a", { class: `btn${job.status === "ready" ? " primary" : ""}`, href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
+  const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
   // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
   const sent = sentDocs(job);
   if (sent.files.length) {
@@ -4985,8 +5018,13 @@ function draftBlock(job) {
   // The resume is open, to read, or the letter where it's the one that's blocked, or all there is. It scrolls in its own
   // box, so the keyboard needs a stop on it.
   const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
-  const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label,
-    h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind])) : null);
+  // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
+  // what's found names them by number, as the boxes under Edit have them.
+  const reads = job.frozen || (job.status === "ready" && !(job.changed_since_check || []).length);
+  const body = (kind, label) => (reads
+    ? h("div", { class: "prose markdown draft-drawn", tabindex: "0", role: "region", "aria-label": label }, resumeDrawn(text[kind], { below: 3 }))
+    : h("pre", { class: "draft-pre", tabindex: "0", role: "region", "aria-label": `${label}, as text` }, text[kind]));
+  const doc = (kind, label) => (text[kind] ? keptFold(job.id, kind, { class: "draft-text", open: kind === first }, label, body(kind, label)) : null);
   const edit = job.can_edit ? h("button", { class: "btn small", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
     onclick: () => openEditor(job) }, "Edit") : null;
