@@ -919,6 +919,7 @@ function profileSetupFoot(step, built) {
     else onward();
   });
   foot.update = update;
+  foot.onward = () => go.click();
   update();
   fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
   return foot;
@@ -1239,6 +1240,8 @@ function renderProfileStep(root, step) {
         foot.update();
       },
       typing() { foot.update(); },
+      // Save and continue, for an answer in the section that does the same (#680).
+      onward() { if (foot.onward) foot.onward(); },
     };
     profileOpening = true;
     try {

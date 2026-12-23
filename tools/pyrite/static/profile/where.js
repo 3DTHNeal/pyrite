@@ -30,9 +30,13 @@ profileStep("where", {
     const around = h("div", { "aria-live": "polite" });
     const leftOut = h("div", { class: "stack", "aria-live": "polite" });
     let last = null;
+    let refused = "";
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
+      refused = err ? err.message : "";
       if (result) {
+        // Remote only is how a new workspace starts, so the answer is saved though it may change no file.
+        if (memo.remoteOnly) ctx.change(result.changes, Math.max(result.count, 1), { remote_only: true });
         last = result.preview;
         showTest();
         showProspects();
@@ -41,10 +45,10 @@ profileStep("where", {
         linkPromoted(result);
       }
     });
-    const changed = (now) => send({
+    const changed = (now, test = form.test) => send({
       places: form.places, local: form.local, local_exact: form.local_exact,
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,
-      accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test: form.test,
+      accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test,
       home: form.home, radius_miles: form.radius_miles === "" ? null : Number(form.radius_miles),
     }, now);
 
@@ -163,9 +167,68 @@ profileStep("where", {
     milesInput.addEventListener("input", () => { form.radius_miles = milesInput.value.trim(); changed(); });
     // The town in Name and contact, offered while an onsite job there wouldn't count as local, so the jobs nearest you
     // aren't the ones dropped. It's taken as a place, or as home with the miles around it.
-    const townOffer = h("div", { "aria-live": "polite" });
+    const townOffer = h("div", { "aria-live": data.ask ? null : "polite" });
     const town = data.contact_place;
+    // Setup's question (#680). Each answer sets the form, has the server judge a job in that town with it, saves, and
+    // goes on. One that wouldn't keep that job is undone and says why, so no answer looks taken that isn't.
+    const answer = async (asked, where, near) => {
+      const was = { places: [...form.places], home: form.home, radius_miles: form.radius_miles, accept_remote: form.accept_remote };
+      if (!where) {
+        form.accept_remote = true;
+        memo.remoteOnly = true;
+      } else if (near) Object.assign(form, { home: where, radius_miles: "25" });
+      else form.places.push(where);
+      const buttons = asked.querySelectorAll("button");
+      const pressed = document.activeElement;
+      buttons.forEach((b) => { b.disabled = true; });
+      changed(true, where || form.test);
+      const good = await profileSettled();
+      if (!asked.isConnected) return;
+      if (good && (!where || (last.test && last.test.after === "local"))) {
+        ctx.onward();
+        return;
+      }
+      form.places.splice(0, form.places.length, ...was.places);
+      Object.assign(form, { home: was.home, radius_miles: was.radius_miles, accept_remote: was.accept_remote });
+      memo.remoteOnly = false;
+      buttons.forEach((b) => { b.disabled = false; });
+      pressed.focus();
+      asked.querySelector("[role=alert]").textContent = refused || (near
+        ? `Pyrite can't measure miles from “${where}”. Write a US town and its state, or press the button for that place only.`
+        : `Pyrite can't match a posting to “${where}”. Write a town and its state.`);
+      changed(true);
+    };
+    const ask = () => {
+      const field = town ? null : h("input", { type: "text", maxlength: "100", autocomplete: "off", disabled: off,
+        "aria-label": "Town and state", placeholder: "Springfield, IL" });
+      const short = town ? town.split(",")[0] : "";
+      const box = h("section", { class: "callout info stack profile-where-ask", "aria-label": "Onsite jobs" });
+      const go = (near) => {
+        const where = town || field.value.trim();
+        if (where && !/^[\d\s-]+$/.test(where)) {
+          answer(box, where, near);
+          return;
+        }
+        box.querySelector("[role=alert]").textContent = "Write a town and its state first, such as Springfield, IL.";
+        field.focus();
+      };
+      const button = (text, press, first) => h("button", { class: `btn${first ? " primary" : ""}`, type: "button", disabled: off, onclick: press }, text);
+      return fill(box,
+        h("b", {}, town ? `Do you want onsite jobs in ${town}?` : "Where do you want onsite jobs?"), field,
+        h("div", { class: "row" },
+          !town || data.measurable ? button(town ? "Yes, and towns nearby" : "There, and towns nearby", () => go(true), true) : null,
+          button(town ? `Only ${short}` : "Only there", () => go(false), town && !data.measurable),
+          button("No, remote only", () => answer(box, "", false))),
+        h("small", { class: "muted" }, "Nearby is within 25 miles. You can change any of this later."),
+        h("p", { class: "error", role: "alert" }));
+    };
     const drawTownOffer = () => {
+      if (data.ask) {
+        const said = form.places.length || form.local.length || form.local_exact.length || form.home.trim() || form.accept_relocation;
+        if (said) fill(townOffer);
+        else if (!townOffer.firstChild) fill(townOffer, ask());
+        return;
+      }
       const taken = !town || form.places.some((p) => p.toLowerCase() === town.toLowerCase()) || form.home.trim();
       fill(townOffer, taken ? null : h("div", { class: "callout info stack profile-town" },
         h("b", {}, `Onsite jobs in ${town}, where Name and contact says you live, aren't kept yet.`),

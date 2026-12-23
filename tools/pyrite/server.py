@@ -2350,6 +2350,12 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
         if isinstance(file, str) and file.strip() and isinstance(text, str) and text.strip():
             resumeimport.keep_offer(file, text)
         return _profile_page()
+    if body.get("step") == "where" and body.get("remote_only") is True:
+        # The answer "No, remote only" to setup's question may change no file, so it's kept on its own (#680).
+        if body.get("changes"):
+            _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "where")
+        workspace.say_remote_only()
+        return _profile_page()
     if body.get("step") != "gaps":
         return _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), body.get("step"))
     # Answers to gaps also keep which questions were answered and flag the drafts that raised them. What's kept follows

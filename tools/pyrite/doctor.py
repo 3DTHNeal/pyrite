@@ -19,7 +19,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util
+from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util, workspace
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
@@ -365,6 +365,13 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                              "Settings › Cities and industries, or add the industry there.", "step": "roles",
                       "title": f"The role type {track} is only for postings in “{name}”, an industry Pyrite doesn't know, so it takes none.",
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
+    if workspace.setting_up(root) and not workspace.where_said(cfg, root):
+        todos.append({"what": "profile/search.toml doesn't say where you'll work, so a pan drops every onsite posting that names a place.",
+                      "fix": "Under [location], name places, such as places = [\"Springfield, IL\"], or set home and "
+                             "radius_miles. If you want remote roles only, say so in Where you'll work on the Profile tab.",
+                      "step": "where",
+                      "title": "You haven't said where you'll work, so onsite jobs in your own town are dropped.",
+                      "detail": "Say in Where you'll work whether you want onsite jobs near you, or remote only."})
     if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
         todos.append({"what": "profile/search.toml watches no companies, so a pan reads no job boards.",
                       "fix": NO_COMPANIES_FIX, "step": "companies",
@@ -375,7 +382,9 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                               "Bureau's list of places that measures miles from home isn't downloaded yet.",
                       "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "
                              "count as local. If it keeps failing, check this computer can reach www2.census.gov.",
-                      "step": "where",
+                      # The section to look in, but not one that waits on you: Pyrite tries again by itself, and setup
+                      # would never end on a computer that can't reach the list (#680).
+                      "tab": "profile/where",
                       "title": "Miles from home can't be measured yet, so only the towns you name and your home town count "
                                "as local.",
                       "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "

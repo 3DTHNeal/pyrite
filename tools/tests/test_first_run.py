@@ -12,7 +12,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, server, store, tomledit, update, workspace
+from pyrite import doctor, profile, score, server, store, tomledit, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -299,7 +299,7 @@ class FirstRun(unittest.TestCase):
         shown, needs, badge, folded, later, cards = self.browse(look)
         required = [step["label"] for step in profile.STEPS if step["required"]]
         self.assertEqual(shown, required)
-        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "3"))
+        self.assertEqual((needs.split("·")[1].strip(), badge), ("4", "4"))
         self.assertEqual(len(folded), len(profile.STEPS) - len(required))
         self.assertFalse([card for card in folded if "\nset" in card and not card.startswith(("Tools check", "Schedule"))], folded)
         self.assertTrue([card for card in folded if card.startswith("Import facts") and "optional" in card.lower()])
@@ -327,9 +327,149 @@ class FirstRun(unittest.TestCase):
             return seen, page.evaluate("location.hash")
 
         seen, after_optional = self.browse(look)
-        # Where you'll work is set from the start, so it isn't on the way.
-        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "companies"])
+        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "where", "companies"])
         self.assertEqual(after_optional, "#profile/masters")
+
+    # ---- Where you'll work is asked once (#680) ----
+
+    TOWN = "Springfield, IL"
+
+    def step(self, step_id):
+        return next(step for step in profile.view()["steps"] if step["id"] == step_id)
+
+    def lives_in(self, place):
+        self.facts("## Contact\n", f"## Contact\n{place} · (555) 010-0199 · jordan.lee@example.com\n")
+
+    def kept(self, location):
+        return score.classify_location(location, "", store.load_config())
+
+    def test_setup_waits_until_it_knows_where_youll_work(self):
+        # #680: remote alone counted as an answer, so setup said done while every onsite job in the user's town was dropped.
+        self.health_check()
+        self.lives_in(self.TOWN)
+        self.assertEqual(self.kept(self.TOWN), "out")
+        found = self.step("where")
+        self.assertEqual((found["status"], found["summary"]), ("attention", "Remote only so far"))
+        self.assertIn("where", profile.view()["guide"]["left"])
+        said = [n for n in profile.view()["needs"] if n["step"] == "where"]
+        self.assertEqual(len(said), 1)
+        self.assertIn(said[0]["title"], [order["text"] for order in server._setup_orders(store.load_config())])
+        # Changing something else there isn't an answer.
+        config = tomledit.set_value(profile.read("config"), "market", "state", "Illinois")
+        server._save_profile({"changes": {"config": config}, "based_on": profile.versions(), "step": "where"})
+        self.assertEqual(self.step("where")["status"], "attention")
+
+    def test_each_way_of_saying_where_is_an_answer(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        blank = profile.read("config")
+        ways = (("places", [("places", [self.TOWN])], "local"), ("miles", [("home", self.TOWN), ("radius_miles", 25)], "local"),
+                ("a pattern", [("local", ["springfield"])], "local"), ("relocating", [("accept_relocation", True)], "unknown"),
+                ("home with no miles", [("home", self.TOWN)], None), ("no remote either", [("accept_remote", False)], None))
+        for name, values, kind in ways:
+            with self.subTest(name):
+                config = blank
+                for key, value in values:
+                    config = tomledit.set_value(config, "location", key, value)
+                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                self.assertEqual(self.step("where")["status"], "set" if kind else "attention")
+                self.assertEqual(self.kept(self.TOWN), kind or "out")
+
+    def test_remote_only_is_an_answer_and_changes_no_file(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        before = profile.versions()
+        data = server._save_profile({"changes": {}, "based_on": before, "step": "where", "remote_only": True})
+        self.assertEqual(profile.versions(), before)
+        found = next(step for step in data["steps"] if step["id"] == "where")
+        self.assertEqual((found["status"], found["summary"]), ("set", "Remote"))
+        self.assertTrue(workspace.setting_up())
+        # Turning remote roles off afterwards leaves nothing kept at all, so it's asked again.
+        config = tomledit.set_value(profile.read("config"), "location", "accept_remote", False)
+        server._save_profile({"changes": {"config": config}, "based_on": profile.versions(), "step": "where"})
+        self.assertEqual(self.step("where")["status"], "attention")
+
+    def test_a_workspace_already_set_up_isnt_asked_where(self):
+        self.health_check()
+        self.lives_in(self.TOWN)
+        workspace.finish_setup()
+        self.assertEqual(self.step("where")["status"], "set")
+        self.assertFalse([n for n in profile.view()["needs"] if n["step"] == "where"])
+        with self.assertRaises(ValueError):  # Nothing to answer, and nothing to save.
+            server._save_profile({"changes": {}, "based_on": profile.versions(), "step": "where", "remote_only": True})
+
+    def test_a_census_list_that_wont_download_doesnt_hold_setup_up(self):
+        # Pyrite tries again by itself and keeps the home town by name, so there's nothing for the user to do about it.
+        self.health_check()
+        self.lives_in(self.TOWN)
+        config = profile.read("config")
+        for key, value in (("home", self.TOWN), ("radius_miles", 25)):
+            config = tomledit.set_value(config, "location", key, value)
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+        need = next(n for n in profile.view()["needs"] if "Miles from home" in n["title"])
+        self.assertEqual((need["step"], need["tab"]), (None, "profile/where"))
+        self.assertEqual(self.step("where")["status"], "set")
+
+    def answer_where(self, place, press, typed=None):
+        """Open Where you'll work in a workspace whose contact line gives `place`, press an answer, and say what followed."""
+        blank = profile.read("facts")
+        if place:
+            self.lives_in(place)
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/where")
+            page.wait_for_selector(".profile-where-ask")
+            asked = page.inner_text(".profile-where-ask")
+            if typed is not None:
+                page.fill(".profile-where-ask input", typed)
+            page.click(f".profile-where-ask button:has-text('{press}')")
+            page.wait_for_function("() => location.hash !== '#profile/where' || document.querySelector('.profile-where-ask [role=alert]').textContent")
+            page.wait_for_load_state("networkidle")
+            return asked, page.evaluate("location.hash"), page.evaluate("(document.querySelector('.profile-where-ask [role=alert]') || {}).textContent")
+
+        try:
+            return self.browse(look)
+        finally:
+            (self.root / "profile" / "facts.md").write_text(blank, encoding="utf-8")
+
+    def test_one_press_answers_where_and_setup_goes_on(self):
+        self.health_check()
+        config = profile.read("config")
+        for press, onsite, near in (("Yes, and towns nearby", "local", 25), ("Only Springfield", "local", None), ("No, remote only", "out", None)):
+            with self.subTest(press):
+                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                workspace._start_setup(self.root)
+                asked, at, _said = self.answer_where(self.TOWN, press)
+                self.assertIn("Do you want onsite jobs in Springfield, IL?", asked)
+                self.assertEqual(at, "#profile/companies")
+                self.assertEqual(self.kept(self.TOWN), onsite)
+                self.assertEqual(self.kept("Remote - US"), "remote")
+                self.assertEqual(store.load_config()["location"].get("radius_miles"), near)
+                self.assertEqual(self.step("where")["status"], "set")
+
+    def test_with_no_town_in_your_contact_line_it_asks_for_one(self):
+        self.health_check()
+        config = profile.read("config")
+        for typed, press, at, kept in (
+                ("Springfield, IL", "There, and towns nearby", "#profile/companies", "local"),
+                ("Springfield, IL", "Only there", "#profile/companies", "local"),
+                ("", "Only there", "#profile/where", "out"),
+                ("62701", "Only there", "#profile/where", "out"),
+                ("Toronto, Ontario", "There, and towns nearby", "#profile/where", "out"),
+                ("", "No, remote only", "#profile/companies", "out")):
+            with self.subTest(typed=typed, press=press):
+                (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+                workspace._start_setup(self.root)
+                asked, went, said = self.answer_where("", press, typed)
+                self.assertIn("Where do you want onsite jobs?", asked)
+                self.assertEqual(went, at)
+                self.assertEqual(bool(said), at == "#profile/where", said)
+                self.assertEqual(self.kept(typed or self.TOWN), kept)
+                self.assertEqual(self.step("where")["status"], "set" if at != "#profile/where" else "attention")
+
+    def test_a_contact_line_that_says_remote_isnt_a_town(self):
+        asked, _at, _said = self.answer_where("Remote, US", "No, remote only")
+        self.assertIn("Where do you want onsite jobs?", asked)
 
     def test_with_no_workspace_yet_nothing_asks_github(self):
         # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace
@@ -470,6 +610,8 @@ class FirstRun(unittest.TestCase):
         self.assertNotIn("Your first week", during)
 
     def test_where_youll_work_offers_your_town(self):
+        # Once setup is over, when it's an offer and not a question setup waits on (#680).
+        workspace.finish_setup()
         self.facts("## Contact\n", "## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com\n")
 
         def look(page, base):

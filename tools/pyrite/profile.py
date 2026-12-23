@@ -386,6 +386,9 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     where = [within, *where] if within else where
     where += ["remote" if location.get("accept_remote", True) else "no remote"]  # Taken unless it's turned off.
     where += ["will relocate"] if location.get("accept_relocation") else []
+    where_said = workspace.where_said(cfg)
+    if not where_said and where == ["remote"]:
+        where = ["remote only so far"]
     watched, by_hand = _watched(cfg), len(cfg.get("manual_check", []))
     promote = cfg.get("promote", {})
     cities, industries = len(promote.get("cities", [])), len(promote.get("industry", []))
@@ -406,7 +409,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "generic": _generic_summary(),
         "ai_usage": _ai_usage_summary(cfg),
         "roles": (bool(tracks), roles_summary(tracks)),
-        "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
+        "where": (where_said, _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), _companies_said(cfg)),
         "priorities": (bool(cities or industries), f"{util.plural(cities, 'city', 'cities')}, {util.plural(industries, 'industry', 'industries')}"),
         "avoid": dealbreakers.summary(cfg),
