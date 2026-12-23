@@ -83,11 +83,11 @@ BLANK_COMMENTS = (
     ("min_score = 40       # below this a posting isn't stored at all",
      f"min_score = {BLANK_MIN_SCORE}       # below this a posting isn't stored at all"),
     ("tailor_min_score = 55",
-     f"tailor_min_score = {BLANK_MIN_SCORE}  # below this the daily run writes no draft, unless you pick the job yourself\n"
+     f"tailor_min_score = {BLANK_MIN_SCORE}  # below this a draft is written after the rest\n"
      f"# With no points for skills yet, a posting scores {score.TITLE_POINTS} for a title that matches a role type, up to "
      f"{max(score.LEVEL_POINTS.values())} more for a\n"
      f"# senior word and up to {max(score.PLACE_POINTS.values())} for its place. Both limits start at {BLANK_MIN_SCORE}, "
-     "so every match is kept and can be drafted.\n"
+     "so every match is kept and none is put last.\n"
      f"# Once keywords under [scoring] has points for your skills, which add up to {score.KEYWORD_CAP}, raise them."),
     ("current_pay = 150000    # a year's base pay now, before tax",
      "# current_pay = 150000  # a year's base pay now, before tax. Moving for it asks for yours until it's set"),

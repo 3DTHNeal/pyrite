@@ -53,7 +53,7 @@ A `location_kind` of `elsewhere` means the listing is outside the candidate's ar
 
 ## 3. Tailor
 
-Run `.venv/Scripts/python.exe tools/pyrite.py queue --json` again. Work through `to_tailor` in order. It leaves out `stretch` jobs the candidate hasn't picked personally, so every job in it is one to write. For each:
+Run `.venv/Scripts/python.exe tools/pyrite.py queue --json` again. Work through `to_tailor` in order. `stretch` jobs come after the better fits, and every job in it is one to write. For each:
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py folder <id>

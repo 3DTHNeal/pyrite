@@ -25,7 +25,7 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Judge** | Claude reads a posting against your facts and says how well it fits |
 | **Strong fit** | The core of the job matches your record, so you'd plausibly get past a first screen |
 | **Good fit** | Most of the job matches your record, with a gap you can address |
-| **Stretch fit** | A real shot with one significant gap, so no draft is written unless you pick the job |
+| **Stretch fit** | A real shot with one significant gap, so its draft is written after the better fits |
 | **Skip** | The wrong level, field or place, or a requirement you can't meet, so Pyrite passes on it for you |
 | **Gap** | Something a posting asks for that your facts don't show |
 

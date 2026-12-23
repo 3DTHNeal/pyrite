@@ -1,0 +1,4 @@
+### Changed
+
+- **Being tailored** is one list. A job is in line as soon as Claude judges it worth a try. A stretch fit, or a score under `tailor_min_score`, used to sit beside the line under **Waits for your pick** until **Tailor this one first**, even with nothing else in line. Now the daily run writes it too, after the better fits, so it takes one of the day's drafts only when they leave one. What your dealbreakers or a passed deadline hold back ends the same list, with why and **Tailor it anyway**. The first in line no longer offers **Tailor this one first**, in the list or its panel.
+- `tailor_min_score` no longer keeps a draft from being written: under it, a draft goes last. **Score limits** in Roles you want calls it **Drafts go last under**, and `pyrite doctor` no longer warns when no posting can reach it.

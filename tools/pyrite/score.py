@@ -1008,7 +1008,7 @@ def reach(cfg: dict[str, Any]) -> tuple[int, int]:
 
     A plain match has no skill in it, no senior word unless every role type needs one, and the place worth fewest
     points among those you take. The best has a top-level title, your best place and every skill. `doctor` holds
-    these against min_score and tailor_min_score, since a limit nothing can reach stops a search without saying so.
+    these against min_score, since a limit nothing can reach stops a search without saying so.
     """
     scoring, location = cfg.get("scoring") or {}, cfg.get("location") or {}
     places = [PLACE_POINTS["local"]] if any(location.get(key) for key in ("places", "local", "local_exact")) else []

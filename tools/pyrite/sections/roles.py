@@ -46,9 +46,9 @@ TITLE_GROUPS: tuple[dict[str, Any], ...] = (
      "patterns": [r"teachers?", r"tutors?", r"professors?", r"teaching assistants?"],
      "examples": ["High School Teacher", "Math Tutor", "Assistant Professor", "Teachers"]},
 )
-# The two limits under [run] that decide most of what Pyrite does: under the first a posting isn't stored, and under
-# the second the daily run writes no draft for it.
-SCORE_LIMITS = {"min_score": "The least a board check keeps", "tailor_min_score": "The least a draft is written for"}
+# The two score limits under [run]: under the first a posting isn't stored, and under the second its draft is written
+# after the rest.
+SCORE_LIMITS = {"min_score": "The least a board check keeps", "tailor_min_score": "Drafts go last under"}
 TITLE_LISTS = {"level_top": "Top-level words", "level_mid": "Senior words", "exclude_titles": "Never these titles"}
 MAX_POINTS = 100
 # How many prospects the preview names under each heading. Its counts cover every one.
@@ -647,8 +647,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     new_run = _table(new_cfg, "run")
     keep, write = new_run.get("min_score"), new_run.get("tailor_min_score")
     if isinstance(keep, int) and isinstance(write, int) and write < keep:
-        notes.append(f"The least a draft is written for, {write}, is under the {keep} a board check keeps, so every "
-                     "posting that's kept is drafted for.")
+        notes.append(f"Drafts go last under {write}, which is under the {keep} a board check keeps, so no draft goes "
+                     "last for its score.")
     levels = _with_scoring(new_cfg)["scoring"]
     if any(w["needs_level"] for w in wanted) and not levels["level_top"] and not levels["level_mid"]:
         notes.append("A role type that needs a senior title takes nothing while there are no top-level or senior words.")

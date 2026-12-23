@@ -108,6 +108,7 @@ from .pipeline import (
     tailor_line,
     worth_a_look,
     worth_judging,
+    written_last,
 )
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
@@ -970,8 +971,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["blocked_fix"] = drafts.fix_now(conn, job, cfg)
             job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "edited", "stuck", "expired", "build",
-    # "dealbreaker", "score" or "stretch".
+    # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
+    # place says why: "edited", "stuck", "expired", "build" or "dealbreaker".
     in_line = [j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
     line, left = tailor_line(in_line, cfg, tries, edited=edited)
@@ -979,6 +980,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for job in jobs:
         job["queue_place"] = place.get(job["id"])
         job["queue_skip"] = left.get(job["id"])
+        job["queue_last"] = written_last(job, cfg["run"]) if job["queue_place"] else None
         # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
         job["build_trouble"] = build_trouble(job)
 
@@ -1082,10 +1084,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
-    batch, _ = tailor_line(in_line, cfg, tries, stretch=True, edited=edited)
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line),
                             # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
-                            batch=sum(not j["refreshing"] for j in batch))
+                            batch=sum(not j["refreshing"] for j in line))
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
