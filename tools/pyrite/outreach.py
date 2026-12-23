@@ -251,16 +251,16 @@ class Fact:
 
 # What a line opens with to read after "I": a verb in the past, with what it was done to next ("Built the rig"), or one that
 # needs nothing ("Worked on the rig"). Left off are the ones that open a line saying what was done to you, or what a
-# thing is like: "Promoted twice", "Awarded best demo", "Embedded C firmware".
+# thing is like: "Promoted twice", "Awarded best demo", "Embedded C firmware", "Made redundant", "Held responsible" (#697).
 DID = "|".join(re.findall(r"\w+", """
 accelerated achieved adapted added administered analysed analyzed applied architected assembled audited authored automated
 balanced benchmarked boosted brought bought built calibrated centralized chaired championed changed closed coached
 coded commissioned completed conducted configured consolidated constructed converted coordinated created cut debugged
 decreased defined delivered deployed derived designed developed devised diagnosed directed documented doubled drafted drew
 drove earned edited eliminated enabled engineered enhanced established evaluated examined executed expanded extended
-facilitated fielded finished fixed forecast founded gained gathered gave generated grew guided halved handled headed held
+facilitated fielded finished fixed forecast founded gained gathered gave generated grew guided halved handled headed
 helped hired identified implemented improved increased initiated inspected installed instituted integrated introduced
-invented investigated isolated kept launched led lowered made maintained managed mapped measured mentored merged migrated
+invented investigated isolated kept launched led lowered maintained managed mapped measured mentored merged migrated
 modeled modelled modernized modified monitored moved negotiated opened operated optimised optimized orchestrated organised
 organized overhauled oversaw owned patented performed piloted pioneered planned ported prepared presented prevented
 processed procured produced profiled programmed proposed prototyped proved provided published purchased put raised ran rebuilt
@@ -281,10 +281,21 @@ READS_AFTER_I = re.compile(
 OTHERS = frozenset({
     "you", "your", "yours", "yourself", "yourselves", "we", "us", "our", "ours", "ourselves", "they", "them", "their", "theirs",
     "he", "him", "his", "she", "her", "hers"})
-# A line that takes something back, or says whose it was: "not mine", "done by the platform team", "Sam's part".
+# A note to yourself to check a line: "; check with finance", ", still to verify", "to be checked", "needs checking". What
+# you built "to check drift" or "to verify the planner" is no such note.
+_CHECK_IT = (r"(?:[,;:.]\s+|[–—]\s*|\s-\s+)(?:(?:please|must|still|to)\s+){0,2}(?:double-)?(?:check|verify)(?![\w-])"
+             r"|\b(?:check|verify)\s+with\b|\bverify\s*$|\bto\s+(?:double-)?(?:check|verify)\s*(?:$|[,;:.])"
+             r"|\bto\s+be\s+(?:double-)?(?:checked|verified)\b|\bneeds?\s+(?:checking|verifying)\b")
+# A line that takes something back, or says whose it was: "not mine", "done by the platform team", "Sam's part". Or that
+# it's not to be told, "under NDA", or not finished, "draft number" (#697).
 QUALIFIED = re.compile(
     r"(?<![\w-])(?:not|never|only|except|unless|mine|me|cannot|tb[cd]|todo|unconfirmed|unverified)\b|n['’]t\b"
-    r"|\b(?:done|built|made|written|led|run|owned|designed|shipped) by\b|['’]s?(?=\s+(?:part|work|side|share)\b|\s*(?:[,.;:]|$))", re.I)
+    r"|\b(?:done|built|made|written|led|run|owned|designed|shipped) by\b|['’]s?(?=\s+(?:part|work|side|share)\b|\s*(?:[,.;:]|$))"
+    rf"|\bconfidential\w*|\bnda\b|\bnon-?disclosure\b|\bdraft\s+(?:number|figure)s?\b|{_CHECK_IT}", re.I)
+# The same in words a line may hold for another reason, so they say nothing of the lines around it: "internal name" and "my
+# estimate", though not "an internal workflow" or "a model to estimate slip".
+UNFINISHED = re.compile(r"\binternal(?=\s*(?:$|[,;:.–—]|-only\b)|\s+(?:only|use|name|code\s?name|number|figure|estimate)s?\b)"
+                        r"|(?<!\bto )\bestimates?\b", re.I)
 LABEL = re.compile(r"(?:\S+\s+){0,4}\S*:(?:\s|$)")
 # Quotation marks, and brackets, which most often hold an aside to yourself. A line with a second sentence in it reads
 # "I built the rig. Tested it.", and one that ends in "?" or a comma isn't finished.
@@ -301,7 +312,7 @@ def _stands_alone(line: str) -> bool:
     words = re.findall(r"\w+", line)
     return (_says_what_you_did(line) and len(line.split()) <= MAX_LINE_WORDS and line == _plain(line)
             and not OTHERS.intersection(word.lower() for word in words if word != "US")
-            and not (QUALIFIED.search(line) or LABEL.match(line) or ODD_MARKS.search(line)))
+            and not (QUALIFIED.search(line) or UNFINISHED.search(line) or LABEL.match(line) or ODD_MARKS.search(line)))
 
 
 def facts(text: str) -> list[Fact]:
