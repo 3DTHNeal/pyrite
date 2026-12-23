@@ -32,7 +32,7 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 
 ### A second folder
 
-A copy on this computer is lost with it. Under **A second folder** in the same section, name one on another drive, such as a USB stick, and each backup you or the pan makes is copied there too, with `profile/` and `applications/` in a zip beside it. It's off until you name one, which sets `second_folder` under `[backup]` in `search.toml`. A synced folder, such as a cloud drive's, works as well, and then your data leaves this computer.
+A copy on this computer is lost with it. Under **A second folder** in the same section, name one on another drive, such as a USB stick, and each backup you or the board check makes is copied there too, with `profile/` and `applications/` in a zip beside it. It's off until you name one, which sets `second_folder` under `[backup]` in `search.toml`. A synced folder, such as a cloud drive's, works as well, and then your data leaves this computer.
 
 - The copies go in a folder of their own there, `pyrite-backups-` and your workspace's name. It keeps as many backups as `data/backups/` does, less the ones Pyrite makes before a change, and the newest 3 zips. A zip leaves out any `.env` file, since that holds a login, and the `*.previous.*` copies a save keeps. Nothing else in the folder is touched, so two workspaces can share it.
 - The section says when the newest copy there was made, and why the last try failed: the folder isn't there, is full, can't be written to, or didn't answer. The backup on this computer is made either way. The next backup tries again, and [Pyrite's own health](#pyrites-own-health) warns once nothing has got there for two weeks.

@@ -160,7 +160,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 ### The order to send them
 
-A deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
+In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
 
 The first is tagged **Send first**, the draft the field report names. When it has warnings, both say to read them first, as **(read its 1 thing worth a look first)**, and its place stays, since a warning can be a false alarm.
 

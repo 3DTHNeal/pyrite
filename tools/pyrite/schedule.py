@@ -35,12 +35,12 @@ DOCS = "docs/schedule.md"
 # Each run Pyrite can set up. `name` is the task's name in Task Scheduler, and `same` finds a task made by hand that
 # already runs the same command, from what it starts.
 RUNS: tuple[dict[str, Any], ...] = (
-    {"id": "pan", "name": "Pyrite pan", "unit": "pyrite-pan", "label": "The pan", "command": "sweep", "default": "05:15",
+    {"id": "pan", "name": "Pyrite pan", "unit": "pyrite-pan", "label": "The board check", "command": "sweep", "default": "05:15",
      "does": "Reads the job boards, then checks mail for replies. It uses no AI.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+(?:sweep|discover|inbox)\b", re.I)},
     {"id": "run", "name": "Pyrite daily run", "unit": "pyrite-daily-run", "label": "The daily run", "command": "run", "default": "07:00",
      "does": "Judges new postings and tailors the best with Claude, as much as this page allows. Set it for after "
-             "the pan.",
+             "the board check.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+run\b", re.I)},
 )
 BY_ID = {run["id"]: run for run in RUNS}
@@ -262,7 +262,7 @@ def change(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(reason)
     run = BY_ID.get(str(body.get("run") or ""))
     if run is None:
-        raise ValueError("Say which run: the pan or the daily run.")
+        raise ValueError("Say which run: the board check or the daily run.")
     action = body.get("action")
     at = str(body.get("time") or "")
     if action == "set" and not TIME.fullmatch(at):

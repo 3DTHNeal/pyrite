@@ -367,7 +367,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "title": f"The role type {track} is only for postings in “{name}”, an industry Pyrite doesn't know, so it takes none.",
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
     if workspace.setting_up(root) and not workspace.where_said(cfg, root):
-        todos.append({"what": "profile/search.toml doesn't say where you'll work, so a pan drops every onsite posting that names a place.",
+        todos.append({"what": "profile/search.toml doesn't say where you'll work, so a board check drops every onsite posting that names a place.",
                       "fix": "Under [location], name places, such as places = [\"Springfield, IL\"], or set home and "
                              "radius_miles. If you want remote roles only, say so in Where you'll work on the Profile tab.",
                       "step": "where",
@@ -920,7 +920,7 @@ def schedule_checks() -> list[dict[str, Any]]:
         return [{"id": "schedule", "ok": None, "what": "Whether the daily runs start by themselves here couldn't be confirmed",
                  "fix": view["why_not"]}]
     if not any(run["set"] or run["elsewhere"] for run in runs):
-        return [{"id": "schedule", "ok": None, "what": "Nothing starts by itself on this computer: the pan and the daily run aren't scheduled",
+        return [{"id": "schedule", "ok": None, "what": "Nothing starts by itself on this computer: the board check and the daily run aren't scheduled",
                  "fix": "Optional. Set them up under Settings › Daily run."}]
     found = []
     for run in runs:

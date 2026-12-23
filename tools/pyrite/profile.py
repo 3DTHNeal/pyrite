@@ -475,7 +475,7 @@ def _coverage_summary(cfg: dict[str, Any], facts: str) -> tuple[bool, str]:
 
 
 def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
-    """Whether the pan and the daily run start by themselves, as far as this computer can say, and where replies are
+    """Whether the board check and the daily run start by themselves, as far as this computer can say, and where replies are
     read from. It's set once both runs are scheduled: reply detection is optional, so it's named and never counted."""
     if store.IS_EXAMPLE:
         return True, "The demo starts no runs by itself"
@@ -510,7 +510,7 @@ def _tools_summary() -> tuple[bool, str]:
 
 
 def _workspace_summary() -> tuple[bool, str]:
-    """Whether data/pyrite.db has a recent copy in data/backups, and when the newest was made, or why the pan's daily
+    """Whether data/pyrite.db has a recent copy in data/backups, and when the newest was made, or why the board check's daily
     copy failed, as when the database is damaged."""
     if store.IS_EXAMPLE:
         return True, "The demo's fictional example"
