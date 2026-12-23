@@ -95,6 +95,7 @@ from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
 from .pipeline import (
     build_trouble,
+    changed_said,
     changed_since_check,
     edited_by_hand,
     finish_job,
@@ -272,6 +273,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["quiet"] = job["status"] == "applied" and (job["days_since_applied"] or 0) >= run["quiet_days"]
     job["url"] = safe_url(job["url"])
     job["changed_since_check"] = _changed_since_check(job, cfg)
+    job["changed_said"] = changed_said(job["changed_since_check"])
     # A draft that still opens with your name from before you changed it can't pass Check again, which doesn't change
     # drafts, so the Ready desk says what to do instead (#364).
     job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
@@ -536,7 +538,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            # A step of your own may be no note at all.
                            **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" else {}),
-                           "detail": f"{when} {job['next_action']}".strip()})
+                           # The pill says Follow up already, so only a step of your own is worth adding (#716).
+                           "detail": when if when and job["next_action"] == "Follow up" else f"{when} {job['next_action']}".strip()})
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
         elif job["status"] == "needs_fix":
@@ -573,8 +576,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 continue
             orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
-                           "detail": joined(_deadline_text(job), f"{', '.join(job['changed_since_check'])} changed after the assay passed it, "
-                                                         "so check it again before you send.", first)})
+                           "detail": joined(_deadline_text(job), job["changed_said"], "Check it again before you send it.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or ("" if job.get("kept_copy") else "Read it through, then send."))
@@ -692,8 +694,10 @@ def _warned_words(warned: int, of: int) -> str:
 OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocation": ("Local taxes at home",),
               "ranking": ("Points", "Cities", "Industries"),
               "dealbreakers": ("Listings", "Places, employers and words", "Flags", "What these hold back now")}
-# Words someone may look for that a section's own name doesn't have.
-ALSO = {"dealbreakers": "sponsorship visa ghost", "mail": "password", "work_search": "unemployment"}
+# Words someone may look for that a place's own name doesn't have, by the address that opens it.
+ALSO = {"settings/dealbreakers": "sponsorship visa ghost", "settings/mail": "password", "settings/work_search": "unemployment",
+        "profile/workspace": "export spreadsheet csv excel download second folder restore git stop the dashboard",
+        "help/words": "glossary meaning"}
 
 
 @functools.lru_cache(maxsize=1)
@@ -710,13 +714,15 @@ def _places() -> list[dict[str, Any]]:
     found += [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"},
               {"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}]
     panels = {section["id"]: tuple(panel["title"] for panel in section["panels"]) for section in options.SECTIONS}
+    for place in found:
+        if place["tab"] in ALSO:
+            place["also"] = ALSO[place["tab"]]
     for place in [place for place in found if place["tab"].startswith("settings/")]:
         section = place["tab"].partition("/")[2]
-        if section in ALSO:
-            place["also"] = ALSO[section]
         found += [{"label": title, "where": f"Settings, {place['label']}", "tab": place["tab"], "panel": True}
                   for title in panels.get(section, ()) + OWN_PANELS.get(section, ())]
-    return found + [{"label": title, "where": "Help", "tab": f"help/{name}", "also": name} for name, title in _guide_places(guide.DOCS)]
+    return found + [{"label": title, "where": "Help", "tab": f"help/{name}",
+                     "also": f"{name} {ALSO.get(f'help/{name}', '')}".strip()} for name, title in _guide_places(guide.DOCS)]
 
 
 def _gaps_order(found: dict[str, Any]) -> list[dict[str, Any]]:
@@ -800,7 +806,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     if not count:
         return []
     per_run = cfg["run"]["triage_per_day"]
-    them = "them" if count <= per_run else f"the best {per_run} of them"
+    them = f"the best {per_run} of them" if count > per_run else "it" if count == 1 else "them"
     does = f"Run Claude now judges {them} and writes drafts for the best."
     if IS_EXAMPLE:
         detail = f"In your own workspace, {does} The demo doesn't run Claude."
@@ -813,13 +819,12 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         # Such as Claude Code signed out, which the button would only meet again. Once it's fixed, it's the way to retry.
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
-        # The cost first: on a narrow window the item shows only two lines of this. An estimate, which stops nothing.
+        # What it does and its cost in the first two lines, which are all a narrow window shows (#716). An estimate, which
+        # stops nothing. The question the button asks says the rest before anything starts.
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
-        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate{stops}, and"
-                if estimate and estimate["high"] else " and")
-        detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
-                  f"{JUDGE_SENDS}")
+        size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}. {JUDGE_SENDS}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).

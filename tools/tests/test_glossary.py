@@ -156,6 +156,36 @@ class OnThePage(test_announce.InTheBrowser):
         self.assertEqual(described, guide.terms()["Assay"] + ".")
         self.assertEqual(after, ["Drafts and the assay", True, True])
 
+    def test_its_line_has_the_keyboard_every_time_not_only_the_first(self):
+        # With the page of words drawn already, focus went to its title, off the screen above the line (#704).
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix'")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            found = []
+            for back in ("#sluice", "#sluice", "#pipeline", "#pipeline", "#help/words", "#settings"):
+                page.evaluate("(to) => { location.hash = to; }", back)
+                page.wait_for_function("() => document.querySelector('#drawer').hidden")
+                if back == "#pipeline":
+                    page.locator("#board button.card", has_text="Alder Motion").click()
+                elif back == "#sluice":
+                    page.locator("#orders button", has_text="Alder Motion").first.click()
+                else:
+                    page.evaluate("(id) => { location.hash = `#job-${id}`; }", self.job)
+                self.open_panel(page, "Documents")
+                link = page.locator("#drawer .verdict a.term")
+                link.wait_for()
+                page.keyboard.press("Tab")
+                link.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.querySelector('#drawer').hidden && document.querySelector('#help-page h1')")
+                page.wait_for_timeout(150)  # Focus that's been lost is put back a moment after.
+                found.append(page.evaluate("""() => { const at = document.activeElement, box = at.getBoundingClientRect();
+                  return [at.innerText, box.top >= 0 && box.bottom <= innerHeight]; }"""))
+            return found
+        self.assertEqual(self.browse(look, "#sluice"), [["Drafts and the assay", True]] * 6)
+
     def test_on_a_phone_no_word_in_a_table_is_cut_in_two(self):
         cut = """() => { const found = [];
           for (const cell of document.querySelectorAll("#help-page th, #help-page td")) {

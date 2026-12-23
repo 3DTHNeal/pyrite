@@ -124,6 +124,28 @@ class SendOrder(Base):
         self.assertIn("profile/facts.md changed after the assay passed it", item["detail"])
         self.assertNotIn("files", server.INBOX_CAUSES["Check again"])
 
+    def test_check_again_says_when_its_the_assay_that_moved_on(self):
+        # Everyone with a ready draft sees this on the first day after an update that raises the checker's version (#705).
+        assay = "The assay was updated since it passed this."
+        ask = "Check it again before you send it."
+        for changed, said in ((["the assay"], f"{assay} {ask}"),
+                              (["resume.md"], f"resume.md changed after the assay passed it. {ask}"),
+                              (["resume.md", "profile/facts.md"], f"resume.md and profile/facts.md changed after the assay passed it. {ask}"),
+                              (["a.md", "b.md", "c.md"], f"a.md, b.md and c.md changed after the assay passed it. {ask}"),
+                              (["profile/facts.md", "the assay"], f"{assay} profile/facts.md changed after that pass. {ask}")):
+            with self.subTest(changed=changed):
+                self.conn.execute("DELETE FROM jobs")
+                job = self.ready("Halcyon", "strong", 90)
+                with mock.patch.object(server, "_changed_since_check", return_value=changed):
+                    state = server.build_state(self.conn, CFG)
+                item = next(o for o in state["orders"] if o["job_id"] == job)
+                self.assertEqual((item["kind"], item["detail"]), ("Check again", said))
+                self.assertEqual(f"{next(j for j in state['jobs'] if j['id'] == job)['changed_said']} {ask}", said)
+
+    def test_a_draft_that_hasnt_changed_has_nothing_to_say(self):
+        self.ready("Halcyon", "strong", 90)
+        self.assertEqual(server.build_state(self.conn, CFG)["jobs"][0]["changed_said"], "")
+
     def test_documents_says_a_changed_draft_needs_checking_where_the_verdict_goes(self):
         # Documents is where the verdict is (#306): a draft whose pass no longer covers it says so there too, rather
         # than showing no verdict at all.
@@ -260,15 +282,20 @@ class NotJudgedYet(Base):
         item, state = self.item()
         self.assertEqual((item["text"], item["action"], item["tab"], item["rank"]),
                          ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
-        self.assertIn("Run Claude now judges them", item["detail"])
-        # The cost leads, so a narrow window's two lines of it still say what pressing it spends, as an estimate (#552):
-        # three to judge, then up to three drafts at up to four calls each.
-        self.assertTrue(item["detail"].startswith("Uses your Claude plan: about 3 to 15 Claude calls by Pyrite's estimate, and "
-                                                  "can take a while."), item["detail"])
-        self.assertIn("still has to pass the assay", item["detail"])
+        # What it does and what it spends come first, so a narrow window's two lines of it say both (#552, #716): three to
+        # judge, then up to three drafts at up to four calls each. What it sends comes after, whole in the button's question.
+        self.assertEqual(item["detail"], "Claude judges them and drafts the best: about 3 to 15 calls on your plan. " + server.JUDGE_SENDS)
         # Above what setup still needs, since judging is what the morning is waiting on.
         kinds = [g["kind"] for g in state["inbox"]]
         self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
+
+    def test_one_posting_is_judged_alone_and_with_no_estimate_it_still_says_whose_plan(self):
+        self.conn.execute("DELETE FROM jobs WHERE source_id != 'p0'")
+        self.assertTrue(self.item()[0]["detail"].startswith("Claude judges it and drafts the best: about 1 to "), self.item()[0]["detail"])
+        for estimate in (None, {}, {"low": 0, "high": 0}):
+            with self.subTest(estimate=estimate):
+                item, = server._judge_order(self.item()[1]["jobs"], CFG, {}, {}, None, estimate)
+                self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {server.JUDGE_SENDS}")
 
     def test_more_than_a_run_takes_says_how_many_it_judges(self):
         item, _ = self.item()
@@ -331,10 +358,10 @@ class NotJudgedYet(Base):
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed", "detail": said}}):
             item = self.item()[0]
         self.assertIn(f"The last run failed, so fix this first: {said}", item["detail"])
-        self.assertNotIn("Uses your Claude plan", item["detail"])
+        self.assertNotIn("on your plan", item["detail"])
         self.assertEqual(item["action"], "run-claude")  # Once that's fixed, it's the way to try again.
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed", "detail": "", "stopped": True}}):
-            self.assertIn("Uses your Claude plan", self.item()[0]["detail"])  # One you stopped says nothing went wrong.
+            self.assertIn("on your plan", self.item()[0]["detail"])  # One you stopped says nothing went wrong.
 
     def test_a_run_refused_before_it_starts_is_said_on_the_item_too(self):
         # Claude Code signed out refuses the run before any is recorded, so the page says it where the button was pressed.
@@ -432,6 +459,9 @@ class Rounds(Base):
         self.assertEqual([o["kind"] for o in after], ["How it went"])
         self.assertNotEqual(after[0]["rank"], store.TODO_URGENT)
         self.assertEqual(after[0]["text"], "Brightwater: Technical, 2:00 PM")
+        # What to do is in the first words, before a phone cuts it off (#716).
+        self.assertEqual(after[0]["detail"], "Today, 2:00 PM. Write down what was asked and how it went.")
+        self.assertEqual(after[0]["own"], "Today, 2:00 PM.")
 
     def test_a_round_with_notes_is_done_and_one_long_past_is_left_alone(self):
         self.round(self.at(-1), notes="Asked about CAN bus timing.")
@@ -508,6 +538,26 @@ class Rounds(Base):
     def test_the_page_opens_the_tab_an_item_names(self):
         # And Overview for one that names none, rather than whichever tab an earlier item left open (QA round 2).
         self.assertIn('drawerTab = o.drawer || "overview"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
+
+
+class FollowUpWords(Base):
+    """#716: "Applied 15 days ago. Follow up" sat under a pill that says Follow up."""
+
+    def detail(self, **fields):
+        self.conn.execute("DELETE FROM jobs")
+        past = (date.today() - timedelta(days=2)).isoformat()
+        self.add(source_id="acme", company="Acme Robotics", next_action_date=past, **{"status": "applied", "next_action": "Follow up", **fields})
+        return next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Follow up")["detail"]
+
+    def test_it_says_when_and_adds_only_a_step_of_your_own(self):
+        applied = (datetime.now().astimezone() - timedelta(days=15)).isoformat()
+        for fields, said in (({"applied_at": applied}, "Applied 15 days ago."),
+                             ({"applied_at": applied, "next_action": "Call Dana back"}, "Applied 15 days ago. Call Dana back"),
+                             ({"applied_at": applied, "status": "responded"}, "Applied 15 days ago."),
+                             # With no day on record, the line isn't left empty.
+                             ({"applied_at": None}, "Follow up")):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.detail(**fields), said)
 
 
 class ReplyBeforeFollowUp(Base):

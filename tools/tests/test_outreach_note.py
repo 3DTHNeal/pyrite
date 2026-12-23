@@ -722,7 +722,7 @@ class OnThePanel(Panel):
             return block, buttons, page.evaluate("navigator.clipboard.readText()")
         block, buttons, copied = self.panel(look, "Overview")
         self.assertEqual(buttons, ["Copy"])  # Nothing to draft, and nothing it costs.
-        places = [block.index(part) for part in ("happy to answer.", "Add one thing you talked about, in your own words.",
+        places = [block.index(part) for part in ("happy to answer.", "After you paste it, add one thing you talked about.",
                                                  "Your notes, not in the note: They run a gantry line.", "Copy")]
         self.assertEqual(places, sorted(places))
         self.assertIn("Hi Dana,\n\nThank you for taking the time", copied)

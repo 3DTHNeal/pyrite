@@ -71,6 +71,20 @@ class Narrow(Seeded):
         self.assertEqual(at["title"][4], self.LONG)
         self.assertLessEqual(at["row"][3] - at["row"][1], 200)
 
+    def test_the_box_over_the_list_says_what_it_does_on_a_phone(self):
+        # In a bar of its own, with no column of ticks under it, it was a box and nothing else.
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            words = page.locator("#radar thead").get_by_text("Select all", exact=True)
+            seen = words.is_visible() if words.count() else False
+            named = page.locator("#radar thead").get_by_role("checkbox", name="Select all").count()
+            if seen:
+                words.click()
+                page.wait_for_function("() => document.querySelector('#radar thead input').checked")
+            return seen, named, page.locator("#radar tbody input:checked").count(), page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        self.assertEqual(self.browse(look, "#radar", width=390, height=844), (True, 1, 2, 0))
+        self.assertEqual(self.browse(look, "#radar", width=1280)[:3], (False, 1, 0))
+
     def test_a_wider_window_keeps_the_table(self):
         at = self.parts(1280)
         self.assertIsNotNone(at["score"])

@@ -331,9 +331,7 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
                 continue
             found.append({"rank": TODO_ROUND, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
                           "text": f"{row['company']}: {label(row)}",
-                          "own": f"{when}, over.",
-                          "detail": f"{when}, over. Note what was asked and how it went with How it went under Interviews, "
-                                    "while you remember: the next prep brief for this employer reads it."})
+                          "own": f"{when}.", "detail": f"{when}. Write down what was asked and how it went."})
             continue
         line = prep_line(row) if prep_line else ""
         # Today's is Act now. Tomorrow's leads the list too, since the evening before is when it's prepared (#558).

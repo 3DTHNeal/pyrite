@@ -324,6 +324,50 @@ class PrepFromInterviewing(InTheBrowser):
         self.assertEqual(focused["text"], "Read the brief")
 
 
+class OfferSaves(InTheBrowser):
+    """Saving on the Offer page turned the boxes into what was saved without a word, and left the keyboard on another
+    part's Save, where Enter would press it (#707)."""
+
+    def test_terms_and_notes_say_theyre_saved_and_keep_the_keyboard(self):
+        self.add(source_id="first", status="offer", company="Alder Motion", title="Firmware Engineer")
+        job = self.job("offer")
+
+        def look(page):
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            found = []
+            for box, value, save, part in (("input[aria-label^='Base pay from']", "158,000", "Save terms", "terms"),
+                                           ("textarea[aria-label^='Your notes on the offer']", "Four day week.", "Save notes", "notes")):
+                card.locator(box).fill(value)
+                card.get_by_role("button", name=save).focus()
+                page.evaluate("() => { window.saidLog = []; }")
+                page.keyboard.press("Enter")
+                card.locator(f"[data-open={part}]").wait_for()
+                page.wait_for_timeout(300)
+                found.append(page.evaluate("""() => [window.saidLog, document.activeElement.dataset.open || document.activeElement.textContent,
+                  document.activeElement.closest(".offer-card")?.dataset.offer]"""))
+            return found
+        self.assertEqual(self.browse(look, "#pipeline/offer"), [[["Terms saved."], "terms", str(job)], [["Notes saved."], "notes", str(job)]])
+
+    def test_a_box_you_went_on_to_while_it_saved_keeps_the_keyboard(self):
+        job = self.job("offer")
+
+        def look(page):
+            held = []
+            page.route("**/action", lambda route: held.append(route))
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            card.locator("input[aria-label^='Base pay from']").fill("158,000")
+            card.get_by_role("button", name="Save terms").click()
+            card.locator("textarea[aria-label^='Your notes on the offer']").focus()
+            page.keyboard.type("Four")
+            held[0].continue_()
+            # The page isn't drawn again under what you're typing, so what says it's saved is the announcement.
+            page.wait_for_function("() => document.getElementById('said').textContent === 'Terms saved.'")
+            return page.evaluate("() => [document.activeElement.tagName, document.activeElement.value]")
+        self.assertEqual(self.browse(look, "#pipeline/offer"), ["TEXTAREA", "Four"])
+
+
 class UndoPass(InTheBrowser):
     """r4 QA 2: Undo after P puts the open panel back as it was, says so, and keeps focus in the panel."""
 

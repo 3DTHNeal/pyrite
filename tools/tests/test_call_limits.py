@@ -390,7 +390,7 @@ class JudgeItem(Calls):
                 mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_run=2))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertIn("Claude calls by Pyrite's estimate, which your limit stops at 2, and can take a while", judge["detail"])
+        self.assertIn("calls on your plan, which your limit stops at 2.", judge["detail"])
 
 
 class Terminal(io.StringIO):

@@ -8,7 +8,7 @@ import unittest.mock as mock
 import support
 from support import CFG, LETTER, RESUME, WORKSPACE
 
-from pyrite import refresh, store, tasks
+from pyrite import checks, refresh, store, tasks
 from test_job_panel import HONEST, WARNED, Panel, node
 
 assert support  # imported first, for the throwaway workspace
@@ -80,8 +80,16 @@ class ReadItThenSendIt(Documents):
         self.assertTrue(self.draft(RESUME)["ok"])
         (self.folder / "resume.md").write_text(RESUME + "\n- Another line.\n", encoding="utf-8")
         said, buttons = self.panel(lambda page, _dialogs: (page.locator("#job-panel-documents .callout").first.inner_text(), page.evaluate(BUTTONS)))
-        self.assertIn("Changed since the assay passed it", said)
+        self.assertEqual(said.split("\n\n")[:2], ["Changed since the assay passed it", "resume.md changed after the assay passed it. Check it "
+                                                 "again before you send it."])
         self.assertEqual(buttons, ["Check again", "Edit"])
+
+    def test_a_draft_an_older_assay_passed_says_so_in_a_sentence(self):
+        # "the assay changed after this draft passed", with a small letter, was the first thing seen after an update (#705).
+        with mock.patch.object(checks, "CHECKER_VERSION", "1.0.0 + pyrite 1"):
+            self.assertTrue(self.draft(RESUME)["ok"])
+        said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .callout").first.inner_text())
+        self.assertIn("The assay was updated since it passed this. Check it again before you send it.", said)
 
     def test_a_job_with_no_draft_has_nothing_to_unfold(self):
         parts, buttons = self.panel(self.shown)

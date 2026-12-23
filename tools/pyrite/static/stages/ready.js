@@ -313,7 +313,7 @@ function readyRecheckDesk(job) {
   const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton([job.id], "Check again", "btn primary");
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. ${said}`),
+    h("p", {}, `${job.changed_said} That pass no longer covers what you'd send. ${said}`),
     h("div", { class: "row" }, act, stageTriage(job, "pass", "Pass"))));
 }
 
@@ -394,7 +394,7 @@ stagePage("ready", {
       send.length ? stageSection("In line", readyLineNote(),
         h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
       recheck.length ? stageSection("Check again first", "What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an update.",
-        h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
+        h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", job.changed_said), deadlinePill(job)] })))) : null,
       down.length ? stageSection("Posting down", "These can't be sent.",
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);

@@ -14,4 +14,4 @@
 - Help's tables no longer split a word in two on a narrow window (#572).
 - A certification or degree with a dash in its name, such as "Architect – Associate", keeps it when a resume is imported, rather than turning it into a comma (#306).
 - `pyrite open` no longer says Pyrite is open where there was no browser to open. It says so, and that `pyrite key` prints the link. Where `pdftotext` is missing, the hint has the Mac and Linux way to get it too (#306).
-- An arrow key in Help's Page box, or in Profile's Section box, on a narrow window changes the page and stays in the box, so the next press goes on from there (#683).
+- An arrow key in Profile's **Section** box, on a narrow window, changes the section and stays in the box, so the next press goes on from there (#683).

@@ -140,7 +140,7 @@ STEPS: tuple[dict[str, Any], ...] = (
     {"id": "companies", "group": "Your search", "label": "Companies to watch", "required": True, "fallback": None,
      "files": ("config",),
      "meanwhile": "By hand: [watch.*] and [[manual_check]] in profile/search.toml, and `pyrite sources` to test them.",
-     "why": "Pyrite reads these companies' job boards every morning.",
+     "why": "Pyrite reads these companies' job boards at each board check.",
      "writes": ("search.toml › [watch.*], [[manual_check]] and [workday] queries",)},
     {"id": "priorities", "group": "Your search", "label": "What comes first", "required": False, "fallback": "settings/ranking",
      "settings": "Cities and industries", "files": ("config",),

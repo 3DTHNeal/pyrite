@@ -153,8 +153,8 @@ class OnTheDashboard(Spend):
         run = state["spend"]["runs"]["claude"]
         self.assertEqual(run["low"], 3)
         item = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertTrue(item["detail"].startswith(f"Uses your Claude plan: about 3 to {run['high']} Claude calls by Pyrite's "
-                                                  "estimate, and can take a while."), item["detail"])
+        self.assertTrue(item["detail"].startswith(f"Claude judges them and drafts the best: about 3 to {run['high']} calls on your plan."),
+                        item["detail"])
         self.assertEqual(state["spend"]["daily"]["worst"], spend.worst_case(CFG))
 
     def test_every_claude_question_on_the_page_carries_its_estimate(self):

@@ -9,6 +9,7 @@ import unittest.mock as mock
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
+import test_announce
 from pyrite import pipeline, server, store
 from pyrite import score as scoring
 
@@ -243,6 +244,28 @@ class OnThePage(Base):
         text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
         self.assertIn("**Score** measures", text)
         self.assertIn("**Fit** is Claude's read", text)
+
+
+class InThePanel(test_announce.InTheBrowser):
+    """#593: where Score and Fit agree there's no lead line, and the heading was followed by a blank one."""
+
+    def test_nothing_under_why_it_ranks_here_is_blank_when_score_and_fit_agree(self):
+        ids = [self.add(source_id=fit, company=fit, title="Firmware Engineer", status="shortlisted", score=83, fit=fit, fit_reason="Same work.",
+                        score_reasons='["asks for what you listed +33: embedded"]') for fit in ("good", "stretch")]
+        self.conn.commit()
+
+        def look(page):
+            found = []
+            page.wait_for_function("() => state !== null")
+            for job in ids:
+                page.evaluate("(id) => { location.hash = `#job-${id}`; }", job)
+                page.wait_for_function("(id) => openJobId === id && document.querySelector('#drawer .rank-why')", arg=job)
+                found.append(page.evaluate("""() => [...document.querySelector("#drawer .rank-why").children]
+                  .map((el) => [el.tagName, el.innerText.trim().length > 0, el.getBoundingClientRect().height > 0])"""))
+            return found
+        agree, apart = self.browse(look, "")
+        self.assertEqual(agree, [["H3", True, True], ["P", True, True], ["DETAILS", True, True]])
+        self.assertEqual(apart, [["H3", True, True], ["DIV", True, True], ["P", True, True], ["DETAILS", True, True]])
 
 
 if __name__ == "__main__":
