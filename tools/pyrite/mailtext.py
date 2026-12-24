@@ -145,6 +145,7 @@ RECEIPT_SUBJECT = re.compile(
 _MATCHES = (r"if (?:your|you(?:'re| are)|there(?:'s| is)|it's|we (?:feel|think|believe|decide|find))\b[^.\n]{0,60}"
             r"\b(?:match(?:es)?|fit|selected|shortlisted)")
 _PROMISE = r"(?:\bwill|'ll)\b[^.\n]{0,30}\b(?:in touch|contact|reach out|get back|let you know|hear)"
+WE_PROMISE = re.compile(rf"\bwe\b[^.\n]{{0,10}}{_PROMISE}|\bwe'll\b[^.\n]{{0,30}}\b(?:in touch|contact|reach out|get back|let you know)\b", re.I)
 # What only a receipt says. "Thank you for applying" isn't here, since most rejections open with it.
 RECEIPT_TEXT = re.compile(
     r"\b(?:(?:received|got) your (?:application|resume|submission)|application (?:(?:has been|was|is) )?(?:successfully )?"
@@ -155,6 +156,19 @@ RECEIPT_TEXT = re.compile(
     r"|due to the (?:high |large )?volume"
     # "If your experience matches, we'll reach out": a promise about this application, not one about some other role.
     rf"|{_MATCHES}\b[^.\n]{{0,40}}{_PROMISE}|{_PROMISE}\b[^.\n]{{0,40}}\b{_MATCHES})\b",
+    re.I,
+)
+
+# What a mail can say around its thanks and still say nothing: a greeting, a sign-off, that it's automatic. A word such as
+# "but" after the thanks leads somewhere, so then it isn't only that.
+_ON = r"(?:(?!\b(?:but|however|unfortunately|and|we|you|please)\b)[^.!?,;:\n])"
+_AUTOMATIC = r"this is an auto(?:mated|matic)\b[^.!?,;\n]{0,60}"
+_NO_REPLIES = r"(?:so )?(?:please )?(?:do not|don't) (?:reply|respond)[^.!?,;\n]{0,60}"
+ONLY_THANKS = re.compile(
+    rf"(?:(?:dear|hi|hello|hey)\b{_ON}{{0,60}}|(?:thank you|thanks)(?: (?:so|very) much)?"
+    rf"(?: for (?:applying|your (?:application|interest)|submitting your application)\b{_ON}{{0,120}})?"
+    rf"|(?:(?:best|kind|warm|many) )?(?:regards|wishes|thanks)|best|sincerely|cheers|(?:the )?{_ON}{{1,60}} team"
+    rf"|if you(?:'re| are) not selected\b[^.!?\n]{{0,80}}|{_AUTOMATIC}(?:, {_NO_REPLIES})?|{_NO_REPLIES})[.!,]*",
     re.I,
 )
 
@@ -218,6 +232,11 @@ def _said(text: str) -> tuple[str, str]:
     return "\n".join(bad), "\n".join(good)
 
 
+def _says_nothing(sentence: str) -> bool:
+    """Whether a sentence could stand in any receipt: thanks and good manners, or a promise that hangs on an "if"."""
+    return ONLY_THANKS.fullmatch(sentence) is not None or bool(CONDITIONAL.search(sentence) and WE_PROMISE.search(sentence))
+
+
 def reply_kind(subject: str, text: str) -> str:
     """What a reply to an application most likely is: a rejection, a receipt, or a response from someone. "" when the
     words don't settle it, as with a vague subject and no text, or a language these rules don't read.
@@ -226,7 +245,9 @@ def reply_kind(subject: str, text: str) -> str:
     applying or interviewing. Beside someone asking you to talk now, they may be about something else, as in "we haven't
     filled this role yet and we'd love to interview you", so neither is claimed. A response's words win
     over a receipt's, so mail that's both is shown rather than left out. Either one in a sentence that only says what
-    may happen later doesn't count. A receipt is a claim that needs its own words: thanking you for applying isn't one."""
+    may happen later doesn't count. A receipt is a claim that needs its own words, in the text where there is any:
+    thanking you for applying isn't one, since anything can follow it, and nor is a subject over someone asking you to
+    talk (#845)."""
     subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
     text = WRAPPED.sub(" ", text)
     bad, good = _said(f"{subject}\n{text}")
@@ -237,4 +258,8 @@ def reply_kind(subject: str, text: str) -> str:
         return "" if response else REJECTION
     if response:
         return RESPONSE
-    return RECEIPT if RECEIPT_SUBJECT.search(subject) or RECEIPT_TEXT.search(text) else ""
+    if ACCOUNT_SUBJECT.search(subject):
+        return RECEIPT
+    receipt = RECEIPT_TEXT.search(text) or RECEIPT_SUBJECT.search(subject) and all(
+        map(_says_nothing, filter(None, map(str.strip, SENTENCE_END.split(text)))))
+    return RECEIPT if receipt and not ASKS_YOU.search(good) else ""

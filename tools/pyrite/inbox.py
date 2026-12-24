@@ -581,28 +581,44 @@ def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 
+def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The jobs whose whole title a text names. "Senior Data Analyst" doesn't name a Data Analyst too."""
+    words, found = _words(text), set()
+    for title in sorted({_words(job["title"]) for job in jobs}, key=len, reverse=True):
+        if title.strip() and title in words:
+            found.add(title)
+            words = words.replace(title, " | ")
+    return [job for job in jobs if _words(job["title"]) in found]
+
+
 def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
-    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on."""
+    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on. The subject
+    decides, then the text (#845)."""
     matched = [job for job in about if message.date >= _cutoff(job)]
-    named = [job for job in matched if _names_title(message.subject, job["title"])]
-    if matched and not named and _names_another_job(conn, matched, message.subject):
+    if not matched:
         return []
-    return named or _live_first(conn, matched, message)
+    named = _named_in(message.subject, matched)
+    if not named and _names_another_job(conn, matched, message.subject):
+        return []
+    if named:
+        return named
+    # A check may meet it again before it has read its text, or once the job it was about is answered.
+    have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
+                        (REPLY_DETECTED, message.detail())).fetchall()
+    kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail = ?", (message.detail(),)).fetchone() if have else None
+    ids = {job["id"] for job in matched}
+    in_text = {job["id"] for job in _named_in(message.text or (kept["excerpt"] or "" if kept else ""),
+                                              matched + [job for job in have if job["id"] not in ids])}
+    return [job for job in matched if job["id"] in in_text] if in_text else _live_first(matched, have)
 
 
-def _live_first(conn, matched: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """Mail that names no title is about the application still going at that employer, not one the board check marked
-    ghosted, maybe months ago (#747). A ghosted one gets it when its text names that title, or when no other there has
-    it: once the live one is answered, a check that reads the mail again finds only the ghosted one left."""
-    ghosted = [job for job in matched if job["status"] == "ghosted" and not _names_title(message.text, job["title"])]
-    if not ghosted:
-        return matched
-    ids = {job["id"] for job in ghosted}
-    others = [(job["id"], job["company"]) for job in matched if job["id"] not in ids]
-    others += conn.execute("SELECT jobs.id, company FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
-                           (REPLY_DETECTED, message.detail())).fetchall()
-    has_it = {job_id for job_id, _company in others}
-    taken = {company_key(company) for _job_id, company in others}
+    ghosted, maybe months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
+    answered, a check that reads the mail again finds only the ghosted one left."""
+    ids = {job["id"] for job in matched if job["status"] == "ghosted"}
+    others = [job for job in matched if job["id"] not in ids] + have
+    has_it, taken = {job["id"] for job in others}, {company_key(job["company"]) for job in others}
     return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
@@ -634,8 +650,9 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     for message in messages:
         about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
         targets = _belongs_to(conn, about, message)
-        # Every application there counts, since a receipt a minute older than the one it's for isn't mail about another.
-        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
+        # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
+        # for isn't mail about another.
+        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about)):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:

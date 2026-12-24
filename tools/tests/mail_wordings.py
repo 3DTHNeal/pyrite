@@ -77,6 +77,12 @@ RECEIPTS = (
     (YOURS, "This is an automatic message to confirm that your application was received. If you do not hear from us within four weeks, "
             "you have not been selected.", RECEIPT),
     ("You have successfully applied to Contoso", "", RECEIPT),
+    ("Thank you for applying to Contoso", "Hi Alex,\n\nThank you so much for applying to Contoso.\n\nKind regards,\nThe Contoso Team", RECEIPT),
+    ("Application received", "Thanks for your application!\nThis is an automated message, so please do not reply.", RECEIPT),
+    ("Thank you for applying to Contoso", "We received your application. Could you call me tomorrow?", ""),
+    # Its thanks lead somewhere, so its subject alone doesn't say what it is.
+    ("Thank you for applying to Contoso", "Thank you for applying. The team is on a break until May.", ""),
+    ("Thank you for applying to Contoso", "Thanks for applying, but the team is on a break until May.", ""),
     ("Verify your email", "Use this code to finish creating your candidate account.", RECEIPT),
 )
 
@@ -88,6 +94,8 @@ RESPONSES = (
     (YOURS, "The other role has gone, but we'd love to interview you for this one. Are you free on Tuesday?"),
     ("Quick question", "Hi Alex, I saw you applied. Do you have 15 minutes this week?"),
     (YOURS, "We received your application and would love to meet you. Let me know if Tuesday works for an interview."),
+    # A receipt's subject over someone who wants something (#845).
+    ("Thank you for applying to Contoso", "Thank you for applying. We'd like to meet you on Thursday."),
     (YOURS, "We are moving forward with your candidacy, and other candidates have already booked. Pick a time for your interview."),
 )
 # A real answer beside a word that rejections use: shown, and never called a rejection.

@@ -317,10 +317,10 @@ class ReplyMatching(InboxBase):
     def test_receipts_and_account_mail_are_not_replies(self):
         job = self.applied()
         self.scan(
-            mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!"),
-            mail("no-reply@us.greenhouse-mail.io", "Thank you for applying to Contoso"),
+            mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!", body="You can track your application here."),
+            mail("no-reply@us.greenhouse-mail.io", "Thank you for applying to Contoso", body=""),
             mail("Contoso <contoso@otp.workday.com>", "Reset your password for your candidate account"),
-            mail("sam@contoso.com", "We received your application"),
+            mail("sam@contoso.com", "We received your application", body="Hi Alex,\n\nThank you for applying!\n\nThe Contoso team"),
             mail("sam@contoso.com", "Your verification code"),
         )
         self.assertEqual(self.replies(job), [])
@@ -353,8 +353,59 @@ class ReplyMatching(InboxBase):
         first = self.applied()
         # It came a minute before the second application was logged, so it's older than that one's last update.
         second = self.applied(applied_at="2026-12-01T12:00:00+00:00", status_changed_at="2026-12-01T12:00:00+00:00")
-        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000"))
+        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000",
+                       body="We have received your application."))
         self.assertEqual((self.replies(first), self.replies(second)), ([], []))
+
+    def test_a_receipts_subject_over_a_real_reply_is_shown_however_soon_it_comes(self):
+        applied = datetime(2026, 11, 6, 12, tzinfo=UTC)
+        job = self.applied(applied_at=applied.isoformat(), status_changed_at=applied.isoformat())
+        soon = format_datetime(applied + timedelta(hours=5))
+        shown = ("Hi Alex, could you call me tomorrow?", "Thank you for applying. Could you call me tomorrow? Sam, 555-0100",
+                 "Thanks for applying! What are your salary expectations?")
+        hidden = ("Thank you for applying to Contoso.", "", "Thank you for applying! We've received your application and will be in touch.",
+                  "Dear Alex,\n\nThank you for applying to Contoso!\n\nBest regards,\nThe Contoso team",
+                  "Thank you for applying. This is an automated message, please do not reply.")
+        for text in shown + hidden:
+            with self.subTest(text):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM meta")
+                self.scan(mail("Contoso <jobs@contoso.com>", "Thank you for applying to Contoso", soon, body=text))
+                self.assertEqual(len(self.replies(job)), 1 if text in shown else 0)
+
+    def test_a_second_application_doesnt_make_a_receipt_of_mail_about_the_first(self):
+        first, second = datetime(2026, 10, 20, 12, tzinfo=UTC), datetime(2026, 11, 5, 12, tzinfo=UTC)
+        old = self.applied(title="Data Analyst", applied_at=first.isoformat(), status_changed_at=first.isoformat())
+        new = self.applied(title="Firmware Engineer", applied_at=second.isoformat(), status_changed_at=second.isoformat())
+        text = "We have received your application. The search for this role has ended."
+        self.scan(mail("Contoso <jobs@contoso.com>", "Your application for Data Analyst", format_datetime(second + timedelta(hours=3)), body=text),
+                  mail("Contoso <jobs@contoso.com>", "Your application for Firmware Engineer", format_datetime(second + timedelta(hours=4)), body=text))
+        self.assertEqual((len(self.replies(old)), self.replies(new)), (1, []))
+
+    def test_a_title_in_the_text_decides_when_the_subject_names_none(self):
+        no = "We won't be moving forward with your application"
+        cases = {
+            "one": (f"{no} for the Data\nAnalyst role.", [1, 0]),
+            "a longer title that holds the other": (f"{no} for Senior Data Analyst.", [0, 1]),
+            "neither": (f"{no}.", [1, 1]),
+            "both": (f"{no} for Data Analyst or Senior Data Analyst.", [1, 1]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                self.conn.execute("DELETE FROM meta")
+                jobs = [self.applied(title="Data Analyst"), self.applied(title="Senior Data Analyst")]
+                note = mail("Contoso <jobs@contoso.com>", "An update on your application", body=text)
+                self.scan(note)
+                self.assertEqual([len(self.replies(job)) for job in jobs], expected)
+                # Read again, with one of them answered, it goes nowhere new, and its text isn't read a second time.
+                self.scan(note)
+                self.assertFalse([command for command in self.fake.commands if command[-1] == inbox.BODY_FETCH])
+                answered = jobs[expected.index(1)]
+                store.set_status(self.conn, answered, "rejected")
+                self.scan(note)
+                self.assertEqual([len(self.replies(job)) for job in jobs], expected)
 
     def test_a_plain_subject_over_a_receipts_text_is_a_receipt(self):
         job = self.applied()
@@ -935,7 +986,7 @@ class GhostedByTheBoardCheck(InboxBase):
         for name, subject, body, on in (
                 ("names neither", no_title[1], "We'd love to schedule an interview with you.", ["live"]),
                 ("names the ghosted one", "Your interview for Staff Engineer", "What times work?", ["old"]),
-                ("names the ghosted one in its text", no_title[1], "We'd love to schedule an interview for Staff Engineer.", ["old", "live"]),
+                ("names the ghosted one in its text", no_title[1], "We'd love to schedule an interview for Staff Engineer.", ["old"]),
                 ("names the live one", "Your interview for Firmware Lead", "What times work?", ["live"])):
             with self.subTest(name):
                 old = self.gone(applied=130, down=60, title="Staff Engineer")
