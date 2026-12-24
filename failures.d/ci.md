@@ -9,3 +9,9 @@
 - **Symptom:** the failure review of December 20 changed the domain skill in headframe, and every session here went on loading the copy from December 16.
 - **Cause:** the copy had no record of what it was a copy of, and the review's steps don't end with copying it to each project.
 - **Rule:** Mirror, don't edit, covers an edit made here, and now a test does. Proposed: a review that changes a mirrored file opens the pull request in each project that holds a copy.
+
+### 2026-12-24 A browser test counted a line the page also says to a screen reader
+
+- **Symptom:** `test_second_copy.Page.test_back_up_now_says_once_when_the_second_copy_failed` failed now and then with `2 != 1`, 1 run in 12 or more on a busy computer.
+- **Cause:** it counted the words in the whole body, and `#said` repeats them for a screen reader 150 ms later, so the count hung on when it read.
+- **Rule:** proposed: a browser test waits for the last thing an action does before it counts what's there.
