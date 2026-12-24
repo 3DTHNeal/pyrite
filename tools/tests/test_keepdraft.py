@@ -476,7 +476,8 @@ class APassChangesOnlyWhatAWarningNamed(Stopping):
                     self.assertEqual(self.resume.read_text(encoding="utf-8").strip(), self.draft.strip())
                     self.assertEqual(notes.read_text(encoding="utf-8").strip() if notes.exists() else None, was_notes)
                     said = next(detail for kind, detail in self.said() if kind == "polished")
-                    self.assertIn("It changed 1 line in cover-letter.md.", said)
+                    self.assertIn(". It changed 1 line in cover-letter.md.", said)  # A sentence of its own.
+                    self.assertNotIn("..", said)
                     self.assertEqual("no warning named" in said, bool(back), said)
                     for file in back:
                         self.assertIn(file, said.partition("It also changed ")[2])

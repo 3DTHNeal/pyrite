@@ -131,8 +131,8 @@ class Kept:
                 raise ClaudeFailed(f"{name} changed when nothing asked for it, and couldn't be put back: {err}") from err
         return others
 
-    def cleared(self, others: list[str], copies: bool) -> str:
-        """What a pass that was kept changed, for the timeline: how many lines in each file, and which went back. With
+    def cleared(self, said_first: str, others: list[str], copies: bool) -> str:
+        """`said_first`, then what a pass that was kept changed, for the timeline: how many lines in each file, and which went back. With
         `copies`, each changed file's earlier version is kept where the draft editor keeps its own, to compare."""
         said, where = [], []
         for name in self.left():
@@ -149,7 +149,7 @@ class Kept:
             text += f" The version before is in {' and '.join(where)}."
         if others:
             text += f" It also changed {' and '.join(others)}, which no warning named, so {'that' if len(others) == 1 else 'those'} went back as before."
-        return text
+        return f"{said_first.rstrip('. ')}.{text}" if text else said_first
 
 
 def lines_changed(before: bytes | None, after: bytes | None) -> int:

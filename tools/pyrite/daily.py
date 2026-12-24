@@ -409,7 +409,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
-                log_event(conn, job_id, "polished", checks.polish_kept(asks, lost) + keep.cleared(others, copies=True))
+                log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=True))
                 conn.commit()
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.

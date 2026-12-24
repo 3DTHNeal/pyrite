@@ -458,7 +458,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
         checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
-            log_event(conn, job_id, "polished", checks.polish_kept(asks, lost) + keep.cleared(others, copies=False))
+            log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=False))
             conn.commit()
             return
         why = "added a title to check" if checked["ok"] else "failed it instead"
