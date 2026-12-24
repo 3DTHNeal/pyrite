@@ -667,7 +667,8 @@ INBOX_CAUSES = {
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer one of your applications. Open each to read it and log what it says.",
     "Act now": "Interviews today, and interviews and offers with a next step that's due.",
-    "Upcoming": "Interviews in the next week. Each opens the job's Documents, where its prep brief is.",
+    "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
+    "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
     "How it went": "Interviews that are over. Note what was asked and how it went while you remember: the next prep brief for that employer reads it.",
     "Wrap up": "What's still open after the offer you took.",
     "Follow up": "Applications due a follow-up note.",
@@ -935,16 +936,16 @@ def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
         order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
 
 
-def _round_orders(conn, preps: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-    """The interview rounds' to-do items. One coming up whose job has a prep brief opens the brief itself, on
-    Documents, rather than the top of the tab (#544)."""
+def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """The interview rounds' to-do items, and those for the next step of each job that heard back (#754). A round coming
+    up whose job has a prep brief opens the brief itself, on Documents, rather than the top of the tab (#544)."""
     found = interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps))
     folders = {row["id"]: row["app_folder"] for row in conn.execute("SELECT id, app_folder FROM jobs WHERE app_folder != ''")}
     for order in found:
         folder = folders.get(order["job_id"])
         if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
             order["focus"] = "prep"
-    return found
+    return found + interviews.step_orders(conn, jobs, {order["job_id"] for order in found}, bool(offers.standing(jobs)), today)
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -1133,7 +1134,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + _round_orders(conn, preps),
+                    + _round_orders(conn, preps, jobs, date.fromisoformat(today)),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
@@ -1554,7 +1555,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("Say which one.")
         which = int(raw or 0)
         if action == "add_round":
-            interviews.add_round(conn, job_id, fields)
+            tracking.add_round(conn, job_id, fields)
         elif action == "update_round":
             if "was" in body and "notes" in fields:
                 if not isinstance(body["was"], str):

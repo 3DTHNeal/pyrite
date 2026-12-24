@@ -845,6 +845,8 @@ async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
   // One to send asks you to read its draft, so it opens on that (#711).
   if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
+  // An interview with no day opens at the form that asks for it (#754).
+  if (o.focus === "round") return void await askRoundDay(o.job_id, false, sluiceIds, true);
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -853,6 +855,16 @@ async function openOrder(o, sluiceIds) {
     if (summary) {
       summary.scrollIntoView({ block: "start" });
       summary.focus();
+    }
+    return;
+  }
+  // A next step opens at its box, and an offer's answer day at the button that opens its terms (#754).
+  const sets = opened && { step: "#next-step input", terms: "#offer-terms button" }[o.focus];
+  if (sets) {
+    const box = $("drawer").querySelector(sets);
+    if (box) {
+      box.scrollIntoView({ block: "center" });
+      box.focus({ preventScroll: true });
     }
     return;
   }
@@ -3935,9 +3947,12 @@ function actionButtons(job, noteEl) {
 
 // Every status button but Pass, which has its own, offers Undo for ten seconds after, as Pass does.
 async function moveWithUndo(job, body) {
+  const asks = asksRoundDay(body);
+  if (asks) askRoundNext(job.id, true);
   try {
     await act(job.id, body, ["update"]);
   } catch (err) {
+    if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
     if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
     panelRefused("That didn't go through", err.message);
@@ -3947,7 +3962,15 @@ async function moveWithUndo(job, body) {
   if (!now) return;
   const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
     : `${job.company}: ${job.title} is now ${statusName(now)}.`;
-  toast(said, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+  toast(said, () => undoMove(job.id));
+}
+
+// Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
+async function undoMove(id) {
+  await api(`/api/job/${id}/action`, { action: "undo" });
+  if (roundAsked !== id) return;
+  roundAsked = null;
+  forgetDraft(id, ROUND_BOXES);
 }
 
 // After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
@@ -4310,7 +4333,7 @@ function offerTermsBlock(job) {
   const label = job.status === "offer" ? (rows.length ? "Change them on the Offer page" : "Write them down on the Offer page")
     : job.status === "accepted" && state.taken === job.id ? "Open the Offer page" : "";
   const go = label ? h("button", { class: "btn", type: "button", onclick: () => { closeDrawer(); showTab("pipeline/offer"); } }, label) : null;
-  return h("div", {}, h("h3", {}, job.status === "accepted" ? "The offer you took" : "The offer"),
+  return h("div", { id: "offer-terms" }, h("h3", {}, job.status === "accepted" ? "The offer you took" : "The offer"),
     rows.length ? h("dl", { class: "facts" }, rows.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))
       : h("p", { class: "muted" }, "Its terms aren't written down yet: the base pay, any bonus and equity, the start date and when they need an answer."),
     go ? h("div", { class: "row" }, go) : null);
@@ -5622,6 +5645,7 @@ let panelAsked = 0;
 // machine it opened the panel again, and took the address with it.
 async function openJob(id, list, advance = false, still = () => true) {
   const again = openJobId === id;
+  if (roundAsked !== id) roundAsked = null;
   if (!again) panelAsked += 1;
   const asked = panelAsked;
   const dropped = () => asked !== panelAsked || (again && openJobId !== id);
@@ -5709,7 +5733,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       stretchBlock(job),
       rankBlock(job),
       job.employer ? companyInterest(job.employer, job) : null,
-      h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
@@ -5865,8 +5889,29 @@ function roundMover(job, r) {
   return { button, form };
 }
 
+// The job whose Add a round form is open to ask its interview's day: Interview was just logged, or To do's Set a day
+// opened it. The move is on record already, so Not yet, or closing the panel, only puts the question away (#867).
+let roundAsked = null;
+let roundOfMove = false;  // Whether Interview asked, so the day is part of that move and Undo takes back both.
+const ROUND_BOXES = ["roundDay", "roundTime", "roundKind", "roundWho"];
+const asksRoundDay = (body) => body.action === "heard_back" && body.kind === "interview";
+
+// The panel asks it the next time it draws this job, on Overview, where the form is.
+function askRoundNext(id, ofMove) {
+  roundAsked = id;
+  roundOfMove = ofMove;
+  drawerTab = "overview";
+  focusOnOpen = { id, selector: ".add-round input[type=date]" };
+}
+
+async function askRoundDay(id, ofMove, list, advance) {
+  askRoundNext(id, ofMove);
+  return openJob(id, list, advance);
+}
+
 function roundsBlock(job) {
   if (!job.applied_at) return null;
+  const asked = roundAsked === job.id;
   const kinds = job.round_kinds || {};
   const list = (job.rounds || []).map((r) => {
     const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
@@ -5892,8 +5937,9 @@ function roundsBlock(job) {
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
   const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
   const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
+  if (asked) kind.value = "other";  // Not said yet, so it isn't put down as the first kind on the list.
   const roundError = h("p", { class: "error", role: "alert" });
-  const boxes = { roundDay: day, roundTime: time, roundKind: kind, roundWho: who };
+  const boxes = Object.fromEntries(ROUND_BOXES.map((field, i) => [field, [day, time, kind, who][i]]));
   const begun = keepForm(job.id, boxes);
   // A day box left empty, or holding a part of a date, gives no value: said in the box's own terms, with focus on it,
   // rather than as the server's YYYY-MM-DD (#577). Once added, the new round is said and takes focus.
@@ -5909,9 +5955,11 @@ function roundsBlock(job) {
       const [, number] = field.match(/^round(\d+)/) || [];
       return number && !had.has(Number(number));
     }));
+    roundAsked = null;
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
     if (!added) {
+      if (asked) roundAsked = job.id;
       $("drawer").querySelector(".add-round input[type=date]")?.focus();
       return;
     }
@@ -5919,14 +5967,26 @@ function roundsBlock(job) {
     if (!round) return;
     round.scrollIntoView({ block: "nearest" });
     round.focus();
-    announce(`Round added: ${[...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ")}.`);
+    const said = [...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ");
+    // Given in answer to Interview, it's part of that move, which Undo takes back whole.
+    if (asked && roundOfMove) toast(`${job.company}: ${said}.`, () => undoMove(job.id));
+    announce(`Round added: ${said}.`);
   };
+  const usual = "The next one becomes the next step, unless you wrote your own.";
+  const hint = h("p", { class: "muted" }, asked ? "When is it? Only the day is needed." : usual);
+  const notYet = asked ? h("button", { class: "btn small", type: "button", onclick: () => {
+    roundAsked = null;
+    forgetDraft(job.id, ROUND_BOXES);
+    [day.value, time.value, kind.selectedIndex, who.value] = ["", "", 0, ""];
+    [hint.textContent, roundError.textContent, notYet.hidden, adding.open] = [usual, "", true, false];
+    adding.querySelector("summary").focus();
+  } }, "Not yet") : null;
+  const adding = h("details", { class: "add-round", "aria-label": "Add a round", open: begun || asked }, h("summary", {}, "Add a round"),
+    h("div", { class: "stack" }, hint, h("div", { class: "row" }, day, time, kind), who,
+      h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round"), notYet), roundError));
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next one becomes the next step, unless you wrote your own."),
-        h("div", { class: "row" }, day, time, kind), who,
-        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
+    adding);
 }
 
 function peopleBlock(job) {
@@ -6223,6 +6283,7 @@ function pageBehind() {
 }
 
 function closeDrawer() {
+  roundAsked = null;
   panelAsked += 1;
   openJobId = null;
   focusOnOpen = null;

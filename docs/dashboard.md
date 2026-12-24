@@ -120,7 +120,7 @@ What can't wait leads. In order:
 
 1. A possible scam or reply, an interview today or tomorrow, an interview's or offer's next step, and anything closing within two days.
 2. The drafts to send, the morning's main action.
-3. The rest of the week's interviews under **Upcoming** and the rounds just over under **How it went**.
+3. The rest of the week's interviews, and offers to answer, under **Upcoming**, the rounds just over under **How it went**, and the jobs that heard back with nothing dated under **Set a day**.
 4. Blocked drafts, which one edit can make ready to send today, and what else closes within `decide_days`.
 5. The postings waiting to be judged.
 6. What setup still needs.
@@ -143,7 +143,8 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
-| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear |
+| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, such as the day an offer needs your answer by, unless a round that week covers the job |
+| **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. Once you've taken an offer, **Wrap up** covers these |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
@@ -278,7 +279,7 @@ It lists the applications you've sent that haven't heard back, and puts the ones
 
 The rest wait below, oldest first. Each row has a bar from the day you applied to today, with a line each week and a notch where its next step falls. The bar turns orange past the notch once the step is due, and a red notch marks when the posting came down.
 
-**Update status** on any row opens **Got a reply**, **Interview**, **Rejected**, **Ghosted** and **Withdraw**, and **Check mail and boards** at the top looks for replies and postings that came down now.
+**Update status** on any row opens **Got a reply**, **Interview**, **Rejected**, **Ghosted** and **Withdraw**. **Interview**, here, on Replied or in the panel, records the move at once, then opens **Add a round** to ask the day, which may be past. **Not yet** leaves it to To do's **Set a day**, and **Undo** takes back the move and the round together. **Check mail and boards** at the top looks for replies and postings that came down now.
 
 ### Replied
 

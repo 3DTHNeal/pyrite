@@ -117,7 +117,7 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 // A button that sends one action for a job, as the panel's buttons do, without opening it. `done` is what the toast
 // says afterwards, and `ask` a question to confirm first. While the request is out, the button is disabled.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
-// said to a screen reader as well as shown.
+// said to a screen reader as well as shown. Interview goes on to ask its day, in the job's panel.
 function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", undo = false, askNote = "" } = {}) {
   const button = h("button", { class: cls, type: "button", title, onclick: async () => {
     if (ask && !window.confirm(ask)) return;
@@ -132,8 +132,9 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       if (err.status === 409) await refresh();
       return;
     }
-    if (done) toast(done, undo ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : undefined);
+    if (done) toast(done, undo ? () => undoMove(job.id) : undefined);
     await refresh();
+    if (asksRoundDay(body)) return void await askRoundDay(job.id, true);
     if (focus) {
       if (done) announce(done);
       focusWhenDrawn(focus);

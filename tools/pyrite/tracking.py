@@ -294,27 +294,73 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
 
 
+def _kept(job) -> dict[str, Any] | None:
+    """What `keep_undo` kept for this job, or None."""
+    try:
+        kept = json.loads(job["undo"] or "null")
+    except ValueError:
+        return None
+    return kept if isinstance(kept, dict) else None
+
+
+def _moved_since(job, kept: dict[str, Any]) -> bool:
+    return any(job[key] != value for key, value in (kept.get("after") or {"status": kept.get("to")}).items())
+
+
+def _too_long_ago(kept: dict[str, Any]) -> bool:
+    at = datetime.fromisoformat(kept["at"])
+    return datetime.now(at.tzinfo) - at > timedelta(minutes=UNDO_MINUTES)
+
+
+def add_round(conn, job_id: int, fields: dict[str, Any]) -> None:
+    """Add an interview round. The day given right after Interview is part of that move, so its Undo takes back both
+    (#867)."""
+    job = get_job(conn, job_id)
+    kept = _kept(job)
+    if not kept or kept.get("to") != "interviewing" or _moved_since(job, kept) or _too_long_ago(kept):
+        interviews.add_round(conn, job_id, fields)
+        return
+    kept.setdefault("round_step", store.get_meta(conn, f"round_step:{job_id}"))
+    number = interviews.add_round(conn, job_id, fields)
+    job = get_job(conn, job_id)
+    row = conn.execute("SELECT * FROM rounds WHERE id = ?", (number,)).fetchone()
+    kept["rounds"] = [*kept.get("rounds", []), dict(row)]
+    kept["after"] = {key: job[key] for key in UNDO_FIELDS}
+    conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps(kept), job_id))
+
+
+def _drop_rounds(conn, job_id: int, kept: dict[str, Any]) -> None:
+    """Take off the rounds added with a move that's being undone, their timeline lines and the step they set."""
+    numbers = [row["id"] for row in kept["rounds"]]
+    interviews.release_rounds(conn, numbers)
+    conn.executemany("DELETE FROM rounds WHERE id = ?", [(number,) for number in numbers])
+    conn.execute("DELETE FROM events WHERE job_id = ? AND id > ? AND kind = 'round_added'", (job_id, kept["event"]))
+    conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
+    if kept.get("round_step") is not None:
+        store.set_meta(conn, f"round_step:{job_id}", kept["round_step"])
+
+
 def undo(conn, job_id: int) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
     most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
-    try:
-        kept = json.loads(job["undo"] or "null")
-    except ValueError:
-        kept = None
-    if not isinstance(kept, dict):
+    kept = _kept(job)
+    if kept is None:
         raise ValueError("Nothing to undo on this job. Use Back a stage or Reopen to move it.")
-    if any(job[key] != value for key, value in (kept.get("after") or {"status": kept.get("to")}).items()):
+    # A round added with the move that has notes or another time by now holds words of yours, so it isn't taken off.
+    added = kept.get("rounds") or []
+    if _moved_since(job, kept) or any(row not in interviews.rounds(conn, job_id) for row in added):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError("This job has changed since, so that can't be undone. Use Back a stage or Reopen to move it.")
-    at = datetime.fromisoformat(kept["at"])
-    if datetime.now(at.tzinfo) - at > timedelta(minutes=UNDO_MINUTES):
+    if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError("That was too long ago to undo. Use Back a stage or Reopen to move it.")
     fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
     if job["applied_at"] and not fields["applied_at"] and conn.execute(
             "SELECT 1 FROM rounds WHERE job_id = ? UNION SELECT 1 FROM people WHERE job_id = ?", (job_id, job_id)).fetchone():
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
+    if added:
+        _drop_rounds(conn, job_id, kept)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
     marks = ",".join("?" * len(UNDONE_KINDS))

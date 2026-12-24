@@ -2,6 +2,7 @@
 reply detection by their addresses, a calendar file for a round or a next step, and pausing the daily runs."""
 import contextlib
 import io
+import json
 import threading
 import unittest.mock as mock
 from contextlib import closing
@@ -11,7 +12,7 @@ from pathlib import Path
 import support
 from support import CFG, Base, ClaudeRun, OnThePage
 
-from pyrite import cli, inbox, interviews, mail, server, store
+from pyrite import cli, inbox, interviews, mail, server, store, tracking, worksearch
 
 assert support  # imported first, for the throwaway workspace
 
@@ -273,6 +274,214 @@ class OnTheJobsPanel(OnThePage, ClaudeRun):
         self.assertEqual((focus, still_open), (str(self.first), False))
         (found,) = interviews.rounds(self.conn, self.job)
         self.assertEqual((found["at"], found["notes"]), (later, "Bring the rig."))
+
+
+class MoveAndItsDay(Dated):
+    """#867: Interview records the move at once and then asks its day, so its Undo takes back the two together."""
+
+    def setUp(self):
+        super().setUp()
+        self.job = self.add(company="Tessellate Robotics")
+        store.set_status(self.conn, self.job, "applied")
+        self.before = self.seen()
+        self.act(action="heard_back", kind="interview")
+
+    def act(self, **body):
+        server.apply_action(self.conn, self.job, body, CFG)
+
+    def seen(self):
+        job = store.get_job(self.conn, self.job)
+        return ({key: job[key] for key in tracking.UNDO_FIELDS}, interviews.rounds(self.conn, self.job),
+                [tuple(row) for row in self.conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind != 'undone'", (self.job,))],
+                store.get_meta(self.conn, f"round_step:{self.job}"))
+
+    def test_undo_takes_back_the_move_and_the_round(self):
+        for day in (SOON, (TODAY - timedelta(days=4)).isoformat()):
+            with self.subTest(day=day):
+                self.act(action="add_round", fields={"at": day, "kind": "phone_screen"})
+                self.assertEqual(len(interviews.rounds(self.conn, self.job)), 1)
+                self.act(action="undo")
+                self.assertEqual(self.seen(), self.before)
+                self.assertEqual(worksearch.undated(self.conn), [])
+                self.act(action="heard_back", kind="interview")
+
+    def test_a_step_written_before_is_back_too(self):
+        self.act(action="undo")
+        self.act(action="next_action", text="Ask Dana about travel", date=LATER)
+        before = self.seen()
+        self.act(action="heard_back", kind="interview")
+        self.act(action="add_round", fields={"at": SOON})
+        self.act(action="undo")
+        self.assertEqual(self.seen(), before)
+
+    def test_what_you_did_to_the_round_since_isnt_lost(self):
+        def noted(number):
+            self.act(action="update_round", id=number, fields={"notes": "Asked about CAN bus timing."})
+
+        def moved(number):
+            self.act(action="update_round", id=number, fields={"at": LATER})
+        for change in (noted, moved):
+            with self.subTest(change=change.__name__):
+                self.act(action="add_round", fields={"at": SOON})
+                (made,) = interviews.rounds(self.conn, self.job)
+                change(made["id"])
+                with self.assertRaisesRegex(ValueError, "changed since"):
+                    self.act(action="undo")
+                self.assertEqual(len(interviews.rounds(self.conn, self.job)), 1)
+                self.conn.execute("DELETE FROM rounds")
+                self.conn.execute("UPDATE jobs SET status = 'applied', next_action = 'Follow up'")
+                self.act(action="heard_back", kind="interview")
+
+    def test_a_round_that_isnt_the_moves_stays(self):
+        # One booked before the move, and one added to a job that moved long ago, aren't part of it.
+        self.act(action="undo")
+        self.act(action="add_round", fields={"at": SOON, "kind": "recruiter"})
+        self.act(action="heard_back", kind="interview")
+        self.act(action="add_round", fields={"at": LATER, "kind": "onsite"})
+        self.act(action="undo")
+        self.assertEqual([r["kind"] for r in interviews.rounds(self.conn, self.job)], ["recruiter"])
+        self.act(action="heard_back", kind="interview")
+        kept = json.loads(store.get_job(self.conn, self.job)["undo"])
+        kept["at"] = (datetime.now(UTC) - timedelta(minutes=tracking.UNDO_MINUTES + 1)).isoformat()
+        self.conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps(kept), self.job))
+        self.act(action="add_round", fields={"at": LATER, "kind": "final"})
+        with self.assertRaises(ValueError):
+            self.act(action="undo")
+        self.assertEqual(len(interviews.rounds(self.conn, self.job)), 2)
+
+    def test_a_round_added_after_another_move_isnt_part_of_it(self):
+        self.act(action="heard_back", kind="offer")
+        self.act(action="add_round", fields={"at": SOON})
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.act(action="undo")
+        self.assertEqual(len(interviews.rounds(self.conn, self.job)), 1)
+
+    def test_a_round_that_cant_be_added_leaves_the_moves_undo(self):
+        with self.assertRaises(ValueError):
+            self.act(action="add_round", fields={"at": "soon"})
+        self.act(action="undo")
+        self.assertEqual(self.seen(), self.before)
+
+    def test_an_interview_taken_off_the_record_doesnt_come_back_for_the_next_round(self):
+        self.act(action="add_round", fields={"at": TODAY.isoformat()})
+        (made,) = interviews.rounds(self.conn, self.job)
+        self.conn.execute("INSERT INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                          (f"round-{made['id']}", TODAY.isoformat(), store.now()))
+        self.act(action="undo")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM work_search_off").fetchone()[0], 0)
+
+
+class AskedForItsDay(OnThePage, ClaudeRun):
+    """#867: the same form opens from Waiting to hear, Replied, the panel and To do, with the day in focus."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ?, next_action = 'Follow up', next_action_date = ? WHERE id = ?",
+                          (store.now(), (date.today() + timedelta(days=5)).isoformat(), self.job))
+        self.conn.commit()
+
+    FOCUS = "() => document.activeElement.getAttribute('aria-label')"
+
+    def asked(self, page):
+        page.wait_for_function("() => document.activeElement.getAttribute('aria-label') === \"Round's day\"")
+        self.assertTrue(page.locator("#drawer .add-round button:text-is('Not yet')").is_visible())
+        # The move is on record before the day is asked.
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "interviewing")
+
+    def press(self, page, where):
+        if where == "panel":
+            page.click(".job-actions details.more > summary")
+            page.click(".job-actions button:text-is('Interview')")
+        elif where == "waiting":
+            page.click("#stage-page button:text-is('Update status')")
+            page.click("#stage-page button:text-is('Interview')")
+        elif where == "replied":
+            page.click("#stage-page button:text-is('Interview')")
+        else:
+            page.click("#orders button.order:has-text('Set a day')")
+
+    def test_a_day_given_books_it_and_undo_takes_back_both(self):
+        past = (date.today() - timedelta(days=3)).isoformat()
+        for where, address in (("panel", f"#job-{self.job}"), ("waiting", "#pipeline/waiting")):
+            with self.subTest(where=where):
+                def look(page, dialogs, where=where):
+                    self.press(page, where)
+                    self.asked(page)
+                    page.fill("#drawer .add-round input[type=date]", past)
+                    page.click("#drawer .add-round button:text-is('Add round')")
+                    page.wait_for_selector("#drawer li.round")
+                    rounds = interviews.rounds(self.conn, self.job)
+                    page.wait_for_function("() => document.querySelector('#toast').textContent.includes('Interview,')")
+                    page.click("#toast button:text-is('Undo')")
+                    page.wait_for_selector("#drawer li.round", state="detached")
+                    return [r["at"] for r in rounds], page.locator("#drawer .add-round[open]").count(), dialogs
+                at, still_open, dialogs = self.on_page(look, address)
+                self.assertEqual((at, still_open, dialogs), ([past], 0, []))
+                self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
+                self.assertEqual(interviews.rounds(self.conn, self.job), [])
+
+    def test_not_yet_closes_the_form_and_keeps_the_move(self):
+        for where, status, address in (("waiting", "applied", "#pipeline/waiting"), ("replied", "responded", "#pipeline/replied"),
+                                       ("to do", "interviewing", "")):
+            with self.subTest(where=where):
+                self.conn.execute("UPDATE jobs SET status = ?, next_action = '', next_action_date = NULL WHERE id = ?", (status, self.job))
+
+                def look(page, dialogs, where=where):
+                    self.press(page, where)
+                    self.asked(page)
+                    page.click("#drawer .add-round button:text-is('Not yet')")
+                    focus = page.evaluate("() => document.activeElement.textContent")
+                    page.evaluate("look()")
+                    return focus, page.locator("#drawer .add-round[open]").count(), page.locator("#drawer button:text-is('Not yet'):visible").count()
+                self.assertEqual(self.on_page(look, address), ("Add a round", 0, 0))
+                self.assertEqual(store.get_job(self.conn, self.job)["status"], "interviewing")
+
+    def test_from_documents_it_opens_overview_where_the_form_is(self):
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            self.press(page, "panel")
+            self.asked(page)
+        self.on_page(look, f"#job-{self.job}")
+
+    def test_a_day_given_from_to_do_is_no_part_of_a_move_so_offers_no_undo(self):
+        # The move may be weeks old, when its Undo would only be refused.
+        self.conn.execute("UPDATE jobs SET status = 'interviewing', next_action = '', next_action_date = NULL WHERE id = ?", (self.job,))
+
+        def look(page, dialogs):
+            self.press(page, "to do")
+            self.asked(page)
+            page.fill("#drawer .add-round input[type=date]", (date.today() + timedelta(days=2)).isoformat())
+            page.click("#drawer .add-round button:text-is('Add round')")
+            page.wait_for_selector("#drawer li.round")
+            page.wait_for_function("() => document.querySelector('#said').textContent.includes('Round added')")
+            return page.locator("#toast button:visible").count()
+        self.assertEqual(self.on_page(look), 0)
+
+    def test_to_do_opens_a_step_at_its_box_and_an_offers_answer_day_at_its_terms(self):
+        soon = (date.today() + timedelta(days=4)).isoformat()
+        for status, step, day, kind, words in (("responded", "", None, "Set a day", "Next step"), ("offer", "", None, "Set a day", "Write them down on the Offer page"),
+                                               ("offer", "Call Dana", None, "Set a day", "Next step"), ("interviewing", "Panel", soon, "Upcoming", "Next step")):
+            with self.subTest(status=status, step=step):
+                self.conn.execute("UPDATE jobs SET status = ?, next_action = ?, next_action_date = ? WHERE id = ?", (status, step, day, self.job))
+
+                def look(page, dialogs, kind=kind):
+                    page.click(f"#orders button.order:has-text('{kind}')")
+                    page.wait_for_function("() => document.activeElement.closest('#next-step, #offer-terms')")
+                    return page.evaluate("() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent")
+                self.assertEqual(self.on_page(look), words)
+
+    def test_a_redraw_keeps_the_question_and_closing_the_panel_drops_it(self):
+        def look(page, dialogs):
+            self.press(page, "panel")
+            self.asked(page)
+            with closing(store.connect(self.root / "t.db")) as other:
+                other.execute("UPDATE jobs SET notes = 'Moved on' WHERE id = ?", (self.job,))
+                other.commit()
+            page.evaluate("look()")
+            kept = page.evaluate(self.FOCUS), page.locator("#drawer button:text-is('Not yet')").is_visible()
+            page.evaluate("async (id) => { closeDrawer(); await openJob(id); }", self.job)
+            return kept, page.locator("#drawer .add-round[open]").count()
+        self.assertEqual(self.on_page(look, f"#job-{self.job}"), (("Round's day", True), 0))
 
 
 class CountedAsInterviews(Dated):
