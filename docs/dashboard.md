@@ -31,7 +31,9 @@ A rail down the left names every view: **To do** first, then **Pipeline** with e
 
 Each shows a count where one helps, such as how many things need you beside To do, **Pipeline** opens the board with every stage side by side, and a stage under it opens that stage's own page ([The stage pages](#the-stage-pages)). To do also has the key numbers on one line beside its name, each with its detail in a tooltip.
 
-On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them. On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search and Sort stay on top there, and **Filters** beside Sort holds the rest, with how many are set.
+On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them. Track moves too when long titles are short of room.
+
+On a phone's width each posting is a block instead: its title, then company, place and pay, its marks, and its Priority beside **Tailor** and **Pass**. Search and Sort stay on top there, and **Filters** beside Sort holds the rest, with how many are set. A short window, such as a laptop's at 200% zoom, keeps the filters there too. **How these work**, among the filters, says what each limit keeps.
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed.
 

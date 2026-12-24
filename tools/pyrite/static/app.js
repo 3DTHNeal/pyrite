@@ -1568,22 +1568,27 @@ const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], [
 // Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
 // box keeps its value and what listens to it.
 const RADAR_PICKS = ["radar-track", "radar-manages", "radar-place", "radar-show"];
-const radarNarrow = matchMedia("(max-width: 640px)");
+// A short window, such as a laptop's at 200% zoom or a phone on its side, is the same. style.css has this query too.
+const radarNarrow = matchMedia("(max-width: 640px), (max-height: 480px) and (max-width: 1000px)");
 function placeRadarFilters() {
   const narrow = radarNarrow.matches;
   const bar = document.querySelector("#view-radar .filters");
   const fold = $("radar-limits");
   const note = document.querySelector("#view-radar .radar-note");
+  const held = bar.contains(document.activeElement) || fold.contains(document.activeElement) ? document.activeElement : null;
   $("radar-picks").hidden = !narrow;
   if (narrow) {
     $("radar-picks").append(...RADAR_PICKS.map($));
     bar.insertBefore(fold, $("radar-count"));
-    fold.append(note);
+    $("radar-how").append(note);
   } else {
     RADAR_PICKS.forEach((id) => bar.insertBefore($(id), $("radar-sort")));
     bar.after(fold);
     fold.after(note);
   }
+  // Moving a box drops focus from it, so zooming in or turning a phone would lose your place in the filters.
+  // One that's now in a shut fold hands it to the fold's own line.
+  if (held) (held.checkVisibility() ? held : fold.querySelector("summary")).focus({ preventScroll: true });
 }
 
 function showAllProspects() {
@@ -1781,15 +1786,21 @@ function passEmployerButton(job) {
 }
 
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
-// under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. It
-// measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
+// under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. Track
+// folds as well when a title is squeezed to three lines. It measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
 // the last fold, as on a phone, the table scrolls sideways under the buttons.
 const RADAR_FOLDS = ["track-folded", "signals-folded", "posted-folded"];
+const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Track for.
 function fitRadar() {
   const table = $("radar");
   const frame = table.parentElement;
   if (!frame.clientWidth) return;  // Hidden, so fitted once it's shown.
   table.classList.remove(...RADAR_FOLDS);
+  // The table fits by squeezing the title first, the one column a posting is picked by. Only Track gives way to that:
+  // the marks and the date under a title would make its row taller than the wrapping did.
+  const titles = [...table.querySelectorAll("td:nth-child(5) .linkish")];
+  const room = titles.length ? titles[0].parentElement.clientWidth : 0;  // None on a phone, where a row is a block.
+  if (room > 0 && room < RADAR_TITLE && titles.some((title) => title.clientHeight > 50)) table.classList.add(RADAR_FOLDS[0]);
   for (const fold of RADAR_FOLDS) {
     if (frame.scrollWidth <= frame.clientWidth) break;
     table.classList.add(fold);
