@@ -18,7 +18,7 @@ profileStep("interview", {
       placeholder: "A role, or a kind of work such as hiring", "aria-label": "What the interview is about" }), "input", (e) => { memo.about = e.target.value; });
     if (!memo.about) memo.about = about.value;
     const questions = found.questions.map((q) => profileField(q,
-      on(h("textarea", { rows: 3, disabled: off, "aria-label": q }, memo.answers[q] || ""), "input", (e) => { memo.answers[q] = e.target.value; })));
+      on(h("textarea", { rows: 3, disabled: off, "aria-label": q }, memo.answers[q] || ""), "input", (e) => { memo.answers[q] = e.target.value; memo.unasked = true; })));
     const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: () => profileAskForFacts(memo, {
       kind: "interview", about: about.value,
       answers: found.questions.filter((q) => (memo.answers[q] || "").trim()).map((q) => ({ question: q, answer: memo.answers[q] })),

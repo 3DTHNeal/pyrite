@@ -37,17 +37,11 @@ profileStep("skills", {
         added.length ? h("div", { class: "stack" }, h("small", { class: "muted" }, "To approve when you save"), h("div", { class: "profile-chips" }, added)) : null);
     };
 
-    const field = h("input", { type: "text", placeholder: "A term that's true of you", "aria-label": "A term that's true of you", disabled: off });
-    const add = () => {
-      const term = field.value.trim();
-      if (!term) return;
+    const adder = profileAdder(ctx, "A term that's true of you", "Approve", (term) => {
       if (!form.add.includes(term)) form.add.push(term);
-      field.value = "";
-      field.focus();
       draw();
       changed();
-    };
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    });
 
     draw();
     changed();
@@ -57,7 +51,7 @@ profileStep("skills", {
           h("h3", { class: "profile-sub" }, "Approved terms"),
           h("small", { class: "muted" }, "The fact check blocks a specialist word in a resume unless your facts or this list has it. Drafts read this list a word at a time."),
           list,
-          h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: add }, "Approve"))),
+          adder),
         review,
         profileTextEditor("terms")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Before you approve one"),
