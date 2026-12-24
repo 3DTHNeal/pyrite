@@ -431,6 +431,7 @@ _NOT_THERE = re.compile(r"\b(?:not|no|except|excluding|excludes?|other than|outs
 # Places it doesn't name: "Austin, TX, +2 more".
 _MORE = re.compile(r"(?:\bplus )?(?:\+ ?\d{1,3}|\b\d{1,3} (?:more|others?|additional))\b[^,|;]*"
                    r"|\b(?:multiple|various|other) (?:locations|places|cities|sites)\b", re.I)
+_NOWHERE = re.compile(r"(?:remote|anywhere|home|hybrid|work)\W*$", re.I)
 _US_FIRST = re.compile(r"\s*(?:US|USA|United States)\b", re.I)
 _REMOTE = re.compile(r"\bremote\b", re.I)
 _WIDE = re.compile(r"^(?:europe|eu|emea|apac|latam|asia|north america|latin america)$", re.I)
@@ -456,8 +457,9 @@ def _run_on() -> re.Pattern[str]:
 
 
 def _apart(capitals: bool, run: re.Match[str]) -> str:
-    """The state and a comma, so the country is a part of its own. "REMOTE IN USA", all in `capitals`, is in no one state."""
-    word = capitals and run[2] in ("IN", "OR", "ME") and not run[1]
+    """The state and a comma, so the country is a part of its own. "Remote IN USA" is in no one state, nor is anything with
+    a word for its code where it's all in `capitals`, unless a comma says so."""
+    word = run[2] in ("IN", "OR", "ME", "OK", "HI") and ((capitals and not run[1]) or _NOWHERE.search(run.string, max(0, run.start() - 20), run.start()))
     return run[0] if word else f"{run[1] or ''}{run[2]}, "
 
 
@@ -529,16 +531,17 @@ def _in_states(place: str) -> list[dict[str, Any]]:
     # "Bethesda, Montgomery County, MD" is the town. A county alone beside its state is all there is to go on.
     parts = [part for part in parts if not re.search(r"\bcounty$", part, re.I)] if len(parts) > 2 else parts
     states = [_state(part) for part in parts]
-    # "Delaware, OH", "New York, NY" and "Washington, DC" are towns with a state's name. "Texas, Florida" is two states.
+    # "Delaware, OH", "New York, NY" and "Washington, DC" are towns with a state's name. "Texas, Florida" is two states, as
+    # "Texas, FL" is once the Census list is here to say Florida has no Texas.
     for at in range(len(parts) - 1):
-        beside = states[at + 1]
-        if states[at] and beside and len(parts[at]) > 2 and (len(parts[at + 1]) == 2 or beside in (states[at], "DC")):
+        held, beside = states[at], states[at + 1]
+        if held and beside and len(parts[at]) > 2 and (held == beside or (held, beside) == ("WA", "DC")
+                                                       or (len(parts[at + 1]) == 2 and (not have() or points(parts[at], beside)))):
             states[at] = None
-    # The other way about, "US, NY, New York" and "US, DC, Washington" end in the town.
-    if _US_FIRST.match(place):
+    # The other way about, "US, NY, New York" and "US, DC, Washington" end in the town, but not "US, NY, New York State".
+    if _US_FIRST.match(place) and not said.search(place):
         for at in range(1, len(parts)):
-            before = states[at - 1]
-            if before and len(parts[at - 1]) == 2 < len(parts[at]) and before in (states[at], "DC"):
+            if len(parts[at - 1]) == 2 and (states[at - 1], parts[at].lower()) in (("NY", "new york"), ("DC", "washington")):
                 states[at] = None
     if not any(states):
         return []
