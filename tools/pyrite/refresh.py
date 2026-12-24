@@ -296,6 +296,7 @@ def begin(conn, job_id: int, which: str = RESUME_KIND, ask: str = "") -> None:
     if which not in KINDS:
         raise ValueError(f"Unknown kind of rewrite {which!r}.")
     ask = clean_ask(ask)
+    keepdraft.mend(conn, job_id)  # Now, or the line saying an earlier one was killed would come after this one's start and read as this one's (#898).
     claude_code.claim(conn, job_id, lambda c, job: refusal(c, job, which), KINDS[which].started, f"{ASKED}{ask}" if ask else "")
 
 

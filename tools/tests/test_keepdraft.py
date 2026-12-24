@@ -344,6 +344,9 @@ class NeverOverSomethingNewer(Stopping):
                 self.assertEqual(self.resume.read_text(encoding="utf-8"), "# Mine\n")
                 self.assertIn(earlier, self.aside().values())
                 self.assertIn("your version stays", self.lines()[-1])
+                self.assertIn("The earlier version is in set-aside/", self.lines()[-1])
+                # Only the clock told it from the run's own, which goes on while the computer sleeps, so it says so (#898).
+                self.assertEqual("If you didn't change it, the run did" in self.lines()[-1], tools)
                 self.assertSettled()
                 self.resume.write_text(self.draft, encoding="utf-8")
                 self.pass_it()
@@ -500,6 +503,75 @@ class CheckedAgainAfterAKill(Stopping):
         self.assertEqual((self.row()["status"], self.verdict()), ("ready", was))
         self.open()
         self.assertReady(self.text)
+
+
+class TheListAfterAKill(Stopping):
+    """Where each draft stands is settled before To do and the run's queue read it, not when its panel opens (#898)."""
+
+    def killed_clearing(self, step="verdict"):
+        self.does = self.tailor
+        self.runs(step, 2, self.draft + DASHED, self.draft + BAD, killed=True)
+
+    def test_the_draft_that_passed_is_ready_without_its_panel_opened(self):
+        for step in ("claude", "check", "verdict"):
+            with self.subTest(step):
+                self.killed_clearing(step)
+                keepdraft.mend_all(self.conn)
+                self.assertReady(self.draft + DASHED)
+                self.assertSettled()
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+
+    def test_the_dashboards_state_settles_it_first(self):
+        self.killed_clearing()
+        self.assertEqual(self.row()["status"], "needs_fix")
+        with mock.patch.object(server, "connect", return_value=self.conn), \
+                mock.patch.object(server, "closing", contextlib.nullcontext), mock.patch.object(server, "load_config", return_value=CFG), \
+                mock.patch.object(server.recheck, "by_itself", return_value=False):
+            job = next(job for job in server._state_now()["jobs"] if job["id"] == self.job)
+        self.assertEqual(job["status"], "ready")
+        self.assertSettled()
+
+    def test_the_daily_run_asks_claude_nothing_about_it(self):
+        self.killed_clearing()
+        with mock.patch.object(claude_code, "run_process", side_effect=AssertionError("asked")):
+            daily.run(self.conn, CFG, claude="claude")
+        self.assertReady(self.draft + DASHED)
+
+    def test_a_run_still_going_keeps_its_draft(self):
+        with drafthold.holding(self.conn, self.job, drafthold.RUN), \
+                keepdraft.writing(self.conn, self.folder, ["resume.md"], job_id=self.job):
+            self.resume.write_text(HALF, encoding="utf-8")
+            keepdraft.mend_all(self.conn)
+            self.assertEqual(self.resume.read_text(encoding="utf-8"), HALF)
+
+    def test_one_that_cant_be_put_back_yet_stops_no_state(self):
+        self.killed_clearing()
+        with mock.patch.object(pipeline, "_restore", side_effect=PermissionError("open in Word")):
+            keepdraft.mend_all(self.conn)
+        keepdraft.mend_all(self.conn)
+        self.assertReady(self.draft + DASHED)
+
+
+class ARewriteAfterAKilledOne(Stopping):
+    """A new rewrite is going while it goes, though what the killed one left is said as it starts (#898)."""
+
+    def test_it_says_running_and_the_old_ones_line_comes_before_it(self):
+        self.does = lambda: (refresh.begin(self.conn, self.job), refresh.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertReadyFirst()
+        self.runs("check", 1, self.draft + GOOD, killed=True)
+        refresh.begin(self.conn, self.job)
+        self.assertEqual(refresh.states(self.conn)[self.job]["state"], "running")
+        kinds = [kind for kind, _ in self.said()]
+        self.assertLess(len(kinds) - 1 - kinds[::-1].index(refresh.FAILED), len(kinds) - 1 - kinds[::-1].index(refresh.KINDS[refresh.RESUME_KIND].started))
+        with drafthold.holding(self.conn, self.job, drafthold.REWRITE):  # As its run claims the draft.
+            self.assertEqual(refresh.states(self.conn)[self.job]["state"], "running")
+        self.assertEqual(kinds, [kind for kind, _ in self.said()])
+
+    def assertReadyFirst(self):
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
 
 
 class WhatReadsTheFolder(Stopping):

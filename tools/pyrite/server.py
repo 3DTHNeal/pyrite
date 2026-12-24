@@ -1416,11 +1416,14 @@ class SharedState:
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
         cfg = load_config()
-        try:
-            recheck.by_itself(conn, cfg)
-        except Exception:  # The page never goes without its state for it: the drafts stay marked for Check all.
-            conn.rollback()
-            traceback.print_exc()
+        # What a killed run left of a draft is settled first, or To do would list it as it isn't. The page never goes without
+        # its state for either: a draft stays as it is until it's opened, or marked for Check all.
+        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
+            try:
+                settles()
+            except Exception:
+                conn.rollback()
+                traceback.print_exc()
         return build_state(conn, cfg)
 
 

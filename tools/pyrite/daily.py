@@ -627,6 +627,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     passed = discover.settle_expired(conn, cfg=cfg)
     if passed:
         report(f"Passed on {_count(len(passed), 'posting')} whose deadline has gone by.")
+    keepdraft.mend_all(conn)  # Before the queue reads where each draft stands.
     found = queue(conn, cfg)
     waiting = found["to_triage"]
     _say_no_text(conn, found["yours"])
@@ -835,6 +836,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, ("tailor",))
+    keepdraft.mend_all(conn)
     found = queue(conn, cfg, limit=BATCH_LIMIT)
     drafts = found["to_tailor"]
     stuck, edited = len(found["stuck"]), len(found["edited"])

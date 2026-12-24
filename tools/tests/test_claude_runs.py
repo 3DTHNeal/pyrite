@@ -97,6 +97,7 @@ class RefreshResume(ClaudeRun):
     def test_a_polish_that_fails_is_put_back_and_no_try(self):
         dashed = self.draft + "\n- Cut the build — and the wait.\n"
         self.claude(dashed, self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n")
+        store.log_event(self.conn, self.job, "ready", "Tailored and passed the assay")  # As a ready draft's timeline has it.
         self.assertTrue(self.run_refresh())
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
