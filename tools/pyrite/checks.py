@@ -16,7 +16,7 @@ import json
 import re
 import subprocess
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Set
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -1457,6 +1457,17 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
     return errors
 
 
+# Every document of every ready draft is held to the same sources, so what a check reads of them alone is kept for the
+# last few read (#792). A text of its own is never kept: each is read once or twice.
+_sources_text = functools.lru_cache(maxsize=16)(matchable)
+
+
+@functools.lru_cache(maxsize=16)
+def _sources_words(sources: str) -> frozenset[str]:
+    """The sources' vocabulary()."""
+    return frozenset(vocabulary(sources))
+
+
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
@@ -1510,7 +1521,8 @@ def check_text(
     if blank:
         errors.append(f"{label} has an unfilled placeholder: {blank[:120]!r}")
     # The draft and everything it's compared with are read the same way.
-    text, sources, company, title, posting = (matchable(part) for part in (text, sources, company, title, posting))
+    sources = _sources_text(sources)
+    text, company, title, posting = (matchable(part) for part in (text, company, title, posting))
     employer = company  # As given: an answer is held to a long name too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -1563,14 +1575,15 @@ def check_text(
     # Nothing else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
     claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() not in exempt)
+    vocab = set(_sources_words(sources))
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
     body = _set_aside_title(body, title, kind)
     if kind == "letter":
-        warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
-    elif kind == "resume" and company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
-        named = _company_named(company, vocabulary(sources)).search(body)
+        warnings += _company_in_body(body, company, label, vocab, sources)
+    elif kind == "resume" and company.strip() and not _company_named(company, vocab).search(sources):
+        named = _company_named(company, vocab).search(body)
         if named:
             errors.append(f"{label} names {named.group(0)!r}, the company you're applying to. A resume names it only "
                           "where your sources do, since anywhere else it reads as your own experience there.")
@@ -1591,7 +1604,6 @@ def check_text(
         body = re.sub(pattern, " ", body, flags=re.I)
     for span in disclaimed:
         body = body.replace(span, " ")
-    vocab = vocabulary(sources)
     ordinary = {w.lower() for w in guard.get("ordinary_words", [])}
     employer_at: dict[str, list[int]] = {}
     if kind == "answer":
@@ -1891,6 +1903,7 @@ def _names_a_job(title: str) -> bool:
     return bool(_spans(_Words(_title_line(title))))
 
 
+@functools.lru_cache(maxsize=4096)
 def _title_word(word: str) -> str:
     """One word of a title as compared: lowercase, without a possessive, a short form spelled out, a plural as its
     singular. "Engineers'", "Engineer's" and "engineer" are all "engineer"; "Sr" is "senior"."""
@@ -4629,9 +4642,11 @@ PERSON_NOUNS = PEOPLE | {"boss", "mentor", "sponsor", "colleague", "coworker", "
                          "neighbour", "neighbor", "roommate", "flatmate"}
 
 
-def known_titles(sources: str) -> set[tuple[str, ...]]:
+@functools.lru_cache(maxsize=16)
+def known_titles(sources: str) -> frozenset[tuple[str, ...]]:
     """The titles the sources hold as the candidate's: each role heading's and headline's title, each title of a role
-    line that isn't about someone else, and each title a line plainly claims for the candidate (#283, #351)."""
+    line that isn't about someone else, and each title a line plainly claims for the candidate (#283, #351). Kept for the
+    last few sources read, since every document of every ready draft is held to the same ones (#792)."""
     known: set[tuple[str, ...]] = set(ORDINARY_TITLES)
     rows = [row.strip() for row in sources.splitlines()]
     # A section for other people or goals approves nothing: "## References", "## Career goals" (#380).
@@ -4678,7 +4693,7 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
                     at = len(qualified) - len(key)
                     qualified = (*qualified[:at], KEPT + qualified[at], *qualified[at + 1:])
                 known.add(qualified)
-    return known
+    return frozenset(known)
 
 
 # Marks a word of a known title that leaving words out keeps, as it keeps "Deputy": "Tech" of "Tech lead" (#397).
@@ -4794,7 +4809,7 @@ KEPT_QUALIFIERS = {"deputy", "assistant", "asst", "associate", "assoc", "vice", 
                    "shadow", "elect", "designate"}
 
 
-def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
+def _held(key: tuple[str, ...], known: Set[tuple[str, ...]]) -> bool:
     """Whether a title is one of the known ones, or one with words left out, in order, keeping the head noun and every
     word that lowers the rank: "Principal Engineer" stands for "Principal Firmware Engineer" and "Manager" for "Firmware
     Engineering Manager", but "VP of Engineering" doesn't stand for "Deputy VP of Engineering", "Director of Firmware"
@@ -4832,15 +4847,17 @@ def _sentence_words(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"[\w'+]+", without_citations(text).lower().replace("’", "'")))
 
 
-def _source_sentences(sources: str) -> set[tuple[str, ...]]:
-    return {_sentence_words(said) for row in sources.splitlines() for said in SENTENCE_END.split(_title_line(row))}
+@functools.lru_cache(maxsize=16)
+def _source_sentences(sources: str) -> frozenset[tuple[str, ...]]:
+    """Each sentence of the sources, as _sentence_words reads it, kept as known_titles keeps its titles (#792)."""
+    return frozenset(_sentence_words(said) for row in sources.splitlines() for said in SENTENCE_END.split(_title_line(row)))
 
 
 class _Sentences:
     """A line's sentences, split once, each compared with the sources' the first time it's asked about, so a long line
     costs no more per title than a short one (#369)."""
 
-    def __init__(self, text: str, said: set[tuple[str, ...]]) -> None:
+    def __init__(self, text: str, said: Set[tuple[str, ...]]) -> None:
         self.text = text
         self.said = said
         self.begins: list[int] = []
@@ -4911,7 +4928,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
         on_headline = row.startswith("= ")
-        allowed = known | headline if on_headline else set(known)
+        allowed = {*known, *headline} if on_headline else set(known)
         whole_job = role is not None and (on_headline or kind in ("letter", "answer"))
         if role is not None and whole_job:
             allowed.add(role)
@@ -6613,7 +6630,7 @@ def experience_title_errors(body: str, sources: str, label: str, rows_out: dict[
     """Each title a draft gives as experience you have, right before "experience", that the record doesn't hold. The
     job's own title is no exception: "My Principal ... experience" claims it (#400). rows_out is as in title_errors."""
     errors: list[str] = []
-    known: set[tuple[str, ...]] | None = None
+    known: Set[tuple[str, ...]] | None = None
     for at, row in enumerate(body.splitlines()):
         row = row.strip()
         if row.startswith(("#", "= ", "@")):

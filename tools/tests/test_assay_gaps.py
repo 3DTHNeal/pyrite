@@ -5,6 +5,7 @@ import re
 import time
 import tomllib
 import unittest
+import unittest.mock as mock
 from collections.abc import Callable
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
@@ -25,10 +26,12 @@ def letter_check(text, company=LETTER_ROLE[0], title=LETTER_ROLE[1]):
 def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
     """Fail unless read(4 * size) takes under twice the time a linear read would, four times read(size): read
     quadratically, it takes sixteen. A ratio holds on a slow machine as on a fast one, where a number of seconds
-    doesn't. Each read starts with the checks' cache of lines empty, and a ratio a pause in one read could explain is
+    doesn't. Each read starts with nothing the checks keep of the last, and a ratio a pause in one read could explain is
     measured again, where one nearer quadratic fails at once."""
     def seconds(n: int) -> float:
-        checks._title_spans.cache_clear()
+        for kept in (checks._title_spans, checks._title_word, checks._source_sentences, checks.known_titles,
+                     checks._sources_text, checks._sources_words):
+            kept.cache_clear()
         start = time.perf_counter()
         read(n)
         return time.perf_counter() - start
@@ -623,6 +626,17 @@ class TitleOwnership(unittest.TestCase):
         for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
             with self.subTest(unit):
                 assert_linear(self, functools.partial(read, unit), 37_500)
+
+    def test_the_titles_on_record_are_read_once_for_a_set_of_sources(self):
+        # Reading them was three quarters of a check, done again for each document of each ready draft (#792).
+        facts = "\n- Held the title of Director of Firmware\n"
+        with mock.patch.object(checks, "_sections_elsewhere", wraps=checks._sections_elsewhere) as read:
+            for sources in (SOURCES + "\n- Wrote it.\n", SOURCES + facts, SOURCES + "\n- Wrote it.\n", SOURCES + facts):
+                resume_check("- Director of Firmware for 3 robot launches.", sources=sources)
+                checks.prose_role_errors(OPENING, CFG, None, sources=sources)
+            self.assertEqual(read.call_count, 2)
+        # Kept, so no caller may add a title to it that the next would take for one on record.
+        self.assertIsInstance(checks.known_titles(SOURCES), frozenset)
 
     def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by
