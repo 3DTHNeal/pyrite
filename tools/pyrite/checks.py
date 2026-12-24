@@ -5618,6 +5618,7 @@ PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "
         "did": "do", "done": "do", "got": "get", "bought": "buy", "sped": "speed"}
 
 
+@functools.lru_cache(maxsize=4096)
 def _root(word: str) -> str:
     """A word without its ending, so "built", "building" and "build" are one, and "managed" and "managing"."""
     word = word.lower().replace("’", "'")

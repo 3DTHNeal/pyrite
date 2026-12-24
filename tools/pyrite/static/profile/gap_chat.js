@@ -68,12 +68,13 @@ function gapChatPanel(ctx, { form, groups, changed }) {
 
   // ---- choosing ----
   const chooser = () => {
-    const triage = groups.filter((g) => g.size === "triage");
+    const triage = groups.filter((g) => g.size === "triage" && g.count >= found.ask_from);
+    const once = groups.filter((g) => g.size === "triage" && g.count < found.ask_from);
     const sized = groups.filter((g) => g.size !== "triage" && g.size !== "dismissed" && g.size !== "yes");
     // What you'd selected in the list, or the ones that come up most.
     if (!gapChat.gaps.length) {
       gapChat.gaps = (gapLook.picked.size ? groups.filter((g) => gapLook.picked.has(g.id)).slice(0, GAP_CHAT_MOST)
-        : (triage.length ? triage : sized).slice(0, GAP_CHAT_START)).map((g) => g.id);
+        : ([triage, once, sized].find((some) => some.length) || []).slice(0, GAP_CHAT_START)).map((g) => g.id);
     }
     const said = h("p", { class: "muted", "aria-live": "polite" });
     const go = h("button", { class: "btn primary", type: "button", onclick: () => {
@@ -82,7 +83,13 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       if (box) box.focus();
     } }, "Start");
     const count = () => {
-      said.textContent = `${gapChat.gaps.length} of up to ${GAP_CHAT_MOST} chosen.`;
+      const full = gapChat.gaps.length >= GAP_CHAT_MOST;
+      said.textContent = `${gapChat.gaps.length} of up to ${GAP_CHAT_MOST} chosen.${full ? " Untick one to choose another." : ""}`;
+      // Closed over ones you've chosen, a fold says so.
+      root.querySelectorAll(".gap-choose details").forEach((fold) => {
+        const chosen = fold.querySelectorAll("input:checked").length;
+        fold.querySelector(".gap-fold-chosen").textContent = chosen ? `, ${chosen} chosen` : "";
+      });
       go.disabled = off || gapChat.asking || !gapChat.gaps.length;
       root.querySelectorAll(".gap-choose input").forEach((box) => { box.disabled = off || (!box.checked && gapChat.gaps.length >= GAP_CHAT_MOST); });
     };
@@ -97,14 +104,15 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         `${g.size === "triage" ? "" : `${gapLabel(found, g.size)}, `}${profileCount(g.count, "application")}`)));
     };
     const picked = (those) => those.some((g) => gapChat.gaps.includes(g.id));
-    const others = groups.filter((g) => !triage.includes(g) && !sized.includes(g) && gapChat.gaps.includes(g.id));
+    const others = groups.filter((g) => !triage.includes(g) && !once.includes(g) && !sized.includes(g) && gapChat.gaps.includes(g.id));
     fill(root,
       h("p", {}, "Your agent asks what you've really done, then proposes how big each gap still is. You take, edit or turn down each one, and nothing is saved until you save."),
-      groups.length ? h("fieldset", { class: "gap-choose" }, h("legend", {}, "Which gaps to work on"),
+      groups.length ? h("fieldset", { class: "gap-choose" }, h("legend", {}, "Which gaps to work on"), said,
         [...triage, ...others].map(box),
-        sized.length ? h("details", { open: !triage.length || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`), sized.map(box)) : null)
+        once.length ? h("details", { class: "gap-choose-once", open: picked(once) }, h("summary", {}, `Raised by only one application (${once.length})`, h("span", { class: "gap-fold-chosen" })), once.map(box)) : null,
+        sized.length ? h("details", { open: !(triage.length || once.length) || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`, h("span", { class: "gap-fold-chosen" })), sized.map(box)) : null)
         : h("p", { class: "muted" }, "There are no gaps to work on yet."),
-      h("div", { class: "row" }, go, said),
+      h("div", { class: "row" }, go),
       off ? h("p", { class: "muted" }, "The demo doesn't run Claude. In your own workspace, this works through your gaps with you.") : cost(),
       h("p", { class: "error", role: "alert", tabindex: "-1" }, gapChat.error));
     count();
@@ -158,7 +166,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
           state === "kept" ? pill("warn", "not saved yet") : state === "saved" ? pill("good", "saved") : state === "dropped" ? pill("", "turned down")
             : state === "old" ? pill("", "replaced") : null),
         state !== "kept" || !p.editing ? [
-          fact ? h("p", {}, `${now.size === "no" ? "Under Unsupported" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
+          fact ? h("p", {}, `${now.size === "no" ? "Listed as something drafts can't claim (Unsupported)" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
           now.note ? h("p", {}, "Note for the drafter: ", now.note) : null,
           p.quotes.length ? h("p", { class: "muted" }, "From your words: ", p.quotes.map((q) => `“${q}”`).join(" ")) : null,
           p.warning ? h("p", { class: "callout warn" }, p.warning) : null] : null,
@@ -182,10 +190,15 @@ function gapChatPanel(ctx, { form, groups, changed }) {
   const cards = [];
   const drawProposals = () => { cards.forEach((card) => card.draw()); drawEveryone(); };
   const everyone = h("div", { class: "gap-every" });
-  const open = () => gapChat.messages.flatMap((m) => m.proposals || []).filter((p) => p.state === "waiting" && !p.warning && byId.has(p.gap) && !form.answers[p.gap]);
+  const waiting = () => gapChat.messages.flatMap((m) => m.proposals || []).filter((p) => p.state === "waiting" && byId.has(p.gap) && !form.answers[p.gap]);
+  // A new fact is a claim drafts can make of you, and no check reads every wish or denial, so each is taken by itself.
+  const claims = (p) => Boolean(p.text) && p.size !== "no";
+  const open = () => waiting().filter((p) => !p.warning && !claims(p));
   const drawEveryone = () => {
     const those = open();
-    fill(everyone, those.length > 1 ? h("button", { class: "btn small", type: "button", onclick: () => {
+    const facts = waiting().filter(claims).length;
+    fill(everyone, facts > 1 || (facts && those.length) ? h("p", { class: "muted" }, "Accept each new fact by itself, once you've read it against your words: drafts can claim it.") : null,
+      those.length > 1 ? h("button", { class: "btn small", type: "button", onclick: () => {
       open().forEach(take);
       changed(true);
       drawProposals();
@@ -201,8 +214,8 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       cards.push(card);
       return card.el;
     }),
-    (m.left_out || []).length ? h("details", { class: "gap-left" }, h("summary", {}, `${profileCount(m.left_out.length, "proposal")} left out by Pyrite's checks`),
-      h("ul", {}, m.left_out.map((left) => h("li", {}, h("b", {}, left.label), ": ", left.why)))) : null);
+    (m.left_out || []).length ? h("details", { class: "gap-left", open: !(m.proposals || []).length }, h("summary", {}, `${profileCount(m.left_out.length, "proposal")} left out by Pyrite's checks`),
+      h("ul", {}, m.left_out.map((left) => h("li", {}, h("b", {}, left.label), left.text ? `, “${left.text}”: ` : ": ", left.why)))) : null);
 
   let parts = null;
   const chatting = () => {
@@ -219,6 +232,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         return;
       }
       gapChat.typed = box.value = "";
+      box.focus(); // Send is about to be disabled, which would drop the focus.
       gapChatTurn(said);
     };
     const go = h("button", { class: "btn primary", type: "button", onclick: submit }, "Send");

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import claude_code, cli, factsuggest, forms, gaps, profile, server
+from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, server
+from test_fact_suggest import DONE, UNDONE
 from test_gap_chat import FACT, SAID, Chat, reply
 from test_gap_sizes import SECTION, Sized
 
@@ -35,6 +36,72 @@ class Kept(Sized):
         gaps.forget("haskell")
         self.assertEqual((self.sizes()["zig"], self.sizes()["haskell"]), ("partial", "triage"))
         self.assertEqual(self.notes(), [("Zig", "Partial gap. Only a parser")])
+
+    def test_a_gaps_own_answer_comes_before_any_other(self):
+        def row(gap_id, answer, *words):
+            return {"id": gap_id, "label": gap_id, "answer": answer, "at": "2026-12-01T10:00:00+00:00", "keys": [sorted(words)]}
+
+        found = gaps.Group("team-size", "Team size", [gaps.Gap("a", 1, "Team size", "", "open", frozenset({"team", "size"}))])
+        own, renamed = row("team-size", "no", "team", "size"), row("size-of-team", "yes", "team", "size", "hired")
+        before = row("size-of-the-team", "partial", "team", "size")  # The same words, so it's the same gap under a name it had.
+        budget = row("team-budget", "no", "team", "size", "budget")
+        for rows, listed, wanted in (
+                ([own, renamed], (), own), ([renamed, own], (), own),
+                ([renamed], (), renamed), ([budget, renamed], (), renamed),
+                # The newest match is another listed gap's, so an older yes isn't taken in its place.
+                ([renamed, budget], ("team-budget",), None), ([budget, renamed], ("team-budget",), renamed),
+                ([renamed, budget, own], ("team-budget",), own),
+                ([before, budget], ("team-budget",), before), ([before, renamed], (), before)):
+            with self.subTest(rows=[r["id"] for r in rows], listed=listed):
+                self.assertEqual(gaps.answer_for(found, rows, [r for r in rows if r["id"] in ("team-size", *listed)]), wanted)
+
+    def test_a_changed_mind_outlives_a_gaps_change_of_name(self):
+        line = gaps._fact_lines(self.facts())[0]
+        self.notes_file("2026-12-a", ("Kotlin", "x"))
+        self.save({"id": "kotlin", "answer": "yes", "fact": line})
+        for folder in "bc":
+            self.notes_file(f"2026-12-{folder}", ("Kotlin Compose", "x"))
+        self.assertEqual(self.sizes()["kotlin-compose"], "yes")
+        self.save({"id": "kotlin-compose", "answer": "no"})
+        for folder in "de":
+            self.notes_file(f"2026-12-{folder}", ("Kotlin", "x"))
+        self.assertEqual(self.sizes()["kotlin"], "no")
+
+    def test_a_gap_keeps_its_answer_when_its_new_name_is_nearer_another_gap(self):
+        for folder, name in (("a", "Kotlin"), ("b", "Compose layouts"), ("c", "Compose"), ("d", "Kotlin Compose")):
+            self.notes_file(f"2026-12-{folder}", (name, "x"))
+        self.save({"id": "kotlin", "answer": "partial", "note": "Only at home"})
+        self.save({"id": next(gap_id for gap_id in self.sizes() if gap_id.startswith("compose")), "answer": "no"})
+        for folder in "ef":
+            self.notes_file(f"2026-12-{folder}", ("Kotlin Compose", "x"))
+        self.assertEqual(self.sizes()["kotlin-compose"], "partial")
+
+    def test_answering_two_gaps_that_became_one_leaves_nothing_of_the_other(self):
+        self.notes_file("2026-12-b", ("Kotlin", "x"))
+        self.notes_file("2026-12-c", ("Compose", "x"))
+        self.save({"id": "kotlin", "answer": "partial", "note": "At home"}, {"id": "compose", "answer": "no", "text": "Compose layouts"})
+        self.assertIn("Compose layouts", self.facts())
+        for folder in "ade":
+            self.notes_file(f"2026-12-{folder}", ("Kotlin Compose", "x"))
+        found = gaps.view()
+        match = gaps.find(found, "kotlin-compose")
+        after = gaps.apply(self.facts(), found, match, gaps.reply({"id": "kotlin-compose", "answer": "dismissed"}, match))
+        self.assertNotIn("Reviewed gap “Kotlin”", after)
+        self.assertNotIn("Reviewed gap “Compose”", after)
+        self.assertNotIn("Compose layouts", after)
+
+    def test_an_answer_stays_with_its_gap_when_gaps_of_one_name_are_numbered_again(self):
+        self.notes_file("2026-12-b", ("Domain", "Data center power."))
+        self.notes_file("2026-12-c", ("Domain", "Consumer wearables."))
+        self.save({"id": "domain", "answer": "partial", "note": "One"}, {"id": "domain-2", "answer": "dismissed", "note": "Two"})
+        self.notes_file("2026-12-a", ("Domain", "Retail banking ledgers."))
+
+        def sizes():
+            return {word: g["size"] for g in gaps.view()["groups"] for word in ("power", "wearables", "banking") if word in g["members"][0]["text"]}
+
+        self.assertEqual(sizes(), {"power": "partial", "wearables": "dismissed", "banking": "triage"})
+        self.save({"id": "domain", "answer": "talk_past", "note": "Three"})
+        self.assertEqual(sizes(), {"power": "partial", "wearables": "dismissed", "banking": "talk_past"})
 
     def test_two_gaps_with_one_name_are_told_apart_and_both_kept(self):
         self.notes_file("2026-12-a", ("Domain", "Data center power infrastructure."))
@@ -140,6 +207,79 @@ class Rails(Chat):
         for said in ((SAID, back), (back, SAID)):
             with self.subTest(first=said[0][:20]):
                 self.assertIn("Check this one", self.one(FACT, *said)["warning"])
+
+    def test_a_wish_a_plan_or_a_denial_never_becomes_a_fact(self):
+        for said, text in UNDONE:
+            with self.subTest(said=said):
+                found = self.say(reply({**FACT, "text": text, "quotes": [said]}), said)
+                self.assertEqual((found["proposals"], [row["why"] for row in found["left_out"]]), ([], [gapchat.NOT_DONE]))
+
+    def test_nor_when_the_agent_quotes_only_the_part_that_sounds_done(self):
+        said = "I wish I had run a Kubernetes cluster."
+        for before, quotes in (((), ["run a Kubernetes cluster"]), (("We talked about a Kubernetes cluster.",), ["a Kubernetes cluster"]),
+                               (("They have a Kubernetes cluster.",), ["have a Kubernetes cluster", "run a Kubernetes cluster"])):
+            with self.subTest(quotes=quotes):
+                self.assertEqual(self.say(reply({**FACT, "text": "Ran a Kubernetes cluster", "quotes": quotes}), *before, said)["proposals"], [])
+
+    def judged(self, said, text, quotes=None):
+        """What the chat makes of a fact proposed from your messages: "left out", "marked" or "plain"."""
+        groups = [{"id": "rust", "label": "A gap", "members": [{"text": "A gap"}]}]
+        proposal = {"gap": "rust", "size": "yes", "text": text, "quotes": quotes or [max(said, key=len)]}
+        found = gapchat.vet(reply(proposal), said, groups, "")
+        if found["proposals"]:
+            return "marked" if found["proposals"][0]["warning"] else "plain"
+        return "left out" if found["left_out"][0]["why"] == gapchat.NOT_DONE else "no fact"
+
+    @staticmethod
+    def said(name):
+        """Each message or messages of a table of wordings, with the fact proposed from them."""
+        for line in (Path(__file__).parent / "fixtures" / "said" / name).read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#"):
+                said, text = line.rsplit("|", 1)
+                yield [message.replace("\\n", "\n").strip() for message in said.split("||")], text.strip()
+
+    def test_only_what_you_plainly_say_you_did_goes_unmarked(self):
+        unmarked = [(said, text) for said, text in self.said("undone.txt") if self.judged(said, text) == "plain"]
+        self.assertEqual(unmarked, [])
+
+    def test_what_you_say_you_did_is_never_refused_as_a_wish(self):
+        found = {(*said, text): self.judged(said, text) for said, text in self.said("done.txt")}
+        self.assertEqual([case for case, how in found.items() if how == "left out"], [])
+        # Marking everything would hold too, and then a mark would say nothing.
+        self.assertGreater(sum(how == "plain" for how in found.values()), len(found) * 0.4)
+
+    def test_what_stands_beside_a_sentence_is_read_with_it(self):
+        budget = "Managed a budget"
+        cases = (  # Your messages, and whether the fact may go unmarked.
+            (["Things I've never done:\n- managed a budget\n- hired people"], False), (["To do:\n- Managed a budget"], False),
+            (["Managed a budget?\nNo"], False), (["I managed a budget. No I didn't."], False), (["I managed a budget. Just kidding."], False),
+            (["- Managed a budget\n- Hired people\n\nNone of these"], False), (["I managed a budget.", "sorry I lied, I never did"], False),
+            (["I managed a budget.", "No wait, that's not right, I just tracked it."], False),
+            (["I wish I had led a team; managed a budget"], False), (["I'd love to say yes, I managed a budget"], False),
+            (["What I did there:\n- managed a budget\n- hired people"], True), (["Have I? Yes. I managed a budget."], True),
+            (["I managed a budget.", "No, never touched Rust."], True), (["I managed a budget. No one else did."], True))
+        for said, plain in cases:
+            with self.subTest(said=said):
+                self.assertEqual(self.judged(said, budget, ["managed a budget"]) == "plain", plain)
+
+    def test_a_thing_you_did_is_still_proposed_beside_a_wish(self):
+        for said, text in DONE:
+            with self.subTest(said=said):
+                self.assertIn(self.judged([said], text), ("plain", "marked"))
+        # A wish in one message, and what you did about it in the next.
+        did = "I ran a Kubernetes cluster at home last year."
+        self.assertEqual(self.one({**FACT, "text": "Ran a Kubernetes cluster at home", "quotes": [did]},
+                                  "I'd love to run a Kubernetes cluster at work.", did)["warning"], "")
+
+    def test_saying_it_again_after_a_wish_is_enough(self):
+        wish = "I wish I had run a Kubernetes cluster at work."
+        for text in ("Ran a Kubernetes cluster at home", "Ran a Kubernetes cluster"):
+            with self.subTest(text=text):
+                self.assertEqual(self.judged([wish, "I ran one at home."], text, ["Kubernetes cluster", "I ran one at home"]), "marked")
+        grafana = "I built a dashboard in Grafana. It was for 12 engineers."
+        for more in ("I'd like to build another dashboard in Grafana.", "I've never built a dashboard in Datadog."):
+            with self.subTest(more=more):
+                self.assertEqual(self.judged([grafana, more], "Built a Grafana dashboard for 12 engineers", [grafana]), "marked")
 
     def test_a_new_section_says_no_more_than_you_did(self):
         for title, kept in (("Led 40 engineers at NASA on Kubernetes", ""), ("Kubernetes", ""), ("Rust drivers", "Rust drivers"),

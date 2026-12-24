@@ -568,7 +568,7 @@ class ACopyMadeDuringARun(Workspace):
             self.going(conn, tasks.SWEEP)
             conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
             conn.commit()
-            copy = discover.copy_first(conn)
+            copy = discover.copy_first(conn)["name"]
         self.put_back(copy)
         with closing(store.connect()) as conn:
             self.assertNothingFailed(conn, tasks.SWEEP)
