@@ -32,7 +32,8 @@ profileStep("interview", {
         list.box, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
         h("p", {}, "Answer what you can, in your own words, with numbers where you know them. Skip a question that doesn't fit."),
-        h("p", {}, "Each suggestion quotes the words of your answers it rests on. A line that doesn't is left out. Keep, edit or drop each; nothing is saved until you save."),
+        h("p", {}, "Each suggestion quotes the words of your answers it rests on. A line that doesn't is left out, and so is one with a number, name or term its quote doesn't have. A line is marked where your words may say you didn't do it, someone else did, or its two numbers go the other way round."),
+        h("p", {}, "These checks can miss things, so read each line before you keep it. Edit or drop the rest; nothing is saved until you save."),
         h("p", { class: "muted" }, `${spendShort("fact_interview")} Each run is counted on the Claude usage panel. Your answers aren't kept.`, " ", sendsLine("fact_interview"))),
     };
   },

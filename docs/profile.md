@@ -38,6 +38,8 @@ Claude drafts fact lines from a resume or cover letter you already have. Paste i
 
 ![Import facts, with a box to paste a resume or letter into and a button to pick a file](screenshots/profile-import-facts.png)
 
+A line can still use its quote's words and turn them round, so three plain rules mark one with "Check this one" and show the whole sentence it's from: where your words may say you didn't do it ("I did not build the test rig myself"), where they may say someone else did ("My manager led the migration"), and where a line's two numbers go the other way round ("from 4 days to 9" for "from 9 days to 4"). They don't catch every wording, and now and then mark an honest line, so read each line before you keep it.
+
 Each suggestion shows its quote. **Keep** it as it is or edited into your own words, under the section you choose, or **Drop** it. The kept lines go through the usual save, with the diff first and History after, each with an id when your facts already use them (see [Binding numbers to facts](assay.md#binding-numbers-to-facts)), and a line that names something on Off limits is pointed out first. Nothing is written until you save, and the document isn't kept. Each run is counted under **Importing facts** on the [Claude usage](schedule.md#claude-usage) panel.
 
 ### Achievements
@@ -52,7 +54,7 @@ A fact's id, which a draft cites it by (see [Binding numbers to facts](assay.md#
 
 ### Interview me
 
-A short interview about one role from your Timeline, or one kind of work such as hiring: six questions on what you built, how big it was, the number that shows it worked, the tools you used yourself, what you led, and what colleagues came to you for. Answer what you can and skip the rest. Claude turns your answers into fact lines in your own words, under the same rules as Import facts: no tools, the fixed JSON shape, and a word-for-word quote from your answers for every line, or it's left out. You keep, edit or drop each, and nothing is saved until you save. Your answers aren't kept. Each run is counted under **Interview me** on the Claude usage panel.
+A short interview about one role from your Timeline, or one kind of work such as hiring: six questions on what you built, how big it was, the number that shows it worked, the tools you used yourself, what you led, and what colleagues came to you for. Answer what you can and skip the rest. Claude turns your answers into fact lines in your own words, under the same rules as Import facts: no tools, the fixed JSON shape, and a word-for-word quote from your answers for every line, or it's left out, with the same marks on a line to check. You keep, edit or drop each, and nothing is saved until you save. Your answers aren't kept. Each run is counted under **Interview me** on the Claude usage panel.
 
 ![Interview me, with the role it's about and the first three questions](screenshots/profile-interview.png)
 
