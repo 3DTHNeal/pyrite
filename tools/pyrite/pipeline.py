@@ -370,7 +370,8 @@ def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
 # A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that. Also one recorded
 # before the file's name was kept, cut somewhere in it, such as "...md: " (#428).
 DRAFT_LINE = re.compile(r"Build failed: (?:(?:resume|cover-letter)\.md|\.\.\.(?:[\w-]*\.)?md): ")
-# A build the PDF converter failed, LibreOffice or Word, as the builder and finish_job say it: not the draft's doing.
+# A build the PDF converter failed, LibreOffice or Word, or whose documents couldn't replace the ones there, as the
+# builder and finish_job say it: not the draft's doing.
 CONVERTER = re.compile(r"Build failed: (?:Making the PDF|making the documents took)")
 # Where the builder's own message starts in what it printed: a line of a draft, the converter, or a PDF that won't read.
 BUILDER_SAYS = re.compile(r"(?m)^(?:(?:resume|cover-letter)\.md: |Making the PDF |[^\n]*?\.pdf would not parse)")
@@ -404,7 +405,8 @@ def build_failed(job) -> bool:
 
 def build_trouble(job) -> str | None:
     """Why a draft's documents couldn't be built, when they couldn't: "converter", LibreOffice or Word failed or hung,
-    which nothing in the draft fixes; or "document", the PDF was made but didn't read back as it should."""
+    or a document there is open and couldn't be replaced, which nothing in the draft fixes; or "document", the PDF was made but
+    didn't read back as it should."""
     errors = _build_errors(job)
     if not errors:
         return None

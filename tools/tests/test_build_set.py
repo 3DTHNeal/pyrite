@@ -1,14 +1,20 @@
 """Ready means the documents that passed (#748, #745): a draft is judged on the documents built from it, never on the ones
 an earlier version left; a draft put back comes back with its verdict; and documents change as a set or not at all."""
+import contextlib
+import importlib.util
+import io
 import json
+import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-from support import CFG, CONFIDENTIAL, ClaudeRun
+from support import CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, ClaudeRun
 
 from pyrite import checks, claude_code, daily, drafts, pipeline, refresh, store
 
@@ -122,7 +128,6 @@ class ALongTryThenAShortOne(Built):
 
     def test_refresh_cover_letter(self):
         self.writes = "cover-letter.md"
-        from support import LETTER, LETTER_ROLE
         self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
         self.letter.write_text(LETTER, encoding="utf-8")
         self.pass_it()
@@ -352,6 +357,199 @@ class AnOpenPdf(Built):
                 self.assertEqual(self.state()["state"], "failed")
                 self.assertRegex(self.state()["detail"], re.compile("permission denied", re.I))
 
+
+class Killed(BaseException):
+    """The process ended there, as a stop or a power cut ends it: nothing after it runs."""
+
+
+@unittest.skipUnless(importlib.util.find_spec("docx"), "python-docx isn't installed: pip install -r tools/requirements.txt")
+class TheBuilder(Built):
+    """The builder itself, with a stand-in for LibreOffice that always exits 0, as the real one does when it makes no PDF."""
+
+    def setUp(self):
+        super().setUp()
+        import build_resume
+        self.builder = build_resume
+        self.build.side_effect = self.really
+        self.makes = lambda docx: True  # Which documents LibreOffice makes a PDF of.
+        self.locked: set[str] = set()  # Endings another program has open, so they can't be replaced.
+        self.killed_after: int | None = None  # How many files are moved in before the process ends.
+        self.moved: list[str] = []
+        real, replace = subprocess.run, os.replace
+
+        def run(cmd, **kw):
+            if cmd[0] == "pdftotext":
+                if not Path(cmd[3]).exists():
+                    raise subprocess.CalledProcessError(1, cmd, stderr=b"I/O Error: Couldn't open file")
+                return subprocess.CompletedProcess(cmd, 0, stdout=Path(cmd[3]).read_bytes().split(b"\n", 1)[1])
+            if cmd[0] != "soffice":
+                return real(cmd, **kw)
+            for docx in map(Path, cmd[cmd.index("--outdir") + 2:]):
+                source = self.resume if "_Resume_" in docx.name else self.letter
+                pages = 3 if LONG.strip() in source.read_text(encoding="utf-8") else 1
+                if self.makes(docx):
+                    text = docx.with_suffix(".txt").read_text(encoding="utf-8")
+                    (Path(cmd[cmd.index("--outdir") + 1]) / f"{docx.stem}.pdf").write_text(f"{pages} pages of\n{text}", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        def moving(src, dst):
+            if Path(dst).parent == self.folder and checks._built(Path(dst)):
+                if Path(dst).suffix in self.locked:
+                    raise PermissionError(13, "Permission denied", str(dst))
+                if self.killed_after is not None and len(self.moved) >= self.killed_after:
+                    raise Killed
+                self.moved.append(Path(dst).name)
+            return replace(src, dst)
+        for target, name, value in ((self.builder, "find_soffice", lambda: "soffice"), (subprocess, "run", run), (os, "replace", moving),
+                                    (time, "sleep", lambda seconds: None)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.reads_back(True)
+
+    def reads_back(self, there):
+        patcher = mock.patch.object(shutil, "which", lambda name, *a, **kw: "pdftotext" if there and name == "pdftotext" else None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def really(self, resume, name, author, paper, letter=None):
+        argv = ["build_resume", str(resume), "--name", name, "--author", author, "--paper", paper]
+        if letter:
+            argv += ["--letter-source", str(letter[0]), "--letter-name", letter[1]]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                self.builder.main()
+            except SystemExit as err:
+                raise subprocess.CalledProcessError(1, argv, stderr=str(err.code)) from None
+        self.said_by_builder = out.getvalue()
+        return ""
+
+    def finish(self):
+        return pipeline.finish_job(self.conn, CFG, self.job)
+
+    def changed(self):
+        return pipeline.changed_since_check(store.job_dict(self.row()), CFG, store.ROOT)
+
+    def folders(self):
+        return [path.name for path in self.folder.iterdir() if path.is_dir()]
+
+    def test_a_build_leaves_the_whole_set_and_nothing_else(self):
+        self.assertTrue(self.finish()["ok"])
+        self.assertEqual({Path(name).suffix for name in self.documents()}, {".docx", ".pdf", ".txt"})
+        self.assertEqual(self.folders(), [])
+        self.assertIn(str(self.folder / next(name for name in self.documents() if name.endswith(".pdf"))), self.said_by_builder)
+
+    def test_a_missing_pdf_fails_the_build(self):
+        for there in (True, False):
+            for old in (True, False):
+                with self.subTest(pdftotext=there, old_set=old):
+                    self.reads_back(there)
+                    self.makes = lambda docx: True
+                    self.resume.write_text(self.draft, encoding="utf-8")
+                    for path in pipeline.built_now(self.folder):
+                        path.unlink()
+                    if old:
+                        self.assertTrue(self.finish()["ok"])
+                    before = self.documents()
+                    self.resume.write_text(self.draft + "\n- Fixed.\n", encoding="utf-8")
+                    self.makes = lambda docx: False
+                    report = self.finish()
+                    self.assertFalse(report["ok"])
+                    self.assertEqual(self.row()["status"], "needs_fix")
+                    said = " ".join(report["errors"])
+                    self.assertIn("Build failed: Making the PDF failed", said)
+                    self.assertIn("_Resume_", said)
+                    self.assertEqual(pipeline.build_trouble(store.job_dict(self.row())), "converter")
+                    self.assertEqual(self.documents(), before)
+                    self.assertEqual(self.folders(), [])
+
+    def test_an_empty_pdf_is_a_missing_one(self):
+        made = self.builder.export_pdfs
+
+        def empty(docxs):
+            made(docxs)
+            for docx in docxs:
+                docx.with_suffix(".pdf").write_bytes(b"")
+        with mock.patch.object(self.builder, "export_pdfs", empty):
+            self.assertIn("Making the PDF failed", " ".join(self.finish()["errors"]))
+        self.assertEqual(self.documents(), {})
+
+    def test_one_missing_of_two_keeps_both_back(self):
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        self.letter.write_text(LETTER, encoding="utf-8")
+        self.makes = lambda docx: "_Resume_" in docx.name
+        report = self.finish()
+        self.assertIn("_Cover_Letter_", " ".join(report["errors"]))
+        self.assertEqual(self.documents(), {})
+
+    def test_a_document_that_cant_be_replaced_fails_it_and_leaves_the_old_set_whole(self):
+        for ending in (".pdf", ".docx", ".txt"):
+            with self.subTest(ending):
+                self.locked.clear()
+                self.resume.write_text(self.draft, encoding="utf-8")
+                self.assertTrue(self.finish()["ok"])
+                before = self.documents()
+                self.locked.add(ending)
+                self.resume.write_text(self.draft + "\n- Fixed.\n", encoding="utf-8")
+                report = self.finish()
+                self.assertFalse(report["ok"])
+                self.assertEqual(self.row()["status"], "needs_fix")
+                said = " ".join(report["errors"])
+                name = next(name for name in before if name.endswith(ending))
+                self.assertIn(f"{name} couldn't be replaced", said)
+                self.assertIn("Close it", said)
+                self.assertNotIn(" ... ", said)
+                self.assertTrue(checks.unfixable(report))
+                self.assertEqual(self.documents(), before)
+                self.assertEqual(self.folders(), [])
+                # Closed, it builds.
+                self.locked.clear()
+                self.assertTrue(self.finish()["ok"])
+                self.assertEqual(self.changed(), [])
+
+    def test_a_draft_too_long_still_shows_its_own_pdf(self):
+        self.assertTrue(self.finish()["ok"])
+        self.resume.write_text(self.draft + LONG, encoding="utf-8")
+        report = self.finish()
+        self.assertIn("is 3 pages", " ".join(report["errors"]))
+        for name, data in self.documents().items():
+            if name.endswith(".pdf"):
+                self.assertIn(b"day after day", data)
+
+    def test_a_pdf_that_wont_read_back_is_its_own_too(self):
+        with mock.patch.object(self.builder, "pdf_text", return_value="Nothing"):
+            self.assertIn("would not parse", " ".join(self.finish()["errors"]))
+        self.assertIn(".pdf", {Path(name).suffix for name in self.documents()})
+
+    def test_a_stop_in_the_middle_of_the_move_shows_as_changed_and_check_again_builds_it(self):
+        for moved in (0, 1, 2):
+            with self.subTest(moved=moved):
+                self.killed_after = None
+                self.resume.write_text(self.draft, encoding="utf-8")
+                self.assertTrue(self.finish()["ok"])
+                self.resume.write_text(self.draft + "\n- Fixed.\n", encoding="utf-8")
+                self.moved.clear()
+                self.killed_after = moved
+                with self.assertRaises(Killed):
+                    self.finish()
+                self.conn.rollback()
+                self.assertEqual(len(self.moved), moved)
+                self.assertTrue(self.changed())
+                self.assertEqual(pipeline.ready_to_send(self.conn, CFG), [])
+                self.killed_after = None
+                self.assertTrue(self.finish()["ok"])
+                self.assertEqual(self.changed(), [])
+
+    def test_what_a_killed_build_left_is_cleared_and_nothing_of_yours_is(self):
+        prefix = self.builder.BUILDING
+        old, new, yours = (self.folder / name for name in (f"{prefix}abc", f"{prefix}def", "building-notes"))
+        for path in (old, new, yours):
+            path.mkdir()
+            (path / "kept.txt").write_text("x", encoding="utf-8")
+        for path in (old, yours):
+            os.utime(path, (time.time() - 7200,) * 2)
+        self.assertTrue(self.finish()["ok"])
+        self.assertEqual(sorted(self.folders()), sorted([new.name, yours.name]))
 
 
 if __name__ == "__main__":

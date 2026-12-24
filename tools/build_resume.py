@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +60,7 @@ from docx.shared import Inches, Pt, RGBColor
 
 from pyrite.checks import DRAFTER_VERSION, _pages
 from pyrite.office import find_soffice
+from pyrite.util import replace
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -73,6 +75,10 @@ BULLET = "•"  # a plain bullet, which every parser reads; the Symbol-font one 
 # Width and height in inches.
 PAPER = {"letter": (8.5, 11), "a4": (8.27, 11.69)}
 EXPORT_TIMEOUT_SECONDS = 120
+# The folder a build works in, beside the draft, so its files move into place in one step each. A build that's killed
+# leaves its own behind, which the next clears once it's too old to be one still going.
+BUILDING = "pyrite-building-"
+LEFT_OVER_SECONDS = 60 * 60
 DATE_LINE = re.compile(r"^[A-Z][a-z]+ \d{1,2}, \d{4}$")
 SEPARATOR = " · "  # in the source
 BUILT_SEPARATOR = " | "  # on the page: plain ASCII, which is what the tested ATS templates use
@@ -351,7 +357,10 @@ def _squash(text: str) -> str:
 
 def lint_pdf(source: Path, pdf: Path, letter: bool = False) -> list[str]:
     """What an applicant tracking system would fail to find in the PDF. Empty when it reads cleanly."""
-    text = pdf_text(pdf)
+    try:
+        text = pdf_text(pdf)
+    except subprocess.SubprocessError:
+        return ["none of its text could be read back"]
     if text is None:
         return []
     flat = _squash(text)
@@ -456,6 +465,43 @@ def export_failure(err: subprocess.CalledProcessError) -> str:
             + (f": {tail}" if tail else ". Close any LibreOffice or Word window that's open and check again."))
 
 
+def clear_left_over(folder: Path) -> None:
+    """Take away what a build that was killed left in this folder."""
+    for path in folder.glob(f"{BUILDING}*"):
+        try:
+            if path.is_dir() and time.time() - path.stat().st_mtime > LEFT_OVER_SECONDS:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def move_in(made: list[tuple[Path, Path]]) -> str:
+    """Move each document just made to where it goes, every one of them or none: when one can't replace the one there, as on
+    Windows while you have it open, those already moved are taken back. Returns that one's name, or "".
+
+    A copy of each one there is made first, so a stop at any point leaves each file whole, old or new. Which of the two
+    each is shows as a change since the draft was checked."""
+    done: list[tuple[Path, Path | None]] = []
+    for new, there in made:
+        old = new.with_name(f"{new.name}.old") if there.exists() else None
+        try:
+            if old:
+                shutil.copy2(there, old)
+            replace(new, there)
+        except OSError:
+            for path, was in reversed(done):
+                try:
+                    if was:
+                        replace(was, path)
+                    else:
+                        path.unlink()
+                except OSError:
+                    pass  # The check finds it isn't the one that passed.
+            return new.name
+        done.append((there, old))
+    return ""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source", type=Path)
@@ -473,34 +519,56 @@ def main():
     jobs = [(args.source, args.name, args.letter)]
     if args.letter_source:
         jobs.append((args.letter_source, args.letter_name, True))
-    built = []
+    clear_left_over(args.source.parent)
+    with tempfile.TemporaryDirectory(prefix=BUILDING, dir=args.source.parent, ignore_cleanup_errors=True) as making:
+        built = build(jobs, Path(making), args)
+    for source, document, letter in built:
+        if args.no_pdf:
+            print(f"{document} (drafter {DRAFTER_VERSION})")
+            continue
+        # Read back where it stays, so a draft whose PDF fails still shows its own.
+        problems = lint_pdf(source, document, letter=letter)
+        if problems:
+            sys.exit(f"{document.name} would not parse cleanly: " + "; ".join(problems) + ".")
+        pages = _pages(document)
+        count = "page count unknown" if not pages else f"{pages} page" if pages == 1 else f"{pages} pages"
+        print(f"{document} ({count}, drafter {DRAFTER_VERSION})")
+
+
+def build(jobs: list[tuple[Path, str, bool]], making: Path, args: argparse.Namespace) -> list[tuple[Path, Path, bool]]:
+    """Make every document in `making`, then move them beside their drafts once all of them are there, so a build that
+    fails leaves the documents from before as they were. Returns each draft with its PDF, or without one, its .docx."""
+    docxs = []
     for source, name, letter in jobs:
-        out_docx = source.parent / f"{name}.docx"
+        out_docx = making / f"{name}.docx"
         try:
             build_docx(source, out_docx, letter=letter, author=args.author, paper=args.paper)
             build_txt(source, out_docx.with_suffix(".txt"), letter=letter)
         except ValueError as err:  # A line the builder can't read, said in a sentence rather than a traceback.
             sys.exit(f"{source.name}: {err}")
-        built.append((source, out_docx, letter))
-    if args.no_pdf:
-        for _, out_docx, _ in built:
-            print(f"{out_docx} (drafter {DRAFTER_VERSION})")
-        return
-    try:
-        export_pdfs([out_docx for _, out_docx, _ in built])
-    except subprocess.CalledProcessError as err:
-        sys.exit(export_failure(err))
-    except subprocess.TimeoutExpired:
-        sys.exit(f"Making the PDF took over {EXPORT_TIMEOUT_SECONDS // 60} minutes, so it was stopped. "
-                 "If Word did this, open Word once and close any dialog it shows.")
-    for source, out_docx, letter in built:
-        out_pdf = out_docx.with_suffix(".pdf")
-        problems = lint_pdf(source, out_pdf, letter=letter)
-        if problems:
-            sys.exit(f"{out_pdf.name} would not parse cleanly: " + "; ".join(problems) + ".")
-        pages = _pages(out_pdf)
-        count = "page count unknown" if not pages else f"{pages} page" if pages == 1 else f"{pages} pages"
-        print(f"{out_pdf} ({count}, drafter {DRAFTER_VERSION})")
+        docxs.append(out_docx)
+    pdfs = [] if args.no_pdf else [out_docx.with_suffix(".pdf") for out_docx in docxs]
+    if pdfs:
+        try:
+            export_pdfs(docxs)
+        except subprocess.CalledProcessError as err:
+            sys.exit(export_failure(err))
+        except subprocess.TimeoutExpired:
+            sys.exit(f"Making the PDF took over {EXPORT_TIMEOUT_SECONDS // 60} minutes, so it was stopped. "
+                     "If Word did this, open Word once and close any dialog it shows.")
+    # LibreOffice exits 0 whether or not it made one.
+    missing = next((pdf.name for pdf in pdfs if not pdf.is_file() or not pdf.stat().st_size), None)
+    if missing:
+        sys.exit(f"Making the PDF failed: the converter said it was done, but there's no {missing}. "
+                 "Close any LibreOffice or Word window that's open and check again.")
+    # The PDFs first, since one of those is the likeliest to be open.
+    goes = {out_docx.stem: source.parent for (source, _, _), out_docx in zip(jobs, docxs, strict=True)}
+    made = [*pdfs, *docxs, *(out_docx.with_suffix(".txt") for out_docx in docxs)]
+    refused = move_in([(path, goes[path.stem] / path.name) for path in made])
+    if refused:
+        sys.exit(f"{'Making the documents' if args.no_pdf else 'Making the PDF'} worked, but {refused} couldn't be replaced, "
+                 "so the documents from before are still there. Close it if it's open in another program, then check again.")
+    return [(source, source.parent / path.name, letter) for (source, _, letter), path in zip(jobs, pdfs or docxs, strict=True)]
 
 
 if __name__ == "__main__":
