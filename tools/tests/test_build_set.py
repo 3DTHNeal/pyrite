@@ -16,7 +16,7 @@ from pathlib import Path
 
 from support import CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, ClaudeRun
 
-from pyrite import checks, claude_code, daily, drafts, pipeline, refresh, store
+from pyrite import checks, claude_code, daily, drafts, pipeline, refresh, store, util
 
 LONG = "\n- Kept the lab running, day after day.\n"  # What makes the stand-in builder's resume three pages.
 DASHED = "\n- Cut the build — and the wait.\n"  # Passes with a warning that a polish pass can clear.
@@ -35,15 +35,15 @@ class Built(ClaudeRun):
         patcher = mock.patch.object(checks, "_pages", side_effect=lambda pdf: int(pdf.read_text(encoding="utf-8").split()[0]))
         patcher.start()
         self.addCleanup(patcher.stop)
-        write = Path.write_bytes
+        replace = util.replace
 
-        def guarded(path, data):
+        def guarded(new, path):
             self.writes_made.append(path.name)
             if path.suffix in self.refused:
-                raise PermissionError(13, "Permission denied", str(path))
-            return write(path, data)
+                raise util.Busy(13, "Permission denied", str(path))
+            return replace(new, path)
         self.writes_made: list[str] = []
-        patcher = mock.patch.object(Path, "write_bytes", guarded)
+        patcher = mock.patch.object(util, "replace", guarded)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
@@ -201,6 +201,49 @@ class AFailedPolish(Built):
         self.assertReady(self.draft + DASHED)
         self.assertEqual(self.build.call_count, 1)
 
+    def test_a_file_of_yours_added_or_changed_meanwhile_stays(self):
+        # Yours by its name: only what finish names, or once named, is a build's to put back or take away.
+        theirs = pipeline.document_names(CFG, self.row()["company"])[0]
+        mine = self.folder / "portfolio.pdf"
+        mine.write_text("1 pages of mine", encoding="utf-8")
+        self.pass_it()
+        added = ("cover sheet.docx", "Work_Samples.pdf", f"{theirs}_by_hand.pdf", "My_Resume_2019.docx")
+
+        def run(*rewrites, itself):
+            texts = iter(rewrites)
+
+            def fake(cmd, input=None, **kw):
+                text = next(texts)
+                if text.endswith(LONG):
+                    mine.write_text("1 pages of mine, newer", encoding="utf-8")
+                    for name in added:
+                        (self.folder / name).write_text("1 pages of mine too", encoding="utf-8")
+                if itself:  # The daily run's Claude writes the draft, and a refresh's hands it back.
+                    self.resume.write_text(text, encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="resume.md">\n{text}</document>\nDone.', stderr="")
+            return mock.patch.object(claude_code, "run_process", side_effect=fake)
+
+        def held():
+            found = {path.name: path for path in [*self.folder.iterdir(), *self.folder.glob(f"{checks.SUPERSEDED_FOLDER}/*")]}
+            return {name: found[name].read_text(encoding="utf-8") for name in (mine.name, *added) if name in found}
+        want = {mine.name: "1 pages of mine, newer", **dict.fromkeys(added, "1 pages of mine too")}
+        with self.subTest("a polish in the daily run"), run(self.draft + DASHED, self.draft + LONG, itself=True):
+            self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+            self.conn.commit()
+            self.assertTrue(self.tailor())
+            self.assertEqual(held(), want)
+            self.assertReady(self.draft + DASHED)
+        for path in self.folder.rglob("*"):
+            if path.name in added:
+                path.unlink()
+        mine.write_text("1 pages of mine", encoding="utf-8")
+        self.resume.write_text(self.draft, encoding="utf-8")
+        self.pass_it()
+        with self.subTest("a refresh"), run(*[self.draft + LONG] * 3, itself=False):
+            self.assertFalse(self.refresh())
+            self.assertEqual(held(), want)
+            self.assertReady(self.draft)
+
     def test_the_run_says_ready_only_for_a_draft_that_is(self):
         # The passing draft can't be made ready again, since its PDF is open and is the long one's.
         def fake(cmd, input=None, **kw):
@@ -234,13 +277,35 @@ class PuttingADraftBack(Built):
     def test_only_files_that_differ_are_written(self):
         files, kept = pipeline.keep_draft(self.folder, ("resume.md", "notes.md"))
         self.resume.write_text("Half", encoding="utf-8")
-        added = self.folder / "Alex_Rivera_Cover_Letter_Acme.pdf"
+        names = pipeline.document_names(CFG, self.row()["company"])
+        added = self.folder / f"{names[1]}.pdf"
         added.write_text("1", encoding="utf-8")
         self.writes_made.clear()
-        self.assertEqual(pipeline.put_back(files, kept, documents=True), [])
+        self.assertEqual(pipeline.put_back(files, kept, names), [])
         self.assertEqual(self.writes_made, ["resume.md"])
         self.assertFalse(added.exists())
         self.assertEqual({path.name: path.read_bytes() for path in kept}, {path.name: data for path, data in kept.items()})
+
+    def test_a_full_disk_leaves_the_file_there_whole(self):
+        files, kept = pipeline.keep_draft(self.folder, ("resume.md",))
+        half = self.draft + "\n- Half.\n"
+        self.resume.write_text(half, encoding="utf-8")
+        there = sorted(path.name for path in self.folder.iterdir())
+
+        class Full(io.FileIO):
+            def write(self, data):
+                super().write(bytes(data)[:100])
+                raise OSError(28, "No space left on device")
+        real = io.open
+
+        def opened(file, mode="r", *args, **kw):
+            return Full(file, mode.replace("b", "")) if "w" in mode else real(file, mode, *args, **kw)
+        with mock.patch("io.open", opened), mock.patch.object(os, "fdopen", opened):
+            self.assertEqual(pipeline.put_back(files, kept), ["resume.md"])
+        self.assertEqual(self.resume.read_text(encoding="utf-8"), half)
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), there)
+        self.assertEqual(pipeline.put_back(files, kept), [])
+        self.assertEqual(self.resume.read_text(encoding="utf-8"), self.draft)
 
     def test_without_documents_none_is_touched(self):
         kept = {self.resume: self.resume.read_bytes()}

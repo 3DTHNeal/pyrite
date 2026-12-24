@@ -8833,10 +8833,10 @@ def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
     """The documents in a folder named as finish once named this job's, before the company's name or the candidate's
     changed, and not as it names them now. Finish builds under the new name, so nothing rebuilds or checks these (#316).
     Without the company the job has on record, the name finish gives is unknown, so none is called old."""
-    from .pipeline import file_prefix, file_token
+    from .pipeline import document_names
     if not company.strip():
         return []
-    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    named = document_names(cfg, company)
     return [path for path in sorted(folder.iterdir()) if path.is_file() and _built(path) and SENT_BUILD.search(path.stem)
             and path.stem not in named and not (LETTER_DOCUMENT in path.name and not (folder / "cover-letter.md").exists())]
 

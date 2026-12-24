@@ -9,3 +9,9 @@
 - **Symptom:** a systems review found a draft could be ready on the PDF of an earlier version: LibreOffice exits 0 when it makes none, and when it can't write over one that's open (#745).
 - **Cause:** the build trusted the exit code and never looked for the file it was run to make.
 - **Rule:** proposed, "Look for the result, not the exit code": after running another program, check that what it was run to make is there and new.
+
+### 2026-12-24 a document of yours deleted with a rewrite's
+
+- **Symptom:** a review found that a pass to clear warnings, once it failed, took away a `portfolio.pdf` put in the job's folder while it ran (#748).
+- **Cause:** what a run had built was told by a file's ending, so anything new that ended in `.pdf` or `.docx` was taken for the run's.
+- **Rule:** proposed, "Delete by name": code that removes files removes only those whose exact names it gave.

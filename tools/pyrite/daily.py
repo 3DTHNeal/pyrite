@@ -36,6 +36,7 @@ from .claude_code import ClaudeFailed, find_claude
 from .pipeline import (
     BOARD_FIELDS,
     apply_triage,
+    document_names,
     ensure_folder,
     finish_job,
     judge_put_back,
@@ -392,7 +393,7 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
         failure = err
-    put_back(files, kept, documents=True)
+    put_back(files, kept, document_names(cfg, was["company"]))
     if isinstance(failure, ProfileChanged):
         raise failure
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):

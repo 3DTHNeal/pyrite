@@ -20,7 +20,7 @@ from typing import Any
 
 from . import aiusage, allowed, checks, claude_code, drafthold, myroles, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .pipeline import built_now, differs, finish_job, judge_put_back, keep_draft, not_put_back, polish_undone, put_back, write_posting
+from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, keep_draft, not_put_back, polish_undone, put_back, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DRAFT, LETTER, NOTES = "resume.md", "cover-letter.md", "notes.md"
@@ -449,7 +449,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
     _same_as_left(folder, left)
-    put_back(files, kept, documents=True)
+    put_back(files, kept, document_names(cfg, was["company"]))
     left.update(_on_disk(ROOT / folder, left))
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
@@ -563,7 +563,7 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
             log_event(conn, job_id, FAILED, f"{said}{changed}"[:1500])
             conn.commit()
             return False
-        refused = [name for name in put_back(files, kept, documents=True) if name in left]
+        refused = [name for name in put_back(files, kept, document_names(cfg, was["company"])) if name in left]
         said = str(err).rstrip()
         detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'}"
         copies = [PREVIOUS_OF[name] for name in refused if name in PREVIOUS_OF]
