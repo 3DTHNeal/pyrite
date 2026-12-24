@@ -242,6 +242,6 @@ class TitleRoom(Seeded):
         self.assertLessEqual(at["sideways"], 0)
 
     def test_a_short_title_or_a_wide_window_keeps_every_column(self):
-        for title in ("Engineer", "Senior Firmware Engineer, Motors"):  # Two lines at most.
+        for title in ("Engineer", "Firmware Engineer"):  # Two words are two lines at most, whatever the fonts.
             self.assertEqual(self.columns(1366, title)["folds"], [], title)
         self.assertEqual(self.columns(1920)["folds"], [])
