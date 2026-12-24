@@ -35,7 +35,7 @@ from . import hosts, interviews, mailtext
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, BY_BOARD_CHECK, REPLY_DETECTED, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
+from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -151,9 +151,9 @@ class Message:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
         return hashlib.sha256(f"{self.address}\n{self.subject}\n{self.date.isoformat()}".encode("utf-8", "replace")).hexdigest()[:20]
 
-    def kind(self) -> str:
+    def kind(self, interviewed: bool = False) -> str:
         """Whether it looks like a rejection, a receipt or a response, or "" if there's too little to tell."""
-        return mailtext.reply_kind(self.subject, self.text)
+        return mailtext.reply_kind(self.subject, self.text, interviewed)
 
     def excerpt(self) -> str:
         """The start of its text as the dashboard shows it."""
@@ -338,12 +338,12 @@ def _cutoff(job) -> datetime:
 def tracked_jobs(conn) -> list[sqlite3.Row]:
     """The applications mail is read for: the ones still going, and the ones the board check marked ghosted, since a
     posting often comes down when the interviews begin (#747). Each with `updated_by_you`, when you last moved it: a
-    status the board check set isn't an update of yours, so mail from before it still counts."""
+    status the board check set isn't an update of yours, and nor is Reopen (#897), so mail from before either still counts."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
     rows = conn.execute(
-        f"""SELECT *, CASE WHEN COALESCE((SELECT {BY_BOARD_CHECK} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
+        f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
-                      THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {BY_BOARD_CHECK}
+                      THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
             FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",
@@ -581,28 +581,44 @@ def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 
+def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The jobs whose whole title a text names. "Senior Data Analyst" doesn't name a Data Analyst too."""
+    words, found = _words(text), set()
+    for title in sorted({_words(job["title"]) for job in jobs}, key=len, reverse=True):
+        if title.strip() and title in words:
+            found.add(title)
+            words = words.replace(title, " | ")
+    return [job for job in jobs if _words(job["title"]) in found]
+
+
 def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
-    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on."""
+    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on. The subject
+    decides, then the text (#845)."""
     matched = [job for job in about if message.date >= _cutoff(job)]
-    named = [job for job in matched if _names_title(message.subject, job["title"])]
-    if matched and not named and _names_another_job(conn, matched, message.subject):
+    if not matched:
         return []
-    return named or _live_first(conn, matched, message)
+    named = _named_in(message.subject, matched)
+    if not named and _names_another_job(conn, matched, message.subject):
+        return []
+    if named:
+        return named
+    # A check may meet it again before it has read its text, or once the job it was about is answered.
+    have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
+                        (REPLY_DETECTED, message.detail())).fetchall()
+    kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail = ?", (message.detail(),)).fetchone() if have else None
+    ids = {job["id"] for job in matched}
+    in_text = {job["id"] for job in _named_in(message.text or (kept["excerpt"] or "" if kept else ""),
+                                              matched + [job for job in have if job["id"] not in ids])}
+    return [job for job in matched if job["id"] in in_text] if in_text else _live_first(matched, have)
 
 
-def _live_first(conn, matched: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """Mail that names no title is about the application still going at that employer, not one the board check marked
-    ghosted, maybe months ago (#747). A ghosted one gets it when its text names that title, or when no other there has
-    it: once the live one is answered, a check that reads the mail again finds only the ghosted one left."""
-    ghosted = [job for job in matched if job["status"] == "ghosted" and not _names_title(message.text, job["title"])]
-    if not ghosted:
-        return matched
-    ids = {job["id"] for job in ghosted}
-    others = [(job["id"], job["company"]) for job in matched if job["id"] not in ids]
-    others += conn.execute("SELECT jobs.id, company FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
-                           (REPLY_DETECTED, message.detail())).fetchall()
-    has_it = {job_id for job_id, _company in others}
-    taken = {company_key(company) for _job_id, company in others}
+    ghosted, maybe months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
+    answered, a check that reads the mail again finds only the ghosted one left."""
+    ids = {job["id"] for job in matched if job["status"] == "ghosted"}
+    others = [job for job in matched if job["id"] not in ids] + have
+    has_it, taken = {job["id"] for job in others}, {company_key(job["company"]) for job in others}
     return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
@@ -634,31 +650,45 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     for message in messages:
         about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
         targets = _belongs_to(conn, about, message)
-        # Every application there counts, since a receipt a minute older than the one it's for isn't mail about another.
-        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
+        # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
+        # for isn't mail about another.
+        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about)):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:
             matches.append((message, targets))
+    talked = interviews.interviewed(conn, booked=True) if matches else set()
     forget_old_text(conn)
     found = []
     for message, targets in matches:
         detail = message.detail()
-        kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
+        # After an interview at any of them, since its one label shows on each (#846).
+        kind = message.kind(any(job["id"] in talked for job in targets))
+        kind = "" if kind == mailtext.RECEIPT else kind  # A late one, so there's no telling.
         for job in targets:
             if detail in seen[job["id"]]:
+                if message.text:
+                    # First recorded without its text, by a check that couldn't read it, so this is what it says.
+                    conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
+                                 (kind, message.excerpt(), detail, _old_text()))
                 continue
             seen[job["id"]].add(detail)
             log_event(conn, job["id"], REPLY_DETECTED, detail)
             conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, ?)",
                          (detail, now(), kind, message.excerpt()))
-            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind})
+            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind,
+                          "message_id": getattr(message, "message_id", "")})
     return found
+
+
+def _old_text() -> str:
+    """The time before which kept text is cleared."""
+    return (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
 
 
 def forget_old_text(conn) -> None:
     """Clear the text kept from mail read more than `mailtext.KEEP_DAYS` ago. What kind of reply it looked like stays."""
-    cutoff = (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
+    cutoff = _old_text()
     conn.execute("UPDATE reply_mail SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
     conn.execute("UPDATE mail_alerts SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
 

@@ -1549,6 +1549,32 @@ class StagePages(Base):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
+    def test_a_failed_mail_check_says_on_waiting_to_hear_when_mail_was_last_read(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/waiting")
+            line = page.text_content(".waiting-mail-line.bad")
+            self.conn.execute("UPDATE source_status SET last_ok = NULL WHERE source_key LIKE 'inbox:%'")
+            self.conn.commit()
+            page.reload()
+            # The page may first draw the state it kept from before the reload.
+            return line, page.locator(".waiting-mail-line.bad", has_text="no mail has been read yet").text_content()
+
+        load = demo.load
+
+        def failing(conn, cfg):
+            load(conn, cfg)
+            conn.execute("DELETE FROM source_status WHERE source_key LIKE 'inbox:%'")
+            conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES "
+                         "('inbox:imap', 'Email replies', ?, ?, 'Login refused', 0)",
+                         (store.now(), (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")))
+
+        with mock.patch.object(demo, "load", failing):
+            read, never = self.browse(look)
+        self.assertIn("The last mail check failed. Mail was last read 3d ago, so a newer reply may be missing here.", read)
+        self.assertIn("no mail has been read yet", never)
+
+
 class ReopenNeverSkipsTheAssay(Base):
     """Only the assay makes a draft ready. Reopening a closed job puts back what its last verdict supports, nothing more."""
 

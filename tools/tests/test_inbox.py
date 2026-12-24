@@ -16,7 +16,7 @@ from pathlib import Path
 from support import CFG, Base
 
 from mail_wordings import REJECTIONS
-from pyrite import claude_code, cli, discover, hosts, inbox, mailtext, server, sources, store, tasks
+from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
 from pyrite import mail as mailcheck
 
 
@@ -317,10 +317,10 @@ class ReplyMatching(InboxBase):
     def test_receipts_and_account_mail_are_not_replies(self):
         job = self.applied()
         self.scan(
-            mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!"),
-            mail("no-reply@us.greenhouse-mail.io", "Thank you for applying to Contoso"),
+            mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!", body="You can track your application here."),
+            mail("no-reply@us.greenhouse-mail.io", "Thank you for applying to Contoso", body=""),
             mail("Contoso <contoso@otp.workday.com>", "Reset your password for your candidate account"),
-            mail("sam@contoso.com", "We received your application"),
+            mail("sam@contoso.com", "We received your application", body="Hi Alex,\n\nThank you for applying!\n\nThe Contoso team"),
             mail("sam@contoso.com", "Your verification code"),
         )
         self.assertEqual(self.replies(job), [])
@@ -353,8 +353,59 @@ class ReplyMatching(InboxBase):
         first = self.applied()
         # It came a minute before the second application was logged, so it's older than that one's last update.
         second = self.applied(applied_at="2026-12-01T12:00:00+00:00", status_changed_at="2026-12-01T12:00:00+00:00")
-        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000"))
+        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000",
+                       body="We have received your application."))
         self.assertEqual((self.replies(first), self.replies(second)), ([], []))
+
+    def test_a_receipts_subject_over_a_real_reply_is_shown_however_soon_it_comes(self):
+        applied = datetime(2026, 11, 6, 12, tzinfo=UTC)
+        job = self.applied(applied_at=applied.isoformat(), status_changed_at=applied.isoformat())
+        soon = format_datetime(applied + timedelta(hours=5))
+        shown = ("Hi Alex, could you call me tomorrow?", "Thank you for applying. Could you call me tomorrow? Sam, 555-0100",
+                 "Thanks for applying! What are your salary expectations?")
+        hidden = ("Thank you for applying to Contoso.", "", "Thank you for applying! We've received your application and will be in touch.",
+                  "Dear Alex,\n\nThank you for applying to Contoso!\n\nBest regards,\nThe Contoso team",
+                  "Thank you for applying. This is an automated message, please do not reply.")
+        for text in shown + hidden:
+            with self.subTest(text):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM meta")
+                self.scan(mail("Contoso <jobs@contoso.com>", "Thank you for applying to Contoso", soon, body=text))
+                self.assertEqual(len(self.replies(job)), 1 if text in shown else 0)
+
+    def test_a_second_application_doesnt_make_a_receipt_of_mail_about_the_first(self):
+        first, second = datetime(2026, 10, 20, 12, tzinfo=UTC), datetime(2026, 11, 5, 12, tzinfo=UTC)
+        old = self.applied(title="Data Analyst", applied_at=first.isoformat(), status_changed_at=first.isoformat())
+        new = self.applied(title="Firmware Engineer", applied_at=second.isoformat(), status_changed_at=second.isoformat())
+        text = "We have received your application. The search for this role has ended."
+        self.scan(mail("Contoso <jobs@contoso.com>", "Your application for Data Analyst", format_datetime(second + timedelta(hours=3)), body=text),
+                  mail("Contoso <jobs@contoso.com>", "Your application for Firmware Engineer", format_datetime(second + timedelta(hours=4)), body=text))
+        self.assertEqual((len(self.replies(old)), self.replies(new)), (1, []))
+
+    def test_a_title_in_the_text_decides_when_the_subject_names_none(self):
+        no = "We won't be moving forward with your application"
+        cases = {
+            "one": (f"{no} for the Data\nAnalyst role.", [1, 0]),
+            "a longer title that holds the other": (f"{no} for Senior Data Analyst.", [0, 1]),
+            "neither": (f"{no}.", [1, 1]),
+            "both": (f"{no} for Data Analyst or Senior Data Analyst.", [1, 1]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                self.conn.execute("DELETE FROM meta")
+                jobs = [self.applied(title="Data Analyst"), self.applied(title="Senior Data Analyst")]
+                note = mail("Contoso <jobs@contoso.com>", "An update on your application", body=text)
+                self.scan(note)
+                self.assertEqual([len(self.replies(job)) for job in jobs], expected)
+                # Read again, with one of them answered, it goes nowhere new, and its text isn't read a second time.
+                self.scan(note)
+                self.assertFalse([command for command in self.fake.commands if command[-1] == inbox.BODY_FETCH])
+                answered = jobs[expected.index(1)]
+                store.set_status(self.conn, answered, "rejected")
+                self.scan(note)
+                self.assertEqual([len(self.replies(job)) for job in jobs], expected)
 
     def test_a_plain_subject_over_a_receipts_text_is_a_receipt(self):
         job = self.applied()
@@ -935,7 +986,7 @@ class GhostedByTheBoardCheck(InboxBase):
         for name, subject, body, on in (
                 ("names neither", no_title[1], "We'd love to schedule an interview with you.", ["live"]),
                 ("names the ghosted one", "Your interview for Staff Engineer", "What times work?", ["old"]),
-                ("names the ghosted one in its text", no_title[1], "We'd love to schedule an interview for Staff Engineer.", ["old", "live"]),
+                ("names the ghosted one in its text", no_title[1], "We'd love to schedule an interview for Staff Engineer.", ["old"]),
                 ("names the live one", "Your interview for Firmware Lead", "What times work?", ["live"])):
             with self.subTest(name):
                 old = self.gone(applied=130, down=60, title="Staff Engineer")
@@ -1080,7 +1131,7 @@ class GhostedByTheBoardCheck(InboxBase):
         self.board_check(mail("dana@contoso.com", "Interview for Firmware Engineer", date=format_datetime(self.ago(0, 1)), body=self.INVITED[2]))
         self.assertEqual((len(self.replies(ghost)), len(self.replies(live))), (1, 0))
 
-    def test_the_panel_offers_both_logs_on_a_ghosted_job(self):
+    def test_the_panel_offers_both_logs_on_a_ghosted_job_and_after_an_interview(self):
         found = shutil.which("node")
         if not found:
             self.skipTest("node isn't installed")
@@ -1090,33 +1141,133 @@ class GhostedByTheBoardCheck(InboxBase):
 const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
 const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismissReply = () => ({});
 """ + app[at:app.index("\n}\n", at) + 3]
-        for status, kind, want in (("ghosted", "response", ["Log the reply", "Log the rejection", "Dismiss"]),
-                                   ("ghosted", "", ["Log the reply", "Log the rejection", "Dismiss"]),
-                                   ("ghosted", "rejection", ["Log the rejection", "Encouraged", "Log the reply", "Dismiss"]),
-                                   ("applied", "response", ["Log the reply", "Dismiss"]), ("applied", "", ["Dismiss"]),
-                                   ("applied", "rejection", ["Log the rejection", "Encouraged", "Dismiss"])):
-            with self.subTest(status=status, kind=kind):
-                job = json.dumps({"id": 1, "status": status, "possible_reply": {"kind": kind, "detail": "From x", "count": 1}})
+        both = ["Log the reply", "Log the rejection", "Dismiss"]
+        for status, kind, interviewed, want in (
+                ("ghosted", "response", False, both), ("ghosted", "", False, both),
+                ("ghosted", "rejection", False, ["Log the rejection", "Encouraged", "Log the reply", "Dismiss"]),
+                ("applied", "response", False, ["Log the reply", "Dismiss"]), ("applied", "", False, ["Dismiss"]),
+                ("applied", "rejection", False, ["Log the rejection", "Encouraged", "Dismiss"]),
+                ("applied", "", True, both), ("responded", "", True, both), ("interviewing", "", True, both),
+                ("applied", "response", True, ["Log the reply", "Dismiss"]), ("interviewing", "response", True, ["Dismiss"])):
+            with self.subTest(status=status, kind=kind, interviewed=interviewed):
+                job = json.dumps({"id": 1, "status": status, "possible_reply": {"kind": kind, "detail": "From x", "count": 1,
+                                                                              "interviewed": interviewed}})
                 run = subprocess.run([found, "-e", f"{code}\nconsole.log(JSON.stringify(replyBlock({job}).flat(9)));"], capture_output=True,
                                      text=True, encoding="utf-8", check=True)
                 self.assertEqual([text[1:-1] for text in json.loads(run.stdout) if str(text).startswith("<")], want)
+
+
+    def test_mail_from_before_reopen_still_shows(self):
+        # #897: the invitation came after the board check marked it, and no check had read it when Reopen was pressed.
+        job = self.gone()
+        self.board_check()
+        self.conn.execute("UPDATE events SET ts = ? WHERE kind = 'ghosted'", (self.ago(1).isoformat(timespec="seconds"),))
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.board_check(self.invited(0, 1))
+        self.assertEqual((self.status(job), self.shown(job)), ("applied", "response"))
+
+    def test_mail_from_before_a_status_of_yours_stays_settled_after_reopen(self):
+        job = self.gone(down=1)
+        server.apply_action(self.conn, job, {"action": "status", "status": "ghosted"}, CFG)
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.board_check(self.invited(1))
+        self.assertIsNone(self.shown(job))
+
+    def test_a_status_line_with_no_detail_settles_mail_like_any_other(self):
+        job = self.gone(down=1)
+        self.board_check(self.invited(1))
+        self.assertEqual(self.shown(job), "response")
+        for kind in ("applied", "ghosted"):
+            with self.subTest(kind=kind):
+                line = self.conn.execute("INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, NULL)", (job, store.now(), kind)).lastrowid
+                self.assertIsNone(self.shown(job))
+                self.conn.execute("DELETE FROM events WHERE id = ?", (line,))
+
+    def test_the_exchange_says_you_applied_once_when_the_posting_comes_back(self):
+        # #897, seen on Replied: the board check marks it ghosted, its posting comes back, and then Reopen is pressed.
+        job = self.gone()
+        self.board_check()
+        store.set_status(self.conn, job, "applied", store.AUTO_WAITING)
+        store.set_status(self.conn, job, "applied", store.REOPENED)
+        store.set_status(self.conn, job, "responded")
+        events = server.job_detail(self.conn, job, CFG)["events"]
+        self.assertEqual([entry["applied"] for entry in TheExchangeSoFar.entries(events) if entry.get("applied")], [True])
+
+
+class AfterAnInterview(InboxBase):
+    """#846: a rejection after an interview often says so in words no rule lists, so it gets no label rather than the
+    wrong one, and the page offers both buttons."""
+
+    NO = ("sam@contoso.com", "Your interview", "Thank you for interviewing with us. The team has decided to pass.")
+    YES = ("sam@contoso.com", "Your interview", "Can we schedule a call on Friday to discuss next steps?")
+
+    def sent(self, **kw):
+        applied = "2026-11-01T12:00:00+00:00"
+        return self.add(company="Contoso", status="applied", applied_at=applied, status_changed_at=applied, **kw)
+
+    def interviewed(self, at="2026-11-04", pressed=False, **kw):
+        job = self.sent(source_id=f"round-{at}-{pressed}", **kw)
+        interviews.add_round(self.conn, job, {"at": at, "kind": "phone_screen"})
+        if pressed:
+            store.set_status(self.conn, job, "interviewing")
+            self.conn.execute("UPDATE jobs SET status_changed_at = applied_at WHERE id = ?", (job,))
+        return job
+
+    def read(self, *messages):
+        given = [mail(sender, subject, body=body) for sender, subject, body in messages]
+        return inbox.run(self.conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: FakeImap(given))
+
+    def shown(self, job):
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        return reply and (reply["kind"], reply["interviewed"])
+
+    def test_a_soft_no_gets_no_label_and_a_question_still_reads_as_a_response(self):
+        for at, message, want in (("2026-11-04", self.NO, ""), ("2999-11-04", self.NO, ""), ("2026-11-04", self.YES, "response")):
+            with self.subTest(at=at, text=message[2]):
+                job = self.interviewed(at)
+                self.read(message)
+                self.assertEqual(self.shown(job), (want, True))
+                self.conn.execute("DELETE FROM reply_mail")
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn', company = 'Fabrikam', source_id = 'old-' || id")
+
+    def test_with_no_interview_logged_it_reads_as_before(self):
+        job = self.sent()
+        self.read(self.NO)
+        self.assertEqual(self.shown(job), ("response", False))
+
+    def test_logging_a_reply_leaves_the_stage_and_the_interview_where_they_are(self):
+        job = self.interviewed(pressed=True)
+        before = dict(store.get_job(self.conn, job))
+        self.read(self.NO)
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply"}, CFG)
+        after = dict(store.get_job(self.conn, job))
+        self.assertEqual([after[key] for key in ("status", "interview_at", "response_at")],
+                         ["interviewing", before["interview_at"], before["response_at"]])
+        self.assertIsNone(self.shown(job))
+        lines = "SELECT COUNT(*) FROM events WHERE job_id = ? AND kind = 'responded'"
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply"}, CFG)
+        self.assertEqual(self.conn.execute(lines, (job,)).fetchone()[0], 1, "a second tab's press logs nothing")
 
 
 class TheExchangeSoFar(unittest.TestCase):
     """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
 
     @staticmethod
-    def thread(*events):
-        """The subjects of the mail `repliedThread` shows for a timeline given oldest first, run in node."""
+    def entries(events):
+        """What `repliedThread` shows for a job's timeline as the server sends it, newest first, run in node."""
         found = shutil.which("node")
         if not found:
             raise unittest.SkipTest("node isn't installed")
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
-        detail = {"events": [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]}
-        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps(detail)}).filter((e) => e.mail).map((e) => e.mail.subject)));"])
+        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+    def thread(self, *events):
+        """The subjects of the mail shown for a timeline given oldest first."""
+        sent = [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]
+        return [entry["mail"]["subject"] for entry in self.entries(sent) if entry.get("mail")]
 
     def test_a_dismissal_takes_out_what_it_settled(self):
         line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"
@@ -1711,9 +1862,8 @@ class MailScan(MailBase):
 
     def test_the_run_is_counted_as_claude_usage(self):
         with mock.patch.object(claude_code, "signed_in", return_value=True), \
-                mock.patch.object(claude_code, "run_process", return_value=mock.Mock(stdout=json.dumps(
-                    {"type": "result", "result": "[]", "num_turns": 2, "usage": {"input_tokens": 10, "output_tokens": 5}, "total_cost_usd": 0.01}),
-                    stderr="", returncode=0)):
+                mock.patch.object(claude_code, "run_process", return_value=mock.Mock(
+                    stdout=self.stream("[]", *self.GMAIL_UP), stderr="", returncode=0)):
             result = mailcheck.run(self.conn, GMAIL_CFG, claude="claude")
         self.assertEqual(result["state"], "ok")
         self.assertEqual([kind["label"] for kind in claude_code.usage(self.conn)["kinds"]], ["Checking mail"])
@@ -1767,7 +1917,7 @@ class MailScan(MailBase):
         threads = {"threads": [{"id": entry.get("thread_id", "t1"), "messages": [
             # The fields the connector's search_threads documents for each message.
             {"id": entry["id"], "sender": f"{entry.get('from_name', '')} <{entry['from_address']}>", "toRecipients": ["me@example.com"],
-             "ccRecipients": entry.get("cc", []), "subject": entry.get("subject", ""), "snippet": entry.get("snippet", "")}]}
+             "ccRecipients": entry.get("cc", []), "date": entry["date"], "subject": entry.get("subject", ""), "snippet": entry.get("snippet", "")}]}
             for entry in found]}
         used = [("s1", mailcheck.GMAIL_TOOLS[0], {}, refused or json.dumps(threads))] if mailcheck.GMAIL_TOOLS[0] in tools else []
         if mailcheck.GMAIL_TOOLS[1] in tools and refused is None:
@@ -1820,14 +1970,14 @@ class MailScan(MailBase):
         self.assertEqual((result["state"], result["unproven"]), ("ok", 1))
         self.assertIn("1 message's copied text was left out", mailcheck.summary(result))
         reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
-        self.assertEqual((reply["kind"], reply["excerpt"]), ("response", "We'd like to talk"))
-        # A faithful copy, line breaks and all, is kept.
+        self.assertEqual((reply["kind"], reply["excerpt"]), ("response", "Hi Alex,\nWe'd like to schedule an interview next week."))
+        # A faithful copy shows the rest of what Gmail returned too.
         faithful = exported("sam@contoso.com", "Interview", id="18c5", body="Hi Alex,\nWe'd like to schedule an interview next week.")
         result, run, runs, pause = self.run_with_starts((json.dumps([faithful]), *self.GMAIL_UP, None, (),
                                                          {"18c5": "Hi Alex,\r\nWe'd like to schedule an interview next week.\r\n\r\nSam"}))
         self.assertEqual(result["unproven"], 0)
         reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
-        self.assertEqual((reply["kind"], reply["excerpt"]), ("response", "Hi Alex,\nWe'd like to schedule an interview next week."))
+        self.assertEqual((reply["kind"], reply["excerpt"]), ("response", "Hi Alex,\nWe'd like to schedule an interview next week.\n\nSam"))
 
     def test_a_run_that_called_any_other_tool_is_not_used(self):
         self.applied()
@@ -2009,6 +2159,223 @@ class MailScan(MailBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GmailsOwnResults(MailBase):
+    """What Gmail returned decides which messages there are and what their headers say, not Claude's copy (#755)."""
+
+    @staticmethod
+    def found(number, sender="sam@contoso.com", subject="Your application", date="2026-11-06T16:30:00Z", snippet="", **kw):
+        """A message as the connector's search_threads documents it: the name apart from the address."""
+        return {"id": number, "sender": sender, "addressDisplayNames": {"sam@contoso.com": "Sam Lee"}, "date": date, "labelIds": ["INBOX"],
+                "subject": subject, "snippet": snippet, **kw}
+
+    def check(self, pages, listed=(), reads=(), cfg=GMAIL_CFG):
+        """A run that asked for these pages, each what it asked and what came back, and read these messages, each an id
+        and what came back. What came back is text for a result that isn't JSON, and an Exception's for one that failed."""
+        used = [(mailcheck.GMAIL_TOOLS[0], asked, back) for asked, back in pages]
+        used += [(mailcheck.GMAIL_TOOLS[1], {"messageId": number}, back) for number, back in reads]
+        events: list[dict] = [{"type": "system", "subtype": "init", "tools": list(mailcheck.GMAIL_TOOLS), "mcp_servers": []}]
+        for n, (name, asked, back) in enumerate(used):
+            events += [
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"u{n}", "name": name, "input": asked}]}},
+                {"type": "user", "message": {"content": [{
+                    "type": "tool_result", "tool_use_id": f"u{n}", "is_error": isinstance(back, Exception),
+                    "content": [{"type": "text", "text": str(back) if isinstance(back, (str, Exception)) else json.dumps(back)}]}]}}]
+        events.append({"type": "result", "subtype": "success", "result": json.dumps(list(listed)), "num_turns": 1})
+        out = mock.Mock(stdout="\n".join(map(json.dumps, events)), stderr="", returncode=0)
+        with mock.patch.object(claude_code, "signed_in", return_value=True), \
+                mock.patch.object(claude_code, "run_process", return_value=out) as run:
+            result = mailcheck.run(self.conn, cfg, claude="claude", pause=mock.Mock())
+        self.asked = run.call_args.kwargs["input"]
+        return result
+
+    @staticmethod
+    def page(*messages, more=None):
+        return {"threads": [{"id": f"t{n}", "messageCount": 1, "messages": [message]} for n, message in enumerate(messages)],
+                **({"nextPageToken": more} if more else {})}
+
+    def last_ok(self):
+        row = self.conn.execute("SELECT last_ok, last_error FROM source_status WHERE source_key = 'inbox:gmail'").fetchone()
+        return row["last_ok"], row["last_error"]
+
+    def kinds(self):
+        return [row["kind"] for row in self.conn.execute("SELECT kind FROM reply_mail ORDER BY rowid")]
+
+    INVITED = "We'd like to schedule an interview with you."
+
+    def test_a_message_claude_left_out_is_recorded_as_gmail_gave_it_with_no_label(self):
+        job = self.applied()
+        other = self.found("a1", "news@paper.example", "Morning news")
+        for listed in ((), (exported("news@paper.example", "Morning news", id="a1"),)):
+            with self.subTest(listed=len(listed)):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM reply_mail")
+                result = self.check([({}, self.page(other, self.found("a2", snippet=self.INVITED)))], listed)
+                self.assertEqual(result["state"], "ok")
+                self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"])
+                self.assertEqual(self.kinds(), [""])
+        # The next check reads it in full, so then it says what it is, and still once.
+        self.check([({}, self.page(self.found("a2", snippet=self.INVITED)))], [exported(id="a2")], [("a2", {"id": "a2", "plaintextBody": self.INVITED})])
+        self.assertEqual((len(self.replies(job)), self.kinds()), (1, ["response"]))
+
+    def test_a_receipt_and_your_own_mail_left_out_stay_out(self):
+        job = self.applied(applied_at="2026-11-06T12:00:00+00:00", status_changed_at="2026-11-06T12:00:00+00:00")
+        self.check([({}, self.page(
+            self.found("a1", subject="Thank you for applying", snippet="We have received your application."),
+            self.found("a2", subject="Re: Your application", labelIds=["SENT"]),
+            self.found("a3", subject="Offer letter", labelIds=["SPAM"])))])
+        self.assertEqual(self.replies(job), [])
+
+    def test_the_headers_are_gmails_whatever_claude_copied(self):
+        job = self.applied()
+        line = "From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"
+        for sender in ({}, {"sender": "Sam Lee <sam@contoso.com>", "addressDisplayNames": None}, {"sender": '"Sam Lee" <sam@contoso.com>'},
+                       {"addressDisplayNames": [{"address": "sam@contoso.com", "displayName": "Sam Lee"}]},
+                       {"sender": {"name": "Sam Lee", "email": "sam@contoso.com"}}):
+            with self.subTest(sender=sender):
+                self.conn.execute("DELETE FROM events")
+                copied = exported(id="a1", from_name="The Contoso offer desk", subject="Offer letter enclosed", date="2026-11-09T09:00:00Z")
+                result = self.check([({}, self.page(self.found("a1", **sender)))], [copied])
+                self.assertEqual((result["state"], self.replies(job)), ("ok", [line]))
+        # Gmail leaves out a subject that's empty, so one Claude gave isn't its.
+        bare = self.found("a2", date="2026-11-07T10:00:00Z")
+        del bare["subject"]
+        self.check([({}, self.page(bare))], [exported(id="a2", subject="Offer letter enclosed")])
+        self.assertIn("Subject: (none)", self.replies(job)[-1])
+
+    def test_a_name_gmail_gives_some_other_way_is_kept_and_a_made_up_one_isnt(self):
+        job = self.applied("Contoso Labs")
+        shaped = self.found("a1", "no-reply@us.greenhouse-mail.io", "Next steps", addressDisplayNames=None, senderTitle="Contoso Labs Hiring")
+        result = self.check([({}, self.page(shaped))], [exported("no-reply@us.greenhouse-mail.io", "Next steps", id="a1", from_name="Contoso Labs Hiring")])
+        self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
+        shaped = self.found("a2", "no-reply@us.greenhouse-mail.io", "Next week", addressDisplayNames=None)
+        result = self.check([({}, self.page(shaped))], [exported("no-reply@us.greenhouse-mail.io", "Next week", id="a2", from_name="Contoso Labs Hiring")])
+        self.assertEqual(result["found"], [])
+
+    def test_a_dismissed_message_stays_dismissed_however_claude_copies_it(self):
+        job = self.applied()
+        page = [({}, self.page(self.found("a1", snippet=self.INVITED)))]
+        self.check(page, [exported(id="a1", from_name="Sam Lee")])
+        store.dismiss_reply(self.conn, job)
+        for listed in ([exported(id="a1", subject="Re: application")], [exported(id="a1", from_name="S. Lee")], []):
+            self.check(page, listed)
+            self.assertEqual((len(self.replies(job)), store.open_replies(self.conn)), (1, {}))
+
+    def test_a_search_not_read_to_its_end_fails_the_check_and_keeps_the_window(self):
+        self.applied()
+        first = self.page(self.found("a1", "news@paper.example"), more="p2")
+        last = self.page(self.found("a2"))
+        full = ({"query": "after:2026/11/01 is:starred", "pageToken": "p2"}, last)
+        cases = {
+            "a page never asked for": [({}, first)],
+            "a page that failed": [({}, first), ({"pageToken": "p2"}, RuntimeError("Internal error"))],
+            "a page saved to a file": [({}, first), ({"pageToken": "p2"}, "Output too large (60KB). Full output saved to: /tmp/x.txt")],
+            "a page with no subjects": [({}, first), ({"pageToken": "p2", "view": "THREAD_VIEW_METADATA_ONLY"}, last)],
+            "a token Gmail never gave": [({}, first), ({"pageToken": "p9"}, last)],
+            "a narrower search": [({}, first), full],
+            "every search failed": [({}, RuntimeError("Internal error"))],
+            "no search at all": [],
+            "a search nobody could read": [({}, "Found 2 threads")],
+        }
+        before = mailcheck.window(self.conn, GMAIL_CFG)
+        for name, pages in cases.items():
+            with self.subTest(name):
+                result = self.check(pages)
+                self.assertEqual((result["state"], self.last_ok()[0]), ("error", None))
+                self.assertTrue(self.last_ok()[1])
+                self.assertLess(mailcheck.window(self.conn, GMAIL_CFG) - before, timedelta(minutes=1))
+        fine = {
+            "read to the end": [({}, first), ({"pageToken": "p2"}, last)],
+            "asked again, half as long": [({}, first), ({"pageToken": "p2"}, "saved to a file"), ({"pageToken": "p2", "pageSize": 10}, last)],
+            "a wider search": [({"query": "-in:sent"}, last)],
+            "nothing there": [({}, {})],
+        }
+        for name, pages in fine.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(pages)["state"], "ok")
+
+    def test_results_in_a_shape_nobody_expected_leave_claudes_list_as_the_answer(self):
+        job = self.applied()
+        real, forged = exported(id="a1"), exported("hr@contoso.com", "Offer", id="a2")
+        undated = self.found("a1")
+        del undated["date"]
+        for name, back in (("words", "Message a1 from sam@contoso.com: Your application"), ("no dates", self.page(undated))):
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM events")
+                result = self.check([({}, back)], [real, forged])
+                self.assertEqual((result["state"], result["left_out"], len(self.replies(job))), ("ok", 1, 1))
+
+    def test_what_was_read_before_a_search_stopped_still_shows(self):
+        job = self.applied()
+        result = self.check([({}, self.page(self.found("a1"), more="p2"))], [exported(id="a1")])
+        self.assertEqual((result["state"], len(self.replies(job))), ("error", 1))
+        self.assertIn("1 possible reply", mailcheck.summary(result))
+
+    def test_a_possible_reply_whose_text_gmail_refused_fails_the_check_once(self):
+        job = self.applied()
+        page = [({}, self.page(self.found("a1", snippet=self.INVITED)))]
+        for back in (RuntimeError("Internal error"), "Output too large (60KB). Full output saved to: /tmp/x.txt", {"id": "b7", "plaintextBody": "Hi"}):
+            with self.subTest(back=str(back)):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM reply_mail")
+                self.assertEqual(self.check(page, [exported(id="a1")], [("a1", back)])["state"], "error")
+                self.assertEqual((len(self.replies(job)), self.kinds()), (1, [""]))
+                # One Gmail always refuses doesn't fail every check from then on.
+                self.assertEqual(self.check(page, [exported(id="a1")], [("a1", back)])["state"], "ok")
+        # Asked for again and given, or about no application, it fails nothing.
+        self.conn.execute("DELETE FROM events")
+        again = [("a1", RuntimeError("Internal error")), ("a1", {"id": "a1", "plaintextBody": self.INVITED})]
+        self.assertEqual(self.check(page, [exported(id="a1")], again)["state"], "ok")
+        stranger = [({}, self.page(self.found("a3", "x@mailer.example")))]
+        self.assertEqual(self.check(stranger, [exported("x@mailer.example", id="a3")], [("a3", RuntimeError("no"))])["state"], "ok")
+
+    def test_an_address_the_search_took_the_dots_out_of_is_still_the_recruiters(self):
+        job = self.applied()
+        interviews.add_person(self.conn, job, {"name": "Ana", "role": "recruiter", "email": "ana.m.ruiz@talentfirm.example"})
+        result = self.check([({}, self.page(self.found("a1", "anamruiz@talentfirm.example", "Next steps")))])
+        self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
+
+    def test_a_date_no_clock_can_show_stops_nothing(self):
+        job = self.applied()
+        result = self.check([({}, self.page(self.found("a1", date="9999-12-31T23:59:59-05:00"), self.found("a2")))], [exported(id="a2")])
+        self.assertEqual((result["state"], len(self.replies(job))), ("ok", 1))
+
+    # ---- How far back a check reads (#849) ----
+
+    def test_after_a_long_pause_mail_is_read_back_to_the_last_check(self):
+        cfg = {**CFG, "inbox": {**CFG["inbox"], "lookback_days": 7, "source": "gmail"}}
+        now = datetime.now(UTC)
+        days = lambda n: now - timedelta(days=n)
+        self.check([({}, {})])
+        self.conn.execute("UPDATE source_status SET last_ok = ?", (days(40).isoformat(),))
+        # With no application waiting, nothing from so long ago can be a reply.
+        self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(7), delta=timedelta(minutes=1))
+        for applied, reads_back in ((60, 42), (30, 31), (2, 7)):
+            with self.subTest(applied=applied):
+                self.conn.execute("DELETE FROM jobs")
+                self.applied(applied_at=days(applied).isoformat(), status_changed_at=days(applied).isoformat())
+                self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(reads_back), delta=timedelta(minutes=1))
+        # A last check by a clock that ran ahead doesn't hide what's come since.
+        self.conn.execute("UPDATE source_status SET last_ok = ?", ((now + timedelta(days=9)).isoformat(),))
+        self.assertAlmostEqual(mailcheck.window(self.conn, cfg), days(2), delta=timedelta(minutes=1))
+
+    def test_more_mail_than_a_check_reads_is_got_through_by_later_ones(self):
+        said = re.search(r"stopping after (\d+) pages", mailcheck.INSTRUCTIONS.read_text(encoding="utf-8"))
+        assert said
+        self.assertEqual(int(said.group(1)), mailcheck.MAX_PAGES)
+        self.applied()
+        pages = [({"pageToken": f"p{n}"} if n else {}, self.page(self.found(f"a{n}", "x@mailer.example", date=f"2026-11-{25 - n:02}T12:00:00Z"), more=f"p{n + 1}"))
+                 for n in range(mailcheck.MAX_PAGES)]
+        self.assertEqual(self.check(pages)["state"], "ok")
+        after, before = mailcheck.unread_days(self.conn) or ("", "")
+        self.assertEqual(before, "2026/11/13")  # The last page was November 11.
+        self.assertIn("before Nov 13", mailcheck.unread_note(self.conn))
+        # The next check looks there too, beside what's new.
+        self.assertEqual(self.check([({}, {})])["state"], "ok")
+        self.assertRegex(self.asked, rf"`\{{\(after:{after} before:2026/11/13\) after:\d{{4}}/\d\d/\d\d\}} -in:sent")
+        self.assertIsNone(mailcheck.unread_days(self.conn))
+        self.assertEqual(mailcheck.unread_note(self.conn), "")
 
 
 class FakeProvider(FakeImap):

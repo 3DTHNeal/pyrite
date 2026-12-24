@@ -123,7 +123,7 @@ def cmd_inbox(args, conn):
         print(f"Reply detection isn't set up, so no mail was checked. {result['message']} See docs/mail.md.")
         return
     if result["state"] == "error":
-        print(f"Reply detection failed, so no mail was checked. {result['message']}")
+        print(f"The mail check failed. {result['message']}")
         sys.exit(1)
     where = f" from {result['folder']}" if result.get("folder") else ""
     print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")
@@ -1250,6 +1250,7 @@ def cmd_worksearch(args, conn):
         print("\n".join(_week_text(week, rule)))
     _print_twice(found["twice"])
     _print_undated(found["undated"])
+    _print_called_off(found["called_off"])
 
 
 def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
@@ -1274,6 +1275,17 @@ def _print_undated(jobs: list[dict[str, Any]]) -> None:
           "round's day: add the round on the job, or log the interview here.")
     for job in jobs:
         print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
+
+
+def _print_called_off(rounds: list[dict[str, Any]]) -> None:
+    """Rounds dated after their job closed, which aren't counted, and how to count one that was held."""
+    if not rounds:
+        return
+    print()
+    print("Dated after the job closed, so not counted. If one was held, take it off the job and add it again.")
+    for found in rounds:
+        day = date.fromisoformat(found["day"])
+        print(f"  {day:%b} {day.day}  job {found['job_id']}: {words.plain(found['employer'])}, {words.plain(found['position'])}")
 
 
 @_with_db

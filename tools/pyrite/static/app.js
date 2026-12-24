@@ -384,7 +384,8 @@ const HEARD_BACK = { reply: "responded", interview: "interviewing", offer: "offe
 // Where an action moves a job, when the page can tell before the server's next state: "" when it can't or it stays.
 function movesTo(job, body) {
   if (body.action === "status") return body.status;
-  if (body.action === "heard_back") return HEARD_BACK[body.kind] || "";
+  // Another reply on a job that heard back already leaves it where it is.
+  if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
@@ -1835,6 +1836,10 @@ const CLOSED_LABELS = { accepted: "Accepted", rejected: "Rejected", ghosted: "Gh
 // Why a job closed, as noted when it did. A pass with no note of its own falls back to the fit reason, which is often why.
 const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.fit_reason || "" : "");
 
+// The day a job closed. An earlier application added with its outcome has only the day it was sent on record, and its
+// closing is stamped with that, so then it isn't known (interviews.closing_known).
+const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(job.closed_out_at || job.status_changed_at));
+
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
@@ -1852,7 +1857,7 @@ function renderArchive() {
         h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
         h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
-        h("td", { class: "nowrap" }, shortDate(j.closed_out_at || j.status_changed_at)),
+        h("td", { class: "nowrap" }, closedOn(j) || "Not known"),
         h("td", { title: note.length > TABLE_REASON ? note : null }, clip(note, TABLE_REASON)));
     })
       : h("tr", {}, emptyState("tarnished", all.length ? "None match." : "Nothing closed yet.", "td", { colspan: 6 }))));
@@ -4592,12 +4597,14 @@ function replyBlock(job) {
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
-  // board check marked ghosted they only offer Reopen, so both are here (#747).
+  // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
+  // may come in words that get no label (#846).
   const ghosted = job.status === "ghosted";
+  const either = ghosted || !reply.kind && reply.interviewed && ["applied", "responded", "interviewing"].includes(job.status);
   const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing", "ghosted"].includes(job.status)
     ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn"),
       ghosted ? log("Log the reply", "reply", {}, "btn") : null]
-    : ghosted ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
+    : either ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
       : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),

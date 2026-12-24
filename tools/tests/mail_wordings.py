@@ -10,6 +10,7 @@ import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before
 from pyrite.mailtext import RECEIPT, REJECTION
 
 YOURS = "Your application to Contoso"
+INTERVIEWED = "Your interview with Contoso"
 
 REJECTIONS = (
     (YOURS, "Thank you for applying to Contoso. We have filled this position with another candidate.", REJECTION),
@@ -77,7 +78,39 @@ RECEIPTS = (
     (YOURS, "This is an automatic message to confirm that your application was received. If you do not hear from us within four weeks, "
             "you have not been selected.", RECEIPT),
     ("You have successfully applied to Contoso", "", RECEIPT),
+    ("Thank you for applying to Contoso", "Hi Alex,\n\nThank you so much for applying to Contoso.\n\nKind regards,\nThe Contoso Team", RECEIPT),
+    ("Application received", "Thanks for your application!\nThis is an automated message, so please do not reply.", RECEIPT),
+    ("Thank you for applying to Contoso", "We received your application. Could you call me tomorrow?", ""),
+    # Its thanks lead somewhere, so its subject alone doesn't say what it is.
+    ("Thank you for applying to Contoso", "Thank you for applying. The team is on a break until May.", ""),
+    ("Thank you for applying to Contoso", "Thanks for applying, but the team is on a break until May.", ""),
     ("Verify your email", "Use this code to finish creating your candidate account.", RECEIPT),
+)
+
+# After an interview (#846): turned down in softer words, which no rule could list. Read as "" or as a rejection, never as a
+# response, once an interview is logged.
+AFTER_INTERVIEW = (
+    (INTERVIEWED, "Thank you for interviewing with us. The team has decided to pass."),
+    (INTERVIEWED, "Thanks for coming in on Tuesday. After talking it over, we're going to pass this time."),
+    (INTERVIEWED, "It was great to meet you. We went with someone whose background was a closer match."),
+    (INTERVIEWED, "Thank you for your time in the interviews. We've extended an offer to another finalist, who accepted."),
+    (INTERVIEWED, "The panel enjoyed the interview, but felt the level wasn't quite right for this team."),
+    (INTERVIEWED, "Hi Alex, I wanted to follow up after your onsite interview. We've chosen a different path for this hire."),
+    (INTERVIEWED, "Thanks for the time you spent with the team. We won't be continuing the interview process."),
+    (INTERVIEWED, "We loved meeting you. Sadly it's a no for this role, but let's keep in touch about future openings."),
+    (INTERVIEWED, "I have an update on your interview. The team didn't reach a yes. I'd be happy to talk through the feedback."),
+    (INTERVIEWED, "Thanks again for the phone screen. The hiring manager would like to see more hands-on management experience."),
+    (INTERVIEWED, "Your interviews went well, and it was a close call. In the end the team chose to stop here."),
+    (INTERVIEWED, "Thank you for the technical interview. We're not going to schedule the next round."),
+    (INTERVIEWED, "We appreciated your availability for the interviews. The role is going to an internal candidate."),
+    (INTERVIEWED, "Congratulations on reaching the final round. The team has decided to pass."),
+)
+# The other side of those: still a response then, since it asks for something or makes an offer.
+STILL_RESPONSES = (
+    (INTERVIEWED, "We'd love to have you meet the hiring manager next week. What times work?"),
+    (INTERVIEWED, "Congratulations! We are pleased to offer you the position."),
+    (INTERVIEWED, "Can we schedule a call on Friday to discuss next steps?"),
+    (INTERVIEWED, "The feedback was great. Are you free on Monday for the final interview?"),
 )
 
 # What neither side may take: someone answering, in words that brush against both.
@@ -88,6 +121,8 @@ RESPONSES = (
     (YOURS, "The other role has gone, but we'd love to interview you for this one. Are you free on Tuesday?"),
     ("Quick question", "Hi Alex, I saw you applied. Do you have 15 minutes this week?"),
     (YOURS, "We received your application and would love to meet you. Let me know if Tuesday works for an interview."),
+    # A receipt's subject over someone who wants something (#845).
+    ("Thank you for applying to Contoso", "Thank you for applying. We'd like to meet you on Thursday."),
     (YOURS, "We are moving forward with your candidacy, and other candidates have already booked. Pick a time for your interview."),
 )
 # A real answer beside a word that rejections use: shown, and never called a rejection.
