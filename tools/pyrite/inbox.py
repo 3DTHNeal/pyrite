@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import interviews, mailtext
+from . import hosts, interviews, mailtext
+from .hosts import within as _within
 from .sources import strip_invisible
 from .store import ACTIVE, REPLY_DETECTED, log_event, now, set_meta
 
@@ -61,12 +62,7 @@ UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 
 # Applicant tracking systems send for many employers, so the sender's domain says
 # nothing here. The company has to be named in the display name or subject.
-ATS_DOMAINS = (
-    "ashbyhq.com", "bamboohr.com", "breezy.hr", "dover.com", "eightfold.ai", "gem.com", "greenhouse-mail.io",
-    "greenhouse.io", "icims.com", "jazz.co", "jazzhr.com", "jobvite.com", "lever.co", "myworkday.com",
-    "myworkdayjobs.com", "oraclecloud.com", "paradox.ai", "recruitee.com", "rippling.com", "smartrecruiters.com",
-    "successfactors.com", "successfactors.eu", "taleo.net", "teamtailor.com", "workable.com", "workday.com",
-)
+ATS_DOMAINS = hosts.SHARED
 # Job boards name employers in every alert, so their mail is never a reply.
 JOB_BOARDS = (
     "builtin.com", "dice.com", "glassdoor.com", "hired.com", "indeed.com", "indeedemail.com", "linkedin.com",
@@ -250,10 +246,6 @@ def registrable(host: str) -> str:
     labels = host.lower().rstrip(".").split(".")
     keep = 3 if ".".join(labels[-2:]) in TWO_PART_SUFFIXES else 2
     return ".".join(labels[-keep:])
-
-
-def _within(host: str, domains) -> bool:
-    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
 
 
 def _core_name(company: str) -> str:

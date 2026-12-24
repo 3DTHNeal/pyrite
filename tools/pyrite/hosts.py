@@ -1,0 +1,30 @@
+"""The sites many employers share for hiring: the boards Pyrite reads, and other applicant tracking systems.
+
+An address on one of these says nothing of whose it is. Greenhouse, say, posts and mails for every employer on it, so a
+link there doesn't make Greenhouse the employer, and mail from it is about a job only when it names the company. A
+board Pyrite learns to read goes in BOARDS, and a test fails until it does.
+"""
+
+# Each kind of board Pyrite reads, as `discover.BOARD_KINDS` names it, with the domains it posts and mails from.
+BOARDS = {
+    "greenhouse": ("greenhouse.io", "greenhouse-mail.io"),
+    "lever": ("lever.co",),
+    "ashby": ("ashbyhq.com",),
+    "smartrecruiters": ("smartrecruiters.com",),
+    "recruitee": ("recruitee.com",),
+    "personio": ("personio.de", "personio.com"),
+    "teamtailor": ("teamtailor.com",),
+    "workable": ("workable.com",),
+    "workday": ("myworkday.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com"),
+}
+# Applicant tracking systems whose boards Pyrite doesn't read.
+OTHER_SYSTEMS = (
+    "bamboohr.com", "breezy.hr", "dover.com", "eightfold.ai", "gem.com", "icims.com", "jazz.co", "jazzhr.com", "jobvite.com",
+    "oraclecloud.com", "paradox.ai", "rippling.com", "successfactors.com", "successfactors.eu", "taleo.net",
+)
+SHARED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
+
+
+def within(host: str, domains) -> bool:
+    """Whether a host is one of these domains or under one."""
+    return any(host == domain or host.endswith(f".{domain}") for domain in domains)

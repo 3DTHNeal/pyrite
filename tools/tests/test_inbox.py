@@ -14,7 +14,7 @@ from pathlib import Path
 from support import CFG, Base
 
 from mail_wordings import REJECTIONS
-from pyrite import claude_code, cli, inbox, mailtext, server, store
+from pyrite import claude_code, cli, discover, hosts, inbox, mailtext, server, sources, store
 from pyrite import mail as mailcheck
 
 
@@ -141,6 +141,29 @@ class ReplyMatching(InboxBase):
         job = self.applied("Acme", url="https://boards.greenhouse.io/acme/jobs/1")
         self.scan(mail("no-reply@greenhouse.io", "Your application to Globex"))
         self.assertEqual(self.replies(job), [])
+
+    def test_a_personio_posting_does_not_make_personio_the_employer(self):
+        # #805: every employer on Personio mails from it, so its host counted as Contoso's own.
+        for ending in ("de", "com"):
+            with self.subTest(ending=ending):
+                job = self.applied(url=f"https://contoso.jobs.personio.{ending}/job/1", source_key="personio:contoso")
+                self.scan(mail("initech@m.personio.de", "Invitation to interview at Initech"))
+                self.assertEqual(self.replies(job), [])
+                self.scan(mail("no-reply@m.personio.de", "Invitation to interview at Contoso"))
+                self.assertEqual(len(self.replies(job)), 1)
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_every_board_pyrite_reads_has_its_host_on_the_shared_list(self):
+        self.assertEqual(set(hosts.BOARDS), set(discover.BOARD_KINDS))
+        self.assertEqual(set(sources.FEEDS) - set(hosts.BOARDS), set())
+        for kind in discover.BOARD_KINDS:
+            address = discover._example_address(kind).split("/")[0]
+            with self.subTest(kind=kind):
+                self.assertTrue(inbox._within(address, hosts.BOARDS[kind]), address)
+        for address in discover.BOARD_HOSTS:
+            with self.subTest(address=address):
+                self.assertTrue(inbox._within(address, inbox.ATS_DOMAINS))
 
     def test_ats_mail_matches_only_when_the_company_is_named(self):
         job = self.applied()
