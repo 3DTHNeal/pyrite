@@ -97,7 +97,8 @@ class SendReasons(unittest.TestCase):
 
     def test_every_kind_of_point_has_its_words(self):
         for reason, on_ahead, said in (
-            ("Preferred city Sunnydale, Oak Park +10", True, "Sunnydale and Oak Park are cities you prefer"),
+            ("Preferred city Oak Park +10", True, "Oak Park is a city you prefer"),
+            ("Preferred city Chicago, IL +10", True, "Chicago, IL is a city you prefer"),
             ("Preferred industry Robotics, Medical devices +8", True, "Robotics and Medical devices are industries you prefer"),
             ("Posted yesterday +8", True, "Ahead was posted yesterday"),
             ("Rare near you, 1 in 90 days +10", True, "Ahead is a kind of job that's rare near you"),

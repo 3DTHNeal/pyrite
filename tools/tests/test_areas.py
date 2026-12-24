@@ -194,6 +194,33 @@ class Moving(WithPlaces):
             with self.subTest(location):
                 self.assertEqual(score.promotion({"location": location}, cfg)[0], points)
 
+    def test_a_posting_in_several_of_your_cities_names_the_one_that_counts(self):
+        # #864: each made a chip on its row, its card and its panel, though only one gives points.
+        near = ["Middleton, WI", "Sun Prairie, WI", "Madison, WI"]
+        evanston = {"name": "Evanston, IL", "points": 25}
+        for location, cities, one, points in (
+                ("Madison, WI", near, "Madison, WI", 10),
+                ("Middleton, Wisconsin", near, "Middleton, WI", 10),
+                ("Madison, WI", [*near[:2], {"name": "Dane County", "match": "madison|verona", "points": 5}], "Middleton, WI", 10),
+                # The most points win, even over the city it's in.
+                ("Chicago, IL", ["Chicago, IL", evanston], "Evanston, IL", 25),
+                ("Chicago, IL", ["Chicago, IL", {**evanston, "points": 10}], "Chicago, IL", 10),
+                # In neither, so the nearest: Evanston is 14 miles from Chicago's middle and 33 from Naperville's.
+                ("Evanston, IL", ["Naperville, IL", "Chicago, IL"], "Chicago, IL", 10),
+                # It names both, and is as near to one as the other: the first on your list.
+                ("Madison, WI; Middleton, WI", near, "Middleton, WI", 10),
+                # Without a state it still names yours.
+                ("Chicago", ["Naperville, IL", "Chicago, IL"], "Chicago, IL", 10),
+                # A pattern's place has no point on the map to measure from.
+                ("Sun Prairie, WI", [{"name": "Dane County", "match": "prairie"}, "Sun Prairie, WI"], "Sun Prairie, WI", 10),
+                ("Milwaukee, WI", near, None, 0)):
+            with self.subTest(location=location, cities=cities):
+                cfg = config(cities=cities)
+                gained, names, reasons, too = score.promotion({"location": location}, cfg)
+                self.assertEqual((gained, names, reasons), (points, [one], [f"Preferred city {one} +{points}"]) if one else (0, [], []))
+                # Settings counts a posting under each city it's in the area of, as before.
+                self.assertEqual(sorted([*names, *too]), sorted(c["name"] for c in score.preferred_cities(location, cfg)))
+
     def test_it_ranks_under_the_same_job_near_home_until_its_a_strong_fit(self):
         cfg = config(cities=["Chicago, IL"], places=["Madison, WI"])
         far = signals.elsewhere({"location_kind": score.ELSEWHERE, "source_key": "lever:x"}, cfg)

@@ -1756,7 +1756,9 @@ class Promotion(unittest.TestCase):
     def test_each_list_counts_once_at_its_best_match(self):
         view = self.view(location="Eagleton | Hill Valley | Sunnydale")
         self.assertEqual(view["rank"], 70)
-        self.assertEqual(len(view["promoted"]), 3)
+        # It names the one whose points count (#864), here the first on the list of two with the most, both named by the
+        # posting. The rest are for Settings' counts.
+        self.assertEqual((view["promoted"], view["promoted_too"]), (["Hill Valley"], ["Eagleton", "Sunnydale"]))
         both = self.view(title="Robotics Lead, Medical Devices")
         self.assertEqual(both["rank"], 70)
 

@@ -126,7 +126,7 @@ A rejection is evidence about your resume too, and the daily run uses it that wa
 
 ## Preferred cities and industries
 
-Open **Settings** on the dashboard, then **Cities and industries**, to choose the cities and industries you want to see first. A match adds to Priority and shows as a teal tag on Prospects, whose **Preferred city or industry** filter lists only those postings. Open a job to see the points under **Why it ranks here** on its Overview.
+Open **Settings** on the dashboard, then **Cities and industries**, to choose the cities and industries you want to see first. A match adds to Priority and shows as a teal tag on Prospects, one city at most: the one whose points count, or among equals the one the posting names, then the nearest to it. Its **Preferred city or industry** filter lists only those postings. Open a job to see the points under **Why it ranks here** on its Overview.
 
 The section has a panel for the points, one for cities and a card for each industry, and each has its own **Save**. A save writes only that panel's part, so an edit you haven't finished in another panel isn't saved with it. Industry cards stay closed until you open one, and show what's saved in a line.
 

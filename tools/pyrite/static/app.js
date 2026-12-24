@@ -1991,7 +1991,7 @@ const settingsStatusBoxes = {};
 
 const settingsLines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 const settingsNumber = (input) => (input.value.trim() === "" ? null : Number(input.value));
-const onRadar = (name) => (state ? state.jobs.filter((j) => j.status === "new" && j.promoted.includes(name)).length : 0);
+const onRadar = (name) => (state ? state.jobs.filter((j) => j.status === "new" && (j.promoted.includes(name) || (j.promoted_too || []).includes(name))).length : 0);
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
