@@ -4,7 +4,8 @@ You paste each question on the job's panel, with its word or character limit in 
 an answer to each from the same sources as the letter, with no tools at all, and each answer is checked as an "answer"
 by the assay before it's shown: an invented number, title, claim or term blocks it, and one over its limit is sent back
 to be cut, never shown over. A question whose honest answer is that you haven't used something your sources don't name
-is left to you, since the assay blocks the name even in a no (#744). Only answers that pass are kept and shown, in
+is left to you, since the assay blocks the name even in a no (#744). So is every question whose answer is a legal
+statement about you, such as work authorization or a conviction, which is never drafted at all (#863). Only answers that pass are kept and shown, in
 `answers.json` in the job's folder, and `answers.md` beside it is what you copy from. That file is frozen with the
 documents when you click **I applied**.
 
@@ -42,6 +43,64 @@ LEAVE = "LEAVE TO THE CANDIDATE"
 LEAVES_IT = re.compile(r"\b(?:leav(?:e|es|ing)|left)(?: \w+){0,3} to the candidate\b")
 LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
                "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
+LEGAL_LEFT = "This is a legal statement that only you can make, so Pyrite never drafts it. Answer it on the form yourself."
+# What a question asks when its answer is such a statement, or a protected detail (#863). A closed table, read from the
+# question alone: no fact on record and nothing Claude hands back gets one drafted. Each row needs words that ask it of
+# you, since "a security clearance tracking system you built" is about your work.
+_LEGAL = re.compile("|".join(f"(?:{row})" for row in (
+    # Work authorization and sponsorship.
+    r"\b(?:authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|permitted|(?:legally|lawfully)\s+\w+)\b.{0,30}\bto\s+(?:\w+ly\s+)?(?:work|be\s+employed)\b",
+    r"\bright\s+to\s+work\b|\b(?:legally|lawfully)\s+work\b|\bwork(?:ing)?\s+rights\b|\bwork\s+(?:permit|visa|eligibility)\b"
+    r"|\b(?:work|employment)\s+authori[sz]ation\b|\bemployment\s+eligibility\b",
+    r"\b(?:requir\w*|need\w*|seek\w*|request\w*)\b.{0,80}\bsponsorship\b"
+    r"|\bsponsor\w*\b.{0,60}\b(?:visa|immigration|authori[sz]ation|work\s+permit|h-?1b|to\s+(?:work|remain|stay))\b"
+    r"|\b(?:visa|immigration)\b.{0,25}\bsponsor",
+    r"\b(?:visa|immigration)\s+(?:status|type|category|classification|support|assistance)\b|\bon\s+(?:opt|cpt)\b|\bh-?1b\b|\bgreen\s+card\b"
+    r"|\b(?:hold|need|require|have|on)\s+an?\s+(?:[\w-]+\s+){0,2}visa\b(?!\s+(?:\w+\s+)?(?:integration|payment|card|network|api))",
+    # Citizenship.
+    r"(?<!corporate )(?<!digital )(?<!global )\bcitizenship\b|\bpermanent\s+residen(?:t|cy|ce)\b|\bnationality\b|\bnational\s+origin\b",
+    r"\b(?:are|were)\s+you\b.{0,60}\bcitizen\b(?!\s+(?:develop|data|scien|journal|servic|portal))"
+    r"|\b(?:u\.?\s?s\.?|united\s+states|foreign|uk|eu)\s+(?:citizen|person|national)\b",
+    # Security clearance.
+    r"\b(?:hold|held|have|had|possess\w*|obtain\w*|maintain\w*|get|active|current|your|level|type|eligible|granted|denied|revoked|what|which)\b"
+    r".{0,60}\b(?:security|secret|government|dod|federal|defen[cs]e|active|sc|dv|q|l|ts\s?/\s?sci)\s+clearances?\b"
+    r"(?!\s+(?:\w+\s+)?(?:process|system|software|tool|workflow|database|application|track|program|project))",
+    r"\bclearance\s+(?:level|status)\b|\b(?:hold|held|have|had),?\s+an?\s+(?:\w+\s+){0,2}clearance\b(?!\s+(?:of|between|fit|issue|problem))|\bts\s?/\s?sci\b|\bpolygraph\b",
+    # Agreements with an employer.
+    r"\bnon[\s-]?(?:compete|competition|solicit\w*)\b|\brestrictive\s+covenants?\b|\binvention\s+assignment\b",
+    r"\byou\b.{0,40}\b(?:subject\s+to|bound\s+by|part(?:y|ies)\s+to|under|signed|sign|entered\s+into)\b.{0,60}"
+    r"\b(?:agreements?\b|covenants?\b|contractual|nda\b|non[\s-]?disclosure|confidentiality|obligations?\b)"
+    r"(?<!level agreements)(?<!level agreement)",
+    r"\b(?:agreements?|contracts?|covenants?|obligations?|restrictions?)\b.{0,60}\b(?:current|former|previous|prior|past|other|another|any)"
+    r"\s+(?:or\s+\w+\s+)?employers?\b",
+    r"\b(?:agreements?|contracts?|contractual|covenants?|obligations?|restrictions?)\b.{0,60}\b(?:restrict|prevent|prohibit|limit|interfere|conflict|affect)"
+    r"\w*\b.{0,20}\byou(?:r\s+(?:work|ability|employment|duties)|\s+from)\b",
+    # Convictions.
+    r"\bconvicted\b|\bfelon(?:y|ies)\b|\bmisdemeanou?rs?\b|\b(?:any|prior|previous|pending|criminal)\s+(?:\w+\s+){0,2}convictions?\b"
+    r"|\bple(?:a)?d(?:ed)?\s+(?:guilty|no\s+contest)\b|\bbeen\s+(?:arrested|incarcerated|indicted)\b|\b(?:committed|charged\s+with)\s+an?\s+(?:\w+\s+)?(?:crime|offen[cs]e)\b"
+    r"|\bon\s+(?:parole|probation)\b"
+    r"|\bcriminal\s+(?:record|history|offen[cs]es?|charges?|background|proceedings?)\b|\bsex\s+offender\b",
+    # Disability and veteran status.
+    r"\b(?:have|had|having|history\s+of|record\s+of)\s+(?:(?!with|for|users?|customers?|people|students?|patients?)\w+\s+){0,5}"
+    r"(?:disabilit(?:y|ies)|impairments?|medical\s+conditions?)\b",
+    r"\b(?:are|as)\s+(?:you\s+)?(?:\w+\s+){0,3}(?:disabled|handicapped|pregnant)\b|\b(?:individual|identify\s+as\s+a\s+person)\s+with\s+a\s+disability\b|\bdisability\s+status\b"
+    r"|\bself[\s-]identification\b|\baccommodations?\s+(?:for|during)\s+(?:the|your|an?)\s+(?:\w+\s+)?(?:interview|application|disability)\b"
+    r"|\breasonable\s+accommodations?\b|\bgenetic\s+information\b|\byour\s+(?:medical|health)\s+(?:history|conditions?)\b",
+    r"\b(?:protected|disabled)\s+veteran\b|\bveteran\s+status\b|\b(?:are\s+you|identify\s+as)\s+(?:an?\s+)?(?:\w+\s+){0,3}veteran\b"
+    r"|\bmilitary\s+(?:status|service)\b|\byou\b.{0,20}\bserved?\s+in\s+the\s+(?:[\w.]+\s+){0,3}(?:military|armed\s+forces|army|navy)\b",
+    # Other protected details.
+    r"\b(?:your|what|which|select|indicate|disclose|specify)\b.{0,50}\b(?:gender|race|ethnic\w*|sex|sexual\s+orientation|religio\w+"
+    r"|marital\s+status|pronouns|age\s+(?:group|range|bracket))\b(?!\s+(?:conditions?|cars?|days?|tracks?|bias\w*|gaps?|equality|diversity|parity|pay))",
+    r"\b(?:are\s+you|identify\s+as)\s+(?:\w+\s+){0,2}(?:hispanic|latin[oax]|lgbt\w*|transgender|non-?binary|married|male|female|religious)\b|\bdate\s+of\s+birth\b"
+    r"|\bhow\s+old\s+are\s+you\b|\byour\s+(?:current\s+|exact\s+)?age\b|\blegal\s+(?:working\s+)?age\b",
+    r"\b(?:18|eighteen|21|twenty[\s-]one)\s*(?:years?\s*)?(?:old|of\s+age|(?:or|and)\s+(?:older|over))\b"
+    r"|\bare\s+you\s+(?:at\s+least|over|under|above)\s+(?:the\s+age\s+of\s+)?(?:18|eighteen|21|twenty[\s-]one)\b",
+    # Any of them as a form's label, with nothing asked.
+    r"^\W*(?:(?:your|current|u\.?s\.?)\s+)*(?:visa|(?:security\s+)?clearance|citizen|gender|sex|race|ethnicity|disability|veteran|religion|pronouns|age"
+    r"|convictions?|race\s*(?:/|and|or|&)\s*ethnicity)(?:\s+(?:status|level|identity|group))*\W*(?:\([^)]*\))?\W*$",
+)), re.I)
+# A question with nothing of its own to go by, which asks more about the one before it.
+_FOLLOWS = re.compile(r"\W*if\s+(?:yes|no|so|not|applicable|you\s+(?:answered|selected|checked|said))\b", re.I)
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -93,6 +152,37 @@ def _key(question: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", "", question.replace("’", "'").replace("'", "")).lower().split())
 
 
+def legal(questions: list[str]) -> list[bool]:
+    """Which of a form's questions, in order, only you can answer: each that asks for a legal statement about you or a
+    protected detail, by _LEGAL, and each "If yes, explain" right after one."""
+    found: list[bool] = []
+    for question in questions:
+        read = re.sub("[\u2010-\u2015]", "-", checks.matchable(question))
+        found.append(bool(_LEGAL.search(read)) or bool(found and found[-1] and _FOLLOWS.match(read)))
+    return found
+
+
+def as_shown(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Saved questions with every legal one left to you, whatever an older version drafted for it. What's on file stays
+    as it is until the questions are saved or drafted again."""
+    return [{**item, "answer": "", "ok": False, "left": True, "errors": [], "warnings": []} if only_you else item
+            for item, only_you in zip(items, legal([str(item.get("question") or "") for item in items]), strict=True)]
+
+
+def questions_of(job) -> list[dict[str, Any]]:
+    """A job's questions as the panel and the command show them. Once sent, they're the record of what went."""
+    if not job["app_folder"]:
+        return []
+    items = load(ROOT / job["app_folder"])["questions"]
+    return items if job["applied_at"] else as_shown(items)
+
+
+def why_left(items: list[dict[str, Any]]) -> list[str]:
+    """Why each question is left to you, or "" for one that isn't."""
+    return [(LEGAL_LEFT if only_you else LEFT_TO_YOU) if item.get("left") else ""
+            for item, only_you in zip(items, legal([str(item.get("question") or "") for item in items]), strict=True)]
+
+
 def load(folder: Path) -> dict[str, Any]:
     path = folder / DATA
     if not path.is_file():
@@ -115,7 +205,7 @@ def passing(folder: Path, cfg: dict[str, Any] | None = None) -> dict[str, str]:
     data = load(folder)
     if stale(data, cfg):
         return {}
-    return {item["question"]: item["answer"] for item in data["questions"] if item.get("ok") and item.get("answer")}
+    return {item["question"]: item["answer"] for item in as_shown(data["questions"]) if item.get("ok") and item.get("answer")}
 
 
 def _write(folder: Path, data: dict[str, Any], job) -> None:
@@ -159,6 +249,7 @@ def save_questions(conn, job_id: int, text: Any) -> list[dict[str, Any]]:
         keep = bool(old.get("ok")) and old.get("limit") == question["limit"]
         items.append({**question, "answer": old.get("answer", "") if keep else "", "ok": keep,
                       "errors": [], "warnings": old.get("warnings", []) if keep else []})
+    items = as_shown(items)
     _write(folder, {"questions": items, "checked_sources": data.get("checked_sources")}, job)
     return items
 
@@ -258,15 +349,13 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     folder = ROOT / folder_rel
     write_posting(folder, job, overwrite=False)
     data = load(folder)
-    items = data["questions"]
-    for item in items:
+    for item in data["questions"]:
         item.pop("left", None)  # Asked again, since your facts may have changed.
+    items = data["questions"] = as_shown(data["questions"])
     feedback: dict[int, list[str]] = {}
     summary = ""
     try:
         claude = claude or find_claude()
-        if not claude:
-            raise ClaudeFailed("Claude Code wasn't found on this PC.")
         posting = job["description"] or checks.saved_posting(folder)
         called = checks.review_called_for(job["title"], posting)
         sources, record, prints = checks._sealed_sources(cfg, ai=called)
@@ -276,6 +365,8 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
             todo = [(number, item) for number, item in enumerate(items, 1) if not item.get("ok") and not item.get("left")]
             if not todo:
                 break
+            if not claude:
+                raise ClaudeFailed("Claude Code wasn't found on this PC.")
             text = prompt(job, folder_rel, todo, feedback, cfg)
             reply = claude_code.ask(conn, job_id, USAGE, claude_code.command(claude, [], cfg), text, ROOT,
                                     deadline - time.monotonic(), TIME_LIMIT_MINUTES)
@@ -329,17 +420,17 @@ def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if not job["app_folder"]:
         return None
     folder = ROOT / job["app_folder"]
-    data = load(folder)
-    changed = [] if job["applied_at"] else stale(data, cfg)
+    saved = questions_of(job)
+    changed = [] if job["applied_at"] else stale(load(folder), cfg)
     items = [{**item, "ok": False, "errors": [f"Checked before {', '.join(changed)} changed. Draft it again."]}
-             if changed and item.get("ok") else item for item in data["questions"]]
+             if changed and item.get("ok") else item for item in saved]
     def pasted(item: dict[str, Any]) -> str:
         limit = item.get("limit") or {}
         return item["question"] + (f" ({limit['words']} words)" if "words" in limit else f" ({limit['chars']} characters)" if "chars" in limit else "")
     return {"questions": [{"question": item["question"], "limit": limit_text(item.get("limit")), "pasted": pasted(item),
                            "answer": item["answer"] if item.get("ok") else "", "ok": bool(item.get("ok")),
-                           "left": LEFT_TO_YOU if item.get("left") else "", "errors": item.get("errors") or [],
-                           "warnings": item.get("warnings") or []} for item in items],
+                           "left": why, "errors": item.get("errors") or [],
+                           "warnings": item.get("warnings") or []} for item, why in zip(items, why_left(items), strict=True)],
             "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
 
 

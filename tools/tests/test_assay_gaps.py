@@ -5,6 +5,7 @@ import re
 import time
 import tomllib
 import unittest
+import unittest.mock as mock
 from collections.abc import Callable
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
@@ -25,10 +26,12 @@ def letter_check(text, company=LETTER_ROLE[0], title=LETTER_ROLE[1]):
 def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
     """Fail unless read(4 * size) takes under twice the time a linear read would, four times read(size): read
     quadratically, it takes sixteen. A ratio holds on a slow machine as on a fast one, where a number of seconds
-    doesn't. Each read starts with the checks' cache of lines empty, and a ratio a pause in one read could explain is
+    doesn't. Each read starts with nothing the checks keep of the last, and a ratio a pause in one read could explain is
     measured again, where one nearer quadratic fails at once."""
     def seconds(n: int) -> float:
-        checks._title_spans.cache_clear()
+        for kept in (checks._title_spans, checks._title_word, checks._source_sentences, checks.known_titles,
+                     checks._sources_text, checks._sources_words):
+            kept.cache_clear()
         start = time.perf_counter()
         read(n)
         return time.perf_counter() - start
@@ -262,6 +265,67 @@ def letter_titles(sentence, sources=SOURCES):
 def answer_titles(text, sources=SOURCES):
     errors, _ = checks.check_text(text, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
     return title_errors_of(errors)
+
+
+class AnotherNumber(unittest.TestCase):
+    """A short form on record in the singular may be written in the plural, and the other way, and nothing else may that
+    couldn't before (#860)."""
+
+    # (a fact on record, a line of a draft, the term it's blocked for or "")
+    CASES = (
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs for three lines.", ""),
+        ("Programmed PLCs for 3 lines", "- Programmed the PLC for three lines.", ""),
+        ("Wrote PLC-based controls", "- Wrote the PLCs behind the controls.", ""),
+        ("Wired an HMI and a PLC", "- Wired HMI/PLCs for three lines.", ""),
+        ("Wrote firmware", "- Programmed PLCs for three lines.", "PLCs"),
+        ("Wrote firmware", "- Programmed a PLC for three lines.", "PLC"),
+        ("Programmed a PLC for 3 lines", "- Programmed PACs for three lines.", "PACs"),
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs-DCS for three lines.", "PLCs-DCS"),
+        # The same letters in capitals are another name, and so may a plain word's other form be.
+        ("Wrote software for a GP", "- Wrote software for GPS.", "GPS"),
+        ("Mounted GPS on 3 robots", "- Wrote software for a GP.", "GP"),
+        ("Ran each robot on a rail", "- Wrote the tools in Rails.", "Rails"),
+        ("Sized the springs", "- Wrote the tools in Spring.", "Spring"),
+        # A plural of a title may claim it.
+        ("Reported to the VP of Engineering", "- One of two VPs of Engineering.", "VPs"),
+        ("Worked with the TPM", "- One of two TPMs on the launch.", "TPMs"),
+        ("Fitted a window sensor", "- Wrote the tools for Windows.", "Windows"),
+    )
+
+    def blocked(self, line, sources, cfg=CFG):
+        errors, _ = resume_check(line, sources=sources, cfg=cfg)
+        return ", ".join(error.split(": ", 1)[1].split(".")[0] for error in errors if "names terms not in your approved" in error)
+
+    def test_a_term_on_record_in_either_number(self):
+        for fact, line, term in self.CASES:
+            with self.subTest(line, fact=fact):
+                self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_what_asks_for_approval_agrees(self):
+        # Blocked words leaves out a term that would pass now.
+        with mock.patch.object(checks, "_read_sources", return_value=f"{SOURCES}\n- Programmed a PLC\n"):
+            known = checks.known_terms(CFG)
+        self.assertFalse(checks.still_blocked("PLCs", known))
+        self.assertTrue(checks.still_blocked("DCSs", known))
+
+    def test_the_posting_naming_the_plural_changes_nothing(self):
+        for fact, blocks in (("Programmed a PLC", False), ("Wrote firmware", True)):
+            errors, _ = checks.check_text("- PLCs are what I program.", "answer", CFG, f"{SOURCES}\n- {fact}\n", "Acme", "Engineer",
+                                          posting="You know our PLCs well.")
+            with self.subTest(fact):
+                self.assertEqual(any("PLCs" in error for error in errors), blocks, errors)
+
+    def test_one_you_said_not_to_use_or_claim_still_blocks_in_either_number(self):
+        line, sources = "- Programmed PLCs for three lines.", f"{SOURCES}\n- Programmed a PLC for 3 lines\n"
+        guard = CFG["guard"]
+        for name, change in (("forbidden", [r"\bPLC\b"]), ("unsupported", [r"\bPLC\b"])):
+            with self.subTest(name):
+                cfg = {**CFG, "guard": {**guard, name: [*guard[name], *change]}}
+                self.assertEqual(self.blocked(line, sources, cfg), "PLCs")
+        with self.subTest("Unsupported in the facts"):
+            real = checks.unsupported_text
+            with mock.patch.object(checks, "unsupported_text", lambda *a: real(*a) + "\nPLC ladder logic"):
+                self.assertEqual(self.blocked(line, sources), "PLCs")
 
 
 class TitleOwnership(unittest.TestCase):
@@ -623,6 +687,17 @@ class TitleOwnership(unittest.TestCase):
         for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
             with self.subTest(unit):
                 assert_linear(self, functools.partial(read, unit), 37_500)
+
+    def test_the_titles_on_record_are_read_once_for_a_set_of_sources(self):
+        # Reading them was three quarters of a check, done again for each document of each ready draft (#792).
+        facts = "\n- Held the title of Director of Firmware\n"
+        with mock.patch.object(checks, "_sections_elsewhere", wraps=checks._sections_elsewhere) as read:
+            for sources in (SOURCES + "\n- Wrote it.\n", SOURCES + facts, SOURCES + "\n- Wrote it.\n", SOURCES + facts):
+                resume_check("- Director of Firmware for 3 robot launches.", sources=sources)
+                checks.prose_role_errors(OPENING, CFG, None, sources=sources)
+            self.assertEqual(read.call_count, 2)
+        # Kept, so no caller may add a title to it that the next would take for one on record.
+        self.assertIsInstance(checks.known_titles(SOURCES), frozenset)
 
     def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by

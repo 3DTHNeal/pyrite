@@ -43,6 +43,77 @@ class Questions(unittest.TestCase):
         self.assertIn("characters", answers.limit_errors("abcd", {"chars": 3})[0])
 
 
+# #863: a question whose answer is a legal statement about the candidate, or a protected detail, which only they can give.
+LEGAL = (
+    "Are you legally authorized to work in the United States?",
+    "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?",
+    "Do you have the right to work in the UK?",
+    "What is your current visa status?",
+    "Are you a U.S. citizen or permanent resident?",
+    "Do you hold an active security clearance, and at what level?",
+    "Are you able to obtain a Secret clearance?",
+    "Are you subject to a non-compete, non-solicitation or confidentiality agreement?",
+    "Are you bound by any agreement with a current or former employer that would limit your work here?",
+    "Do you have any contractual obligations that would prevent you from working for us?",
+    "Have you ever been convicted of a crime?",
+    "Have you ever pleaded guilty or no contest to a felony or misdemeanor?",
+    "Do you have a disability, or have you had one in the past?",
+    "Are you a protected veteran?",
+    "Can you perform the essential functions of this job with or without reasonable accommodation?",
+    "What is your race or ethnicity?",
+    "How do you identify your gender?",
+    "Are you at least 18 years of age?",
+    "What is your date of birth?",
+    "Do you currently have, or have you held, a clearance?", "Are you on parole or probation?", "Do you identify as transgender?",
+    "Have you ever served in the U.S. Armed Forces?", "Are you currently on OPT or CPT?", "Do you have work rights in Australia?",
+    "Will you need any accommodation for the interview?", "Of which countries are you a citizen?", "Are you married?",
+    # As a form's label, in capitals, or with another hyphen.
+    "Veteran status", "Gender identity (optional)", "Race/Ethnicity", "Work authorization:", "Security clearance level",
+    "HAVE YOU SIGNED A NON\u2011COMPETE AGREEMENT?", "Non compete agreements?", "Do you require visa sponsorship, and why do you want this job?",
+)
+# Questions that share those words and ask about the work, which Claude still drafts.
+DRAFTED = (
+    "Describe an access control system you built.",
+    "How have you handled authentication and authorization in an API?",
+    "Tell us about a time you needed an executive sponsor for a project.",
+    "Describe a sponsorship program you managed.",
+    "How do you make software usable by people with disabilities?",
+    "What race conditions have you debugged?",
+    "Tell us about a strong technical conviction you changed.",
+    "How do you design API contracts that prevent breaking changes?",
+    "Have you written service level agreements with a customer?",
+    "How do you hold a clearance of 5 microns between moving parts?",
+    "Describe a security clearance tracking system you built.",
+    "Have you integrated Visa payments?",
+    "How have you used data to find financial crime?",
+    "Describe a product you built for veterans.",
+    "Have you led citizen developer programs?",
+    "How have you reduced gender bias in a model?",
+    "Have you led a team for at least 18 months?",
+    "Are you able to work on site three days a week?",
+    "What is your experience with medical devices?",
+    "How do you identify a race between two threads?",
+    "Describe an agreement you reached with a difficult customer.",
+    "Tell us about a time you worked under a tight contract deadline.",
+    "How have you worked with defense customers?",
+    "Why do you want to work here?",
+)
+
+
+class LegalQuestions(unittest.TestCase):
+    """Decided by plain code from the question alone, whatever the facts say or Claude hands back (#863)."""
+
+    def test_each_is_left_and_each_look_alike_is_drafted(self):
+        for questions, want in ((LEGAL, True), (DRAFTED, False)):
+            for question in questions:
+                with self.subTest(question):
+                    self.assertEqual(answers.legal([question]), [want])
+
+    def test_one_that_follows_on_from_a_legal_one_is_left_with_it(self):
+        asked = ["Have you ever been convicted of a crime?", "If yes, please explain.", "If so, when?", "Why us?", "If yes, say more."]
+        self.assertEqual(answers.legal(asked), [True, True, True, False, False])
+
+
 class CheckAnswer(unittest.TestCase):
     def check(self, text):
         return checks.check_text(text, "answer", CFG, support.SOURCES, "Acme", "Staff Firmware Engineer", posting="We build robots.")
@@ -212,6 +283,59 @@ class DraftAnswers(ClaudeRun):
         items = answers.load(self.folder)["questions"]
         self.assertEqual(items[1]["answer"], "A team of 7.")
         self.assertNotIn("left", items[1])
+
+    CRIME = "Have you ever been convicted of a crime?"
+
+    def saved(self, *questions):
+        """Answers an older version drafted and passed, as it wrote them."""
+        items = [{"question": question, "limit": None, "answer": answer, "ok": True, "errors": [], "warnings": []}
+                 for question, answer in questions]
+        answers._write(self.folder, {"questions": items, "checked_sources": checks.source_fingerprints(CFG)},
+                       store.get_job(self.conn, self.job))
+
+    def test_a_legal_question_is_never_asked_of_claude(self):
+        answers.save_questions(self.conn, self.job, f"{self.CRIME}\n{TEAM}")
+        # Whatever it hands back, an answer to the one it wasn't asked included.
+        self.fake(answered("No. I have never been convicted of a crime.", "A team of 7."))
+        self.assertTrue(self.run_answers())
+        self.assertNotIn("convicted", self.prompts[0].split("## The questions")[1])
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual([(item["ok"], item["answer"], item["left"], item["errors"]) for item in shown],
+                         [(False, "", answers.LEGAL_LEFT, []), (True, "A team of 7.", "", [])])
+        self.assertIn("legal", answers.LEGAL_LEFT)
+        self.assertNotIn("convicted of a crime.", (self.folder / answers.RECORD).read_text(encoding="utf-8"))
+        self.assertIn("1 left for you to write", answers.states(self.conn)[self.job]["detail"])
+
+    def test_with_only_legal_questions_claude_isnt_run(self):
+        answers.save_questions(self.conn, self.job, self.CRIME)
+        self.fake()
+        self.assertTrue(self.run_answers())
+        self.assertEqual(self.prompts, [])
+
+    def test_one_saved_by_an_older_version_is_hidden_wherever_its_read_and_not_rewritten(self):
+        self.saved((self.CRIME, "No. I have never been convicted of a crime."), ("Why us?", "I like robots."))
+        before = (self.folder / answers.DATA).read_bytes()
+        self.assertEqual(answers.passing(self.folder, CFG), {"Why us?": "I like robots."})
+        self.assertNotIn("never been", "\n".join(answers.sheet_lines(self.folder)))
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual((shown[0]["ok"], shown[0]["answer"], shown[0]["left"]), (False, "", answers.LEGAL_LEFT))
+        self.conn.commit()
+        out = io.StringIO()
+        with mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")), \
+                contextlib.redirect_stdout(out):
+            cli.main(["answers", str(self.job)])
+        self.assertNotIn("never been", out.getvalue())
+        self.assertIn(answers.LEGAL_LEFT, out.getvalue())
+        self.assertEqual((self.folder / answers.DATA).read_bytes(), before)
+        # Nor kept when the questions are saved again.
+        answers.save_questions(self.conn, self.job, f"{self.CRIME}\nWhy us?")
+        self.assertEqual([item["answer"] for item in answers.load(self.folder)["questions"]], ["", "I like robots."])
+
+    def test_what_was_sent_stays_the_record(self):
+        self.saved((self.CRIME, "No. I have never been convicted of a crime."))
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual((shown[0]["ok"], shown[0]["answer"]), (True, "No. I have never been convicted of a crime."))
 
     def test_an_answer_over_its_limit_is_sent_back_to_be_cut(self):
         long = " ".join(["robots"] * 101)
