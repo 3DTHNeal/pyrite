@@ -164,6 +164,18 @@ class Where(unittest.TestCase):
         self.assertIn("Eagleton is promoted under Settings › Cities and industries with no state", " ".join(result["notes"]))
         self.assertEqual(self.where(places=["Sunnydale", "Eagleton"])["preview"]["promoted_out"], [])
 
+    def test_a_city_with_a_pattern_or_waiting_for_the_list_is_told_right(self):
+        config = profile.read("config").replace('{ name = "Eagleton", points = 5 }', r"""{ name = "Eagleton", points = 5, match = 'eagleton,?\s*(tx|texas)' }""")
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
+        self.load()
+        self.assertEqual(self.where(area_miles=5)["preview"]["promoted_out"], ["Sunnydale"])
+        config = config.replace('home = "Madison, WI"', "", 1)
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8", newline="")
+        self.load()
+        with mock.patch.object(where_section.nearby, "ensure", side_effect=where_section.nearby.Unavailable("It was down")):
+            tested = self.where(places=["Rockford, IL"], test="Loves Park, IL")["preview"]["test"]
+        self.assertIn("The towns around the cities you name can't be measured", tested["why"])
+
     def test_a_promoted_city_with_its_state_is_kept_outside_your_area(self):
         config = profile.read("config").replace('{ name = "Eagleton", points = 5 }', '{ name = "Milwaukee, WI", points = 5 }')
         for taken in ("'wisconsin', ", r"', WI\b', "):  # The example takes all of Wisconsin.

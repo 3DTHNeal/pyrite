@@ -15,3 +15,15 @@
 - **Symptom:** the review showed an Oracle board that sent the same postings twice was marked as read whole, which closes the tracked jobs it didn't send.
 - **Cause:** the count of rows received was compared with the board's total, not the count of different postings.
 - **Rule:** proposed, *count what you kept*: whatever closes or deletes on absence compares distinct ids with the total.
+
+### 2026-12-24 A class named for one thing styled another
+
+- **Symptom:** functional QA found the help text on every Settings section floating over the fields and buttons, so **Add a city** and **Save** couldn't be clicked in a workspace with no cities.
+- **Cause:** the word tooltip added a bare `.hint` rule with `position: fixed`, and `hint` was already the class of every help line.
+- **Rule:** proposed, *one name, one style*: before adding a bare class to the shared stylesheet, search the scripts for it, and style a single element by its id.
+
+### 2026-12-24 Unsaved work that read as saved
+
+- **Symptom:** functional QA found a typed city said "Adds 10 to 2 prospects" before it was saved, nothing marked it once you left Settings, and one typed while a save was out was called saved.
+- **Cause:** feedback was worded as fact whatever the file held, and a save's answer cleared edits made after it was sent.
+- **Rule:** proposed, *say what's on disk*: an unsaved edit says so where it is and where you go next, and a save clears only the edits it sent.

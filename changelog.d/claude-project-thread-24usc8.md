@@ -14,3 +14,5 @@
 ### Fixed
 
 - A remote job whose listing says so only in its workplace field, on SmartRecruiters, is read in full rather than dropped for its place.
+- Help text in Settings no longer lies over the boxes and buttons below it, which could cover **Add a city** and **Save**.
+- A city you've typed says it isn't saved until it is, Enter saves it, and the Settings tab is marked **Unsaved** while you're elsewhere. An edit made while a save or a reload is under way is no longer taken for saved or lost.

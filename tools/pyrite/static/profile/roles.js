@@ -388,7 +388,7 @@ profileStep("roles", {
       input.addEventListener("input", () => {
         // Sent as typed, so a value that isn't a whole number from 0 to 100 is refused by the draft, saying so.
         const value = input.value.trim() === "" ? null : Number(input.value);
-        form[key] = Number.isFinite(value) ? value : input.value;
+        form[key] = value === null || Number.isFinite(value) ? value : input.value;
         changed();
       });
       return input;
@@ -408,7 +408,7 @@ profileStep("roles", {
         t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
-          : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area, and dropped elsewhere.`)
+          : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere.`)
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
           h("li", {}, `It reads as ${level}.`),

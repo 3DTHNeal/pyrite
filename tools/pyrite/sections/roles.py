@@ -435,7 +435,9 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
     return {"title": title, "excluded": excluded, "level": seniority, "tracks": tracks,
             "track": matched[0] if matched and not excluded else None,
             # What takes it in your area, where a title needn't say it's senior.
-            "near": near[0] if near and not excluded else None}
+            "near": near[0] if near and not excluded else None,
+            # Whether your preferred cities take it too: a role type for your area alone doesn't.
+            "city": bool(not excluded and score.match_track(title, cfg, {"company": "", "description": ""}, place=score.CITY))}
 
 
 def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> dict[str, Any]:

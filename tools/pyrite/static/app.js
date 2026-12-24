@@ -1998,6 +1998,12 @@ function numberInput(value, placeholder) {
   return h("input", { type: "number", min: "0", max: "50", step: "1", value: value ?? "", placeholder });
 }
 
+// Marks Settings in the rail while any of its panels has edits you haven't saved, since they stay when you go to another
+// view, where nothing else would say so.
+function markUnsaved() {
+  $("count-settings").textContent = dirtyParts.size ? "Unsaved" : "";
+}
+
 // One panel that saves by itself: its Save button, its status, and whether it has unsaved edits.
 // `request` returns where to send the panel's part and what to send, and throws to say why it can't be sent.
 function settingsPart(root, request, afterSave) {
@@ -2005,14 +2011,19 @@ function settingsPart(root, request, afterSave) {
   const status = h("span", { class: "muted part-status", role: "status" });
   const error = h("p", { class: "error", role: "alert" });
   const part = { save, status, error };
+  // Counts the edits, so one made while a save is out isn't taken for saved when it answers.
+  let edits = 0;
   part.touch = () => {
+    edits += 1;
     dirtyParts.add(part);
+    markUnsaved();
     save.disabled = false;
     status.textContent = "Unsaved changes";
     error.textContent = "";
   };
   part.clean = (text = "") => {
     dirtyParts.delete(part);
+    markUnsaved();
     // A disabled button can't keep focus, so focus that's on Save moves to what it says, rather than to nowhere (r4 QA 3).
     const focused = document.activeElement === save;
     save.disabled = true;
@@ -2025,6 +2036,7 @@ function settingsPart(root, request, afterSave) {
   part.send = async (how = request) => {
     status.textContent = "Saving…";
     error.textContent = "";
+    const sent = edits;
     try {
       const [path, body] = how();
       settings = await api(path, body);
@@ -2033,7 +2045,8 @@ function settingsPart(root, request, afterSave) {
       error.textContent = err.message;
       return false;
     }
-    part.clean("Saved");
+    if (edits === sent) part.clean("Saved");
+    else status.textContent = "Saved, but not what you changed since";
     await refresh();
     if (afterSave) afterSave();
     settingsRedraw.forEach((redraw) => redraw());
@@ -2549,7 +2562,13 @@ function citiesPanel() {
   const body = h("tbody", {});
   const root = h("div", { class: "panel" });
   const part = promotePart(root, (p) => {
-    p.cities =[...rows].map((row) => row.collect()).filter((city) => city.name.trim() || city.match.trim());
+    // An empty row is left out. One with points and no name is sent, for the server to say it needs one.
+    p.cities = [...rows].map((row) => row.collect()).filter((city) => city.name.trim() || city.match.trim() || city.points !== null);
+  });
+  root.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT" || part.save.disabled) return;
+    e.preventDefault();
+    part.send();
   });
   const addRow = (city) => {
     const name = h("input", { value: city.name || "", list: "place-options", placeholder: "Start typing a city", "aria-label": "City name", autocomplete: "off" });
@@ -2560,7 +2579,10 @@ function citiesPanel() {
     const row = { collect: () => ({ name: name.value, points: settingsNumber(points), match: match.value }) };
     row.show = () => {
       points.placeholder = `${defaultPoints("city_points")} (default)`;
-      seen.textContent = cityFeedback(name.value.trim(), match.value.trim(), effectivePoints(points, "city_points"));
+      const typed = { name: name.value.trim(), match: match.value.trim(), points: settingsNumber(points) };
+      const said = cityFeedback(typed.name, typed.match, effectivePoints(points, "city_points"));
+      const saved = savedPromote().cities.some((c) => c.name === typed.name && (c.match || "") === typed.match && (c.points ?? null) === typed.points);
+      seen.textContent = said && !saved ? `Not saved yet. Once it is: ${said}` : said;
     };
     const line = h("tr", {}, h("td", {}, name), h("td", {}, points), h("td", {}, match), seen,
       h("td", {}, h("button", { class: "btn danger", type: "button", "aria-label": "Remove this city", onclick: () => {
@@ -2647,6 +2669,7 @@ function industryCard(industry, index, cards) {
   const remove = h("button", { class: "btn danger", type: "button", onclick: async () => {
     if (card.index === null) {
       dirtyParts.delete(part);
+      markUnsaved();
       cards.delete(card);
       root.remove();
       return;
@@ -2681,9 +2704,9 @@ function rankingSection() {
   const addIndustry = (industry, index) => industries.append(industryCard(industry, index, cards));
   savedPromote().industry.forEach((industry, index) => addIndustry(industry, index));
   return [
-    h("p", { class: "muted settings-lead" }, "Preferred cities and industries move postings up your prospects. They don't change what's kept or tailored."),
+    h("p", { class: "muted settings-lead" }, "Preferred cities and industries move postings up your prospects. A city written with its state also keeps the onsite jobs there that are outside your area."),
     h("details", { class: "more" }, h("summary", {}, "How this works"),
-      h("p", { class: "muted" }, "A match adds points to a posting's priority, which only changes the order you and the daily run see things in. It can't bring back a posting the filters dropped: to accept a new city at all, add it under [location] in profile/search.toml too. An industry counts when the employer is listed, a word is in the employer's name or the title, or the words appear often enough in the description. Filters and everything else stay in profile/search.toml. Saving here writes the [promote] section of that file out again in its usual layout, so comments of your own in that section are replaced. A setting there that this section doesn't show stops the save instead of being lost.")),
+      h("p", { class: "muted" }, "A match adds points to a posting's priority, which only changes the order you and the daily run see things in. It brings back a posting the filters dropped only in a preferred city written with its state, or in an industry you keep anywhere, and marks it Outside your area. To count a city as local, add it under Where you'll work on the Profile tab. An industry counts when the employer is listed, a word is in the employer's name or the title, or the words appear often enough in the description. Filters and everything else stay in profile/search.toml. Saving here writes the [promote] section of that file out again in its usual layout, so comments of your own in that section are replaced. A setting there that this section doesn't show stops the save instead of being lost.")),
     pointsPanel(),
     citiesPanel(),
     h("div", { class: "settings-heading-row" }, h("h2", { class: "settings-heading" }, "Industries"),
@@ -2853,6 +2876,7 @@ function settingsShow(at) {
 
 function renderSettings() {
   dirtyParts.clear();
+  markUnsaved();
   settingsRedraw.length = 0;
   Object.keys(settingsStatusBoxes).forEach((name) => delete settingsStatusBoxes[name]);
   const sections = [...settings.options.sections.map((section) => ({ ...section, body: optionsSection(section) })),
@@ -2889,10 +2913,14 @@ function settingsJump() {
   heading.focus({ preventScroll: true });
 }
 
-async function loadSettings() {
+// Reads Settings again and draws it, unless you began an edit while it was read, which drawing would lose. `discard` is
+// Reload's, once you've said to.
+async function loadSettings(discard = false) {
   settingsLoading = true;
   try {
-    settings = await api("/api/settings");
+    const found = await api("/api/settings");
+    if (settings && dirtyParts.size && !discard) return;
+    settings = found;
     renderSettings();
     $("settings-error").textContent = "";
   } catch (err) {
@@ -2905,7 +2933,7 @@ async function loadSettings() {
 
 function reloadSettings() {
   if (dirtyParts.size && !window.confirm("Discard the changes you haven't saved?")) return;
-  loadSettings();
+  loadSettings(true);
 }
 
 // ---- Runs you start yourself ----

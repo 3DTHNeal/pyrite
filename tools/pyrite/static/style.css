@@ -591,6 +591,8 @@ textarea { width: 100%; resize: vertical; }
 .settings label { display: grid; gap: 3px; align-content: start; font-weight: 600; font-size: 13px; }
 .settings .hint { font-weight: 400; font-size: 12px; }
 .settings .grid input { width: 100%; min-width: 80px; }
+.settings .grid [aria-label="City name"] { min-width: 150px; }
+.settings .grid [aria-label="Points"] { min-width: 108px; }
 .settings .add-row { margin-top: 10px; }
 .settings-heading { font: 600 12px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); margin: 16px 0 10px; }
 .settings-defaults { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
@@ -861,6 +863,8 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .profile-copies .muted { overflow-wrap: anywhere; }
 /* Companies to watch: a row per board, with its kind, name, key and Test. */
 .profile-board { display: grid; grid-template-columns: 84px minmax(120px, 1fr) minmax(0, 1.4fr) auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+/* An Oracle board's key ends in its site, which tells two of a company's apart. */
+@media (min-width: 761px) { .profile-board.oracle { grid-template-columns: 84px minmax(100px, .7fr) minmax(0, 1.7fr) auto; } }
 .profile-board:first-child { border-top: 0; }
 .profile-board.new { background: color-mix(in srgb, var(--good) 8%, transparent); }
 .profile-board-found { display: grid; gap: 6px; border: 1px dashed var(--line-strong); border-radius: 6px; padding: 8px 10px; background: color-mix(in srgb, var(--good) 6%, transparent); }
@@ -943,7 +947,7 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 }
 
 /* What a word means, by the word (hint.js). Over the job panel, which is as high as anything with one goes. */
-.hint { position: fixed; z-index: 30; max-width: min(340px, calc(100vw - 16px)); padding: 8px 11px; background: var(--surface); color: var(--ink);
+#hint { position: fixed; z-index: 30; max-width: min(340px, calc(100vw - 16px)); padding: 8px 11px; background: var(--surface); color: var(--ink);
   border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: var(--shadow-lift); font-size: 13px; line-height: 1.45; white-space: pre-line; }
 a.term { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 

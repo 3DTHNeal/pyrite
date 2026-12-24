@@ -146,10 +146,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
         return "It reads as a remote role open only somewhere else."
     if remote:
         return "It reads as remote, and you don't take remote roles."
-    if unmeasured and nearby.towns_and_states(location):
-        return ("Miles from home can't be measured until the Census Bureau's list of places is downloaded, which the next "
-                "check of the boards tries again. Until then it's judged by name: it isn't one of your places, and you "
-                "won't relocate.")
+    if nearby.waiting(cfg) and nearby.towns_and_states(location):
+        what = "Miles from home" if unmeasured else "The towns around the cities you name"
+        return (f"{what} can't be measured until the Census Bureau's list of places is downloaded, which the next check of "
+                "the boards tries again. Until then it's judged by name: it isn't one of your places, and you won't relocate.")
     return "It isn't one of your places, and you won't relocate."
 
 
@@ -193,7 +193,8 @@ def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
     """The cities under [promote] that an onsite posting is dropped from: the ones outside your area written with no state,
     which could be any city of that name (score.kept_for_city)."""
     cities = (cfg.get("promote") or {}).get("cities") or []
-    names = [str(city.get("name") or "").strip() for city in cities if isinstance(city, dict)]
+    names = [str(city.get("name") or "").strip() for city in cities
+             if isinstance(city, dict) and not score._city_said(city)]
     return [name for name in dict.fromkeys(names) if name and _place_kind(name, "", cfg) == "out"]
 
 
