@@ -1879,10 +1879,13 @@ class Handler(BaseHTTPRequestHandler):
                                      "running in."}, 500)
         except store.Unusable as err:
             # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
-            self._json({"error": str(err), "newer": isinstance(err, store.Newer)}, 500)
+            # `put_back` has it open where a copy is put back, when that's the way out (#797).
+            self._json({"error": str(err), "newer": isinstance(err, store.Newer), "put_back": err.put_back}, 500)
         except ConnectionError:
             pass  # The browser went away mid-answer.
-        except Exception:
+        except Exception as err:
+            if store.damaged(err):  # Its header was whole, so it opened.
+                return self._json({"error": store.damaged_said(err), "put_back": True}, 500)
             # The details go to the window the dashboard runs in, not to whatever sent the request.
             traceback.print_exc()
             self._json({"error": "Something went wrong on the server, so that didn't work. The details are in the window "
@@ -3119,7 +3122,10 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     page gets it."""
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
-    connect().close()
+    try:
+        connect().close()
+    except store.Unusable as err:  # The page says so too, and is where a copy is put back, so it opens all the same (#797).
+        print(f"{err}\nThe dashboard opens all the same, to put a copy back.", file=sys.stderr, flush=True)
     server = make_server(port)
     STATE.warm()
     link = dashkey.link(launch.url(port))

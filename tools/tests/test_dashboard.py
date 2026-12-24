@@ -519,6 +519,10 @@ class WhatTheBoxesTake(Base):
 class Security(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # A database of its own: the suite's workspace has none, and what other tests sent there says it had one (#753).
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.enterClassContext(mock.patch.object(store, "DB_PATH", Path(tmp.name) / "t.db"))
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()

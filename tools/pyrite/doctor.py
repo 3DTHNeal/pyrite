@@ -20,7 +20,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util, workspace
+from . import discover, factsdoc, inbox, mail, nearby, score, store, tomledit, unenforced, util, workspace
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
@@ -235,7 +235,9 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                         f"outside it. {SETUP_DOCS}", "step": "workspace"}]
     if cfg is None:
         return [{"what": "profile/search.toml is missing.", "fix": f"Copy example/profile/ into your workspace to start. {SETUP_DOCS}", "step": "workspace"}]
-    todos = []
+    todos: list[dict[str, Any]] = []
+    if gone := store.lost(root / "data" / "pyrite.db"):
+        todos.append({"what": "Pyrite's database is gone.", "fix": gone, "step": "workspace", "severity": "bad"})
     same = still_example(root)
     if same:
         # One finding for all of them, since the fix is the same, with the first named in full so it's easy to find.

@@ -617,7 +617,7 @@ def cmd_gaps(args):
         sys.exit(f"To answer a gap: {GAP_ANSWERS}")
     if args.action is None:
         # Reading needs no database: the jobs in one only say which applications were sent.
-        with closing(_open_db()) if store.DB_PATH.exists() else _no_db() as conn:
+        with closing(_open_db()) if store.DB_PATH.exists() or store.lost() else _no_db() as conn:
             found = gaps.view(conn)
         least = 1 if args.all else args.min
         shown = found["groups"] if args.all else gaps.questions(found, least)
@@ -1434,6 +1434,9 @@ def cmd_restore(args):
         print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
               f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
         return
+    if not done["saved_first"]:
+        print(f"Put {done['restored']} back as data/pyrite.db, which was missing. Restart the dashboard with `pyrite stop` and `pyrite open`.")
+        return
     print(f"Put {done['restored']} back as data/pyrite.db. The database as it was is saved first, as "
           f"{done['saved_first']['name']}, so `pyrite restore {done['saved_first']['name']}` undoes this. "
           "Reload the dashboard's page to see it.")
@@ -2239,6 +2242,10 @@ def main(argv=None):
             sys.exit(store.busy_said())
         if store.disk_full(err):
             sys.exit(store.full_said())
+        raise
+    except sqlite3.DatabaseError as err:  # Its header was whole, so it opened, and what's damaged was read later (#797).
+        if store.damaged(err):
+            sys.exit(store.damaged_said(err))
         raise
     except store.JobNotFound as err:
         # Only a number the user typed gets the one-line answer. A JobNotFound from a command
