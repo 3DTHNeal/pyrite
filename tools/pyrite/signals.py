@@ -63,6 +63,8 @@ class Context:
     # The employers that lately showed they're interested in you, and those you said you're interested in, by the same key.
     keen: frozenset[str] = frozenset()
     ticked: frozenset[str] = frozenset()
+    # When each board last answered with postings, by its source key. An empty answer is likelier an outage.
+    boards: dict[str, str] = field(default_factory=dict)
 
 
 def decide_days(cfg: dict[str, Any]) -> int:
@@ -81,8 +83,9 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
     turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
+    boards = {row[0]: row[1] for row in conn.execute("SELECT source_key, last_ok FROM source_status WHERE last_ok IS NOT NULL AND last_count > 0")}
     return Context(today, pay.peers(rows, pay.settings(cfg)["currency"]), local, watched, decide_days(cfg), counted=True,
-                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn))
+                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn), boards=boards)
 
 
 def alone(cfg: dict[str, Any], today: date) -> Context:
@@ -185,8 +188,10 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     reasons += wanted["interest_reasons"]
     points = (money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
               + wanted["interest_points"] + home["near_points"])
+    # Its board was read since the posting was last seen, and it wasn't there. A board that couldn't be read says nothing.
+    off_its_board = ctx.boards.get(job.get("source_key") or "", "") > (job.get("last_seen") or "")
     return {**found, **skills, **money, **rare, **home, **far, **refused, **wanted, "comp": comp, "signal_points": points,
-            "signal_reasons": reasons}
+            "signal_reasons": reasons, "off_its_board": off_its_board}
 
 
 def apply(job: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:

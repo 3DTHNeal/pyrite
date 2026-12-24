@@ -15,3 +15,9 @@
 - **Symptom:** adversarial review of cycle 1: Interview, then Rejected, then a day in the form still open, and that day's Undo took back the rejection. Two rounds in a row both went on the first one's Undo.
 - **Cause:** the page remembered that Interview had asked, while the server decided what the round belonged to.
 - **Rule:** Say it once, decide it once.
+
+### 2026-12-24 A board check made offline put the weakest draft first
+
+- **Symptom:** QA of cycle 1: with the network off, `pyrite discover` marked every board posting as not rechecked, and a stretch added by hand became Send first.
+- **Cause:** "not seen" was taken for "not there", though the board was never read.
+- **Rule:** Proposed: silence isn't an answer. What couldn't be read is told from what was read and missing before it decides anything.
