@@ -226,7 +226,7 @@ class WholeReason(Browser):
                     page.locator(self.WHY).evaluate_all(self.CUT), page.locator(self.WHY).last.inner_text(),
                     page.locator("#orders button:text-is('Full reason')").first.is_visible()), width=width, height=800)
                 self.assertEqual((cut, more), ([False, False], False))
-                self.assertRegex(said, r"After Quill Robotics: both are strong fits, and Sunnydale is a city you prefer \(priority \d+ to \d+\)\.")
+                self.assertRegex(said, r"After Quill Robotics: Sunnydale is a city you prefer \(priority \d+ to \d+\)\.")
 
     def test_no_font_leaves_a_reason_cut_with_no_way_to_open_it(self):
         # CI's only font is wider than most, and in it the first draft's reason took a third line. So this stretches the text.
