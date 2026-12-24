@@ -11,7 +11,7 @@ from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, deadline, discover, pay, pipeline, server, signals, skillage, sources, store
+from pyrite import daily, deadline, discover, pay, pipeline, score, server, signals, skillage, sources, store
 
 TODAY = date(2026, 11, 8)
 
@@ -621,6 +621,38 @@ class OnTheDashboard(Base):
         waiting = {job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_triage"]}
         self.assertLessEqual(set(near), waiting)
         self.assertNotIn(poor, waiting)  # Far under what's paid near home too.
+
+    def test_a_place_that_may_be_yours_is_never_refused_over_remote_pay(self):
+        # #757: "Madison" and "2 Locations" may be home, so remote pay can't refuse them. A place that relocation alone keeps
+        # is somewhere else, and gains nothing.
+        cfg = {**CFG, "location": {**CFG["location"], "places": ["Madison, WI"], "local": [], "local_exact": [], "accept_relocation": True}}
+        for number in range(25):
+            self.add(source_id=f"far{number}", track="T", title="Senior Firmware Engineer", location_kind="remote", comp="$180,000 - $220,000")
+        spared = ("Madison", "Hybrid - Madison", "Madison HQ", "Madison, United States", "", " ", "2 Locations", "1 location", "Multiple Locations",
+                  "Hybrid", "On-site | Hybrid", "United States", "Hybrid, US")
+        refused = ("Austin, TX", "Austin", "Hybrid - Austin", "Madison, IN", "Madison | Austin", "Texas", "Hybrid - TX", "Toronto, Canada", "Canada",
+                   "Dublin", "2 Locations in Texas")
+        for place in (*spared, *refused):
+            with self.subTest(place):
+                self.assertEqual(score.classify_location(place, "", cfg), "unknown")
+                job = self.add(source_id=f"at {place}", track="T", title="Senior Firmware Engineer", location=place, location_kind="unknown",
+                               comp="$120,000 - $145,000")
+                found = server.job_detail(self.conn, job, cfg)
+                self.assertEqual((found["pay_too_low"], found["pay_points"]), (place in refused, -15 if place in refused else -5))
+                self.assertEqual(pipeline.worth_judging(found), place in spared)
+                self.assertFalse([reason for reason in found["freshness_reasons"] if "home" in reason or "area" in reason])
+        other = self.add(source_id="other", track="T", title="Senior Firmware Engineer", location="Madison", location_kind="unknown",
+                          comp="$120,000 - $145,000", description="Our Madison, IN plant needs you.")
+        self.assertTrue(server.job_detail(self.conn, other, cfg)["pay_too_low"])
+
+    def test_a_place_that_may_be_yours_is_compared_with_every_local_posting(self):
+        # It isn't one of them, so a local posting with the same middle isn't left out as if it were the posting itself.
+        like = [{"comp": "$120,000 - $145,000", "track": "T", "level": "mid", "location_kind": "local"}] * 5
+        far = [{"comp": "$180,000 - $220,000", "track": "T", "level": "mid", "location_kind": "remote"}] * 25
+        for comp, too_low in (("$120,000 - $145,000", False), ("$60,000 - $70,000", True)):
+            rows = [*like, *far, {"comp": comp, "track": "T", "level": "mid", "location_kind": "unknown"}]
+            judged = pay.judge(comp, "T", "mid", {}, pay.peers(rows), counted=True, maybe_local=True)
+            self.assertEqual((judged["pay_too_low"], bool(judged["pay_signs"])), (too_low, too_low))
 
     def test_a_decision_within_the_window_is_on_the_to_do_list(self):
         soon = date.today() + timedelta(days=4)

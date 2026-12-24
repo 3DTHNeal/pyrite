@@ -266,17 +266,17 @@ def money(amount: float, currency: str = "USD") -> str:
 
 
 def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float | None = None,
-               local: bool = False) -> tuple[float, str, bool]:
+               local: bool = False, maybe_local: bool = False) -> tuple[float, str, bool]:
     """The typical middle to compare with, the postings it's from in words, and whether they're enough like the posting
-    to call it too low to bother: at its own level and, for a `local` one, in your area too. `own` is the posting's own
-    middle when it's among `known`, and it's left out."""
+    to call it too low to bother: at its own level and, for a `local` or `maybe_local` one, in your area too. `own` is the
+    posting's own middle when it's among `known`, and it's left out. A `maybe_local` one isn't among those near you."""
     said = LEVELS.get(level, level)
     words = ([f"other {said} {track} postings", f"other {said} postings"] if level == ENTRY
              else [f"other {said} {track} postings", f"other {track} postings", "other postings across your tracks"])
     groups = [(group, described, rank == 0 or level == ENTRY)
               for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=True))]
     seen = "Pyrite has seen"
-    if local:
+    if local or maybe_local:
         # Not every track near you: what another kind of role pays here says less than what this kind pays elsewhere.
         yardsticks = [(NEAR + group, f"{described} near you {seen}", alike) for group, described, alike in groups if group != "*"]
         yardsticks += [(group, f"{described} {seen} anywhere, since too few near you say what they pay", False) for group, described, _ in groups]
@@ -284,7 +284,7 @@ def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float
         yardsticks = [(group, f"{described} {seen}", alike) for group, described, alike in groups]
     for group, described, alike in yardsticks:
         values = list(known.get(group, []))
-        if own is not None and own in values:
+        if own is not None and own in values and (local or not group.startswith(NEAR)):
             values.remove(own)
         median = statistics.median(values) if len(values) >= MIN_PEERS else 0.0
         if median:
@@ -293,11 +293,12 @@ def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float
 
 
 def judge(comp: str, track: str, level: str, cfg: dict[str, Any], known: dict[str, list[float]],
-          counted: bool = False, local: bool = False) -> dict[str, Any]:
+          counted: bool = False, local: bool = False, maybe_local: bool = False) -> dict[str, Any]:
     """What a posting's pay says about it. Returns pay_low and pay_high (a year's pay, or None), pay_too_low, pay_signs
     (each a label, a tone and a sentence for the dashboard), pay_points for its priority, and pay_reasons. `counted`
     says the posting's own range is among `known`, as it is when `known` was read from every tracked job. `local` says
-    it's in your area, so others there are what it's compared with."""
+    it's in your area, so others there are what it's compared with, and `maybe_local` that it may be (score.maybe_local), so
+    that what remote ones pay never refuses it either."""
     rules = settings(cfg)
     found = parse(comp)
     result: dict[str, Any] = {"pay_low": None, "pay_high": None, "pay_currency": None, "pay_too_low": False, "pay_signs": [],
@@ -312,10 +313,10 @@ def judge(comp: str, track: str, level: str, cfg: dict[str, Any], known: dict[st
         return result
     unit = found.currency
     span = f"{money(found.low, unit)}–{money(found.high, unit)}" if found.high > found.low else money(found.low, unit)
-    median, scope, alike = _yardstick(track or "", level or "", known, found.middle if counted else None, local)
+    median, scope, alike = _yardstick(track or "", level or "", known, found.middle if counted else None, local, maybe_local)
     if median:
-        # Too low means the daily run skips it, so that takes postings at its own level, and in your area for one there. A
-        # track or every track mixes levels, and against those it can only be under the going rate.
+        # Too low means the daily run skips it, so that takes postings at its own level, and in your area for one that is or
+        # may be there. A track or every track mixes levels, and against those it can only be under the going rate.
         if found.high < median * TOO_LOW and alike:
             result["pay_too_low"] = True
             signs.append({"label": "Too low to bother", "tone": "bad",

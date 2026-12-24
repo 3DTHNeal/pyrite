@@ -465,6 +465,17 @@ def towns(location: str) -> list[tuple[str, str]]:
     return found
 
 
+def names_nowhere(location: str) -> bool:
+    """Whether a posting's place names nowhere: nothing, or only the words boards put round a place and the US, as
+    "Hybrid" and "On-site, United States" do."""
+    return len(location) <= MAX_ALONE and not any(map(_said, _LISTED.split(location)))
+
+
+def _said(place: str) -> list[str]:
+    """What one place says, in its parts, without the words boards put round one (`_NOT_NAME`) and the US."""
+    return [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+
+
 @lru_cache(maxsize=5000)
 def towns_alone(location: str) -> tuple[str, ...]:
     """The town each place a posting lists names, as it's compared, when none of them says more than a town, which may
@@ -476,7 +487,7 @@ def towns_alone(location: str) -> tuple[str, ...]:
     for place in _LISTED.split(location):
         if not place.strip():
             continue
-        parts = [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+        parts = _said(place)
         if len(parts) != 1 or not _town_name(parts[0]):
             return ()
         found.append(_town_name(parts[0]))
