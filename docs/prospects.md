@@ -26,7 +26,7 @@ A track is a subject, and a posting goes to the first one its title matches, so 
 - **People manager**: managers of engineering or one of its fields, directors, heads and vice presidents, and a lead such as a "Technical Lead" whose posting does.
 - **Product or other manager**: someone who manages a product, a program, a project or anything else that isn't a team.
 
-It's read from the title, by the word that names the role, so "Engineer, Workload Manager" is an engineer. Only where the title leaves it open, as "Technical Lead" and "Integration Manager" do, is the posting asked whether it mentions direct reports, managing a team or hiring one. A manager's job says which kind under its track, except on a phone's width, and every job's panel says it under **IC or manager**. It changes no score and drops nothing.
+It's read from the title, by the word that names the role, so "Engineer, Workload Manager" is an engineer. Only where the title leaves it open, as "Technical Lead" and "Integration Manager" do, is the posting asked whether it mentions direct reports, managing a team or hiring one. A manager's job says which kind under its track, except on a phone's width, and every job's panel says it beside its track. It changes no score and drops nothing.
 
 ## Naming places and roles
 

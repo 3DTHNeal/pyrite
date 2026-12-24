@@ -150,6 +150,13 @@ class Prospects(test_announce.InTheBrowser):
         self.assertEqual(value, "people")
         self.assertEqual([json.dumps(t).count("People manager") for t in tracks], [1, 1])
 
+    def test_the_panel_says_it_beside_the_track(self):
+        def steps(page):
+            page.click("#radar tbody tr[data-id] .linkish")
+            page.wait_for_selector("#drawer dl.facts")
+            return page.evaluate("() => [...document.querySelectorAll('#drawer dl.facts dt')].find((el) => el.textContent === 'Track').nextElementSibling.textContent")
+        self.assertEqual(self.look(steps), "AI systems · Individual contributor")
+
 
 if __name__ == "__main__":
     unittest.main()
