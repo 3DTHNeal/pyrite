@@ -1117,9 +1117,7 @@ def _note_made(folder: Path, files: dict[str, str]) -> None:
     made = _made(folder)
     for name, print_ in files.items():
         made[name] = sorted({*made.get(name, []), print_})
-    fresh = folder / f"{MADE}.new"
-    fresh.write_text(json.dumps(made), encoding="utf-8")
-    os.replace(fresh, folder / MADE)
+    util.write_atomic(folder / MADE, json.dumps(made))
 
 
 def _yours(folder: Path, held: dict[str, str]) -> list[str]:
@@ -1349,6 +1347,9 @@ def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict
             for path in sent_copies(folder):
                 if path.name not in prints:
                     shutil.copyfile(path, staging / path.name)  # Not a document, but not this code's to delete.
+        for path in staging.iterdir():  # On the disk before the database says what was sent (#824).
+            util.flush_file(path)
+        util.flush_folder(staging)
         _note_made(folder, {name: print_ for name, print_ in prints.items() if held.get(name) != print_})
         was = _aside_name(folder) if other else folder / f".{SENT_FOLDER}-replaced"
         if sent.exists():
@@ -1359,6 +1360,7 @@ def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict
             if was.exists():
                 os.replace(was, sent)
             raise
+        util.flush_folder(folder)
     except BaseException:
         if staging.is_dir():
             _remove_folder(staging)
