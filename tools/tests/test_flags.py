@@ -353,6 +353,25 @@ class Families(unittest.TestCase):
             with self.subTest(piece):
                 assert_linear(self, read, 15_000)
 
+    def test_a_long_line_is_read_about_once(self):
+        # Read again around every word a family can't do without, a line still takes time in step with its length, but
+        # twelve times as much, which assert_linear can't tell. So this counts the letters read.
+        class Counted:
+            def __init__(self, regex):
+                self.regex, self.letters = regex, 0
+
+            def search(self, text, start=0, end=None):
+                end = len(text) if end is None else end
+                self.letters += end - start
+                return self.regex.search(text, start, end)
+
+        for name, words in phrases._HOLDS.items():
+            for word in words:
+                counted, text = Counted(phrases._compiled(f"@{name}")), f"{word} " * (60_000 // (len(word) + 1))
+                with self.subTest(name=name, word=word), mock.patch.object(phrases, "_compiled", return_value=counted):
+                    phrases._first(f"@{name}", text, 0)
+                    self.assertLess(counted.letters, 5 * len(text))
+
 
 class Names(unittest.TestCase):
     """search.toml calls a family by its name, alone or in a pattern of your own."""

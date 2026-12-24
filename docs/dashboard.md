@@ -413,7 +413,7 @@ When Score and Fit fall far apart, a high Score with a stretch or a skip, or a S
 - **Reaching out**, with the first note, follow-up or thank-you the application is due, written and ready to copy ([After you apply](applying.md#after-you-apply)).
 - **Your notes**, free text kept in the database and saved with **Save notes**, which keeps the job through a rescore too.
 
-A note or next step you haven't saved says **Not saved yet**, and stays in its box if you close the panel and come back, until the page is reloaded.
+A note or next step you haven't saved says **Not saved yet**, and stays in its box if you close the panel and come back, until the page is reloaded. So does what you've typed in the **Edit** form, until you save or cancel it.
 
 ### Documents
 
@@ -635,6 +635,6 @@ To have Pyrite update itself, turn on **Install updates automatically** under Se
 
 It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it.
 
-When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved or a dialog open, so nothing you've typed is lost.
+When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved, text typed in a form or a dialog open, so nothing you've typed is lost.
 
 A running dashboard keeps the code and the page it started with. So when the code folder changes under it, by `git pull`, a scheduled job of your own that pulls, or another branch checked out, the dashboard runs the old code until it restarts. The button at the top then reads **Restart to update**, and **Restart** starts the dashboard again on the code in the folder. When GitHub's `main` is ahead as well, the update is offered instead, since it restarts the dashboard too. This reads only the folder, so it works with `check_updates = false` too. The demo says to start it again instead.

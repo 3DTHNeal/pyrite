@@ -1491,12 +1491,79 @@ function briefPay(n) {
   return n >= 1e6 ? `${sign}${+(n / 1e6).toFixed(1)}M` : `${sign}${+(n / 1e3).toFixed(1)}k`;
 }
 
+// A place's name as it's compared, the same as normalize() in nearby.py: plain letters in lower case, with St., Ft. and
+// Mt. written one way.
+const placeKey = (name) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'’`]/g, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\bsaint\b/g, "st").replace(/\bft\b/g, "fort").replace(/\bmt\b/g, "mount");
+
+// A state's letters, from them or its name, or undefined for any other place.
+function stateLetters(name) {
+  const plain = placeKey(name).replace(/ state$/, "");
+  return Object.keys(state.states).find((code) => code.toLowerCase() === plain || state.states[code].toLowerCase() === plain);
+}
+
+// The places Hide places names, each with what it's read as: a state, by its name or its letters; a town in the state
+// that follows it; or any other words. `name` is that reading, so the line on what's hidden says what is.
+function hiddenPlaces(text) {
+  if (!state.states) return [];  // A page newer than its server, until that restarts. Nothing is hidden, or said to be.
+  const found = [];
+  const town = (name, at) => found.push({ name: `${name} (${at})`, state: at, town: placeKey(name) });
+  for (const group of text.split(/[;\n&]|\s(?:or|and)\s/i)) {
+    const typed = group.split(",").map((name) => name.trim().replace(/^state of\s+/i, "")).filter(placeKey);
+    for (let i = 0; i < typed.length; i += 1) {
+      const at = stateLetters(typed[i]);
+      const next = typed[i + 1] && stateLetters(typed[i + 1]);
+      const code = next && placeKey(typed[i + 1]).replace(" ", "").length === 2;
+      // "Austin TX", "Austin Texas" and "Austin (TX)": the town, then its state, with no comma between. In small
+      // letters, "in", "or" and the like are more often words. "Port Washington" and "New Mexico" are names of their own.
+      const [, before, after] = [/^(.*\S)\s*\((\w\w)\)$/, /^(.*\S)\s+(\S+\s\S+)$/, /^(.*\S)\s+(\S+)$/]
+        .map((ends) => typed[i].match(ends)).find((ends) => ends && stateLetters(ends[2])) || [];
+      const spelled = after && !/^(in|or|me|hi|ok)$/.test(after) && /[\p{L}.]$/u.test(before)
+        && !/^(port|fort|mount|lake|new|north|south|east|west|remote|usa?)$/i.test(before);
+      if (/^(nyc|new york city)$/.test(placeKey(typed[i]))) {
+        town("New York", "NY");
+        if (next === "NY") i += 1;
+      } else if (next && placeKey(typed[i]).length > 2 && !/^(remote|canada|mexico|usa|united states)$/i.test(typed[i])
+        // New York, NY and Washington, DC are towns, where "Texas, WI" is two states.
+        && (!at || at === next || next === "DC") && (code || at || !townElsewhere(typed[i], next))) {
+        town(typed[i], next);
+        i += 1;
+      } else if (at) {
+        const called = state.states[at];
+        found.push({ name: ["NY", "WA"].includes(at) ? `${called} state` : called, state: at });
+      } else if (spelled) town(before, stateLetters(after));
+      else found.push({ name: typed[i], words: typed[i] });
+    }
+  }
+  return found;
+}
+
+// Whether your postings know a town, but only in other states: "Seattle, Texas" is then two places you hide, where
+// "Burlington, Vermont" is one.
+function townElsewhere(name, code) {
+  const key = placeKey(name);
+  const known = new Set(state.jobs.flatMap((job) => job.places || []).filter((place) => place.town && place.town.includes(key)).map((place) => place.state));
+  return known.size > 0 && !known.has(code);
+}
+
+// Whether a place you hide covers one a posting lists. Two letters, as in ON, count only in capitals, since "on" is a word.
+function hides(each, place) {
+  if (each.words) {
+    const short = /^\p{L}{2}$/u.test(each.words);
+    return short ? new RegExp(`(?<![\\p{L}\\p{N}])${each.words.toUpperCase()}(?![\\p{L}\\p{N}])`, "u").test(place.text)
+      : ` ${placeKey(place.text)} `.includes(` ${placeKey(each.words)} `);
+  }
+  // A town and a code read as a country's, as you typed it: "Berlin, DE".
+  if (!place.state) return Boolean(each.town) && placeKey(place.text) === `${each.town} ${each.state.toLowerCase()}`;
+  return place.state === each.state && (!each.town
+    || place.town.includes(each.town));
+}
+
 // The limits as the boxes set them, each null while its box is empty.
 function radarLimits() {
   const pay = payFigure($("radar-min-pay").value);
   $("radar-pay-error").textContent = Number.isNaN(pay) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
-  const places = $("radar-hide-places").value.split(",").map((name) => name.trim()).filter(Boolean)
-    .map((name) => ({ name, test: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name).replace(/\s+/g, "\\s*")}(?![\\p{L}\\p{N}])`, "iu") }));
+  const places = hiddenPlaces($("radar-hide-places").value);
   const miles = wholeNumber("radar-max-miles");
   return { score: wholeNumber("radar-min-score"), priority: wholeNumber("radar-min-priority"),
     pay: Number.isNaN(pay) ? null : pay, miles: miles !== null && miles > 0 ? miles : null, places };
@@ -1524,11 +1591,12 @@ function limitReasons(job, limits) {
         : job.location_kind === "remote" ? "A remote role names no place to measure from home."
           : "None of the places it lists is one Pyrite could find on the Census list, or no home is set under Where you'll work." });
   }
-  const places = placesOf(job.location);
-  const hits = places.map((place) => limits.places.find((p) => p.test.test(place)));
+  // Every place it lists has to be one you hide. One in no state you named keeps it on show.
+  const places = limits.places.length ? job.places || [] : [];
+  const hits = places.map((place) => limits.places.find((each) => hides(each, place)));
   if (places.length && hits.every(Boolean)) {
-    const names = [...new Set(hits.map((p) => p.name))];
-    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${places.join("; ")}.` });
+    const names = [...new Set(hits.map((each) => each.name))];
+    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${[...new Set(places.map((place) => place.text))].join("; ")}.` });
   }
   return why;
 }
@@ -3444,6 +3512,11 @@ function showKept() {
 let pageServer = null;
 let pageCode = null;
 
+// Whether anything typed and not saved would go with the page: closing the tab asks, and a restart waits for it (#783).
+// Text in Work search's forms waits for it to be turned on again, and holds nothing up while no page shows it.
+const draftsOnShow = () => [...drafts.keys()].some((id) => !(state && state.work_search_on === false && String(id).startsWith("work-")));
+const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
+
 // Whether the page is reloading onto a restarted dashboard. Not while you have changes you haven't saved or a dialog
 // open, which a reload would lose: the next refresh tries again. Nor while the page follows a restart of its own.
 function followRestart(fresh) {
@@ -3454,7 +3527,7 @@ function followRestart(fresh) {
     return false;
   }
   if (fresh.server === pageServer || updateGoing || setupGoing) return false;
-  if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
+  if (unsavedWork() || document.querySelector("dialog[open]")) return false;
   if (fresh.code && pageCode && fresh.code !== pageCode) {
     const said = `The dashboard restarted on newer code, from ${pageCode} to ${fresh.code}, so the page reloaded.`;
     try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
@@ -3552,6 +3625,8 @@ function nextStepBase(job) {
 }
 
 function keepDraft(id, field, el, saved, status) {
+  // Saved as typed since, such as in another tab, it isn't unsaved any more.
+  if ((drafts.get(id) || {})[field] === saved) forgetDraft(id, [field]);
   const draft = drafts.get(id) || {};
   el.value = field in draft ? draft[field] : saved;
   const show = () => { if (status) status.textContent = el.value === saved ? "" : "Not saved yet"; };
@@ -3565,6 +3640,18 @@ function keepDraft(id, field, el, saved, status) {
     show();
   });
   show();
+}
+
+// Sends a form, which takes no typing until the answer is in and drawn: that draws the form again, which would drop it.
+async function sendForm(form, send) {
+  const at = document.activeElement;
+  form.inert = true;
+  try {
+    return await send();
+  } finally {
+    form.inert = false;
+    if (form.contains(at) && focusLost()) at.focus({ preventScroll: true });
+  }
 }
 
 function forgetDraft(id, fields) {
@@ -4041,7 +4128,11 @@ async function removeJob(job) {
 const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
   ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
 
-function showEditForm(job) {
+// What's typed in it is kept as a note's is, so the panel drawn again, as Save notes does, or opened again has it (#783).
+const editDrafts = EDIT_FIELDS.map(([key]) => `edit-${key}`);
+const editBegun = (id) => editDrafts.some((field) => field in (drafts.get(id) || {}));
+
+function showEditForm(job, again = false) {
   const box = $("drawer").querySelector(".edit-form");
   if (!box) return;
   const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable)
@@ -4050,33 +4141,46 @@ function showEditForm(job) {
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
     const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
-    el.value = value;
-    inputs[key] = { el, value };
+    el.value = value;  // As the box holds it, which may differ from the job's own, as line endings do.
+    const held = el.value;
+    keepDraft(job.id, `edit-${key}`, el, held);
+    inputs[key] = { el, value: held, saved: value };
     return h("label", {}, label, el);
   });
+  // Typed in a box that's since gone, as when the board's own text came in, it's shown to copy rather than dropped.
+  const typed = drafts.get(job.id) || {};
+  const gone = EDIT_FIELDS.filter(([key]) => !allowed(key) && `edit-${key}` in typed).map(([key, label]) => h("label", {},
+    `${label}, as you'd typed it. It comes from the board's posting now, so it can't be changed here. Copy it if you want to keep it.`,
+    h("textarea", { rows: 4, readonly: true }, typed[`edit-${key}`])));
+  if (again && !editBegun(job.id)) return;  // What was typed has been saved since, as in another tab.
   const error = h("p", { class: "error", role: "alert" });
   const save = async () => {
     const changed = Object.fromEntries(Object.entries(inputs).filter(([, { el, value }]) => el.value !== value).map(([key, { el }]) => [key, el.value]));
     if (!Object.keys(changed).length) {
+      forgetDraft(job.id, editDrafts);
       box.hidden = true;
       return;
     }
     error.textContent = "";
-    // Each field as the form was filled in, so a change another tab saved since isn't silently replaced.
-    const was = Object.fromEntries(Object.keys(changed).map((key) => [key, inputs[key].value]));
+    // Each field as the edit of it began, so a change another tab saved since isn't silently replaced.
+    const was = Object.fromEntries(Object.keys(changed).map((key) => {
+      const base = draftBase(job.id, `edit-${key}`, inputs[key].value);
+      return [key, base === inputs[key].value ? inputs[key].saved : base];
+    }));
     try {
-      await act(job.id, { action: "edit", fields: changed, was });
+      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was }, editDrafts));
     } catch (err) {
       error.textContent = err.message;
     }
   };
   fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
-    h("div", { class: "stack" }, fields),
+    h("div", { class: "stack" }, fields, gone),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
-      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+      h("button", { class: "btn", type: "button", onclick: () => { forgetDraft(job.id, editDrafts); box.hidden = true; } }, "Cancel")),
     error);
   box.hidden = false;
+  if (again) return;
   const more = $("drawer").querySelector(".job-actions details.more");
   if (more) more.open = false;
   fields[0].querySelector("input, textarea").focus();
@@ -5828,6 +5932,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
+  if (editBegun(job.id)) showEditForm(job, true);
   $("drawer").setAttribute("aria-label", `${job.title}, ${job.company}`);
   $("drawer").hidden = false;
   placeDrawer();
@@ -6603,7 +6708,7 @@ async function followAddress() {
 }
 
 window.addEventListener("hashchange", followAddress);
-window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || profileTyping()) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (unsavedWork()) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
 ["company-search", "company-sent"].forEach((id) => $(id).addEventListener("input", companiesNarrowed));
 $("company-sort").addEventListener("input", renderCompanies);

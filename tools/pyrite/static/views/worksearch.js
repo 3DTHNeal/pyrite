@@ -5,7 +5,8 @@
 // Loads before app.js, and uses its helpers once the page is up.
 
 let workData = null;
-let workLoading = false;
+let workReading = null; // The read of the tab on its way, so a later one waits for it and is drawn last.
+let workChanging = null; // The activity you're changing, as it was, for when the weeks no longer list it.
 let workWatch = null;
 // The activity you're changing in the form, or null while it logs a new one, and the one you just took off.
 let workEditing = null;
@@ -14,25 +15,54 @@ const workOpen = new Set();
 // Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
 let workRuleOpen = false;
 
-async function loadWorkSearch() {
-  if (workLoading) return;
-  workLoading = true;
+// `watching` is a look at how a lookup is going. It draws nothing while you're in a date box, whose half-typed date no
+// redraw can put back, and looks again later.
+async function readWorkSearch(watching) {
   if (!workData) fill($("worksearch-view"), h("p", { class: "muted" }, "Counting your weeks."));
+  let waits = false;
   try {
-    workData = await api("/api/work-search");
-    renderWorkSearch();
-    $("worksearch-error").textContent = "";
+    const fresh = await api("/api/work-search");
+    waits = watching && document.activeElement !== null && document.activeElement.matches("#worksearch-view input[type=date]");
+    if (!waits) {
+      workData = fresh;
+      renderWorkSearch();
+      $("worksearch-error").textContent = "";
+    }
   } catch (err) {
     $("worksearch-error").textContent = err.message;
-  } finally {
-    workLoading = false;
   }
   // While the rule is being looked up, look again now and then, until it's done or you've moved to another tab.
   clearTimeout(workWatch);
-  if (workData && workData.research.state === "running") {
-    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) loadWorkSearch(); }, 8000);
+  if (waits || (workData && workData.research.state === "running")) {
+    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) workRead(true); }, 8000);
   }
 }
+
+// One read at a time: a change's own waits for one asked for before it, whose answer hasn't the change in it.
+async function workRead(watching) {
+  while (workReading) await workReading;
+  workReading = readWorkSearch(watching);
+  try {
+    await workReading;
+  } finally {
+    workReading = null;
+  }
+}
+
+async function loadWorkSearch() {
+  await workRead(false);
+}
+
+// What's typed in its two forms stays as they're drawn again, as when you come back to the tab or while a rule is looked
+// up (#783). An activity you're changing has its own, so it isn't mixed up with one you're logging.
+const workLogKey = () => (workEditing ? `work-log-${workEditing}` : "work-log");
+function forgetForm(id) {
+  drafts.delete(id);
+  draftBases.delete(id);
+}
+
+// The rule's version as the edit of it began, so one saved elsewhere since isn't silently replaced.
+let workRuleFrom = null;
 
 // After a change on the tab, the tab and the rest of the page, since the rail's count and To do's items read the rule
 // and the log too.
@@ -103,6 +133,8 @@ function workUndated(data) {
 const workTakeOff = (item, data, title) => h("button", { class: "btn small", type: "button", disabled: !data.editable, title, onclick: async () => {
   try {
     await api("/api/work-search/remove", { id: item.id });
+    forgetForm(`work-log-${item.id}`);
+    if (workEditing === item.id) workEditing = null;
     workRemoved = item;
     await workSearchChanged();
   } catch (err) {
@@ -134,7 +166,7 @@ function workRulePanel(data) {
   // Open while a lookup runs, and after it for what it found.
   const looking = data.research.state === "running";
   if (looking) workRuleOpen = true;
-  if (saved && !workRuleOpen) return workRuleLine(data, () => fold(true));
+  if (saved && !workRuleOpen && !drafts.has("work-rule")) return workRuleLine(data, () => fold(true));
   const off = !data.editable;
   const error = h("p", { class: "error", role: "alert" });
   const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
@@ -152,16 +184,31 @@ function workRulePanel(data) {
     error.textContent = "";
     const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
     try {
-      await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
-        employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
-      workRuleOpen = false;
-      await workSearchChanged();
+      await sendForm($("work-rule-panel"), async () => {
+        await api("/api/work-search/rule", { version: workRuleFrom, state: state.value, per_week: whole(perWeek),
+          employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
+        forgetForm("work-rule");
+        workRuleOpen = false;
+        await workSearchChanged();
+      });
       $("work-rule-change")?.focus();
     } catch (err) {
-      error.textContent = err.message;
       save.disabled = false;
+      if (err.status !== 409) {
+        error.textContent = err.message;
+        return;
+      }
+      // Changed elsewhere since: the rule as it is now is drawn over what you typed, which a second save would put in.
+      workRuleFrom = null;
+      await workSearchChanged();
+      $("worksearch-error").textContent = "Your state's rule was changed somewhere else, so nothing was saved. The rule as it is now is shown, with what you typed still in the boxes. Save again to use yours, or Cancel to keep it.";
+      $("worksearch-error").scrollIntoView({ block: "nearest" });
     }
   } }, "Save the rule");
+  keepForm("work-rule", { state, perWeek, contacts, others, starts, claim });
+  const typed = drafts.has("work-rule");
+  if (saved && !workRuleOpen && !typed) return workRuleLine(data, () => fold(true)); // Saved as typed since, elsewhere.
+  if (workRuleFrom === null || !typed) workRuleFrom = data.version;
   const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
   const source = r.source && safeHref(r.source);
   return h("div", { class: "panel", id: "work-rule-panel" },
@@ -181,7 +228,7 @@ function workRulePanel(data) {
       field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save, saved && !looking ? h("button", { class: "btn", type: "button", onclick: () => fold(false) }, "Cancel") : null), error,
+    h("div", { class: "part-actions" }, save, (saved && !looking) || typed ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm("work-rule"); fold(false); } }, "Cancel") : null), error,
     workResearch(data));
 }
 
@@ -234,6 +281,9 @@ function workResearch(data) {
         employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
         week_starts: found.week_starts || "", source: first ? first.url : "",
         checked: String(report.generated_at).slice(0, 10) });
+      // The first day of your claim is yours to set, so one you've typed stays to be saved.
+      forgetDraft("work-rule", ["state", "perWeek", "contacts", "others", "starts"]);
+      workRuleFrom = null;
       await workSearchChanged();
     } catch (err) {
       error.textContent = err.message;
@@ -264,7 +314,8 @@ function workResearch(data) {
 // Log an activity Pyrite can't see, or change one you logged.
 function workLogPanel(data) {
   const off = !data.editable;
-  const editing = workEditing && data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing);
+  // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
+  const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
   const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
   const error = h("p", { class: "error", role: "alert" });
   const said = h("p", { class: "muted", "aria-live": "polite" });
@@ -278,6 +329,8 @@ function workLogPanel(data) {
   const contact = text(item.contact, "Contact", 300, { placeholder: "A name, an address, a phone number or a link" });
   const result = text(item.result, "Result", 200, { placeholder: "e.g. Waiting to hear" });
   const note = h("textarea", { rows: "2", maxlength: "1000", disabled: off, "aria-label": "Notes" }, item.note);
+  const key = editing ? workLogKey() : "work-log";
+  keepForm(key, { day, kind, employer, position, method, contact, result, note });
   const field = (label, input) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input);
   const submit = h("button", { class: "btn primary", type: "submit", disabled: off, title: off ? "The demo can't log activities" : null }, editing ? "Save changes" : "Log it");
   const save = async (e) => {
@@ -285,10 +338,18 @@ function workLogPanel(data) {
     submit.disabled = true;
     error.textContent = "";
     try {
-      const answer = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
-        employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
-      workEditing = null;
-      await workSearchChanged();
+      const answer = await sendForm(form, async () => {
+        const logged = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
+          employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
+        forgetForm(key);
+        workEditing = null;
+        await workSearchChanged();
+        return logged;
+      });
+      if (form.isConnected) {  // It's saved, but the list couldn't be read again, which says so above.
+        renderWorkSearch();
+        $("worksearch-error").textContent += " What you just saved is on the record, though it isn't shown yet.";
+      }
       if (answer.note) $("worksearch-error").textContent = answer.note;
     } catch (err) {
       error.textContent = err.message;
@@ -301,7 +362,7 @@ function workLogPanel(data) {
   h("div", { class: "work-form" }, field("When", day), field("What you did", kind), field("Employer or event", employer),
     field("Position", position), field("How", method), field("Contact", contact), field("Result", result)),
   field("Notes", note),
-  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
+  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm(key); workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
   error, said);
   form.addEventListener("submit", save);
   return h("div", { class: "panel", id: "work-log-panel" },
@@ -324,7 +385,16 @@ function workRow(item, data) {
       takeOff("Take it off the record, such as an application marked sent by mistake. The job stays as it is. You can put it back")))
     : off ? h("span", { class: "muted", title: "Logged on this tab" }, "You")
     : h("span", { class: "row-actions-inline" },
-      small("Change", () => { workEditing = item.id; renderWorkSearch(); $("work-log-panel").scrollIntoView({ block: "start" }); }),
+      small("Change", () => {
+        if (workEditing && workEditing !== item.id && drafts.has(workLogKey())) {
+          if (!window.confirm("Change this one instead? What you typed for the other activity and haven't saved will be lost.")) return;
+          forgetForm(workLogKey());
+        }
+        workEditing = item.id;
+        workChanging = item;
+        renderWorkSearch();
+        $("work-log-panel").scrollIntoView({ block: "start" });
+      }),
       takeOff("Take it off the record. You can put it back"));
   const link = safeHref(item.contact);
   return h("tr", {},
@@ -363,6 +433,8 @@ function workOff() {
 function renderWorkSearch() {
   const data = workData;
   if (data.on === false) return fill($("worksearch-view"), workOff());
+  const had = document.activeElement && document.activeElement.closest("#worksearch-view .work-field") ? document.activeElement : null;
+  const caret = had && had.matches("input[type=text], textarea") ? [had.selectionStart, had.selectionEnd] : null;
   const undo = workRemoved ? h("p", { class: "info-note" }, `Took off “${workRemoved.label}” on ${dayName(workRemoved.day)}. `,
     h("button", { class: "btn small", type: "button", onclick: async () => {
       try {
@@ -385,4 +457,10 @@ function renderWorkSearch() {
     workLogPanel(data),
     h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),
     data.weeks.map((week) => workWeek(week, data)));
+  // Drawn again while you're typing, you go on where you were.
+  const same = had && $("worksearch-view").querySelector(`${had.tagName.toLowerCase()}[aria-label="${CSS.escape(had.getAttribute("aria-label"))}"]`);
+  if (same) {
+    same.focus({ preventScroll: true });
+    if (caret) same.setSelectionRange(...caret);
+  }
 }

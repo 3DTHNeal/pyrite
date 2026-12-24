@@ -259,6 +259,11 @@ profileStep("achievements", {
       fill(idsBox, h("div", { class: `callout${ids.used ? "" : " info"} row` }, h("span", {}, say), h("span", { class: "spacer" }), toggle));
     };
 
+    profilePartway(() => !off && Object.keys(inputs).some((key) => b[key].trim()), "The fact in the achievement builder", () => {
+      builder.open = true;
+      (builder.querySelector(".btn.primary:enabled") || Object.values(inputs).find((input) => !input.value.trim()) || inputs.did).focus();
+    });
+
     draw();
     drawIds();
     showBuilt();
