@@ -123,7 +123,7 @@ def cmd_inbox(args, conn):
         print(f"Reply detection isn't set up, so no mail was checked. {result['message']} See docs/mail.md.")
         return
     if result["state"] == "error":
-        print(f"Reply detection failed, so no mail was checked. {result['message']}")
+        print(f"The mail check failed. {result['message']}")
         sys.exit(1)
     where = f" from {result['folder']}" if result.get("folder") else ""
     print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")

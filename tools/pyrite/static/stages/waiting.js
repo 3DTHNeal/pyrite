@@ -164,11 +164,13 @@ function waitingMailLine(state) {
     return h("p", { class: "waiting-mail-line" }, "Pyrite isn't reading your mail, so log each reply with the buttons here. ",
       h("button", { class: "linkish", type: "button", onclick: () => showTab("settings/mail") }, "Set up mail"));
   }
+  const read = mail.map((source) => source.last_ok).filter(Boolean).sort().at(-1);
   if (mail.some((source) => source.last_error)) {
-    return h("p", { class: "waiting-mail-line bad" }, "Mail couldn't be read on the last check, so a reply may be waiting that isn't shown here. ",
+    return h("p", { class: "waiting-mail-line bad" },
+      read ? `The last mail check failed. Mail was last read ${ago(read)}, so a newer reply may be missing here. `
+        : "The last mail check failed, and no mail has been read yet. ",
       h("button", { class: "linkish", type: "button", onclick: () => showTab("sources") }, "Open Sources"));
   }
-  const read = mail.map((source) => source.last_ok).filter(Boolean).sort().at(-1);
   return h("p", { class: "waiting-mail-line" }, read
     ? `Mail read ${ago(read)}. Mail that looks like a reply shows here.`
     : "Mail hasn't been read yet. Mail that looks like a reply will show here.");

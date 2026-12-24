@@ -647,18 +647,28 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
         for job in targets:
             if detail in seen[job["id"]]:
+                if kind:
+                    # First recorded without its text, by a check that couldn't read it, so this is what it says.
+                    conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
+                                 (kind, message.excerpt(), detail, _old_text()))
                 continue
             seen[job["id"]].add(detail)
             log_event(conn, job["id"], REPLY_DETECTED, detail)
             conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, ?)",
                          (detail, now(), kind, message.excerpt()))
-            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind})
+            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind,
+                          "message_id": getattr(message, "message_id", "")})
     return found
+
+
+def _old_text() -> str:
+    """The time before which kept text is cleared."""
+    return (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
 
 
 def forget_old_text(conn) -> None:
     """Clear the text kept from mail read more than `mailtext.KEEP_DAYS` ago. What kind of reply it looked like stays."""
-    cutoff = (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
+    cutoff = _old_text()
     conn.execute("UPDATE reply_mail SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
     conn.execute("UPDATE mail_alerts SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
 
