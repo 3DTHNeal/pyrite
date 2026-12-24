@@ -305,7 +305,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
-    from . import drafthold  # Here, as in _put_back.
+    from . import drafthold, tasks  # Here, as in _put_back.
 
     database = root / "data" / "pyrite.db"
     chosen = sqlite3.connect(":memory:")
@@ -319,6 +319,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
                              "put it back. Nothing was changed.")
         # A copy made while the dashboard checked a draft says it still does, for as long as the dashboard is up (#652).
         drafthold.forget(chosen, drafthold.CHECK)
+        tasks.end_all(chosen)  # So does one made while a run went, as the one before a board check's rescore is.
         if database.is_file() and not _is_pyrite_database(database):
             return {"restored": name, "saved_first": None, "set_aside": _swap_in(database, chosen)}
         return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}

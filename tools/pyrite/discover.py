@@ -623,6 +623,10 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
     return result
 
 
+# The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
+CUT_SHORT = json.dumps({"partial": True, "unfinished": True})
+
+
 def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
     cfg = cfg or load_config()
     check_patterns(cfg)
@@ -742,7 +746,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         try:
             conn.rollback()
             conn.execute("UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
-                         (now(), json.dumps({"partial": True, "unfinished": True}), run_id))
+                         (now(), CUT_SHORT, run_id))
             conn.commit()
         except sqlite3.Error:
             pass  # The database itself is the trouble: the row goes stale as before.

@@ -18,7 +18,7 @@ from pathlib import Path
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 from support import called_soon
 
-from pyrite import backup, cli, discover, drafthold, launch, profile, refresh, server, store, tasks
+from pyrite import backup, cli, discover, drafthold, health, launch, notices, profile, refresh, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -507,6 +507,105 @@ class PutBackOverADamagedOne(Workspace):
         done = self.at_each_step(bad_sector)
         self.assertEqual((self.data / done["set_aside"]).read_bytes(), self.was["pyrite.db"])
         self.assertEqual(self.ids(), ["1", "2"])
+
+
+class ACopyMadeDuringARun(Workspace):
+    """What was going when a copy was made isn't once it's put back, and it didn't fail either (#798)."""
+
+    def going(self, conn, kind, args=None):
+        """A run of this kind as its worker claims it, whose process has ended by the time the copy is put back."""
+        run = tasks.begin(conn, kind, args)
+        conn.execute("UPDATE tasks SET pid = '999999', pid_started = 'another boot' WHERE id = ?", (run,))
+        conn.commit()
+        return run
+
+    def put_back(self, name):
+        with closing(store.connect()) as conn:  # What was going has ended since.
+            conn.execute("UPDATE tasks SET finished_at = ?, ok = 1 WHERE finished_at IS NULL", (store.now(),))
+            conn.execute("UPDATE runs SET finished_at = ? WHERE finished_at IS NULL", (store.now(),))
+            conn.commit()
+        backup.restore(self.root, name)
+
+    def assertNothingFailed(self, conn, kind):
+        run = tasks.latest(conn)[kind]
+        self.assertEqual((run["state"], run["problem"]), ("cleared", None))
+        self.assertIsNone(tasks.going(conn))
+        with mock.patch.object(health, "_own_tasks", return_value={"pan": {"time": "00:00"}, "run": {"time": "00:00"}}), \
+                mock.patch.object(health.notify, "send") as told, mock.patch.object(notices, "_send") as told_too:
+            found = {check["id"]: check["state"] for check in health.report(conn, support.CFG, root=self.root)["checks"]}
+            health.watch(conn, support.CFG, root=self.root)
+        self.assertNotIn(health.FAIL, found.values())
+        told.assert_not_called()
+        told_too.assert_not_called()
+
+    def test_a_board_check_that_rescored(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.CLAUDE)
+            conn.execute("UPDATE tasks SET finished_at = ?, ok = 1", (store.now(),))
+            conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                         ("2026-01-05T07:00:00+00:00", "2026-01-05T07:09:00+00:00", json.dumps({"partial": False, "sources": 9})))
+            self.going(conn, tasks.SWEEP)
+            conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+            conn.commit()
+            copy = discover._backup_first(conn)
+        self.put_back(copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
+            self.assertEqual(conn.execute("SELECT count(*) FROM runs WHERE finished_at IS NULL").fetchone()[0], 0)
+            # The page still goes by the last check that read every board, and the one cut short counts as today's start.
+            self.assertEqual(discover.last_full_sweep(conn)["stats"]["sources"], 9)
+            self.assertIsNone(tasks.refusal(conn, tasks.SWEEP))
+
+    def test_any_other_run(self):
+        for kind in (tasks.CLAUDE, tasks.TAILOR, tasks.CHECK, tasks.GENERIC):
+            with self.subTest(kind):
+                with closing(store.connect()) as conn:
+                    self.going(conn, kind)
+                    self.assertEqual(tasks.latest(conn)[kind]["state"], "failed")  # As the copy would say.
+                    copy = backup.make(self.root)["name"]
+                self.put_back(copy)
+                with closing(store.connect()) as conn:
+                    self.assertNothingFailed(conn, kind)
+
+    def test_one_that_did_fail_still_says_so(self):
+        with closing(store.connect()) as conn:
+            tasks._finish(conn, self.going(conn, tasks.SWEEP), False, "No board answered.")
+        copy = backup.make(self.root)["name"]
+        backup.restore(self.root, copy)
+        with closing(store.connect()) as conn:
+            run = tasks.latest(conn)[tasks.SWEEP]
+        self.assertEqual((run["state"], run["detail"]), ("failed", "No board answered."))
+
+    def test_a_copy_an_older_pyrite_made(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.SWEEP)
+        copy = backup.make(self.root)["name"]
+        with closing(sqlite3.connect(self.root / backup.FOLDER / copy)) as old:
+            for column in ("cleared_at", "problem", "pid", "pid_started", "args"):  # From before any of these.
+                old.execute(f"ALTER TABLE tasks DROP COLUMN {column}")
+            old.execute("PRAGMA user_version = 0")
+            old.commit()
+        self.put_back(copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
+
+    def test_a_copy_from_before_runs_were_kept(self):
+        copy = backup.make(self.root)["name"]
+        with closing(sqlite3.connect(self.root / backup.FOLDER / copy)) as old:
+            old.execute("DROP TABLE tasks")
+            old.execute("PRAGMA user_version = 0")
+            old.commit()
+        self.put_back(copy)
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_over_a_damaged_database_too(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.SWEEP)
+        copy = backup.make(self.root)["name"]
+        damage(self.db)
+        backup.restore(self.root, copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
 
 
 class DamagedOrUnfinished(Workspace):

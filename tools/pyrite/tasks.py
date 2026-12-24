@@ -455,6 +455,21 @@ def _finish(conn, task_id: int, ok: bool, detail: str, problem: dict[str, Any] |
     conn.commit()
 
 
+def end_all(conn) -> None:
+    """End every run that a copy of the database, about to be put back, says is going: none is, and what each did after the
+    copy was made isn't in it (#798). Each keeps its start, which today's schedule goes by, and is cleared, so it isn't
+    shown, told of or counted as one that failed. An older Pyrite's copy may lack the column, which connect() would add."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    if columns:
+        if "cleared_at" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN cleared_at TEXT")
+        conn.execute("UPDATE tasks SET finished_at = updated_at, ok = 0, cleared_at = updated_at, detail = ? WHERE finished_at IS NULL",
+                     ("It was going when this copy of the database was made.",))
+    if conn.execute("PRAGMA table_info(runs)").fetchone():
+        conn.execute("UPDATE runs SET finished_at = started_at, stats = ? WHERE finished_at IS NULL", (discover.CUT_SHORT,))
+    conn.commit()
+
+
 def start(conn, kind: str, args: str | None = None) -> None:
     """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. `args` is a
     generic resume's lean, checked against your record before anything starts, or which drafts to check (recheck.py)."""

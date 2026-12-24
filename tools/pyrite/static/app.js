@@ -761,7 +761,7 @@ async function recheckAll(ids) {
 // What the last check of drafts came to, over the list its drafts are in or left, for as long as a run's result shows.
 function renderCheckSaid() {
   const run = (state.tasks || {}).check;
-  const recent = run && run.finished_at && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
+  const recent = run && run.finished_at && run.state !== "cleared" && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
   $("check-said").hidden = !recent;
   if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid("check", run) : run.detail;
 }
@@ -3041,7 +3041,8 @@ function renderRuns() {
         : h("details", {}, h("summary", {}, "What the batch did"), h("p", {}, task.problem.detail)));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
-      if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
+      // One with no problem is a run that a copy of the database, put back, was made during (#798): nothing to say.
+      if (task.problem && Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
         lines.push(h("span", {}, `${run.name} stopped ${ago(ended)} for a change to profile/ you said was yours.`));
       }
     } else if (Date.now() - toDate(ended).getTime() < RUN_RESULT_SHOWN_FOR) {
