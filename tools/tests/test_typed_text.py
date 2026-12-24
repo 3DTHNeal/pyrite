@@ -187,7 +187,7 @@ class OnProfileTyped(OnProfile):
     # ---- A file that changed meanwhile ----
 
     def history(self):
-        before, rest = profile.read("facts").split("## Timeline\n", 1)
+        before, rest = profile.read("facts").replace("\r\n", "\n").split("## Timeline\n", 1)
         settings._write(self.root / "profile" / "facts.md", f"{before}## Timeline\n{EMPLOYER}{rest}")
 
     def test_a_section_saves_when_only_a_file_it_doesnt_write_changed(self):
