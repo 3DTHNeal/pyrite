@@ -1490,6 +1490,24 @@ def _let_in(conn, job, why: str = "") -> None:
     log_event(conn, job["id"], LET_IN, why)
 
 
+def _judge_again(conn, row, cfg: dict[str, Any]) -> tuple[str, str]:
+    """Score one of the _JUDGED jobs as it is now, and leave it out or let it in. Returns what came of it, "kept",
+    "back", "out", "held" or "dropped", and the reason where it doesn't pass."""
+    verdict, reason = judge(row, cfg)
+    if _unmeasured_place(reason, row, cfg):
+        return "out" if row["left_out"] else "kept", reason
+    if not reason:
+        _score(conn, row["id"], verdict)
+        if not row["left_out"]:
+            return "kept", ""
+        _let_in(conn, row)
+        return "back", ""
+    if not row["left_out"] and acted_on(conn, row):
+        return "held", reason
+    _leave_out(conn, row, reason)
+    return "out" if row["left_out"] else "dropped", reason
+
+
 def rescore(conn, cfg=None) -> dict[str, Any]:
     """Re-apply the current scoring and filters to prospects: jobs still new, found on a board. Nothing is ever deleted.
 
@@ -1503,40 +1521,26 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     cfg = cfg or load_config()
     check_patterns(cfg)
     nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
-    kept = dropped = held = back = 0
+    count = {"kept": 0, "dropped": 0, "held": 0, "back": 0, "out": 0}
     removed = []
     _fill_in_existing(conn, cfg)
     if get_meta(conn, LEFT_OUT_VERSION) is None:
         set_meta(conn, LEFT_OUT_VERSION, str(scoring_version(conn)))  # For the next pan, before this records the new one.
     for row in conn.execute(f"SELECT * FROM jobs WHERE {_JUDGED}").fetchall():
-        verdict, reason = judge(row, cfg)
-        if _unmeasured_place(reason, row, cfg):
-            kept += not row["left_out"]
-        elif not reason:
-            _score(conn, row["id"], verdict)
-            if row["left_out"]:
-                _let_in(conn, row)
-                back += 1
-            else:
-                kept += 1
-        elif row["left_out"]:
-            _leave_out(conn, row, reason)
-        elif acted_on(conn, row):
-            held += 1
-        else:
-            _leave_out(conn, row, reason)
-            dropped += 1
+        came, reason = _judge_again(conn, row, cfg)
+        count[came] += 1
+        if came == "dropped":
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'").fetchall():
         verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
                                    added=True, link=row["url"] or "")
         verdict.track = verdict.track or scoring.ADDED_TRACK
         _score(conn, row["id"], verdict)
-        kept += 1
+        count["kept"] += 1
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))
     conn.commit()
-    return {"kept": kept, "dropped": dropped, "held": held, "back": back, "removed": removed}
+    return {**{came: count[came] for came in ("kept", "dropped", "held", "back")}, "removed": removed}
 
 
 def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
