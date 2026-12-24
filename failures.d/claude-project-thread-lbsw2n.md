@@ -15,3 +15,9 @@
 - **Symptom:** `test_profile_said` failed in CI: a screen reader heard "Unsaved changes" and then "1 unsaved change" after one Keep.
 - **Cause:** the new words for an edit not saved were put in a live region while the count was still being worked out, and the pull request was opened before the full run had reached that test.
 - **Rule:** Pre-review sweep: finish the full run before opening a pull request, and run the live region tests after a change to what a footer says.
+
+### 2026-12-24 A test of a title's lines passed only on fonts as narrow as the ones here
+
+- **Symptom:** `test_prospects_narrow` failed on one of four CI runners: a title meant to take two lines took three there.
+- **Cause:** the test counted on how wide a font draws 32 letters.
+- **Rule:** proposed: **Hold a layout test to what no font changes.** Two words can't take three lines, and a measured line count can be asserted beside what follows from it.
