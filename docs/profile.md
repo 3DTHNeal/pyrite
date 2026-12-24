@@ -217,7 +217,7 @@ Three sections show what they find and save nothing:
 
 `profile/facts.md` and `profile/approved-terms.txt` are the two files that say what a resume may claim. The sections under About you edit them a field at a time. For what those forms don't edit, such as the lines at the top of `facts.md`, **Advanced: edit facts.md as text** at the foot of Achievements, and **Advanced: edit approved-terms.txt as text** at the foot of Skills and terms, show the file itself. The fact bank is shown a section at a time. Click **Edit** on a section, change it and **Save**, or use **Add a section**. A save reloads the Profile tab, so the forms show the file as it now is. This was the Facts tab, and an old link to it opens Achievements. Sections named "Do not use" and "Unsupported" are marked **Approves nothing**, because the assay never treats them as a source. **Confirmed lines** is marked **Confirmed by you**: each line there lets that exact line of a draft through, and approves nothing else.
 
-- A save takes effect the next time a draft is checked. Ready drafts are checked again by themselves only when it just added lines to `facts.md` ([The assay](assay.md)).
+- A save takes effect the next time a draft is checked. Ready drafts are checked again by themselves only when it just added lines to `facts.md` or `approved-terms.txt` ([The assay](assay.md)).
 - The file from before each save is kept in the Profile tab's History, where **Put back** restores it.
 - In `approved-terms.txt`, a line starting with `#` is a comment. It approves nothing, so adding one needs no code.
 - If the file changed on disk after it was opened, the save is refused and nothing is written.

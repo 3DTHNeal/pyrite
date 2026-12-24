@@ -463,6 +463,8 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
     if job.get("queue_skip") == "edited":
         # The run won't write over an edit of yours (#569).
         return _joined(job["blocked_step"], "The daily run leaves your edit alone.")
+    if job.get("queue_skip") == "check":
+        return _joined(job["blocked_step"], "The fact check was updated, so the daily run leaves it until it's been checked again.")
     if job.get("fix_attempts", 0) >= fix_limit:
         return _joined(job["blocked_step"], "The daily run has stopped retrying it.")
     return job["blocked_step"]
@@ -1110,10 +1112,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
-    # place says why: "edited", "stuck", "expired", "build" or "dealbreaker".
+    # place says why: "edited", "stuck", "expired", "build", "dealbreaker" or "check".
     in_line = [j for j in live if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
-    line, left = tailor_line(in_line, cfg, tries, edited=edited)
+    line, left = tailor_line(in_line, cfg, tries, edited=edited, unchecked=recheck.waiting(conn, cfg))
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in live:
         job["queue_place"] = place.get(job["id"])
@@ -3029,7 +3031,8 @@ def _stop_allowing(body: dict[str, Any]) -> dict[str, Any]:
 def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
     """Approve one term a draft's findings ask about, from its panel, with your reason: both go into approved-terms.txt,
     the reason as a note the assay leaves out. It holds for every draft, so it needs a code, as approving one on Blocked
-    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it."""
+    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it, for as
+    long as a save can wait. The rest follow in a worker, as after a new fact (#900)."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so no term can be approved. In your own workspace, this adds it to your approved terms.")
     term, terms_file = body.get("term"), checks.ROOT / profile.FILES["terms"]
@@ -3051,7 +3054,9 @@ def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
         check = _checked_after(conn, cfg, job["id"], job["status"])
         rechecked = None
         with suppress(Exception):  # As recheck_ready: one that can't finish leaves the drafts marked changed.
-            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"])
+            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"], seconds=SAVE_SECONDS)
+            if rechecked and rechecked.get("left"):
+                recheck.hand_over(conn, cfg)
     return {"ok": True, "check": check, "rechecked": rechecked}
 
 

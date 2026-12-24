@@ -1811,6 +1811,9 @@ FINDINGS_KEPT = 500
 # What a "polished" event says when the pass it made failed and the draft that passed before it was put back, so the
 # block it logged was of a draft thrown away, and no try of the one that's back.
 PUT_BACK = "that passed is back"
+# How a "ready" event ends when it was an update to the fact check, or a fact you added, that let a blocked draft pass as
+# it stood (#895): no try at the draft passed, so passed_after() counts none.
+AS_IT_STOOD = "The draft itself didn't change."
 
 
 def findings_of(detail: str) -> list[str]:
@@ -1830,9 +1833,11 @@ def passed_after(conn, job_id: int) -> dict[str, Any] | None:
     Only real tries count: the drafts written towards this pass. A block of a pass made to clear warnings, which was
     thrown away and the draft that passed put back, isn't one. Nor is a draft that passed before it was blocked again,
     by a recheck, an edit or a change to the fact bank: that pass is no Nth try, and the block may be of a draft that's
-    gone, so nothing is said."""
+    gone, so nothing is said. One the fact check itself stopped blocking passed as it stood, on no try at all."""
     rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix', 'polished') "
                         "ORDER BY id", (job_id,)).fetchall()
+    if any((row["detail"] or "").endswith(AS_IT_STOOD) for row in rows[-1:]):
+        return None
     seen: list[tuple[str, str]] = []
     for row in rows:
         if row["kind"] != "polished":
