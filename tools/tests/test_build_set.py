@@ -477,10 +477,10 @@ class AnOpenPdf(Built):
 
     def test_whatever_breaks_a_refresh_is_logged_as_its_end(self):
         self.pass_it()
-        for name in ("keep_draft", "write_posting", "request"):
+        for module, name in ((pipeline, "keep_draft"), (refresh, "write_posting"), (refresh, "request")):
             with self.subTest(name):
                 refresh.begin(self.conn, self.job)
-                with mock.patch.object(refresh, name, side_effect=PermissionError(13, "Permission denied", "resume.md")):
+                with mock.patch.object(module, name, side_effect=PermissionError(13, "Permission denied", "resume.md")):
                     self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
                 self.assertEqual(self.state()["state"], "failed")
                 self.assertRegex(self.state()["detail"], re.compile("permission denied", re.I))

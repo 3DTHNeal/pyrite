@@ -58,6 +58,7 @@ from . import (
     health,
     inbox,
     interviews,
+    keepdraft,
     launch,
     link,
     mail,
@@ -1296,6 +1297,7 @@ STATE = SharedState(_state_now)
 
 @nearby.one_look()
 def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
+    keepdraft.mend(conn, job_id)  # Before it's read: a run that was killed may have left the draft half written (#779).
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))

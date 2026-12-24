@@ -18,9 +18,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, myroles, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, keepdraft, myroles, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, keep_draft, not_put_back, polish_undone, put_back, write_posting
+from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, not_put_back, polish_undone, put_back, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DRAFT, LETTER, NOTES = "resume.md", "cover-letter.md", "notes.md"
@@ -53,7 +53,7 @@ STATE_NAMES = {**{kind.started: "running" for kind in KINDS.values()}, DONE: "do
 # Once you've applied, the documents on file are the ones you sent, so they stay as they are.
 REFRESHABLE = ("ready", "needs_fix")
 # The copy of each file from before a run, kept in the job's folder while it runs and after.
-PREVIOUS_OF = {DRAFT: "resume.previous.md", LETTER: "cover-letter.previous.md"}
+PREVIOUS_OF = keepdraft.PREVIOUS_OF
 PREVIOUS = PREVIOUS_OF[DRAFT]
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
@@ -256,7 +256,13 @@ def unsettled(conn, job, then: str = "Press I applied") -> str | None:
     isn't what passed (#645). One already sent has its record, so nothing holds it."""
     if job["applied_at"]:
         return None
-    return f"Claude is rewriting this draft. {then} once it's done." if rewriting(conn, job["id"]) else run_writing(conn, job["id"], then)
+    if rewriting(conn, job["id"]):
+        return f"Claude is rewriting this draft. {then} once it's done."
+    held = run_writing(conn, job["id"], then)
+    if held or not keepdraft.waiting(job):
+        return held
+    return (f"A run that stopped left this draft half written. Check again, or `pyrite finish {job['id']}`, puts the earlier "
+            f"one back. {then} after that.")
 
 
 def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
@@ -404,6 +410,7 @@ def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: 
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         raise RefreshFailed(MOVED_ON)
     _same_as_left(folder, left)
+    keepdraft.writes(ROOT / folder, found)
     claude_code.save_documents(ROOT / folder, found)
     left.update(_on_disk(ROOT / folder, left))
     return summary
@@ -430,17 +437,25 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
         return
     was = get_job(conn, job_id)
     try:
-        files, kept = keep_draft(ROOT / folder, changes(which, cfg))
-    except OSError:
+        with keepdraft.writing(conn, ROOT / folder, changes(which, cfg), job_id=job_id, tools=False, documents=document_names(cfg, was["company"]),
+                               said=(keepdraft.stopped_clearing("rewrite"),), ended=((DONE, f"Rewrote {KINDS[which].noun}."),)) as keep:
+            _polish_kept(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left, asks, was, keep)
+    except keepdraft.CantKeep:
         return  # What passed can't be kept to put back, so it stays as it is, warnings and all.
+
+
+def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,
+                 left: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept) -> None:
     why = "wasn't kept"
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
+        others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
+        left.update(_on_disk(ROOT / folder, left))
         checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
-            log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
+            log_event(conn, job_id, "polished", checks.polish_kept(asks, lost) + keep.cleared(others, copies=False))
             conn.commit()
             return
         why = "added a title to check" if checked["ok"] else "failed it instead"
@@ -449,7 +464,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
     _same_as_left(folder, left)
-    put_back(files, kept, document_names(cfg, was["company"]))
+    keep.put_back()
     left.update(_on_disk(ROOT / folder, left))
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
@@ -529,11 +544,17 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
 
 def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
     which, ask = request(conn, job_id)
-    kind = KINDS[which]
     job = get_job(conn, job_id)
     write_posting(ROOT / job["app_folder"], job, overwrite=False)
-    folder = job["app_folder"]
-    files, kept = keep_draft(ROOT / folder, changes(which, cfg))
+    with keepdraft.writing(conn, ROOT / job["app_folder"], changes(which, cfg), job_id=job_id, tools=False,
+                           documents=document_names(cfg, job["company"]),
+                           ended=((FAILED, "The run stopped before it finished, so the draft is as it was before it."),)) as keep:
+        return _run_kept(conn, cfg, job_id, claude, which, ask, job, keep)
+
+
+def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, job, keep: keepdraft.Kept) -> bool:
+    kind, folder = KINDS[which], job["app_folder"]
+    files, kept = keep.files, keep.was
     left = _on_disk(ROOT / folder, changes(which, cfg))
     # The copies from before this run, kept while it runs. A run that fails puts back the copies that were there
     # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
@@ -563,7 +584,7 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
             log_event(conn, job_id, FAILED, f"{said}{changed}"[:1500])
             conn.commit()
             return False
-        refused = [name for name in put_back(files, kept, document_names(cfg, was["company"])) if name in left]
+        refused = [name for name in keep.put_back() if name in left]
         said = str(err).rstrip()
         detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'}"
         copies = [PREVIOUS_OF[name] for name in refused if name in PREVIOUS_OF]
