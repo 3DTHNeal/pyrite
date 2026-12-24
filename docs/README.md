@@ -39,7 +39,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | Page | What's in it |
 |---|---|
 | [How it works](how-it-works.md) | Where to start: the idea the pages share and what each one covers |
-| [How Pyrite fits together](inside-architecture.md) | Your workspace and the database, the layers of the code, what is plain code and what is Claude, and one posting's life from board to sent |
+| [How Pyrite fits together](inside-architecture.md) | Your workspace and the database, the layers of the code, what is plain code and what is Claude, what comes from Drillcore, and one posting's life from board to sent |
 | [How postings are found](inside-discovery.md) | Reading each kind of board, limits on every fetch, hidden text, reposts, closed postings, and reading places and dates |
 | [How postings are ranked](inside-ranking.md) | The filter score and the priority, what drops a posting and what moves it, ghost jobs, pay, skill age and rescoring |
 | [How the fact check works](inside-fact-check.md) | The life of one check, the fact bank, each family of checks and why, confirming a flagged line, the seal and the catch rate |
