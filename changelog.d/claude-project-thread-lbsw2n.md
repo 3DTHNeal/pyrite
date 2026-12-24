@@ -4,6 +4,8 @@
 - On a wide window, a Profile section's form and what's beside it use the width. **Test a location**, **Your prospects** and **Test a sentence** sit beside the form they answer to.
 - Settings lists its sections down the side, as Profile does, or in one box on a narrow window. Short panels go two to a row where there's room.
 - **Go to** finds Where you'll work by "miles", "commute" or "remote", Name and contact by "phone", "email" or "address", and Dealbreakers by "salary".
+- On Prospects, opening **Filters** no longer pushes the list off the screen: what each limit keeps is one press away, under **How these work**. A long title gets room before the track does.
+- In a short window, such as a laptop's at 200% zoom or a phone on its side, Prospects keeps its filters in one fold, so a posting shows without scrolling.
 
 ### Fixed
 
@@ -15,3 +17,5 @@
 - Beside a job's pinned panel, a Profile section's form was squeezed to a narrow strip by the notes beside it, which now go under it.
 - On a phone, the Sources table and Generic resume's **Lean towards** box no longer run off the screen.
 - Settings refused every save under **Cities and industries** while there was no industry, so a new workspace couldn't add its first city or change the points, and the last industry couldn't be removed.
+- Zooming in with a Prospects filter in use lost your place in the filters.
+- The line on Priority over Prospects left out the points for a posting in your area.

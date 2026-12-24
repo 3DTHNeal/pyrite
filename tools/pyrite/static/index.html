@@ -138,11 +138,19 @@
         <label title="Miles from home, set under Where you'll work, to the nearest place a posting lists">Within <input id="radar-max-miles" type="number" min="1" max="500" step="1" inputmode="numeric" placeholder="Any"> miles</label>
         <label class="limits-places">Hide places <input id="radar-hide-places" type="text" maxlength="500" placeholder="e.g. Texas, Seattle, Remote - Canada" spellcheck="false"></label>
         <button id="radar-limits-clear" class="btn small" type="button">Clear</button>
+        <!-- One press away, so opening the filters doesn't push the list off the screen. -->
+        <details id="radar-how" class="limits-how">
+          <summary>How these work</summary>
+          <ul class="muted limits-help">
+            <li><strong>Pay</strong> compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept.</li>
+            <li><strong>Within</strong> so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find. Set home under Where you'll work on the Profile tab.</li>
+            <li><strong>Hide places</strong> takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept.</li>
+          </ul>
+        </details>
       </div>
-      <p class="muted limits-help">Pay compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept. Hide places takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept. Within so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find; set home under Where you'll work on the Profile tab.</p>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
-    <p class="muted radar-note">Priority is the score, plus points for a recent posting, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
+    <p class="muted radar-note">Priority is the score, plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost.</p>
     <div id="radar-bulk" class="bulk-bar row" role="region" aria-label="Ticked postings" hidden></div>
     <div class="table-wrap"><table id="radar" class="grid"></table></div>
   </section>

@@ -132,7 +132,7 @@ class Filters(Seeded):
         opened, two, cleared, listing = self.filters(steps)
         self.assertEqual(opened["order"][:7], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-manages", "radar-place", "radar-show"])
         self.assertTrue(opened["line"])  # Opening it leaves Sort and the fold's own line where they were.
-        self.assertEqual((opened["note"], opened["page"]), (True, 0))
+        self.assertEqual((opened["note"], opened["page"]), (False, 0))  # One press more: see OpenFilters.
         self.assertEqual((two["fold"], cleared["fold"], listing), ("Filters (2)", "Filters", ""))
 
     def test_a_wide_window_is_as_it_was_and_so_is_one_made_wide_again(self):
@@ -152,3 +152,96 @@ class Filters(Seeded):
         self.assertEqual((wide["fold"], wide["note"]), ("Filters: score 10+", True))
         self.assertEqual(narrow["fold"], "Filters (1)")
         self.assertEqual(again, wide)
+
+
+# How far down the page the list starts, and the words under "How these work" that can be read.
+LIST_AT = "() => Math.round(document.querySelector('#radar').getBoundingClientRect().top + scrollY)"
+HOW = """() => [...document.querySelectorAll("#radar-how > :not(summary)")].filter((el) => el.checkVisibility()).map((el) => el.innerText).join(" ")"""
+
+
+class OpenFilters(Seeded):
+    """Opening the filters keeps the list on the screen, with what each box does one press away."""
+
+    def look(self, steps, width: int, height: int):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.wait_for_timeout(150)
+            return steps(page)
+        return self.browse(look, "#radar", width=width, height=height)
+
+    def test_opening_them_moves_the_list_only_a_little(self):
+        def steps(page):
+            before = page.evaluate(LIST_AT)
+            page.click("#radar-limits > summary")
+            opened, shut = page.evaluate(LIST_AT), page.evaluate(HOW)
+            page.click("#radar-how > summary")
+            return opened - before, shut, page.evaluate(HOW), page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        for width, height, most in ((1366, 768, 90), (1920, 1080, 90), (390, 844, 360)):
+            with self.subTest(width=width):
+                moved, shut, how, page = self.look(steps, width, height)
+                self.assertLessEqual(moved, most)
+                self.assertGreater(moved, 0)
+                self.assertEqual((shut, page), ("", 0))
+                self.assertIn("A posting with no pay stated is kept", how)
+                self.assertIn("A posting with no place stated is kept", how)
+                self.assertEqual("Priority is the score" in how, width == 390)  # Elsewhere it's a line over the list.
+
+    def test_a_short_window_shows_a_posting(self):
+        """A laptop's window at 200% zoom, and a phone on its side."""
+        for width, height in ((683, 340), (844, 390)):
+            with self.subTest(width=width):
+                at = self.look(lambda page: page.evaluate(FILTERS), width, height)
+                self.assertLess(at["first"], height - 50)
+                self.assertEqual((at["shown"], at["line"], at["page"]), (["radar-search", "radar-sort"], True, 0))
+
+
+    def test_zooming_in_with_the_filters_shut_leaves_you_at_them(self):
+        def steps(page):
+            page.focus("#radar-place")
+            page.set_viewport_size({"width": 683, "height": 384})
+            page.wait_for_timeout(200)
+            return page.evaluate("document.activeElement.parentElement.id")
+        self.assertEqual(self.look(steps, 1366, 768), "radar-limits")
+
+    def test_zooming_in_or_turning_a_phone_keeps_your_place_in_the_filters(self):
+        def steps(page):
+            page.click("#radar-limits > summary")
+            kept = []
+            for box in ("radar-min-pay", "radar-place", "radar-search"):
+                page.focus(f"#{box}")
+                for size in ((683, 384), (1366, 768)):
+                    page.set_viewport_size({"width": size[0], "height": size[1]})
+                    page.wait_for_timeout(200)
+                    kept.append(page.evaluate("document.activeElement.id"))
+            return kept
+        self.assertEqual(self.look(steps, 1366, 768), ["radar-min-pay"] * 2 + ["radar-place"] * 2 + ["radar-search"] * 2)
+
+
+# Each column's width by its heading, and which columns are folded in under the title.
+COLUMNS = """() => { const table = document.querySelector("#radar"); const row = table.querySelector("tbody tr[data-id]");
+  return { title: row.children[4].getBoundingClientRect().width, folds: [...table.classList].filter((name) => name.endsWith("-folded")),
+    sideways: table.parentElement.scrollWidth - table.parentElement.clientWidth }; }"""
+
+
+class TitleRoom(Seeded):
+    def columns(self, width: int, title: str | None = None):
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.evaluate("""(title) => { state.jobs.forEach((job) => { job.title = title || job.title; job.comp = "$140,000 - $175,000";
+              job.track = "Embedded, controls and simulation"; }); renderRadar(); }""", title)
+            page.wait_for_timeout(150)
+            return page.evaluate(COLUMNS)
+        return self.browse(look, "#radar", width=width, height=768)
+
+    def test_a_title_of_three_lines_gets_room_before_the_track_does(self):
+        at = self.columns(1366)
+        self.assertGreaterEqual(at["title"], 220)
+        self.assertEqual(at["folds"][:1], ["track-folded"])
+        self.assertLessEqual(at["sideways"], 0)
+
+    def test_a_short_title_or_a_wide_window_keeps_every_column(self):
+        for title in ("Engineer", "Senior Firmware Engineer, Motors"):  # Two lines at most.
+            self.assertEqual(self.columns(1366, title)["folds"], [], title)
+        self.assertEqual(self.columns(1920)["folds"], [])
