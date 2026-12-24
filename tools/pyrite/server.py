@@ -286,11 +286,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
     without it, those two are left out."""
     job = job_dict(row, include_description)
-    run = cfg["run"]
     job["days_since_applied"] = quiet_days_since(job["applied_at"])
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
-    job["quiet"] = job["status"] == "applied" and (job["days_since_applied"] or 0) >= run["quiet_days"]
     job["url"] = safe_url(job["url"])
     job["changed_since_check"] = _changed_since_check(job, cfg)
     job["changed_said"] = changed_said(job["changed_since_check"])
@@ -516,6 +514,41 @@ def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
             f"unless you log a reply or set a next step. {due['unread']}").strip()
 
 
+def _rework_words(said: str) -> str:
+    """Which gaps you answered after a draft was written, in a few words, from what gaps.rework() says of it."""
+    named = [f"“{label}”" for label in dict.fromkeys(gaps.ABOUT.findall(said))]
+    named = named if len(named) <= 3 else [*named[:2], f"{len(named) - 2} more"]
+    return f"Written before you answered {store._and(named)}." if named else said
+
+
+def _chase(job: dict[str, Any], rounds: tuple[str, date] | None, quiet_days: int, reach_out: bool) -> str:
+    """Why a sent application needs a nudge now, or "" when it doesn't: its posting came "down", it's gone "quiet", its
+    follow-up is "due", or it's in its first days with no note to "reach" anyone. To do, Waiting to hear, the card and
+    the counts all read this one answer. A possible reply comes before any of them, and is read first (#536).
+
+    With a round ahead there's nothing to chase (#894, #810). Once it has passed, To do asks how it went, and then, with
+    nothing written of it, the nudges are back: the step it left behind stands for the reminder it replaced. With its
+    notes written you've heard from them, so quiet counts from that day."""
+    if waiting_on_gone(job):
+        return "down"
+    if job["status"] not in ("applied", "responded"):
+        return ""
+    waits = job["status"] == "applied"
+    stands, last = rounds or ("", None)
+    own = bool(job["next_action"]) and job["next_action"] != "Follow up" and not job["round_step"]
+    if stands == "ahead":
+        return ""
+    if stands != "asked":
+        since = (date.today() - last).days if last and stands == "noted" else job["days_since_applied"] or 0
+        if waits and since >= quiet_days:
+            return "quiet"
+    if job["follow_up_due"] and (own or (stands != "asked" and (not job["round_step"] or (waits and stands == "over")))):
+        return "due"
+    if waits and reach_out and not rounds and not job["reached_out"] and job["days_since_applied"] in REACH_OUT_DAYS:
+        return "reach"
+    return ""
+
+
 def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
     """One to-do item for every application due a note to the hiring manager, so a busy week of applying doesn't fill
     the list with them. It names the one whose window closes first and counts the rest."""
@@ -534,9 +567,9 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
             "drawer": "overview", "focus": "note"}
 
 
-def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
-            reach_out: bool = True) -> list[dict[str, Any]]:
-    """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
+def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (),
+            ghost_days: int = 0) -> list[dict[str, Any]]:
+    """Today's to-do list, most urgent first."""
     def soon(job):
         """Urgent: closing within SOON days, or a floor date already past."""
         days = job["days_to_deadline"]
@@ -566,28 +599,32 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
-        # is still ahead or over (#535), so it isn't said again here.
-        stepped = job["follow_up_due"] and not job.get("round_step")
+        # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
+        stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
         if job["status"] in ("interviewing", "offer") and stepped:
             orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
                            "detail": job["next_action"] or "Next step is due"})
         elif job["possible_reply"]:
             pass  # Mail that may be its reply is read first, not chased, nor called unheard (#536). Dismissed, they're back.
-        elif waiting_on_gone(job):
+        elif job["chase"] == "down":
             orders.append({"rank": TODO_FIX, "kind": "Posting down", "job_id": job["id"], "text": name,
                            "detail": _gone_text(job, ghost_days)})
-        elif job["quiet"]:
+        elif job["chase"] == "quiet":
             quiet = f"No reply in {job['days_since_applied']} days."
             orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet, "drawer": "overview", "focus": "note",
                            "detail": f"{quiet} Mark it ghosted, or try one last nudge."})
-        elif job["status"] in ("applied", "responded") and stepped:
+        elif job["chase"] == "due":
             when = f"Applied {_days(job['days_since_applied'])} ago." if job["days_since_applied"] is not None else ""
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            # A step of your own may be no note at all.
-                           **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" else {}),
+                           **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" or job["round_step"] else {}),
                            # The pill says Follow up already, so only a step of your own is worth adding (#716).
-                           "detail": when if when and job["next_action"] == "Follow up" else f"{when} {job['next_action']}".strip()})
-        elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
+                           "detail": when if when and (job["next_action"] == "Follow up" or job["round_step"]) else f"{when} {job['next_action']}".strip()})
+        elif job["status"] in ("applied", "responded") and stepped and job["next_action"] != "Follow up":
+            # A step of your own that's due with a round ahead is as an interview's is (#894).
+            orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
+                           "detail": job["next_action"] or "Next step is due"})
+        elif job["chase"] == "reach":
             reach.append(job)
         elif job["status"] == "needs_fix":
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
@@ -634,6 +671,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
+    # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875).
+    outdated = {job["id"]: _rework_words(job["rework"]) for job in ready if job["rework"]}
+    for order in orders[before_ready:]:
+        if said := outdated.get(order["job_id"]):
+            order.update(rework=True, detail=joined(order["detail"], said), **({"own": joined(order["own"], said)} if "own" in order else {}))
     # One you may have sent already says so first, and in full (#694).
     kept = {job["id"]: job["kept_copy"] for job in ready if job.get("kept_copy")}
     for order in orders[before_ready:]:
@@ -668,12 +710,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}",
                        "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
                        "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
+    going = {job["id"] for job in ready}  # Its one item is above, or it's being rewritten now.
     for job in jobs:
-        if job.get("rework"):
+        if job["rework"] and job["id"] not in going:
             orders.append({"rank": TODO_FIX, "kind": "Rework", "job_id": job["id"], "action": "gap_seen",
                            "text": f"{job['company']}: {job['title']}", "own": job["rework"],
                            "detail": f"{job['rework']} Refresh resume or Tailor this one first, or Got it to keep it as it is."})
-    if reach and reach_out:
+    if reach:
         orders.append(_reach_out_order(reach))
     orders += offers.orders(jobs)
     return sorted(orders, key=lambda o: o["rank"])
@@ -965,7 +1008,8 @@ def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, A
         folder = folders.get(order["job_id"])
         if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
             order["focus"] = "prep"
-    return found + interviews.step_orders(conn, jobs, {order["job_id"] for order in found}, bool(offers.standing(jobs)), today)
+    said = {order["job_id"] for order in found} | {job["id"] for job in jobs if offers.only_answer(job)}
+    return found + interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -992,6 +1036,25 @@ def _run_settings(cfg) -> dict[str, Any]:
     }
 
 
+# What the page shows of a closed job you never sent: on Closed, in Go to and at its company, and its place and track in the
+# lists of those. The rest of it is a request away, in its panel. `left_out` is why a board check would now leave it out.
+SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "applied_at", "ready_at", "posting_closed_at",
+             "location", "track", "source_key", "left_out")
+
+
+def _is_short(row, whole: set[int]) -> bool:
+    """Whether a job is closed and was never sent, so nothing on the page works it out again (#801). Those pile up for as
+    long as the boards are read. One that heard back all the same, or is among `whole`, has more to show."""
+    return (row["status"] in CLOSED_STATUSES and row["status"] != offers.ACCEPTED and row["id"] not in whole
+            and not any(row[at] for at in ("applied_at", "response_at", "interview_at", "offer_at")))
+
+
+def _short_row(row, closing: dict[int, str]) -> dict[str, Any]:
+    columns = row.keys()
+    said = closing.get(row["id"]) or (row["fit_reason"] if row["status"] == "passed" else "") or ""
+    return {"short": True, **{key: row[key] for key in SHORT_ROW if key in columns}, "closing_note": said}
+
+
 @nearby.one_look()
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
@@ -999,8 +1062,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     swept_at = last_run["started_at"] if last_run else None
     context = signals.context(conn, cfg, date.fromisoformat(today))
-    jobs = [_enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
     replies, refreshes, preps, tries = _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
+    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
+    closing = _closing_notes(conn)
+    whole = {*replies, *booked}
+    jobs = [_short_row(r, closing) if _is_short(r, whole) else _enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
+    # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
+    live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
     alerts = mail.open_alerts(conn)
     scams = _scam_alerts(alerts)
@@ -1008,14 +1076,20 @@ def build_state(conn, cfg) -> dict[str, Any]:
     limit = cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY)
     seen = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (SEEN,))}
     reached = store.outreach(conn)
-    rework = gaps.rework(conn, jobs, ROOT)
-    closing = _closing_notes(conn)
-    stepped = interviews.round_steps(conn)
+    rework = gaps.rework(conn, live, ROOT)
+    stepped, rounds = interviews.round_steps(conn), interviews.standing(conn)
+    reach_out = bool(cfg.get("dashboard", {}).get("reach_out", True))
     encouraged = companies.encouraged(conn)
     ghosted_on = ghosting(conn, cfg)
     unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
+        job["encouraged"] = job["id"] in encouraged
+        job["seen"] = job["id"] in seen
+        # Claude's runs on it: one still going when you passed on its job says so when it ends.
+        if job.get("short"):
+            job.update({key: runs[job["id"]] for key, runs in (("refresh", refreshes), ("prep", preps), ("note_run", noted)) if job["id"] in runs})
+    for job in live:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         if job["id"] in ghosted_on:
@@ -1024,9 +1098,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
         _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])
         _attach_history(job, history, limit, context.keen)
-        job["encouraged"] = job["id"] in encouraged
-        job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
+        job["chase"] = _chase(job, rounds.get(job["id"]), cfg["run"]["quiet_days"], reach_out)
+        # Whether its card says a step is due. One a round set is the round's to say on an application still unanswered.
+        job["step_due"] = job["follow_up_due"] if job["status"] not in ("applied", "responded") or not job["round_step"] else job["chase"] == "due"
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
         if job["status"] == "needs_fix":
@@ -1036,18 +1111,18 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
     # place says why: "edited", "stuck", "expired", "build" or "dealbreaker".
-    in_line = [j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
+    in_line = [j for j in live if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
     line, left = tailor_line(in_line, cfg, tries, edited=edited)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
-    for job in jobs:
+    for job in live:
         job["queue_place"] = place.get(job["id"])
         job["queue_skip"] = left.get(job["id"])
         job["queue_last"] = written_last(job, cfg["run"]) if job["queue_place"] else None
         # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
         job["build_trouble"] = build_trouble(job)
 
-    applied =[j for j in jobs if j["applied_at"]]
+    applied = [j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
     answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
@@ -1068,7 +1143,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # What put each draft that can go where it is in that order, against its neighbour, as To do's Send items, the
     # column and the Ready to send page list them: those whose pass still covers them (#548). It explains the order and
     # never changes it.
-    for job in jobs:
+    for job in live:
         job["send_why"] = ""
         # Where Score, your own asks, and Fit, Claude's read of your record, fall far apart (#554).
         job["fit_gap"] = fit_disagreement(job, cfg["run"])
@@ -1080,9 +1155,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "ready_recheck": sum(bool(j["changed_since_check"]) for j in sendable),
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),
-        # As To do lists them under Follow up: a round's own step, and a job with mail that may be its reply, aren't.
-        "follow_ups": sum(j["status"] in ("applied", "responded") and j["follow_up_due"] and not j["round_step"]
-                          and not j["possible_reply"] for j in jobs),
+        # As To do lists them under Follow up: a job with mail that may be its reply isn't.
+        "follow_ups": sum(j["chase"] == "due" and not j["possible_reply"] for j in live),
         "applied": len(applied),
         "applied_week": len(this_week),
         "heard": len(heard),
@@ -1093,8 +1167,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
-        "interviews": len(interviews.interviewed(conn, booked=True) & {j["id"] for j in jobs}),
-        "offers": sum(bool(j["offer_at"]) for j in jobs),
+        "interviews": len(interviews.interviewed(conn, booked=True) & {j["id"] for j in live}),
+        "offers": sum(bool(j["offer_at"]) for j in live),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),
         "possible_ghosts": sum(j["ghost_risk"] for j in radar),
@@ -1149,16 +1223,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
-    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line),
+    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, live)), in_line=len(line),
                             # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
                             batch=sum(not j["refreshing"] for j in line))
-    orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
-                    + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
+    orders = sorted(offers.answer_orders(live, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+                    + _judge_order(live, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
-                    + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
-                              bool(cfg.get("dashboard", {}).get("reach_out", True)))
+                    + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + _round_orders(conn, preps, jobs, date.fromisoformat(today)),
+                    + _round_orders(conn, preps, live, date.fromisoformat(today)),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:

@@ -387,6 +387,7 @@ function movesTo(job, body) {
   // Another reply on a job that heard back already leaves it where it is.
   if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
+  if (body.action === "reopen" && job.status === "accepted") return "offer";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
 }
@@ -439,12 +440,22 @@ function askWhichSent(id, files, keptOn) {
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
 const ACTIVE = ["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer"];
 
+// Each job as it was when you closed it here, by job.
+const wholeRows = new Map();
+
 // A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
 // it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
 // offer you take is the one the Offer page wraps up after. The next state brings the rest.
 function moveNow(id, status) {
   const job = state && state.jobs.find((j) => j.id === id);
   if (!job || job.status === status) return;
+  // The state has a closed job never sent as a short row, which no other view can draw (#801). Undo puts back the row it
+  // was here. One closed before the page loaded waits where it is for the next state.
+  if (job.short && ACTIVE.includes(status)) {
+    if (!wholeRows.has(id)) return;
+    delete job.short;
+    Object.assign(job, wholeRows.get(id));
+  } else if (!job.short && !ACTIVE.includes(status)) wholeRows.set(id, { ...job });
   const now = new Date().toISOString();
   const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
   const open = ACTIVE.includes(status);
@@ -456,9 +467,10 @@ function moveNow(id, status) {
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
   if (status === "interviewing") job.interview_at = job.interview_at || now;
   if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
-  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now,
-    follow_up_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
+    step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
+  else if (state.taken === id) state.taken = null;
   state.orders = state.orders.filter((item) => item.job_id !== id);
   for (const stage of state.funnel) {
     const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;
@@ -903,7 +915,7 @@ async function openOrder(o, sluiceIds) {
 }
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
-const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || "", o.alert_id || "", o.tab || ""].join("|");
+const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|");
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -968,13 +980,15 @@ function renderOrders() {
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
         h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
-          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
+          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null,
+          o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
-      o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
+      (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
+        title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
@@ -1345,6 +1359,10 @@ function tailorNextCounts(jobs) {
   return counts.map(([next, count], i) => [i ? " · " : "", h("span", { class: "nowrap" }, `${next} ${count}`)]);
 }
 
+// A step whose day has come. The one an interview left behind on an application still unanswered is a follow-up again.
+const stepDuePill = (job) => (job.step_due
+  ? pill("warn", job.next_action === "Follow up" || (job.chase === "due" && job.round_step) ? "Follow up" : "Next step due", job.next_action || null) : null);
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1367,8 +1385,9 @@ function cardMeta(job) {
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", job.changed_said));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
-  if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
-  if (job.quiet) meta.push(pill("warn", "Gone quiet"));
+  const due = stepDuePill(job);
+  if (due) meta.push(due);
+  if (job.chase === "quiet") meta.push(pill("warn", "Gone quiet"));
   if (job.reached_out && sent) meta.push(pill("info", "Reached out"));
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
@@ -3419,18 +3438,40 @@ function renderTitle() {
 // latest, which takes several seconds after a restart. Without storage the page waits for the server, as it always did.
 const LAST_STATE = "pyrite.last-state";
 
+// The jobs with each field's name written once and not again in every row, which is over half of what they take. A few
+// thousand fit in the 5 million characters a browser keeps for a page (#801). Rows are packed with those of the same fields.
+function packJobs(jobs) {
+  const shapes = new Map();
+  const rows = jobs.map((job) => {
+    const keys = Object.keys(job);
+    const name = keys.join();
+    if (!shapes.has(name)) shapes.set(name, { at: shapes.size, keys });
+    return [shapes.get(name).at, ...Object.values(job)];
+  });
+  return { shapes: [...shapes.values()].map((shape) => shape.keys), rows };
+}
+
+const unpackJobs = ({ shapes, rows }) => rows.map(([at, ...values]) => Object.fromEntries(shapes[at].map((key, i) => [key, values[i]])));
+
 function keepState() {
   try {
-    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state }));
+    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
   } catch (err) {
     // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
     try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
   }
 }
 
+function keptState() {
+  const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+  // One an older Pyrite kept has its jobs as they came.
+  if (kept && kept.state && kept.state.jobs && kept.state.jobs.rows) kept.state.jobs = unpackJobs(kept.state.jobs);
+  return kept;
+}
+
 function showKept() {
   try {
-    const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+    const kept = keptState();
     if (!kept || !kept.state || !kept.at) return;
     state = kept.state;
     keptAt = kept.at;
@@ -3509,12 +3550,14 @@ async function look() {
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
   // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
-  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
+  if (job && (panelMoved(job) || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
 }
 
 // What the open panel was drawn with, kept by openJob().
 let panelDrawn = { says: "", verdict: "" };
 const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
+// A short row says only where its job stands (#801).
+const panelMoved = (job) => (job.short ? JSON.parse(panelDrawn.says || "[]")[0] !== job.status : panelSays(job) !== panelDrawn.says);
 
 // ---- Job drawer ----
 
@@ -4261,17 +4304,18 @@ function nextInList(id) {
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
-async function triage(job, action, fromPanel, note = "") {
+// `left` is called as soon as the job has moved, for a page whose place it was in.
+async function triage(job, action, fromPanel, note = "", left = null) {
   if (triaging.has(job.id)) return;
   triaging.add(job.id);
   try {
-    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note));
+    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
   } finally {
     triaging.delete(job.id);
   }
 }
 
-async function triageNow(job, action, fromPanel, note) {
+async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
   const next = fromPanel && navAdvance ? nextInList(job.id) : null;
   // Where Undo puts it back to at once, as the server does.
@@ -4293,6 +4337,7 @@ async function triageNow(job, action, fromPanel, note) {
     toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
       ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
   }
+  if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
   if (!fromPanel) return;

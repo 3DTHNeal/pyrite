@@ -145,7 +145,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
-| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, such as the day an offer needs your answer by, unless a round that week covers the job |
+| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
 | **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. Once you've taken an offer, **Wrap up** covers these |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
@@ -154,11 +154,11 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Your call** | A prospect Claude can't judge: it has no text, or Claude answered twice without one clear verdict. Runs leave it to you, so it takes no other posting's place. Paste its text in with **Edit**, under **More**, which scores it again, or read it yourself and use **Tailor a resume next** or **Pass** |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out. Or you imported a resume and haven't yet drafted fact lines from it, written them by hand or said **Not now** ([Starting from the resume you have](documents.md#starting-from-the-resume-you-have)): it opens Import facts with the resume in its box |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
-| **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
+| **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
-| **Rework** | A draft you haven't sent was written before you answered one of its gaps |
-| **Gone quiet** | Nothing heard `quiet_days` after applying: mark it ghosted, or send one last note |
+| **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
+| **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
 | **New listing** | The three best postings from the last 7 days that were never reposted |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
@@ -270,13 +270,13 @@ The desk starts with the first in line, under **Send next**, and says why it lea
 
 On the Pipeline board, a card in line to send shows its **Priority** beside its **Score** when the two differ, and its tooltip has the points between them and what they decided.
 
-Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**.
+Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
 
 A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 
 ### Waiting to hear
 
-It lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step.
+It lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step. One with an interview ahead isn't chased, so it's among the rest.
 
 **I followed up**, **I reached out** and **I sent a last note** log a note sent today, as **Reached out** in the job's panel does, which moves the follow-up reminder on.
 
@@ -369,7 +369,7 @@ A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
-Every status button offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
+Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
 
 Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
 

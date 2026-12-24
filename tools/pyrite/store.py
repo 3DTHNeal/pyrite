@@ -1673,7 +1673,8 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
     """Record reaching out about a sent application, on the day `on` (today if empty), to whoever `to` names.
 
     While the automatic follow-up reminder still stands, it moves to `follow_up_days` after the later of the application
-    and this, so it comes a week after you last made contact. A next step you set yourself is left alone.
+    and this, so it comes a week after you last made contact. So does the step of a round that's over, which stood in for
+    it (#894). A next step you set yourself is left alone, and so is a round's still to come.
     """
     job = get_job(conn, job_id)
     if not job["applied_at"] or job["status"] not in ACTIVE:
@@ -1685,17 +1686,19 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError("Give the day as YYYY-MM-DD.") from None
     if day > today:
         raise ValueError("That day hasn't come yet. Log reaching out once you have.")
-    from .tracking import oldest_day  # tracking imports this module
+    from . import interviews  # interviews and tracking import this module
+    from .tracking import oldest_day
     # The floor the day applied has (#343): a year mistyped in the date box, such as 1900, isn't a day anyone wrote.
     if day < (oldest := oldest_day(today)):
         raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
                          f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
     detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
-    if job["status"] == "applied" and job["next_action"] == "Follow up":
+    passed = job_id in interviews.round_steps(conn) and interviews.standing(conn)[job_id][0] != "ahead"
+    if job["status"] == "applied" and (job["next_action"] == "Follow up" or passed):
         applied = datetime.fromisoformat(job["applied_at"]).astimezone().date()
         remind = (max(applied, day) + timedelta(days=follow_up_days)).isoformat()
-        conn.execute("UPDATE jobs SET next_action_date = ? WHERE id = ?", (remind, job_id))
+        conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (remind, job_id))
     log_event(conn, job_id, REACHED_OUT, detail)
 
 
