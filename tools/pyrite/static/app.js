@@ -384,7 +384,8 @@ const HEARD_BACK = { reply: "responded", interview: "interviewing", offer: "offe
 // Where an action moves a job, when the page can tell before the server's next state: "" when it can't or it stays.
 function movesTo(job, body) {
   if (body.action === "status") return body.status;
-  if (body.action === "heard_back") return HEARD_BACK[body.kind] || "";
+  // Another reply on a job that heard back already leaves it where it is.
+  if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
@@ -4589,12 +4590,14 @@ function replyBlock(job) {
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
-  // board check marked ghosted they only offer Reopen, so both are here (#747).
+  // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
+  // may come in words that get no label (#846).
   const ghosted = job.status === "ghosted";
+  const either = ghosted || !reply.kind && reply.interviewed && ["applied", "responded", "interviewing"].includes(job.status);
   const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing", "ghosted"].includes(job.status)
     ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn"),
       ghosted ? log("Log the reply", "reply", {}, "btn") : null]
-    : ghosted ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
+    : either ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
       : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),

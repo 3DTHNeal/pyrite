@@ -151,9 +151,9 @@ class Message:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
         return hashlib.sha256(f"{self.address}\n{self.subject}\n{self.date.isoformat()}".encode("utf-8", "replace")).hexdigest()[:20]
 
-    def kind(self) -> str:
+    def kind(self, interviewed: bool = False) -> str:
         """Whether it looks like a rejection, a receipt or a response, or "" if there's too little to tell."""
-        return mailtext.reply_kind(self.subject, self.text)
+        return mailtext.reply_kind(self.subject, self.text, interviewed)
 
     def excerpt(self) -> str:
         """The start of its text as the dashboard shows it."""
@@ -657,14 +657,17 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
                 receipts.add(message.mark())
         elif targets:
             matches.append((message, targets))
+    talked = interviews.interviewed(conn, booked=True) if matches else set()
     forget_old_text(conn)
     found = []
     for message, targets in matches:
         detail = message.detail()
-        kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
+        # After an interview at any of them, since its one label shows on each (#846).
+        kind = message.kind(any(job["id"] in talked for job in targets))
+        kind = "" if kind == mailtext.RECEIPT else kind  # A late one, so there's no telling.
         for job in targets:
             if detail in seen[job["id"]]:
-                if kind:
+                if message.text:
                     # First recorded without its text, by a check that couldn't read it, so this is what it says.
                     conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
                                  (kind, message.excerpt(), detail, _old_text()))

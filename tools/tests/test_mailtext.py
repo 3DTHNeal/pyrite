@@ -3,7 +3,7 @@ import unittest
 
 import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before anything from pyrite loads.
 
-from mail_wordings import NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES, STILL_REJECTIONS
+from mail_wordings import AFTER_INTERVIEW, NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES, STILL_REJECTIONS, STILL_RESPONSES
 from pyrite import mailtext
 from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE, excerpt, reply_kind
 
@@ -106,6 +106,17 @@ class ReplyKind(unittest.TestCase):
         for subject, text, kind in RECEIPTS:
             with self.subTest(text=text):
                 self.assertEqual(reply_kind(subject, text), kind)
+
+    def test_after_an_interview_only_mail_that_asks_or_offers_is_a_response(self):
+        for subject, text in AFTER_INTERVIEW:
+            with self.subTest(text=text):
+                self.assertIn(reply_kind(subject, text, interviewed=True), ("", REJECTION))
+        for subject, text in STILL_RESPONSES:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text, interviewed=True), RESPONSE)
+        for subject, text, kind in REJECTIONS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text, interviewed=True), kind)
 
     def test_a_response_in_words_a_rejection_or_receipt_also_uses(self):
         for subject, text in RESPONSES:

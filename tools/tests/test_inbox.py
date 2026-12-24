@@ -1131,7 +1131,7 @@ class GhostedByTheBoardCheck(InboxBase):
         self.board_check(mail("dana@contoso.com", "Interview for Firmware Engineer", date=format_datetime(self.ago(0, 1)), body=self.INVITED[2]))
         self.assertEqual((len(self.replies(ghost)), len(self.replies(live))), (1, 0))
 
-    def test_the_panel_offers_both_logs_on_a_ghosted_job(self):
+    def test_the_panel_offers_both_logs_on_a_ghosted_job_and_after_an_interview(self):
         found = shutil.which("node")
         if not found:
             self.skipTest("node isn't installed")
@@ -1141,16 +1141,75 @@ class GhostedByTheBoardCheck(InboxBase):
 const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
 const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismissReply = () => ({});
 """ + app[at:app.index("\n}\n", at) + 3]
-        for status, kind, want in (("ghosted", "response", ["Log the reply", "Log the rejection", "Dismiss"]),
-                                   ("ghosted", "", ["Log the reply", "Log the rejection", "Dismiss"]),
-                                   ("ghosted", "rejection", ["Log the rejection", "Encouraged", "Log the reply", "Dismiss"]),
-                                   ("applied", "response", ["Log the reply", "Dismiss"]), ("applied", "", ["Dismiss"]),
-                                   ("applied", "rejection", ["Log the rejection", "Encouraged", "Dismiss"])):
-            with self.subTest(status=status, kind=kind):
-                job = json.dumps({"id": 1, "status": status, "possible_reply": {"kind": kind, "detail": "From x", "count": 1}})
+        both = ["Log the reply", "Log the rejection", "Dismiss"]
+        for status, kind, interviewed, want in (
+                ("ghosted", "response", False, both), ("ghosted", "", False, both),
+                ("ghosted", "rejection", False, ["Log the rejection", "Encouraged", "Log the reply", "Dismiss"]),
+                ("applied", "response", False, ["Log the reply", "Dismiss"]), ("applied", "", False, ["Dismiss"]),
+                ("applied", "rejection", False, ["Log the rejection", "Encouraged", "Dismiss"]),
+                ("applied", "", True, both), ("responded", "", True, both), ("interviewing", "", True, both),
+                ("applied", "response", True, ["Log the reply", "Dismiss"]), ("interviewing", "response", True, ["Dismiss"])):
+            with self.subTest(status=status, kind=kind, interviewed=interviewed):
+                job = json.dumps({"id": 1, "status": status, "possible_reply": {"kind": kind, "detail": "From x", "count": 1,
+                                                                              "interviewed": interviewed}})
                 run = subprocess.run([found, "-e", f"{code}\nconsole.log(JSON.stringify(replyBlock({job}).flat(9)));"], capture_output=True,
                                      text=True, encoding="utf-8", check=True)
                 self.assertEqual([text[1:-1] for text in json.loads(run.stdout) if str(text).startswith("<")], want)
+
+
+class AfterAnInterview(InboxBase):
+    """#846: a rejection after an interview often says so in words no rule lists, so it gets no label rather than the
+    wrong one, and the page offers both buttons."""
+
+    NO = ("sam@contoso.com", "Your interview", "Thank you for interviewing with us. The team has decided to pass.")
+    YES = ("sam@contoso.com", "Your interview", "Can we schedule a call on Friday to discuss next steps?")
+
+    def sent(self, **kw):
+        applied = "2026-11-01T12:00:00+00:00"
+        return self.add(company="Contoso", status="applied", applied_at=applied, status_changed_at=applied, **kw)
+
+    def interviewed(self, at="2026-11-04", pressed=False, **kw):
+        job = self.sent(source_id=f"round-{at}-{pressed}", **kw)
+        interviews.add_round(self.conn, job, {"at": at, "kind": "phone_screen"})
+        if pressed:
+            store.set_status(self.conn, job, "interviewing")
+            self.conn.execute("UPDATE jobs SET status_changed_at = applied_at WHERE id = ?", (job,))
+        return job
+
+    def read(self, *messages):
+        given = [mail(sender, subject, body=body) for sender, subject, body in messages]
+        return inbox.run(self.conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: FakeImap(given))
+
+    def shown(self, job):
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        return reply and (reply["kind"], reply["interviewed"])
+
+    def test_a_soft_no_gets_no_label_and_a_question_still_reads_as_a_response(self):
+        for at, message, want in (("2026-11-04", self.NO, ""), ("2999-11-04", self.NO, ""), ("2026-11-04", self.YES, "response")):
+            with self.subTest(at=at, text=message[2]):
+                job = self.interviewed(at)
+                self.read(message)
+                self.assertEqual(self.shown(job), (want, True))
+                self.conn.execute("DELETE FROM reply_mail")
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn', company = 'Fabrikam', source_id = 'old-' || id")
+
+    def test_with_no_interview_logged_it_reads_as_before(self):
+        job = self.sent()
+        self.read(self.NO)
+        self.assertEqual(self.shown(job), ("response", False))
+
+    def test_logging_a_reply_leaves_the_stage_and_the_interview_where_they_are(self):
+        job = self.interviewed(pressed=True)
+        before = dict(store.get_job(self.conn, job))
+        self.read(self.NO)
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply"}, CFG)
+        after = dict(store.get_job(self.conn, job))
+        self.assertEqual([after[key] for key in ("status", "interview_at", "response_at")],
+                         ["interviewing", before["interview_at"], before["response_at"]])
+        self.assertIsNone(self.shown(job))
+        lines = "SELECT COUNT(*) FROM events WHERE job_id = ? AND kind = 'responded'"
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "reply"}, CFG)
+        self.assertEqual(self.conn.execute(lines, (job,)).fetchone()[0], 1, "a second tab's press logs nothing")
 
 
 class TheExchangeSoFar(unittest.TestCase):

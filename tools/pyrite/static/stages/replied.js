@@ -165,7 +165,9 @@ function repliedNewMail(ctx, job) {
       h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null,
     h("p", { class: "muted" }, `An automatic match on the sender and company, which changes nothing by itself.${more}`),
     h("div", { class: "row" },
-      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")] : null,
+      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")]
+        : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", note: "" }, {
+          cls: "btn small primary", done: `Logged the reply from ${job.company}.` }), repliedRejected(job, "Log the rejection", "btn small")] : null,
       stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
         done: `Dismissed. The mail stays in ${job.company}'s timeline.` })));
 }

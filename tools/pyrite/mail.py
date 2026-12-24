@@ -215,8 +215,8 @@ class Item(Message):
     # Whether Claude left it out of its list, or Gmail didn't give its text. It's then shown without saying what kind it is.
     unread: bool = False
 
-    def kind(self) -> str:
-        kind = super().kind()
+    def kind(self, interviewed: bool = False) -> str:
+        kind = super().kind(interviewed)
         return "" if self.unread and kind != mailtext.RECEIPT else kind
 
 

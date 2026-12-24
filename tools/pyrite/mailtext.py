@@ -129,6 +129,7 @@ ASKS_YOU = re.compile(
     r"|congratulations|offer letter)\b",
     re.I,
 )
+CONGRATULATED = re.compile(r"\bcongratulations\b", re.I)
 # Mail about the account you made to apply, which no company writes by hand and which can come at any time.
 ACCOUNT_SUBJECT = re.compile(
     r"\b(?:reset (?:your )?password|password reset|verify your (?:email|account)|verification code|one[- ]time (?:pass)?code"
@@ -237,7 +238,13 @@ def _says_nothing(sentence: str) -> bool:
     return ONLY_THANKS.fullmatch(sentence) is not None or bool(CONDITIONAL.search(sentence) and WE_PROMISE.search(sentence))
 
 
-def reply_kind(subject: str, text: str) -> str:
+def _asks_or_offers(said: str) -> bool:
+    """Whether mail after an interview wants something of you or offers the job. An offer of feedback isn't one, and nor
+    are congratulations on how far you got (#846)."""
+    return any(ASKS_YOU.search(CONGRATULATED.sub("", part)) for part in said.split("\n") if "feedback" not in part.lower())
+
+
+def reply_kind(subject: str, text: str, interviewed: bool = False) -> str:
     """What a reply to an application most likely is: a rejection, a receipt, or a response from someone. "" when the
     words don't settle it, as with a vague subject and no text, or a language these rules don't read.
 
@@ -247,7 +254,10 @@ def reply_kind(subject: str, text: str) -> str:
     over a receipt's, so mail that's both is shown rather than left out. Either one in a sentence that only says what
     may happen later doesn't count. A receipt is a claim that needs its own words, in the text where there is any:
     thanking you for applying isn't one, since anything can follow it, and nor is a subject over someone asking you to
-    talk (#845)."""
+    talk (#845).
+
+    Once you've `interviewed` there, a no comes in too many soft words to list, such as "the team has decided to pass", so
+    mail is only called a response when it asks for something or makes an offer (#846)."""
     subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
     text = WRAPPED.sub(" ", text)
     bad, good = _said(f"{subject}\n{text}")
@@ -257,7 +267,7 @@ def reply_kind(subject: str, text: str) -> str:
     if BAD_NEWS.search(good):
         return "" if response else REJECTION
     if response:
-        return RESPONSE
+        return RESPONSE if not interviewed or _asks_or_offers(good) else ""
     if ACCOUNT_SUBJECT.search(subject):
         return RECEIPT
     receipt = RECEIPT_TEXT.search(text) or RECEIPT_SUBJECT.search(subject) and all(

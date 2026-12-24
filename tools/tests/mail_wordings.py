@@ -10,6 +10,7 @@ import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before
 from pyrite.mailtext import RECEIPT, REJECTION
 
 YOURS = "Your application to Contoso"
+INTERVIEWED = "Your interview with Contoso"
 
 REJECTIONS = (
     (YOURS, "Thank you for applying to Contoso. We have filled this position with another candidate.", REJECTION),
@@ -84,6 +85,32 @@ RECEIPTS = (
     ("Thank you for applying to Contoso", "Thank you for applying. The team is on a break until May.", ""),
     ("Thank you for applying to Contoso", "Thanks for applying, but the team is on a break until May.", ""),
     ("Verify your email", "Use this code to finish creating your candidate account.", RECEIPT),
+)
+
+# After an interview (#846): turned down in softer words, which no rule could list. Read as "" or as a rejection, never as a
+# response, once an interview is logged.
+AFTER_INTERVIEW = (
+    (INTERVIEWED, "Thank you for interviewing with us. The team has decided to pass."),
+    (INTERVIEWED, "Thanks for coming in on Tuesday. After talking it over, we're going to pass this time."),
+    (INTERVIEWED, "It was great to meet you. We went with someone whose background was a closer match."),
+    (INTERVIEWED, "Thank you for your time in the interviews. We've extended an offer to another finalist, who accepted."),
+    (INTERVIEWED, "The panel enjoyed the interview, but felt the level wasn't quite right for this team."),
+    (INTERVIEWED, "Hi Alex, I wanted to follow up after your onsite interview. We've chosen a different path for this hire."),
+    (INTERVIEWED, "Thanks for the time you spent with the team. We won't be continuing the interview process."),
+    (INTERVIEWED, "We loved meeting you. Sadly it's a no for this role, but let's keep in touch about future openings."),
+    (INTERVIEWED, "I have an update on your interview. The team didn't reach a yes. I'd be happy to talk through the feedback."),
+    (INTERVIEWED, "Thanks again for the phone screen. The hiring manager would like to see more hands-on management experience."),
+    (INTERVIEWED, "Your interviews went well, and it was a close call. In the end the team chose to stop here."),
+    (INTERVIEWED, "Thank you for the technical interview. We're not going to schedule the next round."),
+    (INTERVIEWED, "We appreciated your availability for the interviews. The role is going to an internal candidate."),
+    (INTERVIEWED, "Congratulations on reaching the final round. The team has decided to pass."),
+)
+# The other side of those: still a response then, since it asks for something or makes an offer.
+STILL_RESPONSES = (
+    (INTERVIEWED, "We'd love to have you meet the hiring manager next week. What times work?"),
+    (INTERVIEWED, "Congratulations! We are pleased to offer you the position."),
+    (INTERVIEWED, "Can we schedule a call on Friday to discuss next steps?"),
+    (INTERVIEWED, "The feedback was great. Are you free on Monday for the final interview?"),
 )
 
 # What neither side may take: someone answering, in words that brush against both.

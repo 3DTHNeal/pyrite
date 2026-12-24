@@ -474,6 +474,12 @@ def _joined(*parts: str) -> str:
     return " ".join(part for part in parts if part)
 
 
+def _replies(conn) -> dict[int, dict[str, Any]]:
+    """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no."""
+    found, talked = possible_replies(conn), interviews.interviewed(conn, booked=True)
+    return {job_id: {**reply, "interviewed": job_id in talked} for job_id, reply in found.items()}
+
+
 def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refreshes: dict[int, dict[str, Any]],
                  preps: dict[int, dict[str, Any]], tries: dict[int, int], scams: dict[int, dict[str, Any]] | None = None) -> None:
     job["possible_reply"] = replies.get(job["id"])
@@ -994,7 +1000,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     swept_at = last_run["started_at"] if last_run else None
     context = signals.context(conn, cfg, date.fromisoformat(today))
     jobs = [_enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
-    replies, refreshes, preps, tries = possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
+    replies, refreshes, preps, tries = _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
     alerts = mail.open_alerts(conn)
     scams = _scam_alerts(alerts)
@@ -1319,7 +1325,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
                   swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
-    _attach_runs(job, possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
+    _attach_runs(job, _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
                     companies.keen(conn, date.today()))
@@ -1548,7 +1554,11 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
-        if job["status"] != HEARD_BACK[kind]:
+        if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
+            # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
+            if store.open_replies(conn).get(job_id):
+                log_event(conn, job_id, "responded", note)
+        elif job["status"] != HEARD_BACK[kind]:
             set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
         if encouraged:
             # Tied to the rejection, whichever tab logged it, so Undo takes both.
