@@ -1698,7 +1698,8 @@ function renderRadar() {
         h("td", {}, clamped(j.company)),
         // In a narrow frame the track, the signals and the age fold in under the title, so the pinned buttons never
         // cover them. Only one copy of each shows at a time.
-        h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.seen ? null : "You haven't opened this one yet" }, j.title),
+        h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
+          j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
           h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),

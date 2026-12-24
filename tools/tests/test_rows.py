@@ -1,11 +1,12 @@
 """What one row says on a list of jobs: a single preferred city, so a screen holds more than one posting (#864); red only
-for what Pyrite works out itself, not for whatever a draft's notes ask you to check (#868)."""
+for what Pyrite works out itself, not for whatever a draft's notes ask you to check (#868); and a title cut short is
+whole on hover (#878)."""
 import copy
 
 import support
 
 import test_announce
-from pyrite import store
+from pyrite import server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -83,3 +84,21 @@ class RedMeansSomething(test_announce.InTheBrowser):
         self.assertIn("Ask Dana for a referral", desk)
         self.assertIn("Ask Dana for a referral", panel)
         self.assertTrue(sends and all("Check first: Referral." in said for said in sends), sends)
+
+
+class WholeTitle(test_announce.InTheBrowser):
+    TITLES = [f"Senior/Staff Robotics Software Engineer, {team}" for team in ("Motion Planning", "Perception", "Fleet Tools")]
+
+    def test_a_titles_hover_and_name_are_all_of_it_opened_or_not(self):
+        jobs = [self.add(source_id=title, company="Quill Robotics", title=title, location="Madison, WI", score=80 - n) for n, title in enumerate(self.TITLES)]
+        store.log_event(self.conn, jobs[1], server.SEEN)
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            named = [page.get_by_role("button", name=title, exact=True).count() for title in self.TITLES]
+            rows = page.locator("#radar tbody tr[data-id]")
+            return page.eval_on_selector_all("#radar tbody .linkish", "els => els.map((el) => el.title)"), named, [
+                "Not opened yet" in rows.nth(n).inner_text() for n in range(3)]
+        hover, named, unopened = self.browse(look, "#radar", width=1366, height=768)
+        self.assertEqual((hover, named, unopened), (self.TITLES, [1, 1, 1], [True, False, True]))
