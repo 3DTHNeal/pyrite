@@ -254,14 +254,14 @@ def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: 
     quadratically, it takes sixteen. For any test that something long is read quickly, in place of a limit in seconds,
     which a quadratic read meets on a quick computer and a linear one misses on a busy one (#892).
 
-    A read is timed over as many runs as fill TIMED_SECONDS. A large one is held to the best of three small ones, or to
-    one that takes half a second or more, and when it takes too long both are timed again, so what else the computer is
+    A read is timed over as many runs as fill TIMED_SECONDS. A large one is held to the best of three small ones, or of
+    two that take half a second or more, and when it takes too long both are timed again, so what else the computer is
     doing only costs a retry. What Pyrite remembers of the text read is forgotten before each run."""
-    read(size // 4)  # Warmed up, so no read timed is also compiling patterns.
+    read(size // 8)  # Warmed up, so no read timed is also compiling patterns.
     kept = [each for name, module in sorted(sys.modules.items()) if name.split(".")[0] in ("pyrite", "assay", "drillcore")
             for each in vars(module).values() if isinstance(each, _lru_cache_wrapper)]
     before = [each.cache_info().misses for each in kept]
-    read(size)
+    read(size // 4)
     of_the_text = [each for each, misses in zip(kept, before, strict=True) if each.cache_info().misses > misses]
 
     def seconds(n: int) -> float:
@@ -277,12 +277,12 @@ def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: 
                 return took / runs
             runs *= 2 if took > TIMED_SECONDS / 4 else 4
 
-    small = seconds(size)
-    for _ in range(2 if small < 0.5 else 0):
+    small = min(seconds(size), seconds(size))
+    if small < 0.5:
         small = min(small, seconds(size))
     large = seconds(4 * size)
     for retried in range(5):
-        if large < 8 * small or (large > 12 * small and (large > 2 or retried > 1)):  # The second, past what a pause explains.
+        if large < 8 * small or (large > 12 * small and retried > (0 if large > 2 else 1)):  # The second, past a pause.
             break
         small, large = min(small, seconds(size)), min(large, seconds(4 * size))
     if large >= 8 * small:

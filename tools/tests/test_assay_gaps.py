@@ -605,15 +605,22 @@ class TitleOwnership(unittest.TestCase):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by
         # bisection over what the line names, and a clause only as far as it can be read, so a 285,000-character line
         # costs a few seconds. Read quadratically, the first took 65 seconds.
+        self.reads_long_lines(("letter", lambda i: "Principal Robotics Software Engineer role and "),
+                              ("answer", lambda i: "Principal Robotics Software Engineer role and "),
+                              ("answer", lambda i: "Senior Firmware Engineer at Acme Robotics and "))
+
+    # In three tests, since each has a time limit of its own.
+    def test_a_long_answer_line_of_dates_and_employers_is_read_in_linear_time(self):
+        self.reads_long_lines(("answer", lambda i: "Principal Firmware Engineer since 2017, "),
+                              ("answer", lambda i: f"Senior Firmware Engineer at Globex{i} Automation and "))
+
+    def test_a_long_answer_line_with_no_end_to_a_clause_is_read_in_linear_time(self):
+        self.reads_long_lines(("answer", lambda i: "V.P. of Engineering and "),
+                              # A clause that never ends, read for an employer named later in it.
+                              ("answer", lambda i: "Senior Firmware Engineer in Madison "))
+
+    def reads_long_lines(self, *units: tuple[str, Callable[[int], str]]) -> None:
         company, title = LETTER_ROLE
-        units = [("letter", lambda i: "Principal Robotics Software Engineer role and "),
-                 ("answer", lambda i: "Principal Robotics Software Engineer role and "),
-                 ("answer", lambda i: "Senior Firmware Engineer at Acme Robotics and "),
-                 ("answer", lambda i: "Principal Firmware Engineer since 2017, "),
-                 ("answer", lambda i: f"Senior Firmware Engineer at Globex{i} Automation and "),
-                 ("answer", lambda i: "V.P. of Engineering and "),
-                 # A clause that never ends, read for an employer named later in it.
-                 ("answer", lambda i: "Senior Firmware Engineer in Madison ")]
         for kind, unit in units:
             def read(size: int, kind: str = kind, unit: Callable[[int], str] = unit) -> None:
                 line = "".join(unit(i) for i in range(size // len(unit(0))))
