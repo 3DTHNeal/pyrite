@@ -4180,9 +4180,10 @@ async function removeJob(job) {
   toast(`Removed ${job.company}: ${job.title}.`);
 }
 
-// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out.
-const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
-  ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
+// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out. One
+// you've sent has the day it went as well (#770).
+const EDIT_FIELDS = [["applied_on", "Applied on", "date"], ["company", "Company", "input"], ["title", "Title", "input"],
+  ["location", "Location", "input"], ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
 
 // What's typed in it is kept as a note's is, so the panel drawn again, as Save notes does, or opened again has it (#783).
 const editDrafts = EDIT_FIELDS.map(([key]) => `edit-${key}`);
@@ -4191,12 +4192,13 @@ const editBegun = (id) => editDrafts.some((field) => field in (drafts.get(id) ||
 function showEditForm(job, again = false) {
   const box = $("drawer").querySelector(".edit-form");
   if (!box) return;
-  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable)
-    || (key === "description" && job.text_editable);
+  const allowed = (key) => (key === "applied_on" ? Boolean(job.applied_at) : job.added_by_you || key === "closes_on"
+    || (key === "comp" && job.pay_editable) || (key === "description" && job.text_editable));
   const inputs = {};
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
     const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
+    if (key === "applied_on") el.max = localToday();
     el.value = value;  // As the box holds it, which may differ from the job's own, as line endings do.
     const held = el.value;
     keepDraft(job.id, `edit-${key}`, el, held);
@@ -4218,18 +4220,22 @@ function showEditForm(job, again = false) {
       return;
     }
     error.textContent = "";
+    const early = changed.applied_on && (job.sent_files || []).length ? beforeFound(job, changed.applied_on) : "";
+    if (early && !window.confirm(early)) return;
     // Each field as the edit of it began, so a change another tab saved since isn't silently replaced.
     const was = Object.fromEntries(Object.keys(changed).map((key) => {
       const base = draftBase(job.id, `edit-${key}`, inputs[key].value);
       return [key, base === inputs[key].value ? inputs[key].saved : base];
     }));
     try {
-      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was }, editDrafts));
+      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was, ...(early ? { anyway: true } : {}) }, editDrafts));
     } catch (err) {
       error.textContent = err.message;
+      return;
     }
+    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, () => undoMove(job.id));
   };
-  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
+  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : job.applied_at ? "Edit this application" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
     h("div", { class: "stack" }, fields, gone),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
@@ -4306,7 +4312,7 @@ function appliedQuestion(job) {
   const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
     ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : " today"}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
@@ -4317,8 +4323,43 @@ function appliedAction(job, note) {
   return { action: "status", status: "applied", note, ...(job.verdict === undefined ? {} : { verdict: job.verdict }), ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
 }
 
-function confirmApplied(job, note) {
-  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, appliedAction(job, note));
+// What to ask before a day from before the posting was found, when there was no draft yet, or "" (#770).
+function beforeFound(job, day) {
+  const found = toDate(job.first_seen);
+  return toDate(day) >= new Date(found.getFullYear(), found.getMonth(), found.getDate()) ? ""
+    : `Pyrite found this posting on ${shortDate(job.first_seen)}. Record that you applied on ${shortDate(day)} anyway?`;
+}
+
+// Asks it, with the day it went filled in: today, or the day of a copy kept in sent/ (#770). Answers what the day adds to
+// the action, which is nothing while it's left as it was, or null for Cancel.
+function askApplied(job) {
+  const start = job.kept_on || localToday();
+  return new Promise((done) => {
+    let answer = null;
+    const day = h("input", { type: "date", max: localToday(), value: start, required: true });
+    const record = (e) => {
+      e.preventDefault();
+      const early = beforeFound(job, day.value);
+      if (early && !window.confirm(early)) return;
+      answer = day.value === start ? {} : { date: day.value, ...(early ? { anyway: true } : {}) };
+      box.close();
+    };
+    const form = h("form", {},
+      h("div", { id: "applied-question" }, appliedQuestion(job).split("\n\n").map((said) => h("p", {}, said))),
+      h("label", {}, "Applied on", day),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", autofocus: true }, "Record it"),
+        h("button", { class: "btn", type: "button", onclick: () => box.close() }, "Cancel")));
+    form.addEventListener("submit", record);
+    const box = h("dialog", { class: "dialog applied-question", "aria-label": "I applied", "aria-describedby": "applied-question" }, form);
+    box.addEventListener("close", () => { box.remove(); done(answer); });
+    document.body.append(box);
+    box.showModal();
+  });
+}
+
+async function confirmApplied(job, note) {
+  const day = await askApplied(job);
+  if (day) moveWithUndo(job, { ...appliedAction(job, note), ...day });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----

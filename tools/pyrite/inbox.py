@@ -10,6 +10,7 @@ has its text read, so the dashboard can show its start and say whether it looks
 like a rejection, a receipt or a response. Everything a sender wrote is made plain
 text by `mailtext` before it's kept, shown as text only, and cleared after a while.
 """
+import dataclasses
 import email
 import email.policy
 import getpass
@@ -35,7 +36,19 @@ from . import hosts, interviews, mailtext
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
+from .store import (
+    ACTIVE,
+    REPLY_DETECTED,
+    SETTLES_NOTHING,
+    STATUSES,
+    get_meta,
+    ghosted_by_board_check,
+    log_event,
+    mail_read_back,
+    mail_was_read_back,
+    now,
+    set_meta,
+)
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -758,7 +771,9 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen = _on_timelines(conn, jobs)
-    (known, last), receipts = _last_read(conn), set[str]()
+    (known, last), receipts, back = _last_read(conn), set[str](), mail_read_back(conn)
+    if back and last.start:  # An application recorded late may have been answered before the last check began (#770).
+        last = dataclasses.replace(last, start=min(last.start, back - timedelta(days=1)))
 
     def wanted(message: Message) -> bool:
         """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
@@ -785,6 +800,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         receipts |= known  # One among those not looked at would be read again.
     set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": place.left, "unseen": place.unseen,
                                           "start": place.start and place.start.isoformat(), "mailbox": place.mailbox}))
+    mail_was_read_back(conn, back)
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
     return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left}

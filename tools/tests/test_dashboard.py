@@ -1525,14 +1525,13 @@ class StagePages(Base):
             page.wait_for_selector(".ready-pick.on")
             sent, job = page.text_content(".ready-desk-co"), int(page.get_attribute(".ready-pick.on", "data-job"))
             page.evaluate("""() => {
-              window.confirm = () => true;
               window.desks = [];
               const desk = () => window.desks.push(document.querySelector(".ready-desk-co")?.textContent || "");
               new MutationObserver(desk).observe(document.getElementById("stage-page"), { childList: true, subtree: true });
             }""")
             held.set()
             page.evaluate("() => { refresh(); }")
-            page.click(".ready-desk button:text-is('I applied')")
+            support.i_applied(page, ".ready-desk button:text-is('I applied')")
             # Sooner than any state can come back.
             page.wait_for_function("(name) => document.querySelector('.ready-desk-co')?.textContent !== name", arg=sent, timeout=2500)
             # The state asked for after the click is drawn, so the one asked for before it has come back too.

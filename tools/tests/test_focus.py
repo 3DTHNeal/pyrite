@@ -73,6 +73,7 @@ class Closing(Focus):
         def steps(page):
             self.enter(page, "Birch")
             self.press(page, "I applied")
+            page.keyboard.press("Enter")  # Record it has focus, so it's one key as it was.
             page.wait_for_function("(id) => state.jobs.find((j) => j.id === id).status === 'applied'", arg=self.jobs["Birch"])
             page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
             inside = page.evaluate("() => document.getElementById('drawer').contains(document.activeElement)")

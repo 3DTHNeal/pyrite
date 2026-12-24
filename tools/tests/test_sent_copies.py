@@ -761,7 +761,7 @@ class OnThePageWhichWasSent(OnThePage, Copies):
 
                 def look(page, dialogs, pick=pick):
                     page.wait_for_selector("#drawer .job-number")
-                    page.click("#drawer button.primary:text-is('I applied')")
+                    support.i_applied(page)
                     page.wait_for_selector("dialog.which-sent[open]")
                     asked = page.inner_text("dialog.which-sent")
                     page.click(f"dialog.which-sent button:text-is('{pick}')")
@@ -813,13 +813,13 @@ class OnThePageWhichWasSent(OnThePage, Copies):
                 def look(page, dialogs, asks=asks):
                     page.wait_for_selector("#drawer .job-number")
                     shown = page.evaluate("(iso) => shortDate(iso)", day.date().isoformat())
-                    page.click("#drawer button.primary:text-is('I applied')")
+                    question = support.i_applied(page)
                     if asks == "dialog":
                         page.wait_for_selector("dialog.which-sent[open]")
                         asked = page.inner_text("dialog.which-sent")
                         page.click("dialog.which-sent button:text-is('The copy in sent/')")
                     page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
-                    return shown, asked if asks == "dialog" else " ".join(map(str, dialogs))
+                    return shown, asked if asks == "dialog" else question
                 shown, asked = self.on_page(look, f"#job-{self.job}")
                 self.assertIn(f"on {shown}", asked)
                 self.assertEqual(store.local_day(self.row()["applied_at"]), day.date())
@@ -834,7 +834,7 @@ class OnThePageWhichWasSent(OnThePage, Copies):
         def look(page, dialogs):
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_selector("#drawer .job-number")
-            page.click("#drawer button.primary:text-is('I applied')")
+            support.i_applied(page)
             page.wait_for_selector("dialog.which-sent[open]")
             fits = page.evaluate("(() => { const box = document.querySelector('dialog.which-sent'); return box.scrollWidth <= box.clientWidth; })()")
             page.click("dialog.which-sent button:text-is('The copy in sent/')")

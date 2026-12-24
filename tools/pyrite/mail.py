@@ -24,7 +24,7 @@ import sqlite3
 import time
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +33,7 @@ from urllib.parse import urlparse
 from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, registrable
-from .store import ROOT, get_meta, local_day, now, set_meta
+from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
 SOURCE_KEY = "inbox:gmail"
@@ -998,7 +998,8 @@ def command(claude: str, model: str = DEFAULT_MODEL) -> list[str]:
 
 def window(conn, cfg: dict[str, Any]) -> datetime:
     """How far back to read: a little past the last good run, however long ago that was, so mail that came during a pause
-    is read. Never further than the lookback, unless an application has waited since before it."""
+    is read, or as far as an application recorded late needs (#770). Never further than the lookback, unless an application
+    has waited since before it."""
     current = datetime.now(UTC)
     since = current - timedelta(days=cfg.get("inbox", {}).get("lookback_days", inbox.DEFAULT_LOOKBACK_DAYS))
     row = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (SOURCE_KEY,)).fetchone()
@@ -1008,7 +1009,11 @@ def window(conn, cfg: dict[str, Any]) -> datetime:
     # A day early, since the search goes by the mailbox's own day.
     since = min([since, *(inbox._cutoff(job) - timedelta(days=1) for job in inbox.tracked_jobs(conn))])
     # A clock that was ahead when it ran says nothing of what's been read since.
-    return max(since, min((last if last.tzinfo else last.replace(tzinfo=UTC)), current) - timedelta(days=OVERLAP_DAYS))
+    start = min((last if last.tzinfo else last.replace(tzinfo=UTC)), current) - timedelta(days=OVERLAP_DAYS)
+    back = mail_read_back(conn)
+    if back:
+        start = min(start, datetime(back.year, back.month, back.day, tzinfo=UTC) - timedelta(days=1))
+    return max(since, start)
 
 
 def _day(moment: datetime) -> str:
@@ -1139,12 +1144,12 @@ def failed(conn, cfg: dict[str, Any], message: str) -> dict[str, Any]:
 
 
 def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unproven: int = 0,
-           refused: Collection[str] = (), trouble: str = "") -> dict[str, Any]:
+           refused: Collection[str] = (), trouble: str = "", back: date | None = None) -> dict[str, Any]:
     """Judge exported messages: possible replies to tracked jobs, and warnings about likely scams. `left_out` counts
     the messages Claude listed that Gmail's search didn't vouch for, and `unproven` those kept without text Claude
     copied that Gmail hadn't returned for them. `refused` are the ids of those Gmail wouldn't give the text of, and
     `trouble` says what else wasn't read. Either fails the check, so the next one reads the same days again, and what
-    this one did read still counts."""
+    this one did read still counts. `back` is the day it read back to for an application recorded late."""
     jobs = inbox.tracked_jobs(conn)
     # The people on each job, as the IMAP check reads them, so a recruiter's own address counts whatever its domain. The
     # connector's search can leave out the dots before the @, so each counts without them too.
@@ -1159,6 +1164,8 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
     alerts = record_alerts(conn, items, jobs, known_companies(conn, cfg))
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
+    if not trouble:
+        mail_was_read_back(conn, back)
     conn.commit()
     return {"state": "error" if trouble else "ok", "message": trouble, "jobs": len(jobs), "messages": len(items), "found": found,
             "alerts": alerts, "left_out": left_out, "unproven": unproven}
@@ -1180,7 +1187,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         return _fail(conn, "Claude Code wasn't found on this PC, so mail couldn't be checked.")
     if not claude_code.signed_in(claude):
         return _fail(conn, sign_in_help(claude))
-    since, gap = window(conn, cfg), unread_days(conn)
+    since, gap, back = window(conn, cfg), unread_days(conn), mail_read_back(conn)
     query = search_query(since, gap)
     text = prompt(known_companies(conn, cfg, applied=True), query)
     model = str(cfg.get("inbox", {}).get("model") or DEFAULT_MODEL)
@@ -1212,7 +1219,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
             tried = " It was tried twice." if attempt == 2 else ""
             return _fail(conn, f"Claude didn't hand back a usable list: {err}{tried} Its answer began: {preview}")
         if searches is None:
-            return ingest(conn, cfg, items)
+            return ingest(conn, cfg, items, back=back)
         results = [result for _, result in searches]
         search = read_search(searches, query)
         if search is None and not items:
@@ -1228,7 +1235,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         items, unproven = ground(kept, results, reads or [])
         texts, refused = read_texts(reads or [])
         if search is None:
-            return ingest(conn, cfg, items, left_out, unproven, refused)
+            return ingest(conn, cfg, items, left_out, unproven, refused, back=back)
         items = settled(items, search.messages, texts, refused)
         trouble = ""
         if search.finished or search.pages >= MAX_PAGES:
@@ -1236,7 +1243,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         else:
             claude_code.mark_failed(conn, answer)
             trouble = "Claude stopped before the end of Gmail's search results, so some mail wasn't read."
-        return ingest(conn, cfg, items, left_out, unproven, refused, trouble)
+        return ingest(conn, cfg, items, left_out, unproven, refused, trouble, back)
     raise AssertionError("unreachable")
 
 

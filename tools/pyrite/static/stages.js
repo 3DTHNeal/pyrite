@@ -115,19 +115,21 @@ function stageOpen(job, attrs = {}, ...children) {
 const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stage-open[data-job]")].map((el) => Number(el.dataset.job)))];
 
 // A button that sends one action for a job, as the panel's buttons do, without opening it. `done` is what the toast
-// says afterwards, and `ask` a question to confirm first. While the request is out, the button is disabled.
+// says afterwards, and `ask` a question to confirm first, or a function that asks it and answers what to add to `body`, or
+// null for no. While the request is out, the button is disabled.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
 // said to a screen reader as well as shown, and `left` is called as soon as a move has taken the job off the page. One
 // that moves the job offers Undo, as the panel's do (#877). Interview goes on to ask its day, in the job's panel.
 function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "" } = {}) {
   const button = h("button", { class: cls, type: "button", title, onclick: async () => {
-    if (ask && !window.confirm(ask)) return;
+    const more = typeof ask === "function" ? await ask() : !ask || window.confirm(ask) ? {} : null;
+    if (!more) return;
     const note = askNote ? window.prompt(askNote, "") : "";
     if (note === null) return;
     const moves = movesTo(job, body);
     button.disabled = true;
     try {
-      await jobAction(job.id, askNote ? { ...body, note: note.trim() } : body);
+      await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
     } catch (err) {
       button.disabled = false;
       toast(`${job.company}: ${err.message}`);
@@ -155,7 +157,7 @@ function stageNamed(job) {
 
 // I applied, which freezes the folder as the record of what was sent, so it asks first, in the panel's own words.
 function stageApplied(job, cls = "btn primary", left = null) {
-  return stageAct(job, "I applied", appliedAction(job, ""), { cls, left, ask: appliedQuestion(job), done: `Applied to ${stageNamed(job)}. The follow-up reminder is set.` });
+  return stageAct(job, "I applied", appliedAction(job, ""), { cls, left, ask: () => askApplied(job), done: `Applied to ${stageNamed(job)}. The follow-up reminder is set.` });
 }
 
 // Tailor this one first, or Pass, with the toast and its Undo, as Prospects has them.

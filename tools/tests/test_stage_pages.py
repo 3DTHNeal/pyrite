@@ -29,6 +29,12 @@ PRESS = """async (slug) => {
     const label = button.textContent;
     sent.length = said.length = 0;
     button.click();
+    const asks = document.querySelector("dialog.applied-question");
+    if (asks) {
+      const shut = new Promise((done) => asks.addEventListener("close", done));
+      asks.querySelector("[type=submit]").click();
+      await shut;
+    }
     await new Promise((done) => setTimeout(done, 0));
     await new Promise((done) => setTimeout(done, 0));
     const move = sent.find((b) => ["status", "heard_back", "accept", "reopen", "tailor_next"].includes(b.action));
@@ -125,6 +131,8 @@ class NextOnTheDesk(test_announce.InTheBrowser):
             page.evaluate("() => scrollTo(0, scrollY + 200)")
             page.evaluate("() => { window.realRefresh = refresh; refresh = () => new Promise(() => {}); }")
             applied.click()
+            if button == "I applied":
+                page.keyboard.press("Enter")  # The question comes up with Record it in hand.
             page.wait_for_selector("#toast:not([hidden])")
             before = page.evaluate(self.AT)
             page.evaluate("async () => { refresh = realRefresh; await refresh(); }")
@@ -156,7 +164,7 @@ class NextOnTheDesk(test_announce.InTheBrowser):
         self.drafts(("Halcyon", "Kestrel"))
 
         def look(page):
-            page.click("#stage-page .ready-desk button:text-is('I applied')")
+            support.i_applied(page, "#stage-page .ready-desk button:text-is('I applied')")
             page.wait_for_selector("#stage-page .ready-desk[aria-label^='Kestrel']")
             page.click("#toast button:text-is('Undo')")
             page.wait_for_selector("#stage-page .ready-desk[aria-label^='Halcyon']")

@@ -425,6 +425,16 @@ class ClaudeRun(Base):
         self.addCleanup(patcher.stop)
 
 
+def i_applied(page, press="#drawer button.primary:text-is('I applied')", answer="Record it"):
+    """Presses I applied, and `answer` on the question it asks, or leaves that open for None. What it asks (#770)."""
+    page.click(press)
+    page.wait_for_selector("dialog.applied-question[open]")
+    asked = page.inner_text("dialog.applied-question")
+    if answer:
+        page.click(f"dialog.applied-question button:text-is('{answer}')")
+    return asked
+
+
 class OnThePage:
     """For a ClaudeRun test that opens the dashboard on its workspace in Chromium, as a person would, so the page's own
     code is what's tested. Skips without Playwright. Nothing it presses starts a run: what it asked for is in `started`."""
