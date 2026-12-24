@@ -871,24 +871,51 @@ def waiting_on_gone(job) -> bool:
             and (job["next_action"] or "") in ("", "Follow up"))
 
 
-def settle_gone(conn, cfg: dict[str, Any]) -> list[int]:
-    """Mark ghosted each sent application whose posting has been down for the set days with nothing heard.
+def ghosting(conn, cfg: dict[str, Any], clock: datetime | None = None) -> dict[int, dict[str, Any]]:
+    """When each application waiting on a posting that's gone counts as ghosted, by job: the day ("on"), and the day and
+    the words of what it's counted from ("since", "counted"). To do, Waiting to hear and the board check all read it
+    here, so the day the page names is the day it happens (#746).
+
+    It's `ghost_after_down_days` after the last thing that happened: the posting came down, you applied, an interview was
+    held, you wrote to them, or you changed its status. With an interview still to come, or the setting at 0, "on" is None."""
+    from . import interviews, outreach  # Here, since outreach reads a good deal that a board check never needs.
+
+    clock, days = clock or datetime.now(), ghost_after_days(cfg)
+    found: dict[int, dict[str, Any]] = {}
+    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
+        if not waiting_on_gone(job):
+            continue
+        rounds = interviews.rounds(conn, job["id"])
+        held = [date.fromisoformat(row["at"][:10]) for row in rounds if interviews._over(row["at"], clock)]
+        # The first of two on one day is the one named, so the posting's own day is, unless something came after it.
+        since, counted = max([(local_day(job["posting_closed_at"]), ""),
+                              *([(local_day(job["applied_at"]), "when you applied")] if job["applied_at"] else []),
+                              *((day, "your last interview") for day in held),
+                              *((outreach._sent_day(row), "your last note") for row in outreach._sent(conn, job["id"])),
+                              *([(local_day(job["status_changed_at"]), "your last update")] if job["status_changed_at"] else [])],
+                             key=lambda event: event[0])
+        waits = not days or len(held) < len(rounds)
+        found[job["id"]] = {"on": None if waits else since + timedelta(days=days), "since": since, "counted": counted}
+    return found
+
+
+def settle_gone(conn, cfg: dict[str, Any], clock: datetime | None = None) -> list[int]:
+    """Mark ghosted each sent application whose posting is down and whose day has come (ghosting()).
 
     Mail the inbox flagged that you haven't dealt with yet holds a job back, since it may be the reply.
     """
-    days = ghost_after_days(cfg)
-    if not days:
-        return []
+    clock = clock or datetime.now()
     flagged = possible_replies(conn)
     settled = []
-    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
-        if not waiting_on_gone(job) or job["id"] in flagged or (quiet_days_since(job["posting_closed_at"]) or 0) < days:
+    for job_id, due in ghosting(conn, cfg, clock).items():
+        if due["on"] is None or clock.date() < due["on"] or job_id in flagged:
             continue
-        down = local_day(job["posting_closed_at"])
-        set_status(conn, job["id"], "ghosted",
-                   f"{AUTO_GHOSTED} on {down:%b} {down.day} and nothing came back in {days} days. "
+        down, since = local_day(get_job(conn, job_id)["posting_closed_at"]), due["since"]
+        counted = f", counted from {due['counted']} on {since:%b} {since.day}" if due["counted"] else ""
+        set_status(conn, job_id, "ghosted",
+                   f"{AUTO_GHOSTED} on {down:%b} {down.day} and nothing came back in {ghost_after_days(cfg)} days{counted}. "
                    "Reopen it if they get in touch.", cfg["run"]["follow_up_days"])
-        settled.append(job["id"])
+        settled.append(job_id)
     conn.commit()
     return settled
 

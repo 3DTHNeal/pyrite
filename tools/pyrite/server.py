@@ -97,7 +97,7 @@ from . import (
     workspace,
 )
 from . import score as scoring
-from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
+from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
     build_trouble,
@@ -485,14 +485,18 @@ def _attach_judging(job: dict[str, Any], unclear: dict[int, int]) -> None:
 
 
 def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
-    """What happens to a sent application whose posting came down, and when."""
+    """What happens to a sent application whose posting came down, and when, as discover.ghosting() has it."""
     down = quiet_days_since(job["posting_closed_at"]) or 0
     since = {0: "today", 1: "yesterday"}.get(down, f"{down} days ago")
     if not ghost_days:
         return f"The posting came down {since} and you haven't heard. Mark it ghosted or rejected if you think it's filled."
-    left = ghost_days - down
-    when = "on the next sweep" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
-    return (f"The posting came down {since} and you haven't heard. It counts as ghosted {when} "
+    due = job.get("ghosting") or {}
+    if not due.get("on"):
+        return f"The posting came down {since} and you haven't heard. An interview is still to come, so it stays here."
+    left = (due["on"] - date.today()).days
+    when = "on the next board check" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
+    counted = f", counted from {due['counted']}," if due["counted"] else ""
+    return (f"The posting came down {since} and you haven't heard. It counts as ghosted {when}{counted} "
             "unless you log a reply or set a next step.")
 
 
@@ -990,10 +994,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
     encouraged = companies.encouraged(conn)
+    ghosted_on = ghosting(conn, cfg)
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
+        if job["id"] in ghosted_on:
+            job["ghosting"] = ghosted_on[job["id"]]
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])

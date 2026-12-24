@@ -8,7 +8,7 @@ from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import deadline, discover, server, store
+from pyrite import deadline, discover, interviews, server, store
 
 
 def spelled(day: date) -> str:
@@ -856,11 +856,24 @@ def days_ago(days: int) -> str:
 class PostingGone(Base):
     """A sent application whose posting disappears is counted as ghosted once you've had a fair wait and done nothing."""
 
-    def sent(self, source_id, down_days, **kw):
+    def sent(self, source_id, down_days, applied_days=None, **kw):
+        """A job applied to that many days ago, or a week before its posting came down."""
         job = self.add(source_id=source_id, **kw)
         store.set_status(self.conn, job, "applied")
-        self.conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (days_ago(down_days), job))
+        applied = days_ago(down_days + 7 if applied_days is None else applied_days)
+        self.conn.execute("UPDATE jobs SET posting_closed_at = ?, applied_at = ?, status_changed_at = ? WHERE id = ?",
+                          (days_ago(down_days), applied, applied, job))
+        self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (applied, job))
         return job
+
+    def told(self, job):
+        """What To do says of a job under Posting down."""
+        return next(o["detail"] for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Posting down" and o["job_id"] == job)
+
+    def round(self, job, days, **kw):
+        """An interview that many days ago, or ahead if it's under 0, added as the panel adds one."""
+        on = date.today() - timedelta(days=days)
+        return interviews.add_round(self.conn, job, {"at": on.isoformat(), "kind": "phone_screen", "with_whom": "", "notes": "", **kw})
 
     def status(self, job):
         return store.get_job(self.conn, job)["status"]
@@ -881,6 +894,71 @@ class PostingGone(Base):
         flagged = self.sent("flagged", 20)
         store.log_event(self.conn, flagged, store.REPLY_DETECTED, "From a recruiter")
         self.assertEqual(discover.settle_gone(self.conn, CFG), [])
+
+    def test_the_days_count_from_the_last_thing_that_happened(self):
+        # #746: an application sent today to a posting that came down weeks ago was ghosted by the next board check.
+        def applied(days):
+            return lambda: self.sent(f"applied-{days}", 20, applied_days=days)
+
+        def held(days):
+            def job():
+                job = self.sent(f"round-{days}", 20)
+                interviews.update_round(self.conn, job, self.round(job, days), {"notes": "Asked about motor control."})
+                return job
+            return job
+
+        def wrote(days):
+            def job():
+                job = self.sent(f"note-{days}", 20)
+                store.log_outreach(self.conn, job, on=(date.today() - timedelta(days=days)).isoformat(), to="Dana Reyes")
+                return job
+            return job
+
+        def reopened(days):
+            def job():
+                job = self.sent(f"reopened-{days}", 20)
+                store.set_status(self.conn, job, "applied", "Reopened")
+                self.conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id = ?", (days_ago(days), job))
+                return job
+            return job
+
+        def down_after(days):
+            return lambda: self.sent(f"down-{days}", days, applied_days=40)
+
+        for name, make, days, counted in (
+            ("applied today", applied(0), 0, "when you applied"), ("applied 13 days ago", applied(13), 13, "when you applied"),
+            ("an interview yesterday, written up", held(1), 1, "your last interview"), ("a note yesterday", wrote(1), 1, "your last note"),
+            ("reopened yesterday", reopened(1), 1, "your last update"), ("the posting is the latest", down_after(4), 4, ""),
+            ("applied 14 days ago", applied(14), 14, "when you applied"), ("an interview 14 days ago", held(14), 14, "your last interview"),
+            ("a note 15 days ago", wrote(15), 15, "your last note"), ("the posting, 14 days", down_after(14), 14, "")):
+            with self.subTest(name):
+                job = make()
+                left = 14 - days
+                when = "on the next board check" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
+                self.assertIn(f"It counts as ghosted {when}" + (f", counted from {counted}," if counted else "") + " unless", self.told(job))
+                self.assertEqual(discover.settle_gone(self.conn, CFG), [job] if days >= 14 else [])
+                if days >= 14:
+                    detail = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'ghosted'", (job,)).fetchone()[0]
+                    self.assertTrue(discover._ghosted_by_sweep(self.conn, job))
+                    self.assertIn("nothing came back in 14 days" + (f", counted from {counted} on " if counted else ". "), detail)
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn' WHERE id = ?", (job,))
+
+    def test_the_day_to_do_names_is_the_day_it_happens(self):
+        # The board check looks on each day from today to the one named, and marks it on that day and none before.
+        job = self.sent("later", 20, applied_days=9)
+        self.assertIn("in 5 days", self.told(job))
+        noon = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=12)
+        for ahead in range(5):
+            self.assertEqual(discover.settle_gone(self.conn, CFG, clock=noon + timedelta(days=ahead)), [], ahead)
+        self.assertEqual(discover.settle_gone(self.conn, CFG, clock=noon + timedelta(days=5)), [job])
+
+    def test_a_round_still_to_come_keeps_it_waiting(self):
+        job = self.sent("round", 40)
+        self.round(job, -3)
+        # A step of its own would hold it too, so this is one whose step went back to the follow-up reminder.
+        self.conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (date.today().isoformat(), job))
+        self.assertEqual(discover.settle_gone(self.conn, CFG), [])
+        self.assertNotIn("counts as ghosted", self.told(job))
 
     def test_zero_days_turns_it_off(self):
         self.sent("gone", 90)
