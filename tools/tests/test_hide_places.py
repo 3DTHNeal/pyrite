@@ -28,6 +28,13 @@ class PlacesNamed(unittest.TestCase):
             "New York, NY": [("NY", ["new york"])], "New York City": [("NY", ["new york city", "new york"])],
             "Washington, DC": [("DC", ["washington"])], "Washington, District of Columbia": [("DC", ["washington"])],
             "Delaware, OH": [("OH", ["delaware"])], "Bay Area, CA": [("CA", ["bay"])],
+            # The country run on to the state, and a town with its state's name after it.
+            "Dayton, OH United States": [("OH", ["dayton"])], "Austin TX USA": [texas], "Austin, TX. USA": [texas], "Austin, TX U.S.": [texas],
+            "Austin, Texas United States of America": [texas], "Texas United States": [("TX", [])], "Remote, TX US": [("TX", [])],
+            "New York, NY United States": [("NY", ["new york"])], "Washington, DC USA": [("DC", ["washington"])],
+            "Dayton, OH United States | Remote United States": [("OH", ["dayton"]), "Remote United States"],
+            "REMOTE IN USA": ["REMOTE IN USA"], "REMOTE OR USA": ["REMOTE", "USA"], "Gary, IN USA": [("IN", ["gary"])], "GARY, IN USA": [("IN", ["gary"])],
+            "US, NY, New York": [("NY", ["new york"])], "US, DC, Washington": [("DC", ["washington"])], "US, New York": [("NY", [])],
             # A state with no town, and several states in one place.
             "Remote - Texas": [("TX", [])], "Remote, US-TX": [("TX", [])], "West Virginia": [("WV", [])], "Washington State": [("WA", [])],
             "Remote (TX, FL)": [("TX", []), ("FL", [])], "Remote - US (Texas, Florida)": [("TX", []), ("FL", [])],
@@ -55,7 +62,7 @@ class PlacesNamed(unittest.TestCase):
 
     def test_an_odd_place_is_read_quickly(self):
         """A posting's place is anyone's text. Four thousand tabs once took minutes, read again from every one."""
-        for odd in ("\t", "a, ", "(no ", "+1 ", "- ", "a/", " remote", "(", "Austin, TX, "):
+        for odd in ("\t", "a, ", "(no ", "+1 ", "- ", "a/", " remote", "(", "Austin, TX, ", "REMOTE IN USA, ", "US, NY, New York, "):
             def read(size, odd=odd):
                 nearby.places_named(odd * (size // len(odd)))
             with self.subTest(odd=odd):
