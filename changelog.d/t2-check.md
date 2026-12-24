@@ -6,5 +6,7 @@
 
 ### Fixed
 
+- A letter that names the job's own town, or plainly says you haven't used something the posting asks for, no longer costs another Claude call. The second still shows under **Worth a look** (#871).
+- An answer may say "anywhere in the United States" or "an hour from" the job's own town. A blocked answer no longer suggests approving a word only the posting uses, and a question about pay is left to you (#872).
 - Advice on a stretch that plainly says you haven't managed people is shown, even when it goes on to mention a team (#869).
 - A true win no longer hides a false one in the same sentence. "Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon" blocks where your record says you were the hackathon's runner-up, as the hackathon alone did (#840).

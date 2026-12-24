@@ -900,7 +900,8 @@ def cmd_check(args):
             _no_folder(f"Job {args.folder}'s folder, {job['app_folder']}, isn't in the workspace any more.")
         names = not company and not job["applied_at"]
         company, title = company or job["company"], title or job["title"]
-        posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"]}
+        posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"],
+                   "location": job["location"] or ""}
     else:
         folder = _application_folder(args.folder)
         if not store.IS_EXAMPLE and store.EXAMPLE_ROOT in folder.parents:

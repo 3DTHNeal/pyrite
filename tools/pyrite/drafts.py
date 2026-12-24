@@ -532,7 +532,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
-                                titles_at=titles_at)
+                                titles_at=titles_at, location=job["location"] or "")
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))

@@ -338,7 +338,8 @@ def _words(text: str) -> str:
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
            called: bool = False) -> tuple[list[str], list[str]]:
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
-        return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where)
+        return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
+                                 location=job["location"] or "")
     errors, warnings = check(answer)
     if errors:
         # A blocked answer isn't kept, so what blocked it is shown with the sentence it's in. Checked again a sentence to

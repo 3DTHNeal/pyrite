@@ -35,7 +35,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, employer_forms, units
+from . import aiusage, employer_forms, nearby, score, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 
@@ -127,7 +127,9 @@ DRAFTER_VERSION = "3"
 # a draft instead of warning, and a line confirmed as honest passes it as it does a title (#736).
 # 18: a letter that asks for a meeting may say how long, "Could we take 30 minutes to talk", which claims nothing, and
 # a title you told things to or that work went to, "gave project updates to the VP", is someone else's.
-# 19: each thing a sentence says was won is judged, so a true win hides no false one beside it (#840).
+# 19: each thing a sentence says was won is judged, so a true win hides no false one beside it (#840); a line that says
+# more than its own fact (#870), claims what your facts rule out (#869) or stands under the wrong employer (#751) is worth
+# a look; and an answer and a letter may name the job's own town and state and the United States (#871, #872).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
 CHECKS_VERSION = "19"  # 19: a true win hides no false one, and more claims are held to your facts
@@ -728,6 +730,51 @@ def _borrowed_terms(text: str, posting: str, vocab: set[str], allowed: set[str],
     """Posting terms the draft uses capitalized, where the capitals check alone can't tell a name from a verb."""
     known = vocab | allowed | ORDINARY_CAPS
     return [term for term in borrowed_terms(text, posting, known, already) if not _on_record(term, known)]
+
+
+_COUNTRY = r"United\s+States(?:\s+of\s+America)?|USA"
+# What says a name is a place, right before it or, after "the", right after it. "I have used Phoenix" is no place's.
+_PLACE_LEAD = r"\b(?:in|from|to|near|around|outside|within|at|of|visit(?:ing)?|reach(?:ing)?|leav(?:e|ing))\s+(?:downtown\s+|greater\s+)?"
+_PLACE_AFTER = r"\s+(?:offices?|area|plant|site|region|metro|campus|location|team|lab)\b"
+_A_SKILL = re.compile(r"\b(?:experience|expertise|skill\w*|proficien\w*|fluen\w*|train\w*|certifi\w*|background|knowledge|years?|use|users?|"
+                      r"command|versed|coding|programming|written|wrote|built)\s+(?:in|of|from|at|to)\s+$", re.I)
+PLACES_READ = 40  # As many towns as are read of one location, a board's own text.
+
+
+@functools.lru_cache(maxsize=256)
+def _place_pattern(location: str) -> re.Pattern[str]:
+    """The names of the job's own towns and states, from its location field, where a sentence says a place."""
+    pairs = nearby.towns_beside(location)[:PLACES_READ] or [(town, "") for town in nearby.towns_alone(location)[:PLACES_READ]]
+
+    def spelled(name: str) -> str:
+        return r"\s+".join(map(re.escape, name.split()))
+    names: dict[str, None] = {}
+    for town, state in pairs:
+        whole = spelled(score.US_STATES[state]) if state else ""
+        names[spelled(town) + (rf"(?:,?\s+(?:{state}|{whole})(?![\w]))?" if state else "")] = None
+        if whole:
+            names[whole] = None
+    country = rf"(?<![\w-])(?:{_COUNTRY})(?![\w-])(?!\s+[A-Z])"
+    if not names:
+        return re.compile(country)
+    place = rf"(?i:{'|'.join(sorted(names, key=len, reverse=True))})(?![\w-])"
+    several = rf"{place}(?:(?:,|,?\s+(?:and|or|to))\s+{place})*(?!\s+[A-Z])"
+    return re.compile(rf"{country}|{_PLACE_LEAD}(?P<places>{several})|\b(?i:the|your)\s+(?P<office>{place}){_PLACE_AFTER}")
+
+
+def set_aside_places(text: str, location: str) -> str:
+    """The text without the country's name and the job's own towns and states where they say a place, which claim nothing
+    of you (#871, #872). `location` is the job's location field, a board's text, so it vouches only for a town beside its
+    state or alone, and only where the sentence reads as a place: "an hour from Duluth", not "experience in Phoenix"."""
+    def blank(found: re.Match[str]) -> str:
+        name = next((name for name in ("places", "office") if found.group(name)), None) if found.re.groups else None
+        if name == "places" and _A_SKILL.search(text, max(0, found.start() - 30), found.start(name)):
+            return found.group(0)
+        if name is None:
+            return " " * len(found.group(0))
+        start, end = found.start(name) - found.start(), found.end(name) - found.start()
+        return found.group(0)[:start] + " " * (end - start) + found.group(0)[end:]
+    return _place_pattern(location).sub(blank, text)
 
 
 # A job's requisition number, as a posting labels it: "Requisition ID: R-0145", "Req #: 5123", "Job ID JR2026528875".
@@ -1577,6 +1624,7 @@ def check_text(
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
     where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
+    location: str = "",
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and is blocked, as a resume is, for a term your sources don't use, whether
@@ -1596,7 +1644,8 @@ def check_text(
     draft the check judged, so a line it set aside, such as the contact line or a letter's date, is never one of them.
     A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
     titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
-    line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched."""
+    line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched.
+    location is the job's location field, whose own town and state a letter and an answer may name (set_aside_places)."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1805,7 +1854,8 @@ def check_text(
     # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
     # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
-    plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines()]
+    named_body = body if kind == "resume" else "\n".join(set_aside_places(row, location) for row in body.split("\n"))
+    plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in named_body.splitlines()]
     plain = "\n".join(plain_rows)
     allowed = (vocabulary(f"{company} {title}") if kind == "letter" else set()) | ordinary
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
@@ -1841,22 +1891,40 @@ def check_text(
         where_out[message] = {term: None if rows_at is None else [
             _line_at(given, rows_at[j]) for j, row in enumerate(plain_rows) if term in row and term in flagged(row)]
             for term in terms}
-    if novel:
-        message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
+    # An answer is never told to approve a word the posting alone uses: that would let every draft claim it (#872).
+    asked_for = vocabulary(posting) if kind == "answer" and posting else set[str]()
+    theirs = [term for term in novel if known_term(term.lower().strip("+"), asked_for)]
+    not_yours = ". Take them out: only the posting uses them, which makes them no part of your record."
+    denied_terms: list[str] = []
+    if kind == "letter":
+        # A gap plainly denied is what a letter is asked for, so its name is for you to read, not for another call (#871).
+        said = "\n".join(plain_rows)
+        denied_terms = [term for term in novel if not _claimed(_alone_in_lists(said, term), [rf"(?<!\w){re.escape(term)}(?!\w)"],
+                                                               disclaimer_patterns(guard))]
+        novel = [term for term in novel if term not in denied_terms]
+    for terms in ([term for term in novel if term not in theirs], theirs):
+        if not terms:
+            continue
+        message = f"{label} names terms not in your approved sources: {', '.join(terms[:15])}"
         if kind in ("resume", "answer"):
-            message += fix + whole_title(novel) + _title_term_note(plain_rows, novel)
+            message += not_yours + whole_title(terms) if terms is theirs else fix + whole_title(terms) + _title_term_note(plain_rows, terms)
             errors.append(message)
         else:
             warnings.append(message)
-        note_terms(message, novel[:15], lambda row: _novel_terms(row, vocab, allowed))
-    borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *employer_at]) if posting else []
+        note_terms(message, terms[:15], lambda row: _novel_terms(row, vocab, allowed))
+    if denied_terms:
+        message = (f"{label} says what you haven't done with {', '.join(denied_terms[:15])}, which your sources don't name. "
+                   "Keep it if it's true.")
+        warnings.append(message)
+        note_terms(message, denied_terms[:15], lambda row: _novel_terms(row, vocab, allowed))
+    borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *denied_terms, *employer_at]) if posting else []
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
         # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
         if kind in ("resume", "answer"):
-            message += fix + whole_title(borrowed)
+            message += (not_yours if kind == "answer" else fix) + whole_title(borrowed)
             errors.append(message)
         else:
             warnings.append(message)
@@ -6849,6 +6917,16 @@ def _claimed(text: str, patterns: list[str], disclaimers: list[str]) -> bool:
     return False
 
 
+_LISTED_NAME = r"(?!I\b|We\b)[A-Z][\w+#-]*"
+_NAMES_LISTED = re.compile(rf"\b{_LISTED_NAME}(?:(?:,\s+(?:(?:or|nor|and)\s+)?|\s+(?:or|nor|and)\s+){_LISTED_NAME})+")
+
+
+def _alone_in_lists(text: str, term: str) -> str:
+    """The text with each list of names that holds `term` cut to it, so "I have not used Protobuf, Arrow or MCAP" denies
+    each as it would alone."""
+    return _NAMES_LISTED.sub(lambda m: term if term in re.split(r"[\s,]+", m.group(0)) else m.group(0), text)
+
+
 # What's said about a line under "Unsupported" rather than what it names: a note in brackets, "(he contributed to
 # planning)", unless it only gives names, "(ISO 26262)", and what's held all the same, "although I have managed ITAR data".
 _LINE_ASIDE = re.compile(r"\((?P<said>[^()]*)\)?|\b(?:although|though)\b.*", re.I | re.S)
@@ -9146,7 +9224,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
                  claims_out: dict[str, list[str]] | None = None,
                  where_out: dict[str, dict[str, Any]] | None = None,
-                 titles_at: dict[str, set[int]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 titles_at: dict[str, set[int]] | None = None, location: str = "") -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
@@ -9169,7 +9247,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         letter = drafts["cover-letter.md"]
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
-                                      confirmed=confirmed, claims_out=claims["cover-letter.md"],
+                                      confirmed=confirmed, claims_out=claims["cover-letter.md"], location=location,
                                       where_out=placed["cover-letter.md"], titles_at=titles_at)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
@@ -9564,7 +9642,8 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
-                      rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None) -> dict[str, Any]:
+                      rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None,
+                      location: str = "") -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -9583,7 +9662,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned.
 
     `sent` says whether the folder is the record of an application, as the job's row has it. Left out, for a folder with
-    no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back."""
+    no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back.
+
+    `location` is the job's location field, for the town a letter may name (check_text)."""
     errors, warnings = [], []
     copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
@@ -9624,7 +9705,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     for name, (found_errors, found_warnings) in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                              source_key, source_id, terms_out=blocked_terms,
                                                              confirmed=frozenset(confirmed), claims_out=claimed,
-                                                             where_out=placed).items():
+                                                             where_out=placed, location=location).items():
         errors += found_errors
         warnings += found_warnings
         documents[name]["errors"] += found_errors

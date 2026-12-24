@@ -1352,7 +1352,7 @@ class Source495(Sealed495):
         from pyrite import drafts
         for posting, ok in ((AI_POSTING, True), (PLAIN_POSTING, False)):
             job = {"app_folder": self.folder.relative_to(self.root).as_posix(), "description": posting,
-                   "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": ""}
+                   "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": "", "location": ""}
             with mock.patch.object(drafts, "ROOT", self.root), mock.patch.object(drafts, "get_job", return_value=job):
                 found = drafts.preview(self.conn, self.settings, 1, {"resume": self.stating})
             self.assertEqual(not found["resume"]["errors"], ok, found["resume"]["errors"])
@@ -1360,7 +1360,7 @@ class Source495(Sealed495):
             self.assertEqual(warned, not ok)
 
     def test_an_answer_is_judged_the_same_way(self):
-        job = {"company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1]}
+        job = {"company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "location": ""}
         for called, ok in ((True, True), (False, False)):
             sources, record, _ = checks._sealed_sources(self.settings, ai=called)
             errors, warnings = answers._check(STATED, {}, job, self.settings, sources, record, "", called)
