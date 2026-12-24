@@ -21,3 +21,9 @@
 - **Symptom:** QA round 1: renaming a role lost the suggestions a Claude run had just paid for, and an unnamed role said a run was going.
 - **Cause:** answers were kept under the role's name as typed, and "nothing running" was the empty name.
 - **Rule:** Proposed: key what an async answer belongs to by the thing itself, never by a field the person can edit meanwhile.
+
+### 2026-12-23 a stop between starting a process and holding it
+
+- **Symptom:** CI on Ubuntu 3.11: `test_a_terminated_run_ends_the_claude_it_started` failed with "The stand-in Claude's child was left running."
+- **Cause:** the signal came after Claude had started and before `Popen` returned, so the exception it raised skipped the code that ends the run.
+- **Rule:** Proposed: a signal handler that raises must hold its exception while a child process is being started.

@@ -591,6 +591,26 @@ class RunLimits(ClaudeRun):
         self.assertEqual(signal.getsignal(signal.SIGTERM), before[signal.SIGTERM])
 
     @unittest.skipIf(sys.platform == "win32", "a signal sent with kill, as systemd or launchd stops a run")
+    def test_a_run_terminated_as_claude_starts_still_ends_it(self):
+        # Claude is going before Popen has handed it back, so a stop in between used to leave it with nobody to end it.
+        started = []
+        popen = subprocess.Popen
+
+        def start(*args, **kwargs):
+            started.append(popen(*args, **kwargs))
+            signal.raise_signal(signal.SIGTERM)
+            return started[0]
+
+        with (mock.patch.object(claude_code.subprocess, "Popen", side_effect=start), cli.stop_on_signals(),
+              self.assertRaises(SystemExit) as stopped):
+            claude_code.run_process(["sleep", "300"], "", Path("."), 600)
+        self.addCleanup(started[0].kill)
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(started[0].wait(timeout=5), -signal.SIGKILL)
+        with cli.stop_on_signals(), self.assertRaises(SystemExit):
+            signal.raise_signal(signal.SIGTERM)  # Nothing is starting now, so a stop is at once again.
+
+    @unittest.skipIf(sys.platform == "win32", "a signal sent with kill, as systemd or launchd stops a run")
     def test_a_terminated_run_ends_the_claude_it_started(self):
         # A real Pyrite process with the handlers `pyrite run` sets, running a stand-in Claude that leaves a child of
         # its own going, as Claude Code's node does. Terminating Pyrite must end both, not leave them running alone.

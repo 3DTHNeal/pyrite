@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -686,17 +687,54 @@ def _kill_tree(process: subprocess.Popen[str]) -> None:
     process.kill()
 
 
+class _Starting:
+    """A stop asked for while a run is being started, held until there's a process to end. The run is going before Popen
+    has handed it back, so an exception raised in between would leave it running with nobody to end it. Signals reach
+    only the main thread, so a run started in another has no stop to hold."""
+
+    def __init__(self) -> None:
+        self.on = False
+        self.held: BaseException | None = None
+
+    def begin(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            self.on = True
+
+    def hold(self, stop: BaseException) -> bool:
+        """Whether a run is being started, so `stop` waits for `done()`."""
+        if self.on:
+            self.held = stop
+        return self.on
+
+    def done(self) -> None:
+        """The start is over: raise the stop that came meanwhile, if one did."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        self.on, held, self.held = False, self.held, None
+        if held is not None:
+            raise held
+
+
+starting = _Starting()
+
+
 def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
                 env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """subprocess.run with a time limit, except that running out of time ends the whole process tree, not just its top.
     `env` is added to this process's environment, not put in place of it."""
-    process = subprocess.Popen(
-        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, encoding="utf-8",
-        errors="replace", creationflags=NO_WINDOW | NEW_GROUP, start_new_session=sys.platform != "win32",
-        env={**os.environ, **env} if env else None,
-    )
+    starting.begin()
+    try:
+        process = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, encoding="utf-8",
+            errors="replace", creationflags=NO_WINDOW | NEW_GROUP, start_new_session=sys.platform != "win32",
+            env={**os.environ, **env} if env else None,
+        )
+    except BaseException:
+        starting.done()
+        raise
     with process:
         try:
+            starting.done()
             stdout, stderr = process.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired as err:
             _kill_tree(process)
