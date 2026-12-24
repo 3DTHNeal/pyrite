@@ -730,7 +730,8 @@ OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocat
               "ranking": ("Points", "Cities", "Industries"),
               "dealbreakers": ("Listings", "Places, employers and words", "Flags", "What these hold back now")}
 # Words someone may look for that a place's own name doesn't have, by the address that opens it.
-ALSO = {"settings/dealbreakers": "sponsorship visa ghost", "settings/mail": "password", "settings/work_search": "unemployment",
+ALSO = {"settings/dealbreakers": "sponsorship visa ghost salary", "settings/mail": "password", "settings/work_search": "unemployment",
+        "profile/basics": "phone email address linkedin website", "profile/where": "miles distance commute home remote onsite relocate",
         "profile/workspace": "export spreadsheet csv excel download second folder restore git stop the dashboard",
         "help/words": "glossary meaning"}
 

@@ -11,9 +11,10 @@
 
 const FOCUS_ON = "a[href], button, input, select, textarea, summary, [tabindex]";
 const FOCUS_ROW = "[data-id], [data-job], [data-key], [data-round]";
-// What names each view's page, where it isn't the heading across its top. A Settings section is named by its button.
+// What names each view's page, where it isn't the heading across its top. A Settings section is named by its button, or by the box
+// that stands for them on a narrow window.
 const FOCUS_HEADINGS = { "view-stage": "#stage-page h2", "view-profile": "#profile-view h2", "view-help": "#help-page h1", "view-companies": "#company-page h3",
-  "view-settings": "#settings-form .subnav [aria-current]" };
+  "view-settings": "#settings-form .subnav [aria-current], #settings-form .subnav-select" };
 
 let focusPlace = null;  // Where focus last was, as focusNoted() has it. Null once a click on the page let go of it.
 let focusStandIn = null;  // The heading it was put on for want of anything nearer: nowhere you went yourself.

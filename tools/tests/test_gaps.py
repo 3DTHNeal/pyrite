@@ -315,7 +315,7 @@ class Answering(Workspace):
 
     def test_clearing_triage_holds_until_a_new_gap_comes(self):
         before = self.facts()
-        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        self.assertEqual(next(n for n in profile.view()["needs"] if n["step"] == "gaps")["severity"], "info")
         page = self.save({"id": "rust", "answer": "dismissed"}, {"id": "team-size", "answer": "dismissed"})
         self.assertEqual(visible(self.facts()), visible(before))
         self.assertEqual(gaps.questions(page["gaps"]), [])
@@ -332,7 +332,7 @@ class Answering(Workspace):
                                              encoding="utf-8")
         found = gaps.view(self.conn)
         self.assertEqual([g["label"] for g in gaps.questions(found)], ["Hands-on Zephyr RTOS"])
-        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        self.assertEqual(next(n for n in profile.view()["needs"] if n["step"] == "gaps")["severity"], "info")
         self.assertEqual(self.facts().count("<!-- Reviewed gap"), 2)
 
     def test_a_new_wording_of_an_answered_gap_counts_as_answered(self):
@@ -350,7 +350,7 @@ class Answering(Workspace):
         view = profile.view()
         section = next(s for s in view["steps"] if s["id"] == "gaps")
         self.assertEqual(section["summary"], "2 in triage, from 4 applications")
-        self.assertEqual(section["status"], "attention")
+        self.assertEqual(section["status"], "set")  # A note asks for nothing, so it marks no section (#537).
         self.assertTrue(any(n["step"] == "gaps" for n in view["needs"]))
 
     def test_the_to_do_list_asks_once_a_gap_comes_up_three_times(self):

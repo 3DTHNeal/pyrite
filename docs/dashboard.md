@@ -562,7 +562,7 @@ The first **Tab** on the page offers **Skip to main content**, past the rail. Cl
 
 ## Settings
 
-**Settings** is how Pyrite runs. It has a menu of its own under its name, and the address keeps the section you're on, as `#settings/mail`:
+**Settings** is how Pyrite runs. Its sections are listed down the side, or in one box on a narrow window, and the address keeps the section you're on, as `#settings/mail`:
 
 | Section | What it sets | In `search.toml` |
 |---|---|---|
