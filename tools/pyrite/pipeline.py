@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from datetime import date
@@ -809,10 +810,25 @@ def added_only(before: bytes | None, after: bytes | None) -> bool:
     return len(new) > len(old) and all(any(line == other for other in rest) for line in old)
 
 
-def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source: str = checks.FACTS_FILE) -> dict[str, Any] | None:
+def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
+    """Judge a ready draft again with the full assay, as `row` read it from `jobs`, and keep the new verdict: it stays ready
+    only by passing. Nothing is built, since none of its own files changed. Returns the report, or None when the job isn't
+    as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own."""
+    folder = store.ROOT / row["app_folder"]
+    report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
+                                      row["source_key"], row["source_id"], sent=False)
+
+    def as_read(now) -> bool:
+        return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])
+    return report if _keep_verdict(conn, row["id"], folder, report, still=as_read) else None
+
+
+def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source: str = checks.FACTS_FILE,
+                        seconds: float | None = None) -> dict[str, Any] | None:
     """After a change to facts.md that only added lines, such as a line you confirmed as honest (#525) or a new fact,
     check each ready draft again whose pass that change alone took away. None when facts.md wasn't only added to.
-    `source` names another approved source changed that way, such as approved-terms.txt for a term you approved.
+    `source` names another approved source changed that way, such as approved-terms.txt for a term you approved. With
+    `seconds`, no draft is begun after that long, and `left` says how many weren't, for recheck.hand_over (#813).
 
     A pass records the hash of the fact bank it was judged against, so any change to facts.md, a confirmation of a line
     in another draft included, stops it vouching for a draft. Rather than mark every ready draft "Changed since checked"
@@ -832,6 +848,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
         return None
     was = seal.digest(before) if before is not None else "missing"
     found: dict[str, Any] = {"checked": 0, "dropped": []}
+    begun = time.monotonic()
     rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND app_folder IS NOT NULL").fetchall()
     for row in rows:
         if drafthold.holder(conn, row["id"]):
@@ -844,13 +861,11 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
         if not folder.is_dir() or checks.changed_since(folder, checked) \
                 or checks.sources_changed(cfg, recorded) != [source]:
             continue
-        report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
-                                          row["source_key"], row["source_id"], sent=False)
-
-        # Only if the job is as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own.
-        def as_read(now, row=row) -> bool:
-            return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])
-        if not _keep_verdict(conn, row["id"], folder, report, still=as_read):
+        if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:
+            found["left"] = found.get("left", 0) + 1
+            continue
+        report = check_ready_again(conn, cfg, row)
+        if report is None:
             continue
         found["checked"] += 1
         if not report["ok"]:

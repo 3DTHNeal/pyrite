@@ -1284,7 +1284,7 @@ def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
         cfg = load_config()
         try:
-            recheck.after_an_outside_edit(conn, cfg)
+            recheck.by_itself(conn, cfg)
         except Exception:  # The page never goes without its state for it: the drafts stay marked for Check all.
             conn.rollback()
             traceback.print_exc()
@@ -2248,7 +2248,7 @@ class Handler(BaseHTTPRequestHandler):
         running = _going()
         if running:
             raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
-        done = update.apply(switch=switch)
+        done = _apply_update(switch=switch)
         restart = getattr(self.server, "restart_soon", None)
         self._json({**done, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
@@ -2262,6 +2262,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("The dashboard already runs the code in Pyrite's folder, so there's nothing to restart for.")
         if IS_EXAMPLE:
             raise ValueError(RESTART_DEMO)
+        with suppress(ValueError, sqlite3.Error), closing(connect(newer_ok=True)) as conn, tasks.recheck_aside(conn):
+            pass  # Its worker started on the older code, and the next goes on. A restart never waits for more than that.
         restart = getattr(self.server, "restart_soon", None)
         self._json({**moved, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
@@ -2321,6 +2323,12 @@ def _going() -> str | None:
         return tasks.going(conn)
 
 
+def _apply_update(switch: bool = False) -> dict[str, Any]:
+    """Move the code on, once a check of the ready drafts that Pyrite started by itself is out of its way (#813)."""
+    with closing(connect(newer_ok=True)) as conn, tasks.recheck_aside(conn):
+        return update.apply(switch=switch)
+
+
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
     update. `check_updates = false` under [dashboard] means GitHub is never asked. Nor is it in the demo, which is also
@@ -2365,7 +2373,7 @@ def auto_update(httpd: Any, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if not found.get("available") or found.get("why_not") or found.get("switch"):
         return None
     try:
-        done = update.apply()
+        done = _apply_update()
     except ValueError:
         return None  # Something changed since the look, such as an update started from the page. The next look sees.
     print(f"Pyrite updated itself from {done['from']} to {done['to']}. {done['packages'] or ''}".rstrip(), flush=True)
@@ -2951,16 +2959,25 @@ def _facts_bytes() -> bytes | None:
         return None
 
 
+# How long a save that added a fact waits for the ready drafts to be checked again. The rest follow in a worker (#813).
+SAVE_SECONDS = 1.5
+
+
 def recheck_ready(before: bytes | None) -> dict[str, Any] | None:
     """After a save from the Profile tab or the job panel, check the ready drafts again quietly if it only added lines
-    to facts.md, as pipeline.recheck_after_facts() does, and say how many were checked and which no longer pass. None
-    when facts.md wasn't only added to, which leaves every ready draft marked as changed, as any other change does.
-    A check that can't finish leaves them marked too: the save itself went through."""
+    to facts.md, as pipeline.recheck_after_facts() does, and say how many were checked, which no longer pass, and how many
+    are `left` to a worker once SAVE_SECONDS have gone. None when facts.md wasn't only added to, which leaves every ready
+    draft marked as changed, as any other change does. A check that can't finish leaves them marked too: the save itself
+    went through."""
     if store.IS_EXAMPLE or _facts_bytes() == before:
         return None
     try:
         with closing(connect()) as conn:
-            return recheck_after_facts(conn, load_config(), before)
+            cfg = load_config()
+            found = recheck_after_facts(conn, cfg, before, seconds=SAVE_SECONDS)
+            if found and found.get("left"):
+                recheck.hand_over(conn, cfg)
+            return found
     except Exception:  # Anything here only leaves the drafts marked "Changed since checked", as before.
         traceback.print_exc()
         return None

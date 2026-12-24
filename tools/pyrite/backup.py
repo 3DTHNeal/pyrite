@@ -322,7 +322,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
         tasks.end_all(chosen)  # So does one made while a run went, as the one before a board check's rescore is.
         if database.is_file() and not _is_pyrite_database(database):
             return {"restored": name, "saved_first": None, "set_aside": _swap_in(database, chosen)}
-        return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
+        with closing(store.connect(database, newer_ok=True)) as conn, tasks.recheck_aside(conn):  # Newer, as in _put_back.
+            return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
     except store.Unusable as err:
         raise ValueError(str(err)) from err
     except (sqlite3.Error, OSError) as err:
