@@ -1358,6 +1358,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
     job["rounds"] = interviews.rounds(conn, job_id)
+    job["undo_takes_round"] = tracking.undo_takes_round(store.get_job(conn, job_id))
     job["people"] = interviews.people(conn, job_id)
     job["round_kinds"], job["person_roles"] = interviews.KINDS, interviews.ROLES
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)

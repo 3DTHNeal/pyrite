@@ -9,3 +9,9 @@
 - **Symptom:** adversarial review and QA of cycle 1: "Sponsorship required?", "Will you need us to sponsor you?", "Marital status", consent to a background check and a dozen more reached Claude.
 - **Cause:** the table was built from full questions, and the family's short labels and turned-round forms weren't in it.
 - **Rule:** Phrase family, not phrase: the family includes a form's bare label and the same thing asked the other way round.
+
+### 2026-12-24 The page guessed what Undo would take back
+
+- **Symptom:** adversarial review of cycle 1: Interview, then Rejected, then a day in the form still open, and that day's Undo took back the rejection. Two rounds in a row both went on the first one's Undo.
+- **Cause:** the page remembered that Interview had asked, while the server decided what the round belonged to.
+- **Rule:** Say it once, decide it once.
