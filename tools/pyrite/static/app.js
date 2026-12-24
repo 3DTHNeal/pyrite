@@ -967,13 +967,15 @@ function renderOrders() {
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
         h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
-          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
+          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null,
+          o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
-      o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
+      (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
+        title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);

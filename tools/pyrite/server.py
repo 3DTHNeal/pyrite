@@ -508,6 +508,13 @@ def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
             f"unless you log a reply or set a next step. {due['unread']}").strip()
 
 
+def _rework_words(said: str) -> str:
+    """Which gaps you answered after a draft was written, in a few words, from what gaps.rework() says of it."""
+    named = [f"“{label}”" for label in dict.fromkeys(gaps.ABOUT.findall(said))]
+    named = named if len(named) <= 3 else [*named[:2], f"{len(named) - 2} more"]
+    return f"Written before you answered {store._and(named)}." if named else said
+
+
 def _chase(job: dict[str, Any], rounds: tuple[str, date] | None, quiet_days: int, reach_out: bool) -> str:
     """Why a sent application needs a nudge now, or "" when it doesn't: its posting came "down", it's gone "quiet", its
     follow-up is "due", or it's in its first days with no note to "reach" anyone. To do, Waiting to hear, the card and
@@ -658,6 +665,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
+    # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875).
+    outdated = {job["id"]: _rework_words(job["rework"]) for job in ready if job["rework"]}
+    for order in orders[before_ready:]:
+        if said := outdated.get(order["job_id"]):
+            order.update(rework=True, detail=joined(order["detail"], said), **({"own": joined(order["own"], said)} if "own" in order else {}))
     # One you may have sent already says so first, and in full (#694).
     kept = {job["id"]: job["kept_copy"] for job in ready if job.get("kept_copy")}
     for order in orders[before_ready:]:
@@ -692,8 +704,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}",
                        "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
                        "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
+    going = {job["id"] for job in ready}  # Its one item is above, or it's being rewritten now.
     for job in jobs:
-        if job.get("rework"):
+        if job["rework"] and job["id"] not in going:
             orders.append({"rank": TODO_FIX, "kind": "Rework", "job_id": job["id"], "action": "gap_seen",
                            "text": f"{job['company']}: {job['title']}", "own": job["rework"],
                            "detail": f"{job['rework']} Refresh resume or Tailor this one first, or Got it to keep it as it is."})

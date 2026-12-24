@@ -157,7 +157,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
-| **Rework** | A draft you haven't sent was written before you answered one of its gaps |
+| **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
 | **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
 | **New listing** | The three best postings from the last 7 days that were never reposted |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |

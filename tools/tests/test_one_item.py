@@ -1,13 +1,14 @@
 """What a job with an interview booked, or an offer with a day to answer by, asks of you: the same on To do, Waiting to
 hear, the Pipeline card and the header's counts (#894, #810). And each thing to do is on To do once (#875)."""
 import json
+import unittest.mock as mock
 from datetime import UTC, date, datetime, timedelta
 
 import support
 from support import CFG
 
 import test_announce
-from pyrite import interviews, offers, server, store
+from pyrite import gaps, interviews, offers, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -183,3 +184,52 @@ class OneAnswer(test_announce.InTheBrowser):
         job = self.sent("Kestrel", "applied", 10, FOLLOW_UP)
         self.book(job, -1)
         self.assertEqual(self.shown()[1]["lede"], "Out of your hands. Nothing needs you now.")
+
+
+class ReadyOnce(test_announce.InTheBrowser):
+    """#875: a ready draft written before you answered a gap it lists has one item, with Rework marked on it."""
+
+    def draft(self, name, status="ready", gaps_answered=("Team size",), **kw):
+        job = self.add(source_id=name, company=name, title="Controls Engineer", status=status, fit="strong", score=70,
+                       ready_at=store.now(), app_folder=f"applications/none-{name.lower()}", **kw)
+        for gap in gaps_answered:
+            store.log_event(self.conn, job, gaps.ANSWERED, f"{gaps._flagged_for(gap)}, which this draft's notes list as a gap: seven people. "
+                            "It was written without that, so it may be worth reworking.")
+        return job
+
+    def items(self, state, job):
+        return [o for o in state["orders"] if o["job_id"] == job]
+
+    def test_only_a_draft_that_cant_be_sent_has_an_item_for_rework(self):
+        jobs = {name: self.draft(name, **kw) for name, kw in {
+            "Kestrel": {}, "Quill": {"gaps_answered": ("Team size", "Rust", "Safety certification")}, "Halcyon": {"gaps_answered": ()},
+            "Pemberton": {"status": "needs_fix"}, "Fenwick": {"status": "shortlisted"}, "Alder": {"posting_closed_at": store.now()}, "Orrery": {}, "Marlow": {}}.items()}
+        changed = {jobs["Orrery"]}
+        with mock.patch.object(server, "_changed_since_check", side_effect=lambda job, cfg: ["resume.md"] if job["id"] in changed else []), \
+                mock.patch.object(server.refresh, "states", return_value={jobs["Marlow"]: {"state": "running"}}):
+            state = server.build_state(self.conn, CFG)
+        self.assertEqual({name: [o["kind"] for o in self.items(state, job)] for name, job in jobs.items()},
+                         {"Kestrel": ["Send"], "Quill": ["Send"], "Halcyon": ["Send"], "Pemberton": ["Blocked", "Rework"], "Fenwick": ["Rework"],
+                          "Alder": ["Rework"], "Orrery": ["Check again"], "Marlow": []})
+        said = {name: (self.items(state, job) or [{}])[0] for name, job in jobs.items()}
+        self.assertTrue(said["Kestrel"]["detail"].endswith("Written before you answered “Team size”."), said["Kestrel"])
+        self.assertIn("Written before you answered “Team size”, “Rust” and “Safety certification”.", said["Quill"]["detail"])
+        self.assertIn("Written before you answered “Team size”.", said["Orrery"]["own"])
+        self.assertEqual({name for name, item in said.items() if item.get("rework")}, {"Kestrel", "Quill", "Orrery"})
+        self.assertNotIn("Written before", said["Halcyon"]["detail"])
+
+    def test_got_it_is_on_the_send_item_and_the_number_counts_it_once(self):
+        job, _ = self.draft("Kestrel"), self.draft("Quill", gaps_answered=())
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#orders li[data-key]")
+            row = page.locator(f"#orders li[data-key='Send|{job}|||']")
+            before = row.locator(".pill", has_text="Rework").count(), page.evaluate("() => [todoCounts().now, state.orders.filter((o) => o.badge === 'now').length]")
+            row.locator("button", has_text="Got it").click()
+            row.locator(".pill", has_text="Rework").wait_for(state="detached")
+            return before, row.locator("button", has_text="Got it").count(), page.evaluate("() => document.activeElement.closest('li[data-key]')?.dataset.key"), page.evaluate("() => state.orders.filter((o) => o.kind === 'Send').length")
+        (pills, counts), after, focus, sends = self.browse(look, "#todo")
+        self.assertEqual((pills, after, sends), (1, 0, 2))
+        self.assertEqual(counts[0], counts[1])
+        self.assertEqual(focus, f"Send|{job}|||")
