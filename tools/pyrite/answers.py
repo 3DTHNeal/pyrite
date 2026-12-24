@@ -3,8 +3,10 @@
 You paste each question on the job's panel, with its word or character limit in brackets if it has one. Claude drafts
 an answer to each from the same sources as the letter, with no tools at all, and each answer is checked as an "answer"
 by the assay before it's shown: an invented number, title, claim or term blocks it, and one over its limit is sent back
-to be cut, never shown over. Only answers that pass are kept and shown, in `answers.json` in the job's folder, and
-`answers.md` beside it is what you copy from. That file is frozen with the documents when you click **I applied**.
+to be cut, never shown over. A question whose honest answer is that you haven't used something your sources don't name
+is left to you, since the assay blocks the name even in a no (#744). Only answers that pass are kept and shown, in
+`answers.json` in the job's folder, and `answers.md` beside it is what you copy from. That file is frozen with the
+documents when you click **I applied**.
 
 Pyrite still types and submits nothing on its own: the fill sheet lists the answers, and autofill offers one only
 for a Workday question worded the same way.
@@ -16,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code
+from . import aiusage, checks, claude_code, employer_forms
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -34,6 +36,10 @@ TIME_LIMIT_MINUTES = 20
 STALE_MINUTES = TIME_LIMIT_MINUTES + 5
 # "(150 words)", "(1,000 characters)", "[500 chars max]" at the end of a pasted question.
 LIMIT = re.compile(r"\s*[(\[]\s*(?:max(?:imum)?\.?\s*|up\s+to\s+|at\s+most\s+)?([\d,]+)\s*(words?|characters?|chars?)(?:\s*max(?:imum)?)?\s*[)\]]\s*$", re.I)
+# What Claude hands back, alone, for a question it leaves to you, and what the page says of one.
+LEAVE = "LEAVE TO THE CANDIDATE"
+LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
+               "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -117,7 +123,8 @@ def _write(folder: Path, data: dict[str, Any], job) -> None:
         lines += [f"## {item['question']}", ""]
         if item.get("limit"):
             lines += [f"*{limit_text(item['limit']).capitalize()}.*", ""]
-        lines += [item["answer"] if item.get("ok") and item.get("answer") else "*Not drafted yet, or no draft passed the assay.*", ""]
+        lines += [item["answer"] if item.get("ok") and item.get("answer") else "*Left for you to write.*" if item.get("left")
+                  else "*Not drafted yet, or no draft passed the assay.*", ""]
     (folder / RECORD).write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
 
 
@@ -187,7 +194,8 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
            cfg: dict[str, Any] | None = None) -> str:
     """The instructions, the files, and the questions still to answer, each with what blocked its last answer. The AI
     usage review's fact lines come too when the job asks for AI skills, and never otherwise."""
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{folder}", folder)
+    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{folder}", folder).replace("{leave}", LEAVE)
+    text = text.replace("{wordings}", employer_forms.wordings("[employer]"))  # Its name is the job board's, so it's only in a fence.
     text += claude_code.files_section(ROOT, folder, ("resume.md", "cover-letter.md", "notes.md"))
     today = date.today()
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
@@ -215,7 +223,16 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
 
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
            called: bool = False) -> tuple[list[str], list[str]]:
-    errors, warnings = checks.check_text(answer, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record)
+    def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
+        return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where)
+    errors, warnings = check(answer)
+    if errors:
+        # A blocked answer isn't kept, so what blocked it is shown with the sentence it's in. Checked again a sentence to
+        # a line, so each finding's lines are its sentences.
+        where: dict[str, Any] = {}
+        again, _ = check("\n".join(sentence for row in checks.printed(answer).splitlines() for sentence in checks._sentences(row)), where)
+        lines = [line["text"] for error in again for found in where.get(error, {}).values() for line in found or ()]
+        errors += [f"Blocked sentence: {line[:300]!r}" for line in dict.fromkeys(lines)]
     if not called:
         warnings += checks.review_use_warnings({"Answer": answer}, cfg)
     # The limit is on the text that's saved to be pasted, without notes or citations.
@@ -223,7 +240,8 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
 
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
-    """Draft an answer to every question that has none that passed. Returns whether every question has one now."""
+    """Draft an answer to every question that has none that passed. Returns whether every question has one now, or is
+    left to you."""
     claude_code.note_process(conn, job_id, STARTED)
     job = get_job(conn, job_id)
     folder_rel = job["app_folder"]
@@ -231,6 +249,8 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     write_posting(folder, job, overwrite=False)
     data = load(folder)
     items = data["questions"]
+    for item in items:
+        item.pop("left", None)  # Asked again, since your facts may have changed.
     feedback: dict[int, list[str]] = {}
     summary = ""
     try:
@@ -243,7 +263,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         data["checked_sources"] = prints
         deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
         for _ in range(ATTEMPTS):
-            todo = [(number, item) for number, item in enumerate(items, 1) if not item.get("ok")]
+            todo = [(number, item) for number, item in enumerate(items, 1) if not item.get("ok") and not item.get("left")]
             if not todo:
                 break
             text = prompt(job, folder_rel, todo, feedback, cfg)
@@ -261,6 +281,10 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 if not answer:
                     feedback[number] = ["There was no block for this answer. Hand it back numbered as asked."]
                     continue
+                if answer.strip(" .`*") == LEAVE:
+                    feedback.pop(number, None)
+                    item.update(ok=False, left=True, errors=[], warnings=[], answer="")
+                    continue
                 errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called)
                 feedback[number] = errors
                 # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
@@ -272,14 +296,18 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         log_event(conn, job_id, FAILED, f"{err}"[:1500])
         conn.commit()
         return False
-    left = [item for item in items if not item.get("ok")]
-    if left:
-        log_event(conn, job_id, FAILED, f"{len(items) - len(left)} of {len(items)} answers passed the assay. "
-                  f"No answer to {len(left)} passed after {ATTEMPTS} tries; what blocked each is shown under it.")
+    passed, left = sum(bool(item.get("ok")) for item in items), sum(bool(item.get("left")) for item in items)
+    blocked = len(items) - passed - left
+    yours = f" {left} left for you to write; why is shown under it." if left else ""
+    if blocked:
+        log_event(conn, job_id, FAILED, f"{passed} of {len(items)} answers passed the assay. "
+                  f"No answer to {blocked} passed after {ATTEMPTS} tries; what blocked each is shown under it.{yours}")
+    elif left:
+        log_event(conn, job_id, DONE, f"{passed} of {len(items)} answers drafted, each passing the assay.{yours}")
     else:
         log_event(conn, job_id, DONE, summary[:500] or f"Drafted {len(items)} answers, each passing the assay.")
     conn.commit()
-    return not left
+    return not blocked
 
 
 FENCE_TAGS = re.compile(r"</?answer\b[^>]*>", re.I)
@@ -300,7 +328,8 @@ def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
         return item["question"] + (f" ({limit['words']} words)" if "words" in limit else f" ({limit['chars']} characters)" if "chars" in limit else "")
     return {"questions": [{"question": item["question"], "limit": limit_text(item.get("limit")), "pasted": pasted(item),
                            "answer": item["answer"] if item.get("ok") else "", "ok": bool(item.get("ok")),
-                           "errors": item.get("errors") or [], "warnings": item.get("warnings") or []} for item in items],
+                           "left": LEFT_TO_YOU if item.get("left") else "", "errors": item.get("errors") or [],
+                           "warnings": item.get("warnings") or []} for item in items],
             "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
 
 

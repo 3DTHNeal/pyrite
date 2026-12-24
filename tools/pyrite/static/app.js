@@ -5146,7 +5146,8 @@ function answersBlock(job) {
     item.ok ? [h("p", { class: "answer-text" }, item.answer), h("div", { class: "row" }, copy(item.answer)),
       item.warnings.length ? h("ul", { class: "muted" }, item.warnings.map((w) => h("li", {}, w))) : null]
       : item.errors.length ? h("div", { class: "callout bad" }, h("strong", {}, "No answer passed the assay"), h("ul", {}, item.errors.map((e) => h("li", {}, e))))
-        : h("p", { class: "muted" }, "Not drafted yet.")));
+        : item.left ? h("div", { class: "callout info" }, h("strong", {}, "Left for you to write"), h("p", {}, item.left))
+          : h("p", { class: "muted" }, "Not drafted yet.")));
   const run = job.answers_run;
   const status = answering(job) ? h("div", { class: "callout" }, h("strong", {}, "Claude is drafting the answers"),
     h("p", {}, "Each is shown only once it passes the assay. You can close this panel meanwhile."))

@@ -35,7 +35,7 @@ from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from . import aiusage, units
+from . import aiusage, employer_forms, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
@@ -1461,8 +1461,9 @@ def check_text(
     where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
-    question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
-    is blocked, as a resume is, for a term neither your sources nor the posting use. posting is the job's text, when there is one.
+    question, which has no name or contact line and is blocked, as a resume is, for a term your sources don't use, whether
+    the posting, the job's title or the employer's name gives it. It may name the title whole, and the employer only in
+    the wordings employer_forms lists (#744). posting is the job's text, when there is one.
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
     heading source's text, whose titles count as held even when it isn't an approved source. facts is the fact bank's
@@ -1506,6 +1507,7 @@ def check_text(
         errors.append(f"{label} has an unfilled placeholder: {blank[:120]!r}")
     # The draft and everything it's compared with are read the same way.
     text, sources, company, title, posting = (matchable(part) for part in (text, sources, company, title, posting))
+    employer = company  # As given: an answer is held to a long name too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     # Whether each row read here is the row of the same number as written: not when a note ran across rows, say.
@@ -1568,8 +1570,10 @@ def check_text(
         if named:
             errors.append(f"{label} names {named.group(0)!r}, the company you're applying to. A resume names it only "
                           "where your sources do, since anywhere else it reads as your own experience there.")
-    # Judged above, so its words aren't named again as terms, and a company called 3M isn't a number.
-    body = set_aside(body, company)
+    # Judged above, so its words aren't named again as terms, and a company called 3M isn't a number. An answer's is
+    # judged below, once what's denied is set aside.
+    if kind != "answer":
+        body = set_aside(body, company)
     if kind == "letter":
         # Only a letter is dated. A date alone on a line of a resume is a claim, and its numbers are checked.
         body = DATE_LINE.sub(" ", body)
@@ -1583,6 +1587,14 @@ def check_text(
         body = re.sub(pattern, " ", body, flags=re.I)
     for span in disclaimed:
         body = body.replace(span, " ")
+    vocab = vocabulary(sources)
+    ordinary = {w.lower() for w in guard.get("ordinary_words", [])}
+    employer_at: dict[str, list[int]] = {}
+    if kind == "answer":
+        # The name of the employer applied to backs no claim, so it clears only in a wording that asks for the job (#744).
+        employer_at, body = employer_forms.named(employer_forms.clear(body, employer), employer, _legal_core(employer),
+                                                 sources, vocab | ordinary | ORDINARY_CAPS)
+        body = set_aside(body, company)
 
     own = own_links(sources)
     for line in lines:
@@ -1631,7 +1643,6 @@ def check_text(
     errors += binding_errors(cited_text, label, bank, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
-    vocab = vocabulary(sources)
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
     # year's are (#402).
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
@@ -1669,11 +1680,32 @@ def check_text(
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
     plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines()]
     plain = "\n".join(plain_rows)
-    allowed = vocabulary("" if kind == "resume" else f"{company} {title}")
-    allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
+    allowed = (vocabulary(f"{company} {title}") if kind == "letter" else set()) | ordinary
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
     novel = _novel_terms(plain, vocab, allowed)
     rows_at = _row_map(kept, body)
+    if kind == "answer":
+        # A title's words are asked for, as the posting's are, so one that only opens a sentence is known for a name too.
+        posting = f"{posting}\nThe {title}" if title else posting
+        # A word of the employer's name left on its own, as Data is of Contoso Data, is that name too.
+        for word in [word for word in novel if word.lower().strip("+") in vocabulary(employer)]:
+            novel.remove(word)
+            employer_at[word] = [j for j, row in enumerate(plain_rows) if word in _novel_terms(row, vocab, allowed)]
+        # Never told to approve the name: that would let every resume and letter claim it.
+        if employer_at:
+            message = (f"{label} names {', '.join(employer_at)}, the employer you're applying to, which your sources don't. "
+                       "Anywhere else it can read as your own experience, so name it only in these wordings: "
+                       f"{employer_forms.wordings(_legal_core(employer))}.")
+            errors.append(message)
+            if where_out is not None:
+                where_out[message] = {said: None if rows_at is None else [_line_at(given, rows_at[j]) for j in rows]
+                                      for said, rows in employer_at.items()}
+
+    def whole_title(terms: list[str]) -> str:
+        """What a term of an answer that's a word of the job's title is told: the title may be named, but only whole."""
+        if kind != "answer" or not vocabulary(title) & {term.lower().strip("+") for term in terms}:
+            return ""
+        return f" The job's title may be named only whole{'' if _names_a_job(title) else ', before the word role'}: {title!r}."
 
     def note_terms(message: str, terms: list[str], flagged: Callable[[str], list[str]]) -> None:
         """Each term's rows, as the check that flagged it reads each row: its sentences end at a row's end."""
@@ -1685,19 +1717,19 @@ def check_text(
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
         if kind in ("resume", "answer"):
-            message += fix + _title_term_note(plain_rows, novel)
+            message += fix + whole_title(novel) + _title_term_note(plain_rows, novel)
             errors.append(message)
         else:
             warnings.append(message)
         note_terms(message, novel[:15], lambda row: _novel_terms(row, vocab, allowed))
-    borrowed = _borrowed_terms(plain, posting, vocab, allowed, novel) if posting else []
+    borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *employer_at]) if posting else []
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
         # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
         if kind in ("resume", "answer"):
-            message += fix
+            message += fix + whole_title(borrowed)
             errors.append(message)
         else:
             warnings.append(message)
@@ -1841,10 +1873,18 @@ def _title_term_note(rows: list[str], terms: list[str]) -> str:
 
 def _set_aside_title(text: str, title: str, kind: str) -> str:
     """Text with the job's own title blanked out where a draft may name it: anywhere in a letter or an answer, and only
-    on a resume's headline, as what it's applying for. In a resume's bullets its words are claims like any other (#286)."""
+    on a resume's headline, as what it's applying for. In a resume's bullets its words are claims like any other (#286).
+    A title that names no job, such as "Kubernetes", is only its skill, so an answer names it only before "role" (#744)."""
+    if kind == "answer" and title.strip() and not _names_a_job(title):
+        return re.sub(rf"(?<!\w){re.escape(title.strip())}(?=\s+role\b)", " ", text)
     if kind != "resume":
         return set_aside(text, title)
     return "\n".join(set_aside(row, title) if row.strip().startswith("= ") else row for row in text.split("\n"))
+
+
+def _names_a_job(title: str) -> bool:
+    """Whether a title has a role noun in it, "Data Engineer" and not "Data Engineering"."""
+    return bool(_spans(_Words(_title_line(title))))
 
 
 def _title_word(word: str) -> str:

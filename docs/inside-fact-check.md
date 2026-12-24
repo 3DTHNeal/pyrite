@@ -32,7 +32,7 @@ When the job's title or posting asks for AI skills (`review_called_for()`), or a
 4. **Confidential names**, from `forbidden` and the fact bank's "Do not use".
 5. **Unsupported claims**, read by `checks._unsupported()` as `claims.unsupported` reads them but with a plain lack of your own as a denial too (`_lacked()`), then the double-negative checks in `checks.denials()`.
 6. **The name and contact lines**, and a letter's signature.
-7. **Set aside what may change**: the approved contact line, the job's title where a draft may name it, the company, a letter's date line and requisition number, and the words of names and denied claims already judged. A resume that names the company where your sources don't is blocked here, and a letter that names it outside its greeting and closing is warned.
+7. **Set aside what may change**: the approved contact line, the job's title where a draft may name it, the company, a letter's date line and requisition number, and the words of names and denied claims already judged. A resume that names the company where your sources don't is blocked here, and a letter that names it outside its greeting and closing is warned. An answer is blocked for it outside the closed list of wordings in [`employer_forms.py`](../tools/pyrite/employer_forms.py), each of which clears only the name inside it (#744). The prompt and the error both give the wordings from that list, and it doesn't grow: a line outside it is reworded.
 8. **Links and placeholders**, line by line.
 9. **Titles**, with any confirmed lines blanked.
 10. **Binding**, each number to the fact its sentence cites, once the fact bank gives ids. The AI usage review's fact lines, when they're among the sources, are cited by ids of their own, `[#ai-...]`.
@@ -123,7 +123,7 @@ A resume or letter must hold `# <your name>` and, after folding, the exact `@ ` 
 
 ### Specialist terms
 
-**Guards against** an invented skill, or one copied from the posting. [`terms.novel_terms()`](../tools/assay/terms.py) flags a capitalized term, acronym or CamelCase name no source uses; at a sentence's start only an acronym, CamelCase or a title word stands out. `borrowed_terms()` flags the posting's named tools. These block on a resume and on an answer typed into an employer's form, which are claims, and only warn in a letter, which names the role in its own words.
+**Guards against** an invented skill, or one copied from the posting. [`terms.novel_terms()`](../tools/assay/terms.py) flags a capitalized term, acronym or CamelCase name no source uses; at a sentence's start only an acronym, CamelCase or a title word stands out. `borrowed_terms()` flags the posting's named tools. These block on a resume and on an answer typed into an employer's form, which are claims, and only warn in a letter, which names the role in its own words. The words of the job's title and the employer's name are allowed only in a letter: an answer may name the title whole (#744).
 
 ## Worked example: one line of the Globex draft
 
