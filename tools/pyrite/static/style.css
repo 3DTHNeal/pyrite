@@ -1156,3 +1156,19 @@ ul.flagged-lines, .callout ul.flagged-lines { margin: 2px 0 4px; padding-left: 0
 .ai-usage-text { flex: 1; }
 .ai-usage-hidden .ai-usage-text { color: var(--ink-3); text-decoration: line-through; }
 .ai-usage-sources { margin: 0; }
+
+/* My roles: a role to a card, its picks as rows with what moves them at the end. */
+.my-role > summary { cursor: pointer; overflow-wrap: anywhere; }
+.my-role > summary + .stack { margin-top: 10px; }
+.my-role-said { font-size: 13px; }
+.my-role-picks, .my-role-find { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; }
+.my-role-picks { counter-reset: pick; }
+.my-role-picks li, .my-role-find li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: start; padding: 5px 0; border-top: 1px solid var(--line); }
+.my-role-pick { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+ol.my-role-picks li { counter-increment: pick; }
+ol.my-role-picks .my-role-pick::before { content: counter(pick) ". "; color: var(--ink-3); }
+.my-role-why { display: block; }
+.my-role-acts { display: flex; gap: 4px; flex: none; }
+.my-role-find { max-height: 320px; overflow-y: auto; }
+.my-role-suggested:focus { outline: none; }
+.my-role-suggested .my-role-find { max-height: none; }

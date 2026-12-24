@@ -106,6 +106,13 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
             "A thin spot that's true of you is worth a fact.",
      "writes": ()},
+    {"id": "my_roles", "group": "About you", "label": "My roles", "required": False, "fallback": None,
+     "files": ("run_notes",),
+     "meanwhile": "By hand: under a My roles heading in profile/run-notes.md, a heading for each role over its Titles, Lead with "
+                  "and Also use lists.",
+     "why": "What to prioritize from your background for each kind of role you apply for. Drafts lead with it where the "
+            "posting has a use for it.",
+     "writes": ("run-notes.md › My roles",)},
     {"id": "masters", "group": "About you", "label": "Master resume and letter", "required": True, "fallback": None,
      "files": ("resume", "letter"),
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
@@ -403,6 +410,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "blocked": _blocked_summary(cfg),
         "gaps": (bool(found["applications"]), _questions(found)),
         "coverage": _coverage_summary(cfg, texts["facts"]),
+        "my_roles": _my_roles_summary(texts["run_notes"], texts["facts"]),
         "masters": (has_master, master),
         "generic": _generic_summary(),
         "ai_usage": _ai_usage_summary(cfg),
@@ -415,6 +423,19 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),
     }
+
+
+def _my_roles_summary(run_notes: str, facts: str) -> tuple[bool, str]:
+    """The roles with something picked to lead with, and how many picks have lost their fact."""
+    from . import myroles
+
+    roles = [one for one in myroles.read(run_notes) if one["lead"] or one["also"]]
+    if not roles:
+        return False, "Nothing picked yet"
+    among = myroles.options(facts)
+    gone = sum(myroles.find(pick, among) is None for one in roles for pick in (*one["lead"], *one["also"]))
+    names = " · ".join(one["name"] for one in roles[:3]) + ("…" if len(roles) > 3 else "")
+    return True, f"{util.plural(len(roles), 'role')}: {names}" + (f". {util.plural(gone, 'pick')} not in your fact bank" if gone else "")
 
 
 def _generic_summary() -> tuple[bool, str]:

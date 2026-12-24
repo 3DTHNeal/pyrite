@@ -20,12 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from assay import seal
-from assay.factbank import EXCLUDED_SECTION
 
-from . import aiusage, checks, claude_code, confirm, confirmed, factsdoc, pipeline, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, pipeline, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
-from .sections.roles import emphasis_tracks
 
 FOLDER = "applications/generic"
 RECORD = "generic.json"
@@ -35,7 +33,6 @@ INSTRUCTIONS = Path(__file__).parent / "generic.md"
 # Three tries at most, each one Claude run, with room for the builds between them.
 TIME_LIMIT_MINUTES = 60
 COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
-SUBHEADING = re.compile(r"#{3,}[ \t]+(?P<title>.+?)\s*$")
 UNKNOWN = "Profile › Generic resume lists the ones there are, as `pyrite generic --list` does."
 # What the build makes from resume.md: the documents and the .txt for paste boxes.
 BUILT = (".pdf", ".docx", ".txt")
@@ -66,26 +63,9 @@ def _key(prefix: str, label: str, taken: set[str]) -> str:
     return key
 
 
-def _approves_nothing(title: str) -> bool:
-    return bool(EXCLUDED_SECTION.match(title) or confirmed.SECTION.match(title.lower()))
-
-
 def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
-    """The facts under a section, without their ids, leaving out any under a deeper heading that approves nothing,
-    such as a "### Do not use" inside it, which the assay excludes at any level too."""
-    found, skipping = [], False
-    for index in range(section.start + 1, section.end):
-        line = doc.bare(index)
-        heading = SUBHEADING.fullmatch(line)
-        if heading:
-            skipping = _approves_nothing(heading["title"])
-            continue
-        bullet = factsdoc.BULLET.fullmatch(line)
-        if bullet and not skipping:
-            text = factsdoc.split_id(bullet["text"])[0].strip()
-            if text:
-                found.append(text)
-    return found
+    """The facts under a section, without their ids."""
+    return [text for item in doc.items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
 
 
 def leanings() -> list[dict[str, Any]]:
@@ -95,7 +75,7 @@ def leanings() -> list[dict[str, Any]]:
     their ids, or the track's guidance."""
     found: list[dict[str, Any]] = []
     taken: set[str] = set()
-    doc = factsdoc.Doc(COMMENTS.sub("", _read("profile/facts.md")))
+    doc = factsdoc.Doc(factsdoc.approved(_read("profile/facts.md")))
     for section in doc.sections():
         if section.kind != "facts":
             continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
@@ -103,7 +83,7 @@ def leanings() -> list[dict[str, Any]]:
         if lines:
             found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
                           "lines": lines})
-    for name, text in emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
+    for name, text in runnotes.emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
     review = aiusage.fact_lines(root=store.ROOT)
     if review:

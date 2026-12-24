@@ -61,6 +61,7 @@ from . import (
     link,
     mail,
     market,
+    myroles,
     nearby,
     offers,
     options,
@@ -2520,6 +2521,20 @@ def _suggest_facts(body: dict[str, Any]) -> dict[str, Any]:
                                    facts=profile.read("facts"))
 
 
+def _suggest_picks(body: dict[str, Any]) -> dict[str, Any]:
+    """My roles' Suggest picks: one Claude run with no tools that chooses from what the fact bank holds. Nothing is
+    written: taking a pick is an ordinary save of run-notes.md."""
+    if store.IS_EXAMPLE:
+        raise ValueError("The demo doesn't run Claude. In your own workspace, this suggests picks for you to take or leave.")
+    claude = claude_code.find_claude()
+    if not claude:
+        raise ValueError("Claude Code wasn't found on this computer, so it can't suggest picks.")
+    if not claude_code.signed_in(claude):
+        raise ValueError(claude_code.sign_in_help(claude))
+    with closing(connect()) as conn:
+        return myroles.suggest(conn, load_config(), body, profile.read("facts"), profile.read("run_notes"), claude=claude)
+
+
 def _uploaded_text(name, data) -> str:
     """The text of a .docx, PDF or .txt sent base64 in the JSON, read as `pyrite import-resume` reads one. The bytes
     are written to a folder of their own under a fixed name only while they're read."""
@@ -2971,6 +2986,7 @@ PROFILE_WRITES = {
     "/api/findings/allow": _allow_finding,
     "/api/findings/stop": _stop_allowing,
     "/api/profile/suggest-facts": _suggest_facts,
+    "/api/profile/suggest-picks": _suggest_picks,
     "/api/work-search/rule": worksearch.save_rule,
 }
 

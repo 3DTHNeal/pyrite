@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from assay.binding import fact_ids
-from assay.factbank import EXCLUDED_SECTION, FACT_ID
+from assay.factbank import CONTACT_SECTION, EXCLUDED_SECTION, FACT_ID, split_sections, uncommented
 
 from . import confirmed
 
@@ -54,6 +54,15 @@ def new_id(wording: str, taken: set[str]) -> str:
         found, n = f"{base}-{n}", n + 1
     taken.add(found)
     return found
+
+
+def approved(text: str) -> str:
+    """The fact bank without what a draft may not claim, as the assay reads it: its comments, and everything under Do not
+    use, Unsupported, Confirmed lines or Contact at any level of heading, with the headings below those."""
+    text = uncommented(text)
+    for title in (EXCLUDED_SECTION, confirmed.SECTION, CONTACT_SECTION):
+        text = split_sections(text, title)[0]
+    return text
 
 
 class FactsError(ValueError):

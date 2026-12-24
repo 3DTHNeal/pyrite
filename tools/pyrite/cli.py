@@ -488,7 +488,9 @@ def stop_on_signals() -> Iterator[None]:
         return
 
     def stop(signum, frame):
-        raise SystemExit(128 + signum)
+        ended = SystemExit(128 + signum)
+        if not claude_code.starting.hold(ended):
+            raise ended
     before = {}
     for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
         signum = getattr(signal, name, None)

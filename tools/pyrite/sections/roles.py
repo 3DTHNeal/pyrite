@@ -4,12 +4,9 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, phrases, score, store, tomledit, workspace
+from .. import discover, factsdoc, myroles, phrases, runnotes, score, store, tomledit, workspace
 from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
 
-# The "**Emphasis by track:**" bullet in run-notes.md, and one track's line under it: "  - *AI systems:* the agents lead."
-EMPHASIS = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+\*\*Emphasis by track:?\*\*:?")
-EMPHASIS_LINE = re.compile(r"(?P<lead>[ \t]+[-*][ \t]+)\*(?P<name>[^*\r\n]+?):?\*:?[ \t]*(?P<text>.*)")
 # The "**Roles so far:**" bullet in run-notes.md, prose about the kinds of role you've gone for.
 ROLES_SO_FAR = re.compile(r"(?P<head>(?P<indent>[ \t]*)[-*][ \t]+\*\*Roles so far:?\*\*:?)(?P<text>.*)")
 # What [scoring] lists the section edits, as it names them. Each is matched as whole words, in any case.
@@ -113,38 +110,10 @@ def _points(raw, what: str, least: int = 0) -> int:
     return int(number)
 
 
-def _emphasis(text: str) -> dict[str, Any]:
-    """The Emphasis by track bullet in run-notes.md: its line, where the lines under it end, how they start, and each
-    track's line and text by name."""
-    doc = factsdoc.Doc(text)
-    for index in range(len(doc.lines)):
-        match = EMPHASIS.match(doc.bare(index))
-        if not match:
-            continue
-        tracks: dict[str, tuple[int, str]] = {}
-        lead = ""
-        end = index + 1
-        while end < len(doc.lines) and doc.bare(end).strip() and \
-                len(doc.bare(end)) - len(doc.bare(end).lstrip()) > len(match["indent"]):
-            line = EMPHASIS_LINE.fullmatch(doc.bare(end))
-            if line:
-                tracks.setdefault(line["name"].strip(), (end, line["text"].strip()))
-                lead = lead or line["lead"]
-            end += 1
-        return {"line": index, "end": end, "lead": lead or f"{match['indent']}  - ", "tracks": tracks}
-    return {"line": None, "end": len(doc.lines), "lead": "  - ", "tracks": {}}
-
-
-def emphasis_tracks(text: str) -> list[tuple[str, str]]:
-    """Each track under Emphasis by track in run-notes.md, as its name and what it says to lead with, in order."""
-    found = _emphasis(text)["tracks"]
-    return [(name, said) for name, (_, said) in sorted(found.items(), key=lambda item: item[1][0])]
-
-
 def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], removed: list[str]) -> tuple[str, int]:
     """run-notes.md with each track's line under Emphasis by track renamed, changed, added or taken out to match.
     `kept` is each track's old name (None for a new one), its name now, and its emphasis, or None to leave it as is."""
-    found = _emphasis(text)
+    found = runnotes.emphasis(text)
     lines = found["tracks"]
     doc = factsdoc.Doc(text)
     plan = Plan()
@@ -163,7 +132,7 @@ def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], rem
             plan.delete(line, line + 1)
             count += 1
         elif new != old or want != was:
-            match = EMPHASIS_LINE.fullmatch(doc.bare(line))
+            match = runnotes.LINE.fullmatch(doc.bare(line))
             assert match is not None  # It was found by this pattern.
             plan.set(line, f"{match['lead']}*{new}:* {want}")
             count += 1
@@ -177,7 +146,7 @@ def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], rem
     if adds and found["line"] is None:
         if not text.strip():
             return "# Run notes\n\n- **Emphasis by track:**\n" + "".join(f"  - {line}\n" for line in adds), count
-        doc.insert(len(doc.lines), ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
+        runnotes.append(doc, ["- **Emphasis by track:**", *(f"  - {line}" for line in adds)])
     return doc.render(), count
 
 
@@ -212,12 +181,12 @@ def _roles_so_far_set(text: str, want: str) -> tuple[str, int]:
     elif not text.strip():
         return f"# Run notes\n\n- **Roles so far:** {want}\n", 1
     else:
-        at, indent = len(doc.lines), ""
-        line = _emphasis(text)["line"]
-        heading = EMPHASIS.match(doc.bare(line)) if line is not None else None
+        line = runnotes.emphasis(text)["line"]
+        heading = runnotes.BULLET.match(doc.bare(line)) if line is not None else None
         if heading:
-            at, indent = line, heading["indent"]
-        doc.insert(at, [f"{indent}- **Roles so far:** {want}"])
+            doc.insert(line, [f"{heading['indent']}- **Roles so far:** {want}"])
+        else:
+            runnotes.append(doc, [f"- **Roles so far:** {want}"])
     return doc.render(), 1
 
 
@@ -321,7 +290,7 @@ def _track_form(raws, old_tracks: list[Any], industries: list[str]) -> list[dict
             raise ValueError(f"There are two role types called “{name}”.")
         if not titles and not patterns:
             raise ValueError(f"{name} needs at least one job title, or it takes no postings at all.")
-        emphasis = raw.get("emphasis")
+        lead = raw.get("emphasis")
         had = _strings(old.get("industries"))
         limited = _track_industries(raw["industries"], had, industries) if "industries" in raw else had
         if index is not None:
@@ -332,7 +301,7 @@ def _track_form(raws, old_tracks: list[Any], industries: list[str]) -> list[dict
             "titles": _ordered(_strings(old.get("titles")), titles), "title": _ordered(before, patterns),
             "industries": _ordered(had, limited),
             "needs_level": bool(raw.get("needs_level", old.get("needs_level", False))),
-            "emphasis": None if emphasis is None else _one_line(emphasis, f"What {name} drafts lead with"),
+            "emphasis": None if lead is None else _one_line(lead, f"What {name} drafts lead with"),
         })
     # Taking off the last one would drop every posting. A new workspace starts with none, which is no change of yours.
     if not wanted and old_tracks:
@@ -473,8 +442,8 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
 def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
     """The role types and [scoring] lists as the section edits them, with each track's emphasis and the Roles so far
     line from run-notes.md, and the industries a role type can be limited to."""
-    found = _emphasis(texts["run_notes"])
-    emphasis = found["tracks"]
+    found = runnotes.emphasis(texts["run_notes"])
+    leads = found["tracks"]
     scoring = _table(cfg, "scoring")
     tracks = []
     for index, track in enumerate(_tracks(cfg)):
@@ -483,7 +452,7 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
             tracks.append({"index": index, "name": name, "titles": _strings(track.get("titles")),
                            "patterns": _strings(track.get("title")), "needs_level": bool(track.get("needs_level")),
                            "industries": _strings(track.get("industries")),
-                           "emphasis": emphasis[name][1] if name in emphasis else ""})
+                           "emphasis": leads[name][1] if name in leads else ""})
     return {
         "tracks": tracks,
         **{key: _strings(scoring.get(key)) for key in TITLE_LISTS},
@@ -571,6 +540,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         old_names = {i: str(t.get("name", "")) for i, t in enumerate(_tracks(cfg)) if isinstance(t, dict)}
         moves = [(old_names.get(w["index"]) if w["index"] is not None else None, w["name"], w["emphasis"]) for w in wanted]
         out["run_notes"], said = _set_emphasis(texts["run_notes"], moves, removed)
+        out["run_notes"], clash = myroles.renamed(out["run_notes"], {old: new for old, new, _ in moves if old and old != new})
+        notes += clash
         count += said
     if "roles_so_far" in edits:
         out["run_notes"], said = _roles_so_far_set(out["run_notes"], _one_line(edits["roles_so_far"], "Roles so far"))
