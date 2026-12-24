@@ -218,6 +218,8 @@ class Base(unittest.TestCase):
     def add(self, **kw):
         ts = store.now()
         fields = {"source_key": "greenhouse:acme", "source_id": "1", "company": "Acme", "title": "Staff Firmware Engineer",
+                  # As a board sends one: a posting with no text at all is one no run can judge (#808).
+                  "description": "What the job is.",
                   "first_seen": ts, "last_seen": ts, "status": "new", "status_changed_at": ts, **kw}
         cols = ", ".join(fields)
         marks = ", ".join("?" * len(fields))

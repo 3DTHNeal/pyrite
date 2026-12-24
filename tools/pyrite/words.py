@@ -158,6 +158,11 @@ def queue(data: dict[str, Any]) -> str:
     if data["stopped_retrying"]:
         ids = ", ".join(f"#{job_id}" for job_id in data["stopped_retrying"])
         lines.append(f"Stopped retrying after failing the fact check too often: {ids}.")
+    yours = data.get("left_to_you") or []
+    if yours:
+        ids = ", ".join(f"#{job_id}" for job_id in yours[:NAMED])
+        more = f" and {len(yours) - NAMED:,} more" if len(yours) > NAMED else ""
+        lines.append(f"Left to you to judge: {ids}{more}. To do on the dashboard says why.")
     held = data.get("held_back") or []
     if held:
         ids = ", ".join(f"#{job_id}" for job_id in held[:NAMED])
@@ -181,6 +186,7 @@ EVENT_NAMES = {
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
     "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
+    "no_verdict": "No clear verdict", "no_text": "No text to judge",
     "limit_cut": "Next try left for the next run",
     "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.

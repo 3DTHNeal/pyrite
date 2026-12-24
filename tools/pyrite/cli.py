@@ -158,6 +158,8 @@ def cmd_queue(args, conn):
         "stopped_retrying": found["stuck"],
         # Left out of this run by your dealbreakers: prospects it won't judge and drafts it won't write, by id.
         "held_back": found["held"],
+        # Prospects no run can judge, with no text or no clear verdict from Claude twice, by id.
+        "left_to_you": [j["id"] for j in found["yours"]],
         "to_triage": [trim(j) for j in found["to_triage"]],
         "to_tailor": [trim(j) for j in found["to_tailor"]],
         # What came back from earlier applications, with the gaps each one's notes named, for weighing what's in to_triage.
