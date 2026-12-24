@@ -88,9 +88,9 @@ function profileDrafter(ctx, show) {
         done = settled = null;
         if (profileSettling === settle) profileSettling = null;
         // The footer was drawn while this answer was awaited, so it showed Discard and Save. With nothing left
-        // waiting, it's drawn again: Skip for now or Continue when there's nothing to save. A preview that failed
-        // leaves it as it was, so a press doesn't move on and leave the refused edits behind without a word.
-        if (good && current() && ctx.typing) ctx.typing();
+        // waiting, it's drawn again: Skip for now or Continue when there's nothing to save. After a refusal the edits
+        // still count as unsaved, so it keeps Save, and a press doesn't move on and leave them behind without a word.
+        if (current() && ctx.typing) ctx.typing();
       }
     }
   };
@@ -1036,7 +1036,8 @@ function profileFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     // Typed and not worked out yet, or refused: either way it isn't saved, and isn't no changes.
     const typing = !count && profileTyping();
-    profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes" : built ? "No changes" : "Nothing to save here");
+    // While the count is on its way the words stay, so a screen reader hears one message for a press, not two (#715).
+    if (!(typing && profileSettling)) profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes" : built ? "No changes" : "Nothing to save here");
     status.classList.toggle("dirty", Boolean(count) || typing);
     const from = profileFrom(step);
     discard.hidden = !count && !typing;
@@ -1078,7 +1079,7 @@ function profileSetupFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
-    profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes"
+    if (!(typing && profileSettling)) profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes"
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
         : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "");
     status.classList.toggle("dirty", Boolean(count) || typing);

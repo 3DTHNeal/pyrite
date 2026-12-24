@@ -9,3 +9,9 @@
 - **Symptom:** adversarial review measured a form 186 pixels wide at a 1600 pixel window with a job's panel pinned.
 - **Cause:** the rule that puts the notes under the form read the window's width, not the section's.
 - **Rule:** proposed: **Measure the box, not the window.** A layout that shares the window with a panel decides by its own width, with a container query.
+
+### 2026-12-24 The footer said two things for one press
+
+- **Symptom:** `test_profile_said` failed in CI: a screen reader heard "Unsaved changes" and then "1 unsaved change" after one Keep.
+- **Cause:** the new words for an edit not saved were put in a live region while the count was still being worked out, and the pull request was opened before the full run had reached that test.
+- **Rule:** Pre-review sweep: finish the full run before opening a pull request, and run the live region tests after a change to what a footer says.
