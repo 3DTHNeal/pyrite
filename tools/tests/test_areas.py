@@ -2,6 +2,7 @@
 place you'd move to; and near home a role type takes titles it leaves out elsewhere. The Census list is the few places
 below, so nothing is downloaded."""
 import json
+import os
 import tempfile
 import unittest
 import unittest.mock as mock
@@ -115,8 +116,11 @@ class Area(WithPlaces):
         self.assertEqual(self.kind("Naperville, IL", places=["Chicago, IL"]), "out")
         before = score.settings_used(cfg)
 
+        when = (self.folder / "places.tsv").stat().st_mtime_ns
+
         def again(kind):
             (self.folder / "places.tsv").write_text(fresh + "WI\tVerona city\t42.98\t-89.53\t7.0\n", encoding="utf-8")
+            os.utime(self.folder / "places.tsv", ns=(when, when))  # As Windows can write two a moment apart.
             return self.folder / "places.tsv"
         with mock.patch.object(nearby, "fetch", side_effect=again) as fetch:
             nearby.ensure_for(cfg)
@@ -126,6 +130,15 @@ class Area(WithPlaces):
         # What was left out by the old list is read again.
         self.assertNotEqual(score.settings_used(cfg), before)
         self.assertIsNone(score.settings_judged(before))
+
+    def test_a_list_changed_within_a_tick_of_the_clock_is_read_again(self):
+        # Windows can give two writes a moment apart the same time, so the time alone can't tell a new list from the old.
+        file = self.folder / "places.tsv"
+        when = file.stat().st_mtime_ns
+        self.assertEqual(self.kind("Verona, WI", places=["Madison, WI"]), "out")
+        file.write_text(PLACES + "WI\tVerona city\t42.98\t-89.53\t7.0\n", encoding="utf-8")
+        os.utime(file, ns=(when, when))
+        self.assertEqual(self.kind("Verona, WI", places=["Madison, WI"]), "local")
 
     def test_a_list_kept_before_it_had_sizes_still_measures(self):
         old = "\n".join("\t".join(line.split("\t")[:4]) for line in PLACES.splitlines()) + "\n"

@@ -6,7 +6,6 @@ import io
 import json
 import re
 import subprocess
-import time
 import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta
@@ -371,11 +370,11 @@ class TheList(Sent):
 
     def test_a_long_line_takes_linear_time(self):
         for piece in ("check ", ", to ", "to be ", "internal ", "needs to ", "double-", "estimate "):
+            def read(times, piece=piece):
+                outreach.QUALIFIED.search("Built " + piece * times)
+                outreach.UNFINISHED.search("Built " + piece * times)
             with self.subTest(piece):
-                started = time.perf_counter()
-                outreach.QUALIFIED.search("Built " + piece * 40_000)
-                outreach.UNFINISHED.search("Built " + piece * 40_000)
-                self.assertLess(time.perf_counter() - started, 1)
+                support.assert_linear(self, read, 10_000)
 
     BUILT = "- Built the boot loader for the dosing pump"
 

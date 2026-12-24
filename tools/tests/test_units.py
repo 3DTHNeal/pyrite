@@ -1,9 +1,8 @@
 """The right number in another unit, "42 ms" where the facts say 42 s, is warned about with the fact quoted (#261). The
 same amount said another way, "42 seconds" for 42 s or "0.5 s" for 500 ms, isn't. A unit is read from a closed table."""
-import time
 import unittest
 
-from support import SOURCES
+from support import SOURCES, assert_linear
 
 import test_title_corpus as corpus
 from pyrite import checks, units
@@ -233,14 +232,10 @@ class AnotherUnit(unittest.TestCase):
 
     def test_a_long_line_takes_linear_time(self):
         for piece in ("2 TB of logs ", "2 TB of a ", "42 s down ", "cut 42 seconds ", "cut by 42 seconds ", "42 down to ", "42 ms ", "42 to ", "42-", "9 a ", "42 requests planner served per ", "42 ms to 9 ms and ", "9/"):
+            def read(size, piece=piece):
+                checks.count_warnings("- " + piece * (size // len(piece)), FACTS, "Resume")
             with self.subTest(piece):
-                timed = []
-                for size in (4000, 16000):
-                    line = "- " + piece * (size // len(piece))
-                    start = time.perf_counter()
-                    checks.count_warnings(line, FACTS, "Resume")
-                    timed.append(time.perf_counter() - start)
-                self.assertLess(timed[1], max(12 * timed[0], 0.5))
+                assert_linear(self, read, 4000)
 
 
 class TheRightAmountOfAnotherThing(unittest.TestCase):

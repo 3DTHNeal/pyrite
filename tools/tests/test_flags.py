@@ -7,12 +7,11 @@ import copy
 import io
 import json
 import re
-import time
 import tomllib
 import unittest
 import unittest.mock as mock
 
-from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwaway workspace before it loads.
+from support import CFG, WORKSPACE_TODOS, Base, assert_linear  # Also points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import cli, dealbreakers, doctor, phrases, pipeline, score, server, store
 from pyrite.sections import roles
@@ -346,14 +345,13 @@ class Families(unittest.TestCase):
 
     def test_a_long_line_is_read_quickly(self):
         # A posting can be one line of many thousand words, and each flag reads the whole of it.
-        lines = ("we do not offer visa " * 3000, "not " * 15000, "U.S. " * 12000, "without the need for " * 3000,
-                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000, "we may sponsor a visa " * 3000, "Neither we " * 6000)
-        for label, regex, _points in CFG["scoring"]["flags"]:
-            for line in lines:
-                with self.subTest(label=label, line=line[:20]):
-                    start = time.process_time()
-                    phrases.search(regex, line)
-                    self.assertLess(time.process_time() - start, 1.0)
+        for piece in ("we do not offer visa ", "not ", "U.S. ", "without the need for ", "sponsorship for the ", "a", "we can will also ",
+                      "we may sponsor a visa ", "Neither we "):
+            def read(size, piece=piece):
+                for _label, regex, _points in CFG["scoring"]["flags"]:
+                    phrases.search(regex, piece * (size // len(piece)))
+            with self.subTest(piece):
+                assert_linear(self, read, 15_000)
 
 
 class Names(unittest.TestCase):

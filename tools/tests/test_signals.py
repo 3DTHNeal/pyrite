@@ -1,7 +1,6 @@
 """Deadlines that pass on a job or put the decision first, pay against your floor and similar roles, skills asked for
 longer than they've existed, and roles that rarely come up nearby."""
 import json
-import time
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -9,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
+from support import CFG, Base, assert_linear  # Also sets up the throwaway workspace every path points into.
 
 from pyrite import daily, deadline, discover, pay, pipeline, score, server, signals, skillage, sources, store
 
@@ -342,11 +341,13 @@ class Pay(unittest.TestCase):
         self.assertEqual(sources.find_comp("We are 50 - 100 EUR-based staff"), "")
         self.assertIsNone(pay.parse("50 - 100 EUR-based"))
         # A long run of figures spaced as thousands is read in time, not once from every figure in it.
-        started = time.process_time()
-        for text in ("1" + " 000" * 20000, "€1" + " 000" * 20000 + " x", "EUR 1" + " 000" * 20000 + " x"):
-            sources.find_comp(text)
-            pay.parse(text)
-        self.assertLess(time.process_time() - started, 2)
+        for start, end in (("1", ""), ("€1", " x"), ("EUR 1", " x")):
+            def read(times, start=start, end=end):
+                text = start + " 000" * times + end
+                sources.find_comp(text)
+                pay.parse(text)
+            with self.subTest(start):
+                assert_linear(self, read, 5000)
 
     def test_a_number_before_a_range_isnt_its_pay(self):
         # #359: a sign that opens the next range was read as trailing the number before it.

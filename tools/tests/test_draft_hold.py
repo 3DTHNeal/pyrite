@@ -172,7 +172,7 @@ class AHoldWhoseWorkHasEnded(Hold):
         other = self.ends_busy()
         started = time.monotonic()
         drafthold.holder(self.conn, self.job)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, store.BUSY_SECONDS / 2)
         self.assertEqual(self.conn.execute("PRAGMA busy_timeout").fetchone()[0], store.BUSY_SECONDS * 1000)
         other.execute("ROLLBACK")
         self.conn.execute("UPDATE jobs SET notes = 'Mine.' WHERE id = ?", (self.job,))

@@ -2,7 +2,6 @@
 Nothing is written until the person saves the lines they kept, through the Profile tab's usual save."""
 import base64
 import json
-import time
 import unittest.mock as mock
 from pathlib import Path
 
@@ -382,16 +381,18 @@ class Vet(Base):
         self.assertEqual(found["suggestions"][0]["quote"], "I did not build the test rig myself, the vendor did.")
 
     def test_a_long_document_is_vetted_quickly(self):
-        source = "I never designed, " * 3000 + "built the test rig from 9 days to 4 days"
-        start = time.monotonic()
-        self.vet(answer([{"text": "Built the test rig", "quote": "built the test rig"}] * factsuggest.MAX_SUGGESTIONS), source=source)
-        self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "never designed, I never designed, built the"}
-                         for n in range(factsuggest.MAX_SUGGESTIONS)]), source=source)
+        def read(times):
+            source = "I never designed, " * times + "built the test rig from 9 days to 4 days"
+            self.vet(answer([{"text": "Built the test rig", "quote": "built the test rig"}] * factsuggest.MAX_SUGGESTIONS), source=source)
+            self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "never designed, I never designed, built the"}
+                             for n in range(factsuggest.MAX_SUGGESTIONS)]), source=source)
+        support.assert_linear(self, read, 750)
+
         # And one that hopes for the same thing over and over in one sentence.
-        source = "I want to design, build and test rig " * 1600
-        self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "build and test rig I want"} for n in range(factsuggest.MAX_SUGGESTIONS)]),
-                 source=source)
-        self.assertLess(time.monotonic() - start, 20)
+        def hoped(times):
+            self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "build and test rig I want"} for n in range(factsuggest.MAX_SUGGESTIONS)]),
+                     source="I want to design, build and test rig " * times)
+        support.assert_linear(self, hoped, 400)
 
     def test_a_section_that_would_approve_nothing_is_left_for_the_person_to_choose(self):
         found = self.vet(answer([{"text": "Mentored 3 interns", "section": "Do not use", "quote": "Mentored 3 interns."}]))

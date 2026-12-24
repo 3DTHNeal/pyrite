@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -1054,11 +1053,11 @@ class Editor503(support.ProfileSection):
         # A form is at most MAX_PATHS to a list, so one far longer is refused as soon as it's past that, not after
         # comparing every entry with every other.
         for key, item in (("authors", "a{}@example.com"), ("repos", "~/code/{}")):
-            with self.subTest(key=key):
-                started = time.process_time()
+            def read(size, key=key, item=item):
                 with self.assertRaisesRegex(ValueError, f"at most {aiusage.MAX_PATHS}"):
-                    self.draft("ai_usage", {key: [item.format(n) for n in range(20_000)]})
-                self.assertLess(time.process_time() - started, 2)
+                    self.draft("ai_usage", {key: [item.format(n) for n in range(size)]})
+            with self.subTest(key=key):
+                support.assert_linear(self, read, 5000)
 
 
 class SealedEditor503(Reviewed):
