@@ -56,6 +56,7 @@ from . import (
     gaps,
     guide,
     health,
+    inbox,
     interviews,
     launch,
     link,
@@ -1077,6 +1078,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])
+        # Mail that may be replies, past what one check reads.
+        source["note"] = (inbox.unread_note(conn) if source["source_key"] == inbox.SOURCE_KEY and not source["last_error"] else "") or None
         # A board whose feed says it isn't there any more: what that means, for the Sources tab to say beside the error.
         kind = source["source_key"].split(":", 1)[0]
         source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"])) or None

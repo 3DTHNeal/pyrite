@@ -45,46 +45,104 @@ FOOTER_LINE = re.compile(
 )
 
 # A sentence that says what may happen later, as receipts do: "if you're selected for an interview, we'll be in
-# touch". Rejection and response words in it don't count.
-CONDITIONAL = re.compile(r"\b(?:if|unless|whether|should (?:you|your|we|there)|once (?:we|our|the)|in the event)\b", re.I)
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
-REJECTION_TEXT = re.compile(
-    r"\b(?:unfortunately|regret (?:to|that)|not (?:to )?(?:be )?(?:move|moving|proceed|proceeding|advance|advancing) forward"
-    r"|(?:pursue|pursuing|move forward with|moving forward with|proceed with|proceeding with|selected|chosen|go with|going with)"
-    r" (?:other|another|a different|more qualified) (?:candidates?|applicants?|individuals?)"
-    r"|other (?:candidates|applicants) (?:whose|who)|(?:decided|chosen|elected|opted) not to"
-    r"|(?:position|role|requisition|opening) (?:has|have) (?:now )?been (?:filled|closed|cancell?ed)"
-    r"|no longer (?:being )?(?:considered|under consideration|in consideration|moving forward)"
-    r"|(?:have|has) not been selected|were not selected|not been successful|(?:was|were) unsuccessful"
-    r"|will not be (?:moving|proceeding|advancing|offering|extending|able to offer)|not (?:a|the right) (?:fit|match) for)\b",
+# touch". Rejection and response words in it don't count. "Let me know if Tuesday works" isn't one: it asks you something.
+CONDITIONAL = re.compile(r"\b(?:(?<!let me know )(?<!let us know )if|unless|until|whether|should (?:you|your|we|there)"
+                         r"|once (?:we|our|the)|in the event)\b", re.I)
+# Where a clause ends before an "if": "we won't be moving forward, but if another role comes up" turns you down all the
+# same, while "we can't move forward if you don't reply" doesn't.
+CLAUSE_END = re.compile(r"[;,\u2013\u2014]|\b(?:and|but|so)\b", re.I)
+# What receipts say of every applicant, which is nothing about yours: "we regret that we can't reply to each candidate",
+# "only candidates selected for an interview will be contacted".
+ABOUT_EVERYONE = re.compile(
+    r"\b(?:reply|respond|write|get back|feedback|updates?)\b[^.\n]{0,15}\b(?:(?:each|every|all) (?:\w+ )?(?:candidate|applicant|application|person)s?"
+    r"|everyone|individually)\b"
+    r"|\b(?:candidates?|applicants?|those)\b[^.\n]{0,60}\bwill (?:only |then )?be (?:contacted|notified|informed|invited)\b",
     re.I,
 )
+# A promise to write later, which receipts make of everyone. "We'd like to talk about next steps" isn't one.
+LATER_NEXT_STEPS = re.compile(
+    r"(?:\bwill|'ll)\b[^.\n]{0,60}\b(?:in touch|contact|reach out|get back|follow up|update)\b[^.\n]{0,40}\bnext steps?\b", re.I)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+# A line that plain-text mail broke at its margin, in the middle of a sentence.
+WRAPPED = re.compile(r"(?<![.!?:\n])\n(?=[a-z])")
+
+_NOT = r"(?:\w+n't|not|cannot|unable|never)"
+_GO = (r"(?:mov(?:e|ed|ing)|proceed(?:ed|ing)?|go(?:ing|ne)?|went|advanc(?:e|ed|ing)|progress(?:ed|ing)?|continu(?:e|ed|ing)"
+       r"|pursu(?:e|ed|ing))")
+_TAKE = rf"(?:{_GO}|tak(?:e|en|ing)|consider(?:ed|ing)?)"
+_PICK = r"(?:select(?:ed|ing)?|cho(?:ose|sen|osing)|hir(?:e|ed|ing)|appoint(?:ed|ing)?)"
+_SOMEONE = r"(?:candidates?|applicants?|individuals?)"
+_OTHER = rf"(?:someone else|(?:other|another|a different|(?:a )?(?:more|better) (?:\w+ )?(?:qualified|suited|suitable)) {_SOMEONE})"
+_ROLE = r"(?:position|role|requisition|opening|vacancy|job)"
+# The ways a rejection is said, by what it says happened. tools/tests/mail_wordings.py has the mails these are held to:
+# add a wording there, with one on the other side that it mustn't catch, before changing one here.
+REJECTION_TEXT = re.compile(
+    r"\b(?:"
+    # You aren't going forward: "won't be moving forward", "unable to proceed with your application".
+    rf"{_NOT}(?: (?:to|be|been|able|going|in a position|currently))* {_TAKE}\b[^.\n]{{0,40}}?"
+    r"\b(?:(?<!look )(?<!looking )forward|ahead(?! of)|further(?! (?:details?|information|questions?))|next (?:stage|round|step))"
+    rf"|{_NOT}(?: (?:to|be|been|able|going))* {_TAKE}(?: with)? your (?:application|candidacy)"
+    r"|will not be (?:moving|proceeding|advancing|offering|extending|able to offer)"
+    r"|(?:not able|unable|cannot|can't)(?: to)? offer you (?:an? |the |this )?(?:interview|position|role|job|place)"
+    r"|(?:decided|chosen|elected|opted) (?:not to|against)"
+    # You weren't picked: "was not selected", "haven't been shortlisted".
+    rf"|{_NOT} (?:been )?(?:selected|chosen|shortlisted|successful|made it (?:through|to))|(?:was|were|is|been) unsuccessful"
+    r"|no longer (?:being )?(?:considered|under consideration|in consideration|moving forward)"
+    # Someone else was: "with another candidate", "candidates whose experience more closely matches".
+    rf"|(?:{_GO}|{_PICK})(?: (?:forward|ahead|on))?(?: (?:with|to))? {_OTHER}"
+    rf"|(?:{_GO}|{_PICK})(?: (?:forward|ahead|on))?(?: (?:with|to))? (?:candidates|applicants) (?:whose|who|that)\b[^.\n]{{0,60}}?"
+    r"\b(?:more|better|closer|stronger)"
+    rf"|other (?:candidates|applicants) (?:whose|who)|{_OTHER} (?:has|have|was|were) (?:been )?(?:offered|{_PICK})"
+    rf"|(?:offered|filled|given) (?:the|this|that|our) {_ROLE} (?:to|with) {_OTHER}"
+    # The job is gone: "has been filled", "we have closed this requisition".
+    rf"|{_ROLE} (?:has|have) (?:now |since |already )?been (?:filled|closed|cancell?ed)|(?:filled|closed|cancell?ed) (?:the|this|that|our) {_ROLE}"
+    rf"|{_ROLE}\b[^.\n]{{0,60}}? (?:is|are) no longer (?:available|open)|no longer (?:hiring|recruiting) for"
+    # It isn't a match: "a different direction", "isn't the right fit".
+    rf"|(?:{_GO}|headed|heading) (?:in )?a different direction|{_NOT} (?:be )?(?:a|the) (?:right |good |strong |best |close )?(?:fit|match) for"
+    r"|(?:qualifications|experience|background|skills|profile)\b[^.\n]{0,20}? (?:do|does|did)(?: not|n't) (?:\w+ )?(?:match|meet|align|fit)"
+    r")\b",
+    re.I,
+)
+# Bad news of some kind. Alone it's most likely a rejection; beside a response's words it may be a call that has to
+# move, so then neither is claimed.
+BAD_NEWS = re.compile(r"\b(?:unfortunately|regret (?:to|that)|sorry to (?:say|tell|inform|let))\b", re.I)
 RESPONSE_TEXT = re.compile(
     r"\b(?:interview\w*|schedul\w+|availability|are you (?:free|available)|available (?:for|to) (?:a|an|chat|talk|speak|meet|connect)"
     r"|(?:phone|video|recruiter|initial|intro\w*|screening) (?:screen|call|chat|conversation|meeting)"
     r"|(?:speak|talk|chat|meet|connect) with you|set up (?:a |some )?(?:time|call|meeting|chat)|calendly|book (?:a |some )?time"
-    r"|time to (?:chat|talk|connect|speak|meet)|offer (?:letter|of employment)|(?:pleased|happy|excited|delighted) to (?:offer|extend|invite)"
+    r"|time to (?:chat|talk|connect|speak|meet)|(?:like|love|want) to (?:talk|speak|chat|meet|connect|invite you)"
+    r"|do you have (?:a few|a|some|\d+) (?:minutes?|moment|time)"
+    r"|offer (?:letter|of employment)|(?:pleased|happy|excited|delighted) to (?:offer|extend|invite)"
     r"|next (?:round|stage|steps?)|to offer you|(?:take-?home|technical|coding|skills?) (?:assessment|exercise|challenge|test)"
     r"|(?:move|moving|advance|advancing) (?:you|your (?:application|candidacy)) (?:forward|to)|a few questions for you)\b",
+    re.I,
+)
+# Mail about the account you made to apply, which no company writes by hand and which can come at any time.
+ACCOUNT_SUBJECT = re.compile(
+    r"\b(?:reset (?:your )?password|password reset|verify your (?:email|account)|verification code|one[- ]time (?:pass)?code"
+    r"|(?:sign[- ]in|security|access) code)\b",
     re.I,
 )
 # Automatic mail that every application sets off, which isn't anyone answering.
 RECEIPT_SUBJECT = re.compile(
     r"\b(?:successfully (?:applied|submitted)|thanks? (?:you )?for applying|thanks? (?:you )?for (?:submitting )?your application"
-    r"|application (?:was )?(?:received|submitted|complete|confirmation)|received your application|got your application"
-    r"|reset (?:your )?password|password reset|verify your (?:email|account)|verification code|one[- ]time (?:pass)?code"
-    r"|(?:sign[- ]in|security|access) code)\b",
+    r"|application (?:was )?(?:received|submitted|complete|confirmation)|received your application|got your application)\b"
+    rf"|{ACCOUNT_SUBJECT.pattern}",
     re.I,
 )
-# "Thank you for your interest" is a receipt as often as a rejection. It counts as a receipt only when the message's
-# own text is at hand and says neither, since header-only mail can't tell the two apart.
-INTEREST_SUBJECT = re.compile(r"\bthanks? (?:you )?for your interest\b", re.I)
+_MATCHES = (r"if (?:your|you(?:'re| are)|there(?:'s| is)|it's|we (?:feel|think|believe|decide|find))\b[^.\n]{0,60}"
+            r"\b(?:match(?:es)?|fit|selected|shortlisted)")
+_PROMISE = r"(?:\bwill|'ll)\b[^.\n]{0,30}\b(?:in touch|contact|reach out|get back|let you know|hear)"
+# What only a receipt says. "Thank you for applying" isn't here, since most rejections open with it.
 RECEIPT_TEXT = re.compile(
-    r"\b(?:(?:have |has )?received your (?:application|resume|submission)|thanks? (?:you )?for (?:applying|your application|submitting)"
-    r"|application (?:has been |was |is )?(?:received|submitted|complete)|(?:will|we'll|to) (?:carefully |now )?review your"
-    r" (?:application|resume|qualifications|background|experience|submission)|(?:is|are) (?:currently )?(?:being )?reviewed"
+    r"\b(?:(?:received|got) your (?:application|resume|submission)|application (?:(?:has been|was|is) )?(?:successfully )?"
+    r"(?:received|submitted|complete)|application is in|(?:will|we'll|to) (?:carefully |now )?review your"
+    r" (?:application|resume|qualifications|background|experience|submission)|reviewing your application"
+    r"|(?:is|are) (?:currently )?(?:being )?reviewed"
     r"|(?:is|are) under review|(?:track|check|view) (?:the status of )?your application|candidate (?:home|portal|profile|account)"
-    r"|due to the (?:high |large )?volume)\b",
+    r"|due to the (?:high |large )?volume"
+    # "If your experience matches, we'll reach out": a promise about this application, not one about some other role.
+    rf"|{_MATCHES}\b[^.\n]{{0,40}}{_PROMISE}|{_PROMISE}\b[^.\n]{{0,40}}\b{_MATCHES})\b",
     re.I,
 )
 
@@ -129,23 +187,40 @@ def excerpt(raw: str, limit: int = MAX_EXCERPT) -> str:
     return text[:limit].rsplit(None, 1)[0].rstrip(",;:") + " …"
 
 
-def _plain_sentences(text: str) -> str:
-    """The sentences that don't hang on an "if", so a receipt's "if you're selected for an interview" isn't one."""
-    return " ".join(part for part in SENTENCE_END.split(text) if part and not CONDITIONAL.search(part))
+def _said(text: str) -> tuple[str, str]:
+    """What the message says of your application now, twice over: as read for a rejection, and as read for a response.
+    A sentence about every applicant is in neither. One that hangs on an "if" isn't in the second, and only the clauses
+    before the one with the "if" are in the first."""
+    bad, good = [], []
+    for part in SENTENCE_END.split(text):
+        if not part or ABOUT_EVERYONE.search(part):
+            continue
+        hangs = CONDITIONAL.search(part)
+        if not hangs:
+            bad.append(part)
+            good.append(LATER_NEXT_STEPS.sub("", part))
+            continue
+        ends = [end.start() for end in CLAUSE_END.finditer(part, 0, hangs.start())]
+        if ends:
+            bad.append(part[:ends[-1]])
+    return "\n".join(bad), "\n".join(good)
 
 
 def reply_kind(subject: str, text: str) -> str:
-    """What a reply to an application most likely is: a rejection, a receipt, or a response from someone. "" when
-    there's too little to tell, as with a vague subject and no text.
+    """What a reply to an application most likely is: a rejection, a receipt, or a response from someone. "" when the
+    words don't settle it, as with a vague subject and no text, or a language these rules don't read.
 
     A rejection's words win over everything, since a rejection often thanks you for applying. A response's words win
     over a receipt's, so mail that's both is shown rather than left out. Either one in a sentence that only says what
-    may happen later doesn't count."""
-    said = _plain_sentences(f"{subject}\n{text}")
-    if REJECTION_TEXT.search(said):
+    may happen later doesn't count. A receipt is a claim that needs its own words: thanking you for applying isn't one."""
+    subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
+    text = WRAPPED.sub(" ", text)
+    bad, good = _said(f"{subject}\n{text}")
+    if REJECTION_TEXT.search(bad):
         return REJECTION
-    if RESPONSE_TEXT.search(said):
+    response = RESPONSE_TEXT.search(good)
+    if BAD_NEWS.search(good):
+        return "" if response else REJECTION
+    if response:
         return RESPONSE
-    if RECEIPT_SUBJECT.search(subject) or RECEIPT_TEXT.search(text) or (text.strip() and INTEREST_SUBJECT.search(subject)):
-        return RECEIPT
-    return RESPONSE if text.strip() else ""
+    return RECEIPT if RECEIPT_SUBJECT.search(subject) or RECEIPT_TEXT.search(text) else ""
