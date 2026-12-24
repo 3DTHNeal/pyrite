@@ -19,6 +19,15 @@ REJECTED = {"title": "by title", "location": "by location", "score": "below the 
             "scam": "with a scam's tells", "expired": "past their deadline"}
 
 
+# The same for one prospect your filters stopped taking, after "Left out by your filters: ".
+LEFT_OUT = {"title": "title", "location": "location", "score": "score", "not_open": "not an opening", "scam": "a scam's tells"}
+
+
+def left_out_by(reason: str) -> str:
+    """Why one prospect is left out, in a line, from its `left_out`."""
+    return f"Left out by your filters: {LEFT_OUT.get(reason, reason.replace('_', ' '))}"
+
+
 def plain(text) -> str:
     """Text that's safe to print on a terminal: it can't move the cursor, clear the screen or retitle the window."""
     return CONTROL.sub("", "" if text is None else str(text))
@@ -101,17 +110,19 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
 
 
 def rescore(result: dict[str, Any]) -> str:
-    """What `rescore` did to the prospects, naming the ones it dropped, since nothing else of them is left."""
-    held = result.get("held", 0)
-    total = result["kept"] + result["dropped"] + held
+    """What `rescore` did to the prospects, naming the ones it left out."""
+    held, back = result.get("held", 0), result.get("back", 0)
+    total = result["kept"] + result["dropped"] + held + back
     line = (f"Applied your filters again to {plural(total, 'prospect')}. "
-            f"Kept {result['kept']:,} with new scores, dropped {result['dropped']:,} that no longer pass")
+            f"Kept {result['kept']:,} with new scores, left out {result['dropped']:,} that no longer pass")
+    if back:
+        line += f", brought back {back:,} that pass again"
     if held:
         line += f", and kept {held:,} you've acted on that no longer pass"
     removed = result.get("removed", [])
-    lines = [line + "."] + [f"Dropped: {plain(name)}" for name in removed[:NAMED]]
+    lines = [line + "."] + [f"Left out: {plain(name)}" for name in removed[:NAMED]]
     if len(removed) > NAMED:
-        lines.append(f"And {len(removed) - NAMED:,} more.")
+        lines.append(f"And {len(removed) - NAMED:,} more, all under Closed.")
     return "\n".join(lines)
 
 
@@ -177,7 +188,8 @@ STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix":
 # Each kind of event in a job's timeline, in words. A move to a status says it by the name the rail and the board use.
 # The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
 EVENT_NAMES = {
-    "new": "Back among prospects", "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
+    "new": "Back among prospects", "left_out": "Left out by your filters", "let_in": "Your filters take it again",
+    "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
@@ -207,7 +219,10 @@ EVENT_NAMES = {
 }
 
 
-def status_name(status: str) -> str:
+def status_name(status: str, left_out: str | None = None) -> str:
+    """A status in words. `left_out` is the job's own, for one that's passed over by your filters rather than by you."""
+    if left_out:
+        return "Left out by your filters"
     return STATUS_NAMES.get(status) or status.replace("_", " ").capitalize()
 
 
@@ -225,7 +240,7 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
         lines.append(" · ".join(where))
     if data.get("url"):
         lines.append(plain(data["url"]))
-    said = [status_name(data["status"]), f"score {data['score']}"]
+    said = [status_name(data["status"], data.get("left_out")), f"score {data['score']}"]
     if data.get("track"):
         said.append(f"track {plain(data['track'])}")
     if data.get("priority"):

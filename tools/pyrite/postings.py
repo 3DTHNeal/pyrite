@@ -84,11 +84,12 @@ def tracked_by_url(conn, url: str):
 
 
 def tracked_by_role(conn, company: str, title: str):
-    """The newest job already tracked with this company and title, in any status, or None. Titles are compared as the
+    """The newest job already tracked with this company and title, in any status, or None. One your filters left out
+    isn't one you've dealt with, so it doesn't count. Titles are compared as the
     sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
     otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
     wanted = discover.norm_title(title)
-    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) ORDER BY id DESC",
+    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) AND left_out IS NULL ORDER BY id DESC",
                         (company.strip(),)).fetchall()
     return next((row for row in rows if discover.norm_title(row["title"]) == wanted), None)
 
@@ -117,6 +118,9 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     url = safe_url(url)
     known = tracked_by_url(conn, url)
     if known:
+        if store.get_job(conn, known["id"])["left_out"]:
+            # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
+            store.set_status(conn, known["id"], "new", "Added by you")
         return known["id"]
     text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
     source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]

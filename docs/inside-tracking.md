@@ -119,7 +119,7 @@ It matters because the reply rate divides by applications, and one application c
 
 ## Job numbers are never reused
 
-`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A board check, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
+`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in one place, `tracking.remove()`, which goes through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A board check, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
 
 Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a board check and the dashboard adding at the same moment can't take the same number.
 

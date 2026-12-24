@@ -96,7 +96,7 @@ Prospects, the to-do list and the daily run put the newest listings first, ahead
 
 **Only listings that look real**, under Show on Prospects, hides possible ghosts, scams and listings not rechecked. To keep possible ghosts from being judged and tailored at all, make them a [dealbreaker](#dealbreakers).
 
-Some postings aren't openings at all, and a board check drops them as it drops a title or place you don't want: a "General Application", "Expression of Interest" or "Talent Community", or a posting that says it has no open position right now. So does a posting with a scam's tells. `pyrite rescore` drops ones already on your list that you haven't acted on. These checks were tried against about 9,000 postings from real boards, and ordinary phrases that share a word, such as "evergreen content", "building a talent pipeline" or "applications are reviewed on a rolling basis", don't count.
+Some postings aren't openings at all, and a board check drops them as it drops a title or place you don't want: a "General Application", "Expression of Interest" or "Talent Community", or a posting that says it has no open position right now. So does a posting with a scam's tells. A rescore leaves out ones already on your list that you haven't acted on. These checks were tried against about 9,000 postings from real boards, and ordinary phrases that share a word, such as "evergreen content", "building a talent pipeline" or "applications are reviewed on a rolling basis", don't count.
 
 A board's first check sets a baseline, so repost counts stay at zero until a later one sees something come back.
 

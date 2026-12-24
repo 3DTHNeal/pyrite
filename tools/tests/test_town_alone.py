@@ -112,10 +112,13 @@ class LeftOutBefore(Base):
                               (ident, reason, store.now(), location))
         left = lambda: [row[0] for row in self.conn.execute("SELECT source_id FROM rejected ORDER BY source_id")]
         store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION))
-        discover.rescore(self.conn, cfg)
+        discover._read_newer_scoring(self.conn, cfg)
         self.assertEqual(left(), ["1", "2", "3", "4", "5"])
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (discover.LEFT_OUT_VERSION,))
         store.set_meta(self.conn, store.SCORING_VERSION, "9")
-        discover.rescore(self.conn, cfg)
+        discover.rescore(self.conn, cfg)  # By hand first, which removes nothing (#815) and leaves it to the next check.
+        self.assertEqual(left(), ["1", "2", "3", "4", "5"])
+        discover._read_newer_scoring(self.conn, cfg)
         self.assertEqual(left(), ["2", "3", "5"])
 
 

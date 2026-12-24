@@ -404,13 +404,17 @@ def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, ke
 
 
 def _status_before_pass(conn, job_id: int) -> str | None:
-    """What a passed job was before you passed on it, if that was a job not yet sent. None means Pass can't be undone."""
+    """What a passed job was before you passed on it, if that was a job not yet sent. None means Pass can't be undone. One
+    your filters left out was a prospect."""
+    if get_job(conn, job_id)["left_out"]:
+        return "new"
     marks = ", ".join("?" * len(STATUSES))
     kinds = [r[0] for r in conn.execute(
         f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({marks}) ORDER BY id DESC", (job_id, *STATUSES))]
     if not kinds or kinds[0] != "passed":
         return None
-    before = kinds[1] if len(kinds) > 1 else "new"  # A job found and passed has no status event before the pass.
+    # A job found and passed has no status event before the pass.
+    before = next((kind for kind in kinds if kind != "passed"), "new")
     return before if before in NOT_SENT else None
 
 
@@ -422,7 +426,9 @@ def _closing_notes(conn) -> dict[int, str]:
         f"""SELECT e.job_id, e.detail FROM events e JOIN jobs j ON j.id = e.job_id
             WHERE j.status IN ({marks}) AND e.kind = j.status ORDER BY e.id""", CLOSED_STATUSES)
     # The latest wins, since a job can close, be reopened and close again.
-    return {job_id: detail or "" for job_id, detail in rows}
+    notes = {job_id: detail or "" for job_id, detail in rows}
+    return notes | {job_id: words.left_out_by(reason) for job_id, reason in
+                    conn.execute("SELECT id, left_out FROM jobs WHERE left_out IS NOT NULL")}
 
 
 def _deadline_text(job: dict[str, Any]) -> str:
@@ -930,7 +936,7 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     for key, was in (named.get("jobs") or {}).items():
         job = by_id.get(int(key))
         if job and job["status"] != was and job["id"] not in said:
-            briefing["changed"].append({"name": name(job), "now": REPORT_NOW.get(job["status"], words.status_name(job["status"]).lower())})
+            briefing["changed"].append({"name": name(job), "now": REPORT_NOW.get(job["status"], words.status_name(job["status"], job["left_out"]).lower())})
     first = named.get("first")
     sends = [order["job_id"] for order in orders if order["kind"] == "Send"]
     now = sends[0] if sends else None
@@ -1109,7 +1115,11 @@ def build_state(conn, cfg) -> dict[str, Any]:
     ]
     closed_labels = {"accepted": "accepted", "rejected": "rejected", "ghosted": "ghosted", "withdrawn": "withdrawn", "passed": "passed",
                      "closed": "posting closed"}
-    closed = [{"label": label, "count": at(status)} for status, label in closed_labels.items() if at(status)]
+    # The ones your filters left out are counted apart from the ones you passed on (#815).
+    closed = [{"label": label, "count": count} for status, label in closed_labels.items()
+              if (count := sum(j["status"] == status and not j["left_out"] for j in jobs))]
+    if filtered := sum(bool(j["left_out"]) for j in jobs):
+        closed.append({"label": "left out by your filters", "count": filtered})
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
     briefing = dict(brief) if brief else None
     # The boards search.toml watches now, and the inbox, as `pyrite queue` and the briefing report them.
@@ -2808,35 +2818,21 @@ def _rescore_state() -> dict[str, Any]:
     """What Rescore now needs, under Your prospects in Roles you want and Where you'll work: what a rescore would change
     now, why it can't run if it can't, and when the latest pan started, since the next one rescores too."""
     with closing(connect()) as conn:
-        going = tasks.going(conn)
+        why_not = tasks.refusal(conn, tasks.RESCORE)
         row = conn.execute("SELECT started_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         try:
             due: dict[str, Any] = discover.rescore_due(conn, load_config())
         except ValueError as err:
             due = {"error": f"Pyrite couldn't score your prospects with your settings ({err})."}
-    why_not = (_RESCORE_DEMO if store.IS_EXAMPLE else _rescore_busy(going) if going else "")
-    return {"due": due, "why_not": why_not, "last_pan": row["started_at"] if row else None}
-
-
-_RESCORE_DEMO = "This is the demo, so its prospects can't be scored again."
-
-
-def _rescore_busy(running: str) -> str:
-    return f"A {running} is going, and a rescore could drop a prospect it's working on. Rescore once it's done."
+    return {"due": due, "why_not": why_not or "", "last_pan": row["started_at"] if row else None}
 
 
 def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
     """Rescore now: copy data/pyrite.db into data/backups, as Back up now does, then score the prospects again as
     `pyrite rescore` does, and say what that did. Refused in the demo, and while any run is going, as an update is."""
-    if store.IS_EXAMPLE:
-        raise ValueError(_RESCORE_DEMO)
     with closing(connect()) as conn:
-        running = tasks.going(conn)
-        if running:
-            raise ValueError(_rescore_busy(running))
-        made = backup.make(store.ROOT)  # First, so a rescore never drops anything there's no copy of.
-        result = discover.rescore(conn, load_config())
-    return {**result, "said": words.rescore(result), "backup": {**made, "folder": backup.FOLDER.as_posix()},
+        result = tasks.rescore(conn, load_config())
+    return {**result, "said": words.rescore(result), "backup": {**(result["backup"] or {}), "folder": backup.FOLDER.as_posix()},
             **_rescore_state()}
 
 

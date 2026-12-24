@@ -96,6 +96,25 @@ class BroughtUpToDate(Database):
                                       for table in ("events", "tasks", "claude_runs", "briefings")], [2, 1, 1, 1])
                 self.assertEqual(version(self.path), store.DB_VERSION)
 
+    def test_a_listing_a_job_follows_has_its_link_from_the_job_however_often_the_step_runs(self):
+        # Step 3 (#815, #749). A second listing says only what its board does, once it's read again.
+        self.older()
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("DELETE FROM listings")
+            conn.execute("UPDATE jobs SET url = 'https://boards.example/1', workplace = 'hybrid', posting_closed_at = '2026-12-01T00:00:00+00:00' "
+                         "WHERE id = 2")
+            for source_id in ("(SELECT source_id FROM jobs WHERE id = 2)", "'another city'"):
+                conn.execute("INSERT INTO listings (source_key, source_id, job_id, first_seen, last_seen) "
+                             f"SELECT source_key, {source_id}, id, first_seen, last_seen FROM jobs WHERE id = 2")
+            conn.commit()
+        for again in (False, True):
+            with self.subTest(again=again), closing(store.connect(self.path)) as conn:
+                if again:
+                    store._add_left_out(conn)
+                self.assertEqual([tuple(row) for row in conn.execute("SELECT url, workplace, closed_at, read_at FROM listings ORDER BY rowid")],
+                                 [("https://boards.example/1", "hybrid", "2026-12-01T00:00:00+00:00", None), (None, None, None, None)])
+                self.assertEqual({row["left_out"] for row in conn.execute("SELECT left_out FROM jobs")}, {None})
+
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()
         said: list[str] = []

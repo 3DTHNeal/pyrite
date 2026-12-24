@@ -10,7 +10,7 @@ The board check is `pyrite sweep`, started at 05:15 by default ([Scheduling and 
 
 1. **Check the patterns** in `search.toml` (`check_patterns()`). One that can't be read would fail every posting, so the board check stops before reading any board.
 2. **Fetch the Census list of places** if home and `radius_miles` are set, or a city is named with its state, and it isn't here yet (`nearby.ensure_for()`), so places can be measured before anything is judged.
-3. **Undo what an earlier board check couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this board check reads them again (`_places_measured()`, `_let_in_again()`). Prospects are rescored if the scoring code or your settings changed, with a backup first if any would be dropped (`rescore_if_outdated()`).
+3. **Undo what an earlier board check couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this board check reads them again (`_places_measured()`, `_let_in_again()`), as are those a newer scoring may let in (`_read_newer_scoring()`). Prospects are rescored if the scoring code or your settings changed, always with a backup first (`rescore_if_outdated()`).
 4. **Read every watched board**, three at a time, saving each as it finishes.
 5. **Take in the reposts** that had to wait until every board was read (`_take_in_deferred()`).
 6. **Mark what came down**, board by board (`_close_missing()`).

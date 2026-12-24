@@ -74,7 +74,7 @@ Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_sc
 
 ### Why a job's number is never reused
 
-`jobs.id` is a plain `INTEGER PRIMARY KEY`, not `AUTOINCREMENT`, so SQLite would give the next job the number of one deleted from the top. Jobs do get deleted: a posting you added and then removed, or a prospect a rescore drops. But a job's number is named in places the database doesn't control: the work search record calls an application `applied-12`, and a link or a note can say job 12. A new job taking 12 would inherit all of that.
+`jobs.id` is a plain `INTEGER PRIMARY KEY`, not `AUTOINCREMENT`, so SQLite would give the next job the number of one deleted from the top. Jobs do get deleted: a posting you added and then removed, and until 2026-12-24 a prospect a rescore dropped. But a job's number is named in places the database doesn't control: the work search record calls an application `applied-12`, and a link or a note can say job 12. A new job taking 12 would inherit all of that.
 
 So [`store.py`](../tools/pyrite/store.py) `forget_job()` records the highest number ever removed in `meta` as `removed_job_high`, and every insert into `jobs` takes its id from `NEW_JOB_ID`, an expression that picks one past both the highest id there is and that number. It's worked out inside the `INSERT` rather than read first and written after, so a board check and the dashboard adding a job at the same moment can't pick the same one. `test_tracking.py` holds both.
 

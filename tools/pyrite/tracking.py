@@ -261,7 +261,7 @@ def remove(conn, job_id: int) -> None:
 
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
-               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority")
+               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority", "left_out")
 # How long after a change Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
