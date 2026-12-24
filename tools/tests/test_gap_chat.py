@@ -1,11 +1,10 @@
 """Working on gaps with your agent (#857): a chat that asks what you've done about several gaps and proposes how big each
 still is. It has no tools and saves nothing. A fact it proposes has to rest on your own words, never on its own."""
 import json
-import time
 import unittest.mock as mock
 from pathlib import Path
 
-from support import CFG  # Points Pyrite at a throwaway workspace before it loads.
+from support import CFG, assert_linear  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import claude_code, gapchat, gaps, profile, sends, server, spend, store
 from test_gaps import Workspace
@@ -165,10 +164,10 @@ class Answers(Chat):
         self.assertEqual(self.asked, [])
 
     def test_a_long_chat_is_read_quickly(self):
-        words = "I built the thing and it never broke but my manager led it. " * 60
-        began = time.monotonic()
-        self.say(reply(*[{**FACT, "quotes": [words[:200].strip()]}] * 40), *[words] * 9)
-        self.assertLess(time.monotonic() - began, 5)
+        def read(times):
+            words = "I built the thing and it never broke but my manager led it. " * times
+            self.say(reply(*[{**FACT, "quotes": [words[:200].strip()]}] * 40), *[words] * 9)
+        assert_linear(self, read, 15)
 
 
 class Prompt(Chat):

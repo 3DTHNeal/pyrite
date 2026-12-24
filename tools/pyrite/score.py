@@ -9,6 +9,7 @@ from functools import lru_cache
 from typing import Any
 
 from . import nearby, phrases, quality
+from .util import FileStamp
 
 # Which scoring the postings in a database were scored with. Raise it by one in any change that alters what `evaluate`,
 # `quality.rejection` or `discover.gate` returns for a posting already stored: its score, reasons, flags, track, or whether
@@ -210,7 +211,7 @@ def _table(value: Any) -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1024)
-def _city_pattern(name: str, _places: tuple[str, float]) -> str:
+def _city_pattern(name: str, _places: FileStamp) -> str:
     """A preferred city's name as a pattern: with its state, written any way a board writes the two, as a place of yours
     is, and without one, the name as a whole word."""
     return plain_pattern(name, place=True) if _qualified(name) else _named(name)
@@ -451,7 +452,7 @@ def place_code(phrase: str) -> tuple[str, str]:
 
 
 @lru_cache(maxsize=1024)
-def _place_code(phrase: str, code: str, _places: tuple[str, float]) -> tuple[str, str]:
+def _place_code(phrase: str, code: str, _places: FileStamp) -> tuple[str, str]:
     from . import deadline  # Imported here, as it imports this module.
     found = deadline.state_or_country(code, phrase, stamp=_places)
     if found and (deadline._known_abroad(code, phrase) or deadline._region_between(phrase, code)):
@@ -460,7 +461,7 @@ def _place_code(phrase: str, code: str, _places: tuple[str, float]) -> tuple[str
 
 
 @lru_cache(maxsize=4096)
-def _plain_pattern(phrase: str, place: bool, reading: str = "", _places: tuple[str, float] = ("", 0.0)) -> str:
+def _plain_pattern(phrase: str, place: bool, reading: str = "", _places: FileStamp = ("", 0.0, 0)) -> str:
     words = _place_words(phrase)
     if not words:
         return r"(?!)"
@@ -612,7 +613,7 @@ def read_place(location: str, description: str = "", link: str = "", cfg: dict[s
 
 
 def _readings(location: str, description: str = "", link: str = "", cfg: dict[str, Any] | None = None,
-              yours: tuple[str, ...] | None = None, stamp: tuple[str, float] | None = None) -> tuple[str, str]:
+              yours: tuple[str, ...] | None = None, stamp: FileStamp | None = None) -> tuple[str, str]:
     """read_place's place, without and with `states`."""
     from . import deadline  # Imported here, as it imports this module.
     if yours is None:
@@ -627,7 +628,7 @@ def _qualified(place: str) -> bool:
     return len(words) > 1 and bool(_state_at_end(words) or _country_at_end(words))
 
 
-def place_matchers(places: tuple[str, ...], stamp: tuple[str, float] | None = None) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+def place_matchers(places: tuple[str, ...], stamp: FileStamp | None = None) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     """Each place you list with its pattern and what a posting's place is matched against: "read", the place with each
     code a US state shares with a country read as the country written out (read_place), for plain words, so your
     "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"; "states",
@@ -639,7 +640,7 @@ def place_matchers(places: tuple[str, ...], stamp: tuple[str, float] | None = No
 
 
 @lru_cache(maxsize=256)
-def _place_matchers(places: tuple[str, ...], _places: tuple[str, float]) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+def _place_matchers(places: tuple[str, ...], _places: FileStamp) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     found = []
     for place in places:
         mode = ("either" if place_code(place)[0] == "unsure" else "states") if _qualified(place) else "read"

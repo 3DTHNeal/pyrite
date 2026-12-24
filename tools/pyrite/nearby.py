@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from . import net, score, store, util
+from .util import FileStamp
 
 GAZETTEER = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{year}_Gazetteer/{year}_Gaz_{kind}_national.zip"
 ABOUT = "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html"
@@ -271,24 +272,26 @@ def one_look() -> Iterator[None]:
         _look.stamps = outer
 
 
-def _stamp(kind: str) -> tuple[str, float]:
-    """The kept list and when it last changed, so a fresh download, or another workspace's list, is read afresh. The
-    time is 0 when there's none."""
+def _stamp(kind: str) -> FileStamp:
+    """The kept list, when it last changed and its size, so a fresh download, or another workspace's list, is read
+    afresh. The size as well as the time, since Windows can give two writes a moment apart the same time. The time is 0
+    when there's none."""
     held = getattr(_look, "stamps", None)
     if held is not None and kind in held:
         return held[kind]
     file = path(kind)
     try:
-        found = str(file), file.stat().st_mtime
+        now = file.stat()
+        found = str(file), now.st_mtime, now.st_size
     except OSError:
-        found = str(file), 0.0
+        found = str(file), 0.0, 0
     if held is not None:
         held[kind] = found
     return found
 
 
 @lru_cache(maxsize=2)
-def _places(stamp: tuple[str, float]) -> dict[tuple[str, str], list[tuple[float, float]]]:
+def _places(stamp: FileStamp) -> dict[tuple[str, str], list[tuple[float, float]]]:
     """Every place's point, by its state and each way its name may be written."""
     found: dict[tuple[str, str], list[tuple[float, float]]] = {}
     if not stamp[1]:
@@ -305,7 +308,7 @@ def _places(stamp: tuple[str, float]) -> dict[tuple[str, str], list[tuple[float,
 
 
 @lru_cache(maxsize=2)
-def _edges(stamp: tuple[str, float]) -> dict[tuple[float, float], float]:
+def _edges(stamp: FileStamp) -> dict[tuple[float, float], float]:
     """How far each place's edge is from its middle, in miles, by its point: the radius of a circle with its land. A list
     kept before Pyrite kept the land has none."""
     found: dict[tuple[float, float], float] = {}
@@ -320,7 +323,7 @@ def _edges(stamp: tuple[str, float]) -> dict[tuple[float, float], float]:
 
 
 @lru_cache(maxsize=2)
-def _towns(stamp: tuple[str, float]) -> list[tuple[str, str, float, float]]:
+def _towns(stamp: FileStamp) -> list[tuple[str, str, float, float]]:
     """Every place as (state, its name without what kind of place it is, latitude, longitude), for the towns near home."""
     found: list[tuple[str, str, float, float]] = []
     if not stamp[1]:
@@ -336,7 +339,7 @@ def _towns(stamp: tuple[str, float]) -> list[tuple[str, str, float, float]]:
 
 
 @lru_cache(maxsize=2)
-def _zips(stamp: tuple[str, float]) -> dict[str, tuple[float, float]]:
+def _zips(stamp: FileStamp) -> dict[str, tuple[float, float]]:
     found: dict[str, tuple[float, float]] = {}
     if not stamp[1]:
         return found
@@ -535,7 +538,7 @@ def _nearest_state(point: tuple[float, float]) -> str | None:
 
 
 @lru_cache(maxsize=8)
-def _home(home: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> dict[str, Any] | None:
+def _home(home: str, places_stamp: FileStamp, zips_stamp: FileStamp) -> dict[str, Any] | None:
     home = " ".join(home.split())
     if ZIP.fullmatch(home):
         point = _zips(zips_stamp).get(home)
@@ -565,7 +568,7 @@ def home_state(loc_cfg: dict[str, Any]) -> str | None:
 
 
 @lru_cache(maxsize=8)
-def _home_state(raw: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> str | None:
+def _home_state(raw: str, places_stamp: FileStamp, zips_stamp: FileStamp) -> str | None:
     pairs = towns_and_states(raw)
     if pairs:
         return pairs[0][1]
@@ -581,7 +584,7 @@ def radius(loc_cfg: dict[str, Any]) -> float | None:
 
 
 @lru_cache(maxsize=50000)
-def _distance(location: str, home_text: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> float | None:
+def _distance(location: str, home_text: str, places_stamp: FileStamp, zips_stamp: FileStamp) -> float | None:
     found = _home(home_text, places_stamp, zips_stamp)
     if not found:
         return None
@@ -640,20 +643,20 @@ def city(place: str) -> tuple[str, str] | None:
 
 
 @lru_cache(maxsize=1024)
-def _middle(place: str, stamp: tuple[str, float]) -> list[tuple[tuple[float, float], float]]:
+def _middle(place: str, stamp: FileStamp) -> list[tuple[tuple[float, float], float]]:
     """A city's middle and how far its edge is from it, more than once when a state has two of that name."""
     named = city(place)
     return [(point, _edges(stamp).get(point, 0.0)) for point in points(*named)] if named else []
 
 
 @lru_cache(maxsize=20000)
-def _points_beside(location: str, stamp: tuple[str, float]) -> list[tuple[float, float]]:
+def _points_beside(location: str, stamp: FileStamp) -> list[tuple[float, float]]:
     """The point of each town a posting's place names (towns_beside)."""
     return list(dict.fromkeys(point for town, state in towns_beside(location) for point in points(town, state)))
 
 
 def area(location: str, places: Iterable[str], loc_cfg: dict[str, Any],
-         stamp: tuple[str, float] | None = None) -> tuple[str, float] | None:
+         stamp: FileStamp | None = None) -> tuple[str, float] | None:
     """The city among `places` whose area a posting is in, and how many miles it is from the city's middle, or None. The
     nearest city, when it's in the area of more than one."""
     reach = area_miles(loc_cfg)

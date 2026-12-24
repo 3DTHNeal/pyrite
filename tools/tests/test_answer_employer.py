@@ -2,7 +2,6 @@
 
 The list is employer_forms.FORMS and it's closed. When an honest line blocks, the prompt teaches the wording: the list
 doesn't grow. ALLOWED and REFUSED hold the lines its rules were agreed on, so a new wording belongs in REFUSED."""
-import time
 import unittest
 import unittest.mock
 
@@ -189,13 +188,10 @@ class TheList(unittest.TestCase):
                 self.assertEqual(errors(line), [])
 
     def test_a_long_answer_reads_in_time_in_step_with_its_length(self):
-        def took(times):
+        def read(times):
             text = "I want to join Contoso because I like robots. Why Contoso is a long story and " * times
-            start = time.perf_counter()
             employer_forms.named(employer_forms.clear(text, EMPLOYER), EMPLOYER, EMPLOYER, "", set())
-            return time.perf_counter() - start
-        small, large = min(took(200) for _ in range(3)), min(took(1600) for _ in range(3))
-        self.assertLess(large, max(small, 0.002) * 30)  # Eight times the text: 64 times as long if it read back.
+        support.assert_linear(self, read, 400)
 
     def test_a_name_with_no_posting_to_read_it_in_blocks_too(self):
         for line in ("Contoso pipelines are my daily work.", "Kubernetes is second nature to me."):

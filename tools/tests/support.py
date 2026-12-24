@@ -16,9 +16,11 @@ import tempfile
 import unittest
 import unittest.mock as mock
 import warnings
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from functools import _lru_cache_wrapper
 from pathlib import Path
-from time import monotonic, sleep
+from time import monotonic, process_time, sleep
 from typing import Any
 
 # A file, socket or database left open fails the run. Python reports one only as a warning, often from the garbage
@@ -252,6 +254,51 @@ def page_scripts() -> dict[str, str]:
 def page_code() -> str:
     """The page's scripts as one text."""
     return "\n".join(page_scripts().values())
+
+
+# How much CPU time each timing covers: four ticks of the clock Windows counts it with, which moves 64 times a second.
+TIMED_SECONDS = 0.06
+
+
+def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
+    """Fail unless read(4 * size) takes under twice the CPU time a linear read would, four times read(size): read
+    quadratically, it takes sixteen. For any test that something long is read quickly, in place of a limit in seconds,
+    which a quadratic read meets on a quick computer and a linear one misses on a busy one (#892).
+
+    A read is timed over as many runs as fill TIMED_SECONDS. A large one is held to the best of three small ones, or to
+    one that takes half a second or more, and when it takes too long both are timed again, so what else the computer is
+    doing only costs a retry. What Pyrite remembers of the text read is forgotten before each run."""
+    read(size // 4)  # Warmed up, so no read timed is also compiling patterns.
+    kept = [each for name, module in sorted(sys.modules.items()) if name.split(".")[0] in ("pyrite", "assay", "drillcore")
+            for each in vars(module).values() if isinstance(each, _lru_cache_wrapper)]
+    before = [each.cache_info().misses for each in kept]
+    read(size)
+    of_the_text = [each for each, misses in zip(kept, before, strict=True) if each.cache_info().misses > misses]
+
+    def seconds(n: int) -> float:
+        runs = 1
+        while True:
+            start = process_time()
+            for _ in range(runs):
+                for each in of_the_text:
+                    each.cache_clear()
+                read(n)
+            took = process_time() - start
+            if took >= TIMED_SECONDS:
+                return took / runs
+            runs *= 2 if took > TIMED_SECONDS / 4 else 4
+
+    small = seconds(size)
+    for _ in range(2 if small < 0.5 else 0):
+        small = min(small, seconds(size))
+    large = seconds(4 * size)
+    for retried in range(5):
+        if large < 8 * small or (large > 12 * small and (large > 2 or retried > 1)):  # The second, past what a pause explains.
+            break
+        small, large = min(small, seconds(size)), min(large, seconds(4 * size))
+    if large >= 8 * small:
+        test.fail(f"Reading {4 * size:,} took {large:.3g} s, {large / small:.1f} times the {small:.3g} s that {size:,} took: "
+                  "read in linear time, that's about 4, and quadratically 16.")
 
 
 def lf(result: dict[str, Any], key: str) -> str:

@@ -1,13 +1,16 @@
 """The suite's own safety nets, in support.py."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import unittest.mock as mock
+from functools import lru_cache
 from pathlib import Path
 
+import support
 from support import CODE_ROOT  # Points Pyrite at a throwaway workspace before it loads.
 
 HANGS = '''
@@ -24,6 +27,64 @@ class Hangs(unittest.TestCase):
 
 unittest.main()
 '''
+
+
+class Linear(unittest.TestCase):
+    """assert_linear, which every test that something long is read quickly uses."""
+
+    def verdict(self, cost, slowed=(), tick=0.0, size=1000):
+        """What it says of a read that takes cost(n) seconds on a clock of its own, which moves a tick at a time. The
+        reads timed are numbered from 0, and one in `slowed` takes that many times as long."""
+        clock, calls = [0.0], [-2]  # Two reads come before any is timed.
+
+        def read(n):
+            clock[0] += cost(n) * (dict(slowed).get(calls[0], 1))
+            calls[0] += 1
+        with mock.patch.object(support, "process_time", lambda: clock[0] // tick * tick if tick else clock[0]):
+            try:
+                support.assert_linear(self, read, size)
+            except AssertionError as err:
+                return str(err)
+        return "linear"
+
+    def test_a_quadratic_read_fails_and_a_linear_one_passes(self):
+        for tick in (0.0, 1 / 64):
+            for small in (0.3, 3e-3, 7e-5):  # Seconds for a small read, from longer than a timing down to far shorter.
+                for shift in range(8):
+                    each = small * (1 + shift / 8)
+                    with self.subTest(tick=tick, each=each):
+                        self.assertEqual(self.verdict(lambda n, each=each: each * n / 1000 + 1e-7, tick=tick), "linear")
+                        self.assertIn("quadratically 16", self.verdict(lambda n, each=each: each * (n / 1000) ** 2, tick=tick))
+
+    def test_a_pause_costs_a_retry_and_not_the_verdict(self):
+        # A small read of 0.1 seconds is timed once, so the first four timed are small, small, small, large.
+        for slowed in ({3: 5}, {3: 5, 5: 5}, {0: 5}, {0: 3, 1: 3, 3: 4}):
+            with self.subTest(slowed=slowed):
+                self.assertEqual(self.verdict(lambda n: 0.1 * n / 1000, slowed=slowed), "linear")
+        for slowed in ({0: 5}, {0: 5, 1: 5}, {1: 9, 2: 9, 4: 9}):
+            with self.subTest(slowed=slowed, quadratic=True):
+                self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
+
+    def test_a_real_quadratic_function_fails(self):
+        support.assert_linear(self, lambda n: sum(map(ord, "a" * n)), 50_000)
+        for name, read, size in (("each with every other", lambda n: sum(1 for _ in range(n) for _ in range(n)), 200),
+                                 ("a pattern that backtracks", lambda n: re.search(r"a*b", "a" * n), 1000)):
+            with self.subTest(name), self.assertRaisesRegex(AssertionError, "quadratically 16"):
+                support.assert_linear(self, read, size)
+
+    def test_a_read_pyrite_remembers_is_still_timed(self):
+        # Remembered, the second read of a text takes no time, and a quadratic one would look as quick as any.
+        from pyrite import nearby
+        slow = lru_cache(maxsize=8)(lambda text: re.search(r"a*b", text))
+        with mock.patch.object(nearby, "slow", slow, create=True), self.assertRaisesRegex(AssertionError, "quadratically 16"):
+            support.assert_linear(self, lambda n: nearby.slow("a" * n), 1000)
+
+    def test_no_test_holds_a_read_to_a_number_of_seconds(self):
+        # A limit in seconds passes on a quick computer and fails on a busy one. These three time a wait, not a read.
+        waits = {"test_support.py", "test_draft_hold.py", "test_autofill.py"}
+        found = {path.name for path in Path(__file__).parent.glob("test_*.py")
+                 if re.search(r"assertLess\w*\([^\n]*\b(?:process_time|perf_counter|monotonic)(?:_ns)?\(", path.read_text(encoding="utf-8"))}
+        self.assertEqual(found - waits, set(), "Use support.assert_linear")
 
 
 class TestTimeLimit(unittest.TestCase):

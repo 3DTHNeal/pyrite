@@ -8,7 +8,6 @@ import re
 import shutil
 import subprocess
 import threading
-import time
 import unittest
 import unittest.mock as mock
 from http.server import ThreadingHTTPServer
@@ -366,9 +365,9 @@ class NearestFact(unittest.TestCase):
                 self.assertIsNone(self.near(line, value))
 
     def test_a_very_long_line_is_read_quickly(self):
-        started = time.process_time()
-        self.near("- Mentored 5 junior firmware engineers " + "and reviewed designs " * 5000, "5")
-        self.assertLess(time.process_time() - started, 2)
+        def read(times):
+            self.near("- Mentored 5 junior firmware engineers " + "and reviewed designs " * times, "5")
+        support.assert_linear(self, read, 1250)
 
 
 class BlockedPanel(Panel):
