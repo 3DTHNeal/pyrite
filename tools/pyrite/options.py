@@ -16,7 +16,25 @@ import tomllib
 from contextlib import closing
 from typing import Any
 
-from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit, util
+from . import (
+    claude_code,
+    confirm,
+    deadline,
+    discover,
+    doctor,
+    inbox,
+    localtax,
+    mail,
+    outlook,
+    profile,
+    relocate,
+    settings,
+    signals,
+    store,
+    taxes,
+    tomledit,
+    util,
+)
 from .secondcopy import SETTING as SECOND_FOLDER
 
 CLAUDE_DEFAULT = "Claude Code's default"
@@ -96,6 +114,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      required=True, min=0, max=200),
               _field("run.tailor_per_day", "number", "Resumes written", "The most it tailors in one run.",
                      required=True, min=0, max=50),
+              _field("freshness.near_points", "number", "Points for a job in your area",
+                     "Added to Priority. The run also judges the best of these early, up to half its postings. 0 turns both off.",
+                     default=signals.NEAR_POINTS, unset=str(signals.NEAR_POINTS), min=0, max=100),
               _field("run.fix_attempts", "number", "Tries at a draft",
                      "Failed fact checks before the run stops retrying a draft, until you ask for it again.",
                      default=store.DEFAULT_FIX_ATTEMPTS, unset=str(store.DEFAULT_FIX_ATTEMPTS), min=1, max=20),

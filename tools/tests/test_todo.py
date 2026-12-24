@@ -298,10 +298,15 @@ class NotJudgedYet(Base):
                 self.assertEqual(item["detail"], f"Claude judges it and drafts the best, on your plan. {server.JUDGE_SENDS}")
 
     def test_more_than_a_run_takes_says_how_many_it_judges(self):
-        item, _ = self.item()
-        with mock.patch.dict(CFG["run"], {"triage_per_day": 2}):
-            item, _ = self.item()
-        self.assertIn("judges the best 2 of them", item["detail"])
+        # And which go first, since that isn't the order of Prospects, the page it opens (#756). After the cost, which a
+        # narrow window's two lines must still say (#716). One a run has no place to keep for a job in your area.
+        near, plain = "Near deadlines and jobs in your area go first.", "Near deadlines go first."
+        for a_run, points, said in ((2, 15, near), (2, 0, plain), (1, 15, plain)):
+            with (self.subTest(a_run=a_run, points=points), mock.patch.dict(CFG["run"], {"triage_per_day": a_run}),
+                  mock.patch.dict(CFG["freshness"], {"near_points": points})):
+                detail = self.item()[0]["detail"]
+                self.assertRegex(detail, rf"^Claude judges {a_run} of them and drafts the best: about \d+ to \d+ calls on your plan\. {said} Sends ")
+        self.assertNotIn("go first", self.item()[0]["detail"])  # A run takes all three.
 
     def test_while_a_run_is_going_it_stays_where_it_was_with_its_progress_and_no_button(self):
         # #551: the place you pressed Run Claude now is where you look for what it's doing, so the item doesn't vanish.

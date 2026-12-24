@@ -229,7 +229,7 @@ div.order:hover { background: transparent; }
 .stale-report { color: var(--ink-3); }
 .stale-report summary { cursor: pointer; font-size: 13px; }
 .stale-report p { margin-top: 6px; color: var(--ink-2); }
-.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer, .kind-judge, .kind-how-it-went { --tone: var(--info); }
+.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer, .kind-judge, .kind-your-call, .kind-how-it-went { --tone: var(--info); }
 .empty { color: var(--ink-3); padding: 8px 2px; }
 /* An empty list or table shows the icon of what would be there, faded, over a line saying why it's empty. */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 12px; color: var(--ink-3); text-align: center; font-size: 13px; }

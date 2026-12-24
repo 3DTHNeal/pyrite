@@ -18,6 +18,8 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
 - Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
   `interest_points` under [freshness], so what's new at one isn't lost among the rest.
+- In your area: a job there adds `near_points` under [freshness], since it asks for no move. The run also keeps up
+  to half its judging for these (pipeline.queue), as points alone lose to fresh remote postings.
 
 Pay, rarity, place, past rejections and interest add to a job's priority, beside its age and your [promote] cities and
 industries. None of it changes the filter score, which still decides what's kept and tailored.
@@ -32,16 +34,18 @@ from typing import Any
 
 from . import companies, deadline, outcomes, pay, score, skillage
 from .sources import find_comp
+from .util import PER_POSTING
 
 # The dashboard reads every job's pay twice on each refresh, from text that rarely changes. Cached here rather than on
 # find_comp itself, so a sweep reading thousands of postings once each doesn't keep them all.
-_find_comp = lru_cache(maxsize=2000)(find_comp)
+_find_comp = lru_cache(maxsize=PER_POSTING)(find_comp)
 
 RARE_DAYS = 90
 RARE_WATCHED_DAYS = 30
 DEFAULT_RARE_MAX = 2
 DEFAULT_RARE_POINTS = 5
 DEFAULT_ELSEWHERE_PENALTY = 30
+NEAR_POINTS = 15
 
 
 @dataclass
@@ -126,6 +130,18 @@ def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return {"elsewhere_points": -penalty, "elsewhere_reason": f"Outside your area -{penalty}" if penalty else ""}
 
 
+def near_points(cfg: dict[str, Any]) -> int:
+    """What being in your area adds to a job's priority. 0, or anything under it, also keeps no places in a run for one."""
+    return max(0, int((cfg.get("freshness") or {}).get("near_points", NEAR_POINTS)))
+
+
+def near(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """The priority a job in your area earns, while it's not yet sent. A place you list is your area however far it is
+    from home, so the reason doesn't call it near."""
+    points = near_points(cfg) if job.get("location_kind") == "local" and not job.get("applied_at") else 0
+    return {"near_points": points, "near_reason": f"In your area {points:+d}" if points else ""}
+
+
 def interest(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:
     """The priority an interest between you and the job's employer earns it, and why. Only for a job not yet sent: for
     one already sent, the order no longer matters."""
@@ -148,22 +164,28 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     found["impossible_blockers"] = [b for b in found["blockers"] if skillage.only_restates(b, ctx.today)]
     found["blockers"] = [b for b in found["blockers"] if b not in found["impossible_blockers"]]
     comp = comp_for(job)
-    money = pay.judge(comp, job.get("track") or "", pay.level(job.get("title") or "", cfg), cfg, ctx.peers, ctx.counted)
+    kind = job.get("location_kind") or ""
+    maybe = bool(comp) and score.maybe_local(kind, job.get("location") or "", cfg, description, job.get("url") or "")
+    money = pay.judge(comp, job.get("track") or "", pay.level(job.get("title") or "", cfg), cfg, ctx.peers, ctx.counted,
+                      kind == "local", maybe)
     rare = rarity(job, cfg, ctx)
     far = elsewhere(job, cfg)
+    home = near(job, cfg)
     refused = outcomes.employer(job, cfg, ctx.turned_down, ctx.today)
     wanted = interest(job, cfg, ctx)
     reasons = list(money["pay_reasons"])
     if rare["rare"]:
         reasons.append(f"Rare near you, {rare['rare_reason']} {rare['rare_points']:+d}")
+    if home["near_reason"]:
+        reasons.append(home["near_reason"])
     if far["elsewhere_reason"]:
         reasons.append(far["elsewhere_reason"])
     if refused["turned_down"]:
         reasons.append(f"Turned down here before, {refused['turned_down_reason']} {refused['turned_down_points']:+d}")
     reasons += wanted["interest_reasons"]
     points = (money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
-              + wanted["interest_points"])
-    return {**found, **skills, **money, **rare, **far, **refused, **wanted, "comp": comp, "signal_points": points,
+              + wanted["interest_points"] + home["near_points"])
+    return {**found, **skills, **money, **rare, **home, **far, **refused, **wanted, "comp": comp, "signal_points": points,
             "signal_reasons": reasons}
 
 
