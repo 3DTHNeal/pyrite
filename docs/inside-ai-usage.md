@@ -90,7 +90,7 @@ A new source is recorded by its own hash rather than by the checker's version. `
 
 ## While a run writes
 
-Every file under `profile/` is in the snapshot a writing run takes (`claude_code.profile_snapshot()`), `profile/ai-usage/` included. Hiding or showing a line while the daily run tailors stops that run, as any change to the profile does, since the drafts would be checked against sources the run didn't start with ([How Claude runs work](inside-claude-runs.md#when-the-profile-changes-mid-run)).
+The files in `profile/ai-usage/` are in the snapshot a writing run takes (`claude_code.profile_snapshot()`) for a draft the review is a source for. Hiding or showing a line while the daily run writes one stops that run, as a changed fact does, since the draft would be checked against sources the run didn't start with. While it writes any other draft, it doesn't ([How Claude runs work](inside-claude-runs.md#when-the-profile-changes-mid-run)).
 
 ## The example's review
 

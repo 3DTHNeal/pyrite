@@ -218,10 +218,10 @@ def _text(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
 
 
-def _profile_unchanged(before: dict[str, bytes], paths: list[Path], kept: dict[Path, bytes]) -> None:
-    """Raise ProfileChanged, with what the run wrote undone, if anything under profile/ changed while Claude wrote: the
-    draft would be checked against a fact bank the run didn't start with. As daily's, with no job to note it on."""
-    now_there = claude_code.profile_snapshot(store.ROOT)
+def _profile_unchanged(before: dict[str, bytes | None], paths: list[Path], kept: dict[Path, bytes]) -> None:
+    """Raise ProfileChanged, with what the run wrote undone, if what the draft is judged by changed while Claude wrote: it
+    would be checked against a fact bank the run didn't start with. As daily's, with no job to note it on."""
+    now_there = claude_code.profile_snapshot(store.ROOT, like=before)
     changed = claude_code.profile_changes(before, now_there)
     if not changed:
         return
@@ -296,7 +296,7 @@ def write(conn, cfg: dict[str, Any], key: str | None, claude: str, deadline: flo
 
 def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, claude: str, deadline: float, say) -> dict[str, Any]:
     folder, paths = store.ROOT / rel, [store.ROOT / path for path in files(rel)]
-    profile = claude_code.profile_snapshot(store.ROOT)
+    profile = claude_code.profile_snapshot(store.ROOT, ai=bool(folder_leans_to_ai(folder)))
     report: dict[str, Any] = {"ok": False, "errors": [], "warnings": []}
     feedback = ""
     with claude_code.own_folder_only(store.ROOT, rel) as settings:
