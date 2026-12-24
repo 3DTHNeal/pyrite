@@ -196,6 +196,43 @@ class Pay(unittest.TestCase):
         # With only four others it has too few to compare with, though five ranges are on file.
         self.assertEqual(pay.judge("$110,000 - $130,000", "T", "top", {}, {"T|top": [120000.0] + [200000.0] * 4}, counted=True)["pay_signs"], [])
 
+    def near_and_far(self, near: str, near_count: int, far: str, far_count: int, near_level: str = "mid", level: str = "mid",
+                     local: bool = True, comp: str = "$120,000 - $145,000") -> dict[str, Any]:
+        """A posting's pay judged among `near_count` other local postings and `far_count` remote ones of its track."""
+        rows = ([{"comp": near, "track": "T", "level": near_level, "location_kind": "local"}] * near_count
+                + [{"comp": far, "track": "T", "level": level, "location_kind": "remote"}] * far_count
+                + [{"comp": comp, "track": "T", "level": level, "location_kind": "local" if local else "remote"}])
+        return pay.judge(comp, "T", level, {}, pay.peers(rows), counted=True, local=local)
+
+    def test_a_local_postings_pay_is_judged_against_local_pay(self):
+        # #757: too low to bother, which stops it being judged, takes other local postings. Remote pay alone never does it.
+        national, like, more = "$180,000 - $220,000", "$120,000 - $145,000", "$190,000 - $230,000"
+        too_low, under, above = "Too low to bother", "Pays under the going rate", "Pays well above similar roles"
+        cases: list[tuple[str, dict[str, Any], str | None, str]] = [
+            ("the review's probe: 25 remote, 5 like it here", dict(near=like, near_count=5, far=national, far_count=25), None, ""),
+            ("too few here to say", dict(near=like, near_count=4, far=national, far_count=25), under, "too few near you"),
+            ("none here at all", dict(near=like, near_count=0, far=national, far_count=25), under, "too few near you"),
+            ("far under its neighbours", dict(near=more, near_count=5, far=like, far_count=25), too_low, "5 other senior T postings near you"),
+            ("its neighbours are another level", dict(near=more, near_count=5, far=like, far_count=25, near_level="top"), under,
+             "5 other T postings near you"),
+            ("well over its neighbours, and like the rest", dict(near="$80,000 - $90,000", near_count=5, far=like, far_count=25), above,
+             "near you"),
+            ("an entry-level one among remote ones", dict(near=like, near_count=0, far=national, far_count=25, level="entry"), under,
+             "entry-level T postings"),
+            ("an entry-level one far under its neighbours", dict(near=more, near_count=5, far=like, far_count=25, near_level="entry",
+                                                                 level="entry"), too_low, "near you"),
+            ("a remote one, as before", dict(near=like, near_count=0, far=national, far_count=25, local=False), too_low,
+             "25 other senior T postings Pyrite has seen"),
+            ("nothing to compare with", dict(near=like, near_count=4, far=national, far_count=0), None, ""),
+        ]
+        for name, given, label, detail in cases:
+            with self.subTest(name):
+                judged = self.near_and_far(**given)
+                self.assertEqual([sign["label"] for sign in judged["pay_signs"]], [label] if label else [])
+                self.assertEqual(judged["pay_too_low"], label == too_low)
+                if label:
+                    self.assertIn(detail, judged["pay_signs"][0]["detail"])
+
     def test_a_product_manager_isnt_senior_most_and_entry_level_stands_apart(self):
         cfg = {"scoring": {"level_top": ["principal", "director", "manager"], "level_mid": ["senior", "sr", "lead"]}}
         self.assertEqual(pay.level("Product Manager, Software", cfg), "")
@@ -572,6 +609,18 @@ class OnTheDashboard(Base):
         self.assertIn("Pays under the going rate", [s["label"] for s in found["pay_signs"]])
         self.assertTrue(any(reason.startswith("Rare near you") for reason in found["freshness_reasons"]))
         self.assertTrue(any(reason.startswith("Pay ") for reason in found["freshness_reasons"]))
+
+    def test_local_jobs_wait_to_be_judged_whatever_remote_ones_pay(self):
+        # #757's probe: 25 remote postings at the national rate and 6 local ones, which used to be refused every one.
+        for number in range(25):
+            self.add(source_id=f"far{number}", track="T", title="Senior Firmware Engineer", location_kind="remote", comp="$180,000 - $220,000")
+        near = [self.add(source_id=f"near{number}", track="T", title="Senior Firmware Engineer", location_kind="local",
+                         comp="$120,000 - $145,000") for number in range(6)]
+        poor = self.add(source_id="poor", track="T", title="Senior Firmware Engineer", location_kind="local", comp="$70,000 - $80,000")
+        self.conn.commit()
+        waiting = {job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_triage"]}
+        self.assertLessEqual(set(near), waiting)
+        self.assertNotIn(poor, waiting)  # Far under what's paid near home too.
 
     def test_a_decision_within_the_window_is_on_the_to_do_list(self):
         soon = date.today() + timedelta(days=4)

@@ -12,9 +12,12 @@ is better than taken for dollars.
 The yardstick is the position, not you: the median middle of the ranges Pyrite has seen for other postings like this
 one, in the same track and at the same level (level_top or level_mid in the title), widening to the whole track and
 then to every track while there are fewer than MIN_PEERS to compare with. The posting itself is left out, so it isn't
-measured partly against itself. The level is read as `level` says: "manager" in a Product or Program Manager's title
-names the role rather than a rung, and an entry-level title is compared only with other entry-level ones, since
-senior pay says nothing about what a junior role should pay. Against that:
+measured partly against itself. One in your area is compared with the others in your area, at its level and then in
+its track, since remote and big-city roles pay what their own market does. With too few of those it's compared with
+postings everywhere, which can say it pays under the going rate but never that it's too low to bother (#757). The
+level is read as `level` says: "manager" in a Product or Program Manager's title names the role rather than a rung,
+and an entry-level title is compared only with other entry-level ones, since senior pay says nothing about what a
+junior role should pay. Against that:
 
 - Too low to bother: even the top of the range is under TOO_LOW of what the role typically pays in the middle, at
   its own level. The employer has pitched the job well under the market, and the daily run doesn't spend Claude on
@@ -234,18 +237,25 @@ def _groups(track: str, level: str) -> list[str]:
     return [f"{track}|{level}", track, "*"]
 
 
+# What starts the name of a group of the postings in your area alone.
+NEAR = "near you|"
+
+
 def peers(rows, currency: str = "USD") -> dict[str, list[float]]:
     """The middles of the ranges seen in each comparison group, in order: {group: [middle, ...]}. Each row needs comp,
-    track and level, as `level` reads its title. Every range counts toward its own level's group, its track and all
-    tracks, an entry-level one too."""
+    track and level, as `level` reads its title, and its location_kind says whether it's in your area. Every range counts
+    toward its own level's group, its track and all tracks, an entry-level one too, and one in your area toward the same
+    groups of those near you."""
     by_group: dict[str, list[float]] = {}
     for row in rows:
         found = parse(row["comp"] or "")
         if not found or found.currency != currency:
             continue
         track, rung = row["track"] or "", row["level"] or ""
+        near = row.get("location_kind") == "local"
         for group in dict.fromkeys([*_groups(track, rung), track, "*"]):
-            by_group.setdefault(group, []).append(found.middle)
+            for name in (group, NEAR + group) if near else (group,):
+                by_group.setdefault(name, []).append(found.middle)
     return {group: sorted(values) for group, values in by_group.items()}
 
 
@@ -255,27 +265,39 @@ def money(amount: float, currency: str = "USD") -> str:
     return f"${figure}" if currency == "USD" else f"{currency} {figure}"
 
 
-def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float | None = None) -> tuple[float, str, bool]:
-    """The typical middle to compare with, the postings it's from in words, and whether they're at the posting's own
-    level. `own` is the posting's own middle when it's among `known`, and it's left out."""
+def _yardstick(track: str, level: str, known: dict[str, list[float]], own: float | None = None,
+               local: bool = False) -> tuple[float, str, bool]:
+    """The typical middle to compare with, the postings it's from in words, and whether they're enough like the posting
+    to call it too low to bother: at its own level and, for a `local` one, in your area too. `own` is the posting's own
+    middle when it's among `known`, and it's left out."""
     said = LEVELS.get(level, level)
     words = ([f"other {said} {track} postings", f"other {said} postings"] if level == ENTRY
              else [f"other {said} {track} postings", f"other {track} postings", "other postings across your tracks"])
-    for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=True)):
+    groups = [(group, described, rank == 0 or level == ENTRY)
+              for rank, (group, described) in enumerate(zip(_groups(track, level), words, strict=True))]
+    seen = "Pyrite has seen"
+    if local:
+        # Not every track near you: what another kind of role pays here says less than what this kind pays elsewhere.
+        yardsticks = [(NEAR + group, f"{described} near you {seen}", alike) for group, described, alike in groups if group != "*"]
+        yardsticks += [(group, f"{described} {seen} anywhere, since too few near you say what they pay", False) for group, described, _ in groups]
+    else:
+        yardsticks = [(group, f"{described} {seen}", alike) for group, described, alike in groups]
+    for group, described, alike in yardsticks:
         values = list(known.get(group, []))
         if own is not None and own in values:
             values.remove(own)
         median = statistics.median(values) if len(values) >= MIN_PEERS else 0.0
         if median:
-            return median, f"{len(values)} {described}", rank == 0 or level == ENTRY
+            return median, f"{len(values)} {described}", alike
     return 0.0, "", False
 
 
 def judge(comp: str, track: str, level: str, cfg: dict[str, Any], known: dict[str, list[float]],
-          counted: bool = False) -> dict[str, Any]:
+          counted: bool = False, local: bool = False) -> dict[str, Any]:
     """What a posting's pay says about it. Returns pay_low and pay_high (a year's pay, or None), pay_too_low, pay_signs
     (each a label, a tone and a sentence for the dashboard), pay_points for its priority, and pay_reasons. `counted`
-    says the posting's own range is among `known`, as it is when `known` was read from every tracked job."""
+    says the posting's own range is among `known`, as it is when `known` was read from every tracked job. `local` says
+    it's in your area, so others there are what it's compared with."""
     rules = settings(cfg)
     found = parse(comp)
     result: dict[str, Any] = {"pay_low": None, "pay_high": None, "pay_currency": None, "pay_too_low": False, "pay_signs": [],
@@ -290,24 +312,23 @@ def judge(comp: str, track: str, level: str, cfg: dict[str, Any], known: dict[st
         return result
     unit = found.currency
     span = f"{money(found.low, unit)}–{money(found.high, unit)}" if found.high > found.low else money(found.low, unit)
-    median, scope, same_level = _yardstick(track or "", level or "", known, found.middle if counted else None)
+    median, scope, alike = _yardstick(track or "", level or "", known, found.middle if counted else None, local)
     if median:
-        # Too low means the daily run skips it, so that takes postings at its own level. A track or every track mixes
-        # levels, and against those it can only be under the going rate.
-        if found.high < median * TOO_LOW and same_level:
+        # Too low means the daily run skips it, so that takes postings at its own level, and in your area for one there. A
+        # track or every track mixes levels, and against those it can only be under the going rate.
+        if found.high < median * TOO_LOW and alike:
             result["pay_too_low"] = True
             signs.append({"label": "Too low to bother", "tone": "bad",
-                          "detail": f"Even the top of {span} is under {TOO_LOW:.0%} of the {money(median, unit)} typical of the {scope} "
-                                    "Pyrite has seen. The daily run doesn't judge it unless you pick it."})
+                          "detail": f"Even the top of {span} is under {TOO_LOW:.0%} of the {money(median, unit)} typical of the {scope}. "
+                                    "The daily run doesn't judge it unless you pick it."})
             points -= rules["points"] * 3
         elif found.middle < median * LOW:
             signs.append({"label": "Pays under the going rate", "tone": "warn",
-                          "detail": f"The middle of {span} is {found.middle / median:.0%} of the {money(median, unit)} typical of the {scope} "
-                                    "Pyrite has seen."})
+                          "detail": f"The middle of {span} is {found.middle / median:.0%} of the {money(median, unit)} typical of the {scope}."})
             points -= rules["points"]
         elif found.middle >= median * HIGH:
             signs.append({"label": "Pays well above similar roles", "tone": "info",
-                          "detail": f"The middle of {span} is {found.middle / median:.1f}× the {money(median, unit)} typical of the {scope} Pyrite has seen. "
+                          "detail": f"The middle of {span} is {found.middle / median:.1f}× the {money(median, unit)} typical of the {scope}. "
                                     "That usually means a level above the title, a range set for a high-cost city, or a typo. "
                                     "Check the level before you count on it."})
     if found.low and found.high / found.low >= WIDE:

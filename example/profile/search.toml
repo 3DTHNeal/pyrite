@@ -58,7 +58,8 @@ decide_days = 5      # a deadline this close puts "tailor it or pass" on the to-
 
 # Each posting's pay range, as a year's pay, is compared with what postings for the same kind of role pay: the same
 # track at the same level, once Pyrite has seen five. Even the top of the range under 75% of the typical middle is
-# too low to bother with, and the daily run doesn't judge it unless you pick it. Far above is marked too, since it
+# too low to bother with, and the daily run doesn't judge it unless you pick it. A job near you is compared with others
+# near you, once there are five, and otherwise is never too low to bother with. Far above is marked too, since it
 # often means the job is a level above its title. A range in another currency isn't compared.
 [pay]
 currency = "USD"

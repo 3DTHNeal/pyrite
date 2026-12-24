@@ -149,7 +149,8 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     found["impossible_blockers"] = [b for b in found["blockers"] if skillage.only_restates(b, ctx.today)]
     found["blockers"] = [b for b in found["blockers"] if b not in found["impossible_blockers"]]
     comp = comp_for(job)
-    money = pay.judge(comp, job.get("track") or "", pay.level(job.get("title") or "", cfg), cfg, ctx.peers, ctx.counted)
+    money = pay.judge(comp, job.get("track") or "", pay.level(job.get("title") or "", cfg), cfg, ctx.peers, ctx.counted,
+                      job.get("location_kind") == "local")
     rare = rarity(job, cfg, ctx)
     far = elsewhere(job, cfg)
     refused = outcomes.employer(job, cfg, ctx.turned_down, ctx.today)
