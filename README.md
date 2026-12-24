@@ -209,7 +209,7 @@ Tests that need an optional package skip without it and say which. CI runs them 
 
 ## Built with Claude Code
 
-I built this with [Claude Code](https://claude.com/claude-code), which also does the daily tailoring. [CLAUDE.md](CLAUDE.md), [triage.md](tools/pyrite/triage.md) and [tailor.md](tools/pyrite/tailor.md) are the actual instructions it works from. Splitting the code from my data to publish this repo was also done in a Claude Code session.
+I built this with [Claude Code](https://claude.com/claude-code), which also does the daily tailoring. [CLAUDE.md](CLAUDE.md), [triage.md](tools/pyrite/triage.md) and [tailor.md](tools/pyrite/tailor.md) are the actual instructions it works from. 
 
 ## License
 
