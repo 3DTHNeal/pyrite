@@ -19,7 +19,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
-from support import CFG, MODEL, Base
+from support import CFG, MODEL, Base, page_code
 
 from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store, words
 from pyrite import score as scoring
@@ -588,7 +588,7 @@ class Security(unittest.TestCase):
         # The page sets styles through the CSSOM (el.style), which a CSP doesn't govern, so it needs no exception.
         _, _, headers = self.call("/")
         self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
-        self.assertNotIn('setAttribute("style"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
+        self.assertNotIn('setAttribute("style"', page_code())
 
     def test_another_site_cannot_make_the_browser_fetch_data_or_start_work(self):
         # An <img> or a link on any website reaches 127.0.0.1 with this server's own Host. The browser says where it
@@ -1050,9 +1050,9 @@ class StagePageFiles(unittest.TestCase):
 class Icons(Base):
     def test_every_icon_the_page_asks_for_is_served(self):
         static = server.STATIC
-        # The page's own files, and each stage page's script and stylesheet.
-        names = ["index.html", "style.css", "app.js", "stages.js", *(f"stages/{p.name}" for p in sorted((static / "stages").iterdir()))]
-        text = "".join((static / name).read_text(encoding="utf-8") for name in names)
+        # The page, every script, and its own stylesheet and each stage page's.
+        styles = [static / "index.html", static / "style.css", *sorted((static / "stages").glob("*.css"))]
+        text = page_code() + "".join(path.read_text(encoding="utf-8") for path in styles)
         wanted = set(re.findall(r"/static/icons/[\w.-]+\.(?:png|ico)|/favicon\.ico", text))
         wanted |= {f"/static/icons/{f['icon']}-24.png" for f in server.build_state(self.conn, CFG)["funnel"]}
         self.assertIn("/static/icons/tarnished-24.png", wanted)  # Closed in the rail, named in index.html

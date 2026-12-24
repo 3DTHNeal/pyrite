@@ -11,15 +11,12 @@ import unittest.mock as mock
 from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from support import CFG
+from support import CFG, page_scripts
 
 from pyrite import sends, server, spend, store, tasks
 from test_call_limits import Calls, limited
 from test_job_panel import node
 from test_spend import Spend, limits
-
-QUESTION_FILES = [server.STATIC / "app.js", *sorted((server.STATIC / "stages").glob("*.js")),
-                  *sorted((server.STATIC / "profile").glob("*.js")), server.STATIC / "profile.js"]
 
 
 class Lead(Spend):
@@ -224,15 +221,14 @@ class OnThePage(unittest.TestCase):
 
     def test_the_estimate_comes_before_the_sends_sentence_in_each_question(self):
         seen = 0
-        for path in QUESTION_FILES:
-            text = path.read_text(encoding="utf-8")
+        for name, text in page_scripts().items():
             for found in re.finditer(r"sendsSaid\(([^)]+)\)", text):
                 if text[:found.start()].rstrip().endswith("function"):
                     continue
                 seen += 1
                 key = found.group(1)
                 before = text[max(0, found.start() - 600):found.start()]
-                with self.subTest(file=path.name, key=key):
+                with self.subTest(file=name, key=key):
                     self.assertIn(f"spendLead({key})", before)
                     self.assertTrue(before.rstrip("${}` +").endswith(f"spendSaid({key})"), before[-80:])
                     # The lead sits on the question's first line, before its first paragraph break.

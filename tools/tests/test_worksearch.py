@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
-from support import Base, local_noon
+from support import Base, local_noon, page_code
 
 from pyrite import cli, interviews, outlook, server, settings, store, tracking, worksearch
 from test_job_panel import Panel
@@ -943,7 +943,7 @@ class Switch(Base):
         self.assertFalse(state["work_search_on"])
         self.assertIsNone(state["work_search"])
         self.assertFalse([o for o in state["orders"] if o["kind"] == "Work search"])
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        app = page_code()
         self.assertTrue("work_search_on" in app)
 
     def test_settings_has_the_switch(self):
@@ -972,7 +972,7 @@ class NoClaimNoQuota(Base):
         self.assertNotIn("(short)", out.getvalue())
 
     def test_the_tiles_dont_talk_of_the_rule_without_a_claim(self):
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        app = page_code()
         tiles = app[app.index("function workTiles"):app.index("function workUndated")]
         # Each quota phrase is said only for a judged week.
         for phrase in ("more to meet the rule", "Today is the last day"):
@@ -1023,7 +1023,7 @@ class AfterAChange(unittest.TestCase):
     the page reads its state again then, not only the tab (QA round 2)."""
 
     def test_each_change_reads_the_whole_page_again(self):
-        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        script = page_code()
         handlers = script.split("async function loadWorkSearch()", 1)[1]
         self.assertIn("async function workSearchChanged()", script)
         self.assertNotIn("await loadWorkSearch();", handlers.split("\n}\n", 1)[1])
