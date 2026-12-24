@@ -1471,12 +1471,79 @@ function briefPay(n) {
   return n >= 1e6 ? `${sign}${+(n / 1e6).toFixed(1)}M` : `${sign}${+(n / 1e3).toFixed(1)}k`;
 }
 
+// A place's name as it's compared, the same as normalize() in nearby.py: plain letters in lower case, with St., Ft. and
+// Mt. written one way.
+const placeKey = (name) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'’`]/g, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\bsaint\b/g, "st").replace(/\bft\b/g, "fort").replace(/\bmt\b/g, "mount");
+
+// A state's letters, from them or its name, or undefined for any other place.
+function stateLetters(name) {
+  const plain = placeKey(name).replace(/ state$/, "");
+  return Object.keys(state.states).find((code) => code.toLowerCase() === plain || state.states[code].toLowerCase() === plain);
+}
+
+// The places Hide places names, each with what it's read as: a state, by its name or its letters; a town in the state
+// that follows it; or any other words. `name` is that reading, so the line on what's hidden says what is.
+function hiddenPlaces(text) {
+  if (!state.states) return [];  // A page newer than its server, until that restarts. Nothing is hidden, or said to be.
+  const found = [];
+  const town = (name, at) => found.push({ name: `${name} (${at})`, state: at, town: placeKey(name) });
+  for (const group of text.split(/[;\n&]|\s(?:or|and)\s/i)) {
+    const typed = group.split(",").map((name) => name.trim().replace(/^state of\s+/i, "")).filter(placeKey);
+    for (let i = 0; i < typed.length; i += 1) {
+      const at = stateLetters(typed[i]);
+      const next = typed[i + 1] && stateLetters(typed[i + 1]);
+      const code = next && placeKey(typed[i + 1]).replace(" ", "").length === 2;
+      // "Austin TX", "Austin Texas" and "Austin (TX)": the town, then its state, with no comma between. In small
+      // letters, "in", "or" and the like are more often words. "Port Washington" and "New Mexico" are names of their own.
+      const [, before, after] = [/^(.*\S)\s*\((\w\w)\)$/, /^(.*\S)\s+(\S+\s\S+)$/, /^(.*\S)\s+(\S+)$/]
+        .map((ends) => typed[i].match(ends)).find((ends) => ends && stateLetters(ends[2])) || [];
+      const spelled = after && !/^(in|or|me|hi|ok)$/.test(after) && /[\p{L}.]$/u.test(before)
+        && !/^(port|fort|mount|lake|new|north|south|east|west|remote|usa?)$/i.test(before);
+      if (/^(nyc|new york city)$/.test(placeKey(typed[i]))) {
+        town("New York", "NY");
+        if (next === "NY") i += 1;
+      } else if (next && placeKey(typed[i]).length > 2 && !/^(remote|canada|mexico|usa|united states)$/i.test(typed[i])
+        // New York, NY and Washington, DC are towns, where "Texas, WI" is two states.
+        && (!at || at === next || next === "DC") && (code || at || !townElsewhere(typed[i], next))) {
+        town(typed[i], next);
+        i += 1;
+      } else if (at) {
+        const called = state.states[at];
+        found.push({ name: ["NY", "WA"].includes(at) ? `${called} state` : called, state: at });
+      } else if (spelled) town(before, stateLetters(after));
+      else found.push({ name: typed[i], words: typed[i] });
+    }
+  }
+  return found;
+}
+
+// Whether your postings know a town, but only in other states: "Seattle, Texas" is then two places you hide, where
+// "Burlington, Vermont" is one.
+function townElsewhere(name, code) {
+  const key = placeKey(name);
+  const known = new Set(state.jobs.flatMap((job) => job.places || []).filter((place) => place.town && place.town.includes(key)).map((place) => place.state));
+  return known.size > 0 && !known.has(code);
+}
+
+// Whether a place you hide covers one a posting lists. Two letters, as in ON, count only in capitals, since "on" is a word.
+function hides(each, place) {
+  if (each.words) {
+    const short = /^\p{L}{2}$/u.test(each.words);
+    return short ? new RegExp(`(?<![\\p{L}\\p{N}])${each.words.toUpperCase()}(?![\\p{L}\\p{N}])`, "u").test(place.text)
+      : ` ${placeKey(place.text)} `.includes(` ${placeKey(each.words)} `);
+  }
+  // A town and a code read as a country's, as you typed it: "Berlin, DE".
+  if (!place.state) return Boolean(each.town) && placeKey(place.text) === `${each.town} ${each.state.toLowerCase()}`;
+  return place.state === each.state && (!each.town
+    || place.town.includes(each.town));
+}
+
 // The limits as the boxes set them, each null while its box is empty.
 function radarLimits() {
   const pay = payFigure($("radar-min-pay").value);
   $("radar-pay-error").textContent = Number.isNaN(pay) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
-  const places = $("radar-hide-places").value.split(",").map((name) => name.trim()).filter(Boolean)
-    .map((name) => ({ name, test: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name).replace(/\s+/g, "\\s*")}(?![\\p{L}\\p{N}])`, "iu") }));
+  const places = hiddenPlaces($("radar-hide-places").value);
   const miles = wholeNumber("radar-max-miles");
   return { score: wholeNumber("radar-min-score"), priority: wholeNumber("radar-min-priority"),
     pay: Number.isNaN(pay) ? null : pay, miles: miles !== null && miles > 0 ? miles : null, places };
@@ -1504,11 +1571,12 @@ function limitReasons(job, limits) {
         : job.location_kind === "remote" ? "A remote role names no place to measure from home."
           : "None of the places it lists is one Pyrite could find on the Census list, or no home is set under Where you'll work." });
   }
-  const places = placesOf(job.location);
-  const hits = places.map((place) => limits.places.find((p) => p.test.test(place)));
+  // Every place it lists has to be one you hide. One in no state you named keeps it on show.
+  const places = limits.places.length ? job.places || [] : [];
+  const hits = places.map((place) => limits.places.find((each) => hides(each, place)));
   if (places.length && hits.every(Boolean)) {
-    const names = [...new Set(hits.map((p) => p.name))];
-    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${places.join("; ")}.` });
+    const names = [...new Set(hits.map((each) => each.name))];
+    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${[...new Set(places.map((place) => place.text))].join("; ")}.` });
   }
   return why;
 }

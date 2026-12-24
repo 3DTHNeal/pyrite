@@ -18,4 +18,5 @@
 - On a phone, the Sources table and Generic resume's **Lean towards** box no longer run off the screen.
 - Settings refused every save under **Cities and industries** while there was no industry, so a new workspace couldn't add its first city or change the points, and the last industry couldn't be removed.
 - Zooming in with a Prospects filter in use lost your place in the filters.
+- **Hide places** on Prospects missed states: "Texas" said it hid Texas but kept "Austin, TX", and "Middleton, WI" hid every posting in Wisconsin. It reads a state by its name or its letters, and a town with its state's letters is that town alone. It keeps a posting unless every place it lists is surely one you hide, so "Austin, TX / Remote" stays when you hide Texas. The **Filters** line says how each was read.
 - The line on Priority over Prospects left out the points for a posting in your area.

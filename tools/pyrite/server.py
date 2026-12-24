@@ -328,6 +328,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    # The places it lists and the states they're in, for Hide places on Prospects.
+    if job["status"] == "new":
+        job["places"] = nearby.places_named(job["location"] or "")
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
     job["no_text"] = not (row["description"] or "").strip()
@@ -1176,6 +1179,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "run": _run_settings(cfg),
         # Which of your dealbreakers are set, by key, so Being tailored can say where to set some when none are.
         "dealbreakers_on": dealbreakers.on(cfg),
+        # Each state's name by its letters, so Hide places on Prospects takes either.
+        "states": scoring.US_STATES,
         # The currency [pay] compares ranges in, so the Prospects tab's lowest pay leaves another currency's alone.
         "pay_currency": pay.settings(cfg)["currency"],
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
