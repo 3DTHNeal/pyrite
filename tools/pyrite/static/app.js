@@ -4521,10 +4521,13 @@ function replyDetailShown(line) {
   return found[1] + when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
 }
 
+// Dismiss settles only the message shown, which it names, so the next one then shows (#861).
+const dismissReply = (job) => ({ action: "dismiss_reply", reply: job.possible_reply.detail });
+
 function replyBlock(job) {
   const reply = job.possible_reply;
   if (!reply) return null;
-  const more = reply.count > 1 ? ` This is the latest of ${reply.count} messages: the timeline has the rest.` : "";
+  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
@@ -4539,7 +4542,7 @@ function replyBlock(job) {
     h("p", {}, `An automatic match on the sender and company${looks ? ", and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `Read the email, then update the status if it's real.${more}`),
     h("div", { class: "row reply-actions" }, quick, h("button", { class: "btn", type: "button",
-      onclick: () => tryAct(job.id, { action: "dismiss_reply" }) }, "Dismiss")));
+      onclick: () => tryAct(job.id, dismissReply(job)) }, "Dismiss")));
 }
 
 // Each number and term a finding lists, with the line of the draft it's on, as a quoted claim already shows its own
@@ -5752,7 +5755,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null)))),
     ],
   };
 

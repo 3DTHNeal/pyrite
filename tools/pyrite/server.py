@@ -124,7 +124,6 @@ from .store import (
     ACTIVE,
     DEFAULT_FIX_ATTEMPTS,
     IS_EXAMPLE,
-    REPLY_DISMISSED,
     ROOT,
     STATUSES,
     TAILOR_REQUESTED,
@@ -1596,7 +1595,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "applied_without_draft":
         tracking.record_applied(conn, job_id, _text(body, "date", "The day", 40), note, follow_up)
     elif action == "dismiss_reply":
-        log_event(conn, job_id, REPLY_DISMISSED, note)
+        # The message the page showed, so mail that came since is still there to read. A page from before #861 names none.
+        if "reply" in body and not isinstance(body["reply"], str):
+            raise ValueError("The mail to dismiss should be its line, as the page showed it.")
+        store.dismiss_reply(conn, job_id, body.get("reply"))
     elif action == "acknowledge_changes":
         store.acknowledge_sent_changes(conn, job_id)
     elif action == "reached_out":

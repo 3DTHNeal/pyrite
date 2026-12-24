@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -734,6 +735,143 @@ class ReplyNeverChangesStatus(InboxBase):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "x" * 1000))
         self.assertLess(len(self.replies(job)[0]), 330)
+
+
+class WhichReplyShows(InboxBase):
+    """#861: an answer isn't hidden by later mail from the same employer, and Dismiss settles only the message shown."""
+
+    NO = ("careers@contoso.com", "An update on your application", 6, "Unfortunately, we have decided not to move forward with your application.")
+    YES = ("dana@contoso.com", "Next steps", 6, "We'd love to schedule an interview with you. What times work this week?")
+    SHOP = ("shop@contoso.com", "Your monthly statement is ready", 12, "Your statement for October is ready to view in your account.")
+    LATER = ("news@contoso.com", "Hello from Contoso", 20, "A short hello from all of us.")
+
+    def read(self, *messages):
+        box = [mail(sender, subject, date=f"Fri, 06 Nov 2026 {hour:02}:30:00 +0000", body=body) for sender, subject, hour, body in messages]
+        return self.scan(*box)
+
+    def shown(self, job):
+        """The subject of the message To do and the panel show, held to be the same one, and how many wait."""
+        state = server.build_state(self.conn, CFG)
+        orders = [o for o in state["orders"] if o["kind"] == "Possible reply" and o["job_id"] == job]
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        if reply is None:
+            self.assertEqual(orders, [])
+            return None
+        self.assertEqual(len(orders), 1)
+        self.assertIn(reply["detail"], orders[0]["detail"])
+        return reply["detail"].split(" | ")[1].removeprefix("Subject: "), reply["count"]
+
+    def dismiss(self, job, **body):
+        server.apply_action(self.conn, job, {"action": "dismiss_reply", **body}, CFG)
+
+    def test_mail_that_answers_leads_mail_that_says_nothing(self):
+        for name, messages, first in (
+            ("a no, then the shop", (self.NO, self.SHOP), self.NO),
+            ("a yes, then the shop", (self.YES, self.SHOP), self.YES),
+            ("the shop first", (self.SHOP[:2] + (1,) + self.SHOP[3:], self.NO), self.NO),
+            ("two answers, the newest", (self.NO, self.YES[:2] + (9,) + self.YES[3:], self.SHOP), self.YES),
+            ("two that say nothing, the newest", (self.SHOP, self.LATER), self.LATER),
+        ):
+            with self.subTest(name):
+                job = self.applied()
+                self.read(*messages)
+                self.assertEqual(self.shown(job), (first[1], len(messages)))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_the_rejection_is_marked_as_one(self):
+        self.applied()
+        self.read(self.NO, self.SHOP)
+        order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Possible reply")
+        self.assertTrue(order["detail"].startswith("Looks like a rejection. "), order["detail"])
+        self.assertEqual(order["reply_kind"], "rejection")
+
+    def test_dismiss_settles_the_message_it_names_and_the_next_shows(self):
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        both = self.replies(job)
+        self.dismiss(job, reply=next(line for line in both if "statement" in line))
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+        self.dismiss(job, reply=next(line for line in both if "update" in line))
+        self.assertIsNone(self.shown(job))
+        self.read(self.NO, self.SHOP)  # The next check meets both again.
+        self.assertIsNone(self.shown(job))
+
+    def test_dismiss_that_names_none_settles_the_one_shown(self):
+        # A page open since before the update sends no message.
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        self.dismiss(job)
+        self.assertEqual(self.shown(job), (self.SHOP[1], 1))
+
+    def test_a_second_tabs_dismiss_leaves_the_next_message(self):
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        line = next(line for line in self.replies(job) if "statement" in line)
+        self.dismiss(job, reply=line)
+        self.dismiss(job, reply=line)
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reply_dismissed'").fetchone()[0], 1)
+
+    def test_a_message_not_on_the_job_is_refused(self):
+        job, other = self.applied(), self.applied(company="Initech")
+        self.read(self.NO)
+        for wrong in ("From nobody", "", 3, None, ["x"]):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.dismiss(job, reply=wrong)
+        with self.assertRaises(ValueError):
+            self.dismiss(other, reply=self.replies(job)[0])
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+
+    def test_a_dismissal_already_on_record_still_settles_all_before_it(self):
+        for note in ("", "Only their shop"):
+            with self.subTest(note=note):
+                job = self.applied()
+                self.read(self.NO, self.SHOP)
+                store.log_event(self.conn, job, store.REPLY_DISMISSED, note)
+                self.assertIsNone(self.shown(job))
+                self.read(self.NO, self.SHOP, self.LATER)
+                self.assertEqual(self.shown(job), (self.LATER[1], 1))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_logging_what_it_says_settles_them_all(self):
+        for kind in ("reply", "rejected"):
+            with self.subTest(kind=kind):
+                job = self.applied()
+                self.read(self.NO, self.SHOP, self.LATER)
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind}, CFG)
+                self.assertIsNone(self.shown(job))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_a_dismissal_on_one_job_leaves_the_same_mail_on_another(self):
+        one, two = self.applied(title="Firmware Engineer"), self.applied(title="Test Engineer")
+        self.read(self.NO)
+        self.dismiss(one, reply=self.replies(one)[0])
+        self.assertIsNone(self.shown(one))
+        self.assertEqual(self.shown(two), (self.NO[1], 1))
+
+
+class TheExchangeSoFar(unittest.TestCase):
+    """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
+
+    @staticmethod
+    def thread(*events):
+        """The subjects of the mail `repliedThread` shows for a timeline given oldest first, run in node."""
+        found = shutil.which("node")
+        if not found:
+            raise unittest.SkipTest("node isn't installed")
+        page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
+        pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
+            ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
+        detail = {"events": [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]}
+        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps(detail)}).filter((e) => e.mail).map((e) => e.mail.subject)));"])
+        return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+    def test_a_dismissal_takes_out_what_it_settled(self):
+        line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"
+        one, two = ("reply_detected", line("One")), ("reply_detected", line("Two"))
+        for name, dismissed, shown in (("names one", line("One"), ["Two"]), ("names none", "", []), ("a note of yours", "Not for me", [])):
+            with self.subTest(name):
+                self.assertEqual(self.thread(("applied", ""), one, two, ("reply_dismissed", dismissed), ("responded", "")), shown)
 
 
 class ReplySetup(InboxBase):

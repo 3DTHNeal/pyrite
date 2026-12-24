@@ -6,7 +6,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 
 `pyrite inbox` runs after each morning board check. It reads the sender, subject and date of recent mail and compares them with every active job you've applied to. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
 
-A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't.
+A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't. With several on one job, a message that reads as an answer shows before one that doesn't, then the newest, and **Dismiss** settles only the one shown.
 
 There are two ways to read the mailbox. IMAP with an app password is the plain one, and reads the text only of mail that matches an application. The Gmail connector in Claude Code needs no password on disk and also warns about job scams, at the cost of one short Claude run per board check. **Settings** on the dashboard, under **Mail**, picks between them and says whether the last read worked. It sets `source` and `lookback_days` under `[inbox]`, and the IMAP login stays in its own file, which Settings never shows or changes.
 

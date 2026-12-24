@@ -268,7 +268,7 @@ function waitingReply(ctx, job) {
   const reply = job.possible_reply;
   const looks = REPLY_LOOKS[reply.kind];
   const shut = waitingOpen(ctx, "mail-shut");
-  const more = reply.count > 1 ? ` It's the latest of ${reply.count} messages: the job's timeline has the rest.` : "";
+  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   const text = reply.excerpt ? h("details", { class: "waiting-mail", open: !shut.has(job.id) },
     h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null;
   if (text) text.addEventListener("toggle", () => (text.open ? shut.delete(job.id) : shut.add(job.id)));
@@ -297,7 +297,7 @@ function waitingStepFor(ctx, job, kind) {
   };
   switch (kind) {
     case "reply": {
-      const dismiss = stageAct(job, "Dismiss", { action: "dismiss_reply" }, { cls: "btn small", done: `Dismissed the mail match for ${job.company}.`,
+      const dismiss = stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", done: `Dismissed the mail match for ${job.company}.`,
         title: "It isn't a reply to this application. Takes it off this list; the timeline keeps it." });
       if (job.possible_reply.kind === "rejection") {
         return { says: waitingReply(ctx, job), buttons: [stageAct(job, "Log the rejection", WAITING_OUTCOMES.rejected.body,

@@ -1624,29 +1624,55 @@ def outreach(conn) -> set[int]:
     return {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (REACHED_OUT,))}
 
 
-def possible_replies(conn) -> dict[int, dict[str, Any]]:
-    """Detected mail you haven't dealt with yet, by job. Any status update or a dismissal settles it."""
-    settled = (*STATUSES, REPLY_DISMISSED)
-    marks = ", ".join("?" * len(settled))
+def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
+    """Detected mail you haven't dealt with yet, by job, the one to show first leading: mail that reads as an answer, then
+    mail that reads as nothing, each newest first, so a shop's statement never hides a rejection (#861).
+
+    A status you log settles all the mail before it. A dismissal settles the one message its line names, and one that
+    names none, as every one did before #861, all the mail before it."""
     rows = conn.execute(
-        f"""SELECT job_id, detail FROM events AS e
-            WHERE kind = ? AND id > COALESCE(
-                (SELECT MAX(id) FROM events WHERE job_id = e.job_id AND kind IN ({marks})), 0)
+        f"""SELECT job_id, kind, detail FROM events
+            WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
             ORDER BY id""",
-        (REPLY_DETECTED, *settled),
+        (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
-    flags: dict[int, dict[str, Any]] = {}
+    waiting: dict[int, dict[str, bool]] = {}  # Each job's mail so far, and whether it still waits.
     for row in rows:
-        flag = flags.setdefault(row["job_id"], {"detail": row["detail"], "count": 0})
-        flag["count"] += 1
-        # The latest by the date its line ends with, since a mail check may read an older message after a newer one.
-        if row["detail"].rpartition("| Date: ")[2] >= flag["detail"].rpartition("| Date: ")[2]:
-            flag["detail"] = row["detail"]
-    # The latest message's kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
-    for flag in flags.values():
-        mail = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (flag["detail"],)).fetchone()
-        flag["kind"], flag["excerpt"] = (mail["kind"] or "", mail["excerpt"] or "") if mail else ("", "")
-    return flags
+        mail = waiting.setdefault(row["job_id"], {})
+        if row["kind"] == REPLY_DETECTED:
+            mail[row["detail"]] = True
+        elif row["kind"] == REPLY_DISMISSED and row["detail"] in mail:
+            mail[row["detail"]] = False
+        else:
+            mail.update(dict.fromkeys(mail, False))
+    found: dict[int, list[dict[str, Any]]] = {}
+    for job_id, mail in waiting.items():
+        for detail in reversed([line for line, still in mail.items() if still]):
+            # Its kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
+            kept = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (detail,)).fetchone()
+            found.setdefault(job_id, []).append({"detail": detail, "kind": (kept["kind"] or "") if kept else "",
+                                                 "excerpt": (kept["excerpt"] or "") if kept else ""})
+    for messages in found.values():
+        # By the date its line ends with, since a mail check may read an older message after a newer one.
+        messages.sort(key=lambda message: (bool(message["kind"]), message["detail"].rpartition("| Date: ")[2]), reverse=True)
+    return found
+
+
+def possible_replies(conn) -> dict[int, dict[str, Any]]:
+    """The mail to show on each job with some you haven't dealt with yet, and how many wait there."""
+    return {job_id: {**messages[0], "count": len(messages)} for job_id, messages in open_replies(conn).items()}
+
+
+def dismiss_reply(conn, job_id: int, detail: str | None = None) -> None:
+    """Settle one message on a job, by its timeline line: the one the page showed, or the one shown now if it names none.
+    One settled already is left as it is, as when a second tab presses what the first did."""
+    waiting = [message["detail"] for message in open_replies(conn).get(job_id, [])]
+    if detail is None:
+        detail = waiting[0] if waiting else ""
+    elif not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ? AND detail = ?", (job_id, REPLY_DETECTED, detail)).fetchone():
+        raise ValueError("That mail isn't on this job.")
+    if detail in waiting:
+        log_event(conn, job_id, REPLY_DISMISSED, detail)
 
 
 def fix_attempts(conn) -> dict[int, int]:
