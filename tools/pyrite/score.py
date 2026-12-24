@@ -283,7 +283,7 @@ def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False, des
     return found
 
 
-def _names_city(item: dict[str, Any], location: str, stamp: tuple[str, float]) -> bool:
+def _names_city(item: dict[str, Any], location: str, stamp: tuple[str, float, int]) -> bool:
     """Whether a posting's place names this preferred city itself, rather than somewhere near it."""
     return bool(re.search(item.get("match") or _city_pattern(str(item.get("name") or ""), stamp), location, re.I))
 
