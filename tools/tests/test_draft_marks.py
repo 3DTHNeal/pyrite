@@ -81,7 +81,8 @@ class Browser(Base):
 
     def drawer(self, page, job: int, tab: str = "Documents"):
         page.evaluate(f"location.hash = '#job-{job}'")
-        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+        # By its number, since the panel shows the last job until this one's answer comes.
+        page.wait_for_selector(f"#drawer:not([hidden]) .job-number:text-is('Job {job}')")
         page.click(f"#drawer [role=tab]:text-is('{tab}')")
 
 

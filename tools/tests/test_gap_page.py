@@ -125,7 +125,7 @@ class ByHand(Page):
             return empty, chips, len(self.rows(page))
 
         empty, chips, shown = self.look(act)
-        self.assertIn("Nothing in triage", empty)
+        self.assertIn("No new gaps to size", empty)
         self.assertEqual((chips, shown), ({"triage": "0", "no": "1", "dismissed": "3"}, 3))
         self.assertEqual({(row["answer"], row["reason"]) for row in gaps.answers()}, {("dismissed", "Not skills")})
 
@@ -291,23 +291,33 @@ class WithTheAgent(Page):
         self.assertEqual(list(self.saved()), ["rust"])
         self.assertIn("- Wrote a CAN driver in Rust\n", self.facts().replace("\r\n", "\n"))
 
-    def test_accept_all_leaves_one_with_a_warning_for_you(self):
-        said = "I led a team of 10 for a year. I wrote a CAN driver in Rust for our test bench. Travel is fine."
+    def test_accept_all_leaves_new_facts_and_warnings_for_you(self):
+        said = "I led a team of 10 for a year. Travel is fine, and I've never touched Kotlin."
+        for folder in ("2026-12-one", "2026-12-two"):  # Raised by two, so the chat starts with them.
+            (self.root / "applications" / folder).mkdir()
+            (self.root / "applications" / folder / "notes.md").write_text(
+                "# Hooli: Lead\n\n## Gaps to prepare for\n\n1. **Kotlin.** x\n2. **Travel.** x\n", encoding="utf-8")
         self.answers = [reply(), reply(
-            {**FACT, "quotes": ["I wrote a CAN driver in Rust for our test bench"]},
             {"gap": "team-size", "size": "yes", "text": "Led a team of 10 for a year", "section": "Leadership", "quotes": ["I led a team of 10 for a year"]},
-            {"gap": "rust", "size": "partial", "text": "Wrote a CAN driver in Rust", "note": "Bench only", "quotes": ["I wrote a CAN driver in Rust"]})]
+            {"gap": "travel", "size": "dismissed", "quotes": ["Travel is fine"]},
+            {"gap": "kotlin", "size": "no", "text": "Kotlin", "quotes": ["I've never touched Kotlin"]})]
 
         def act(page, dialogs):
             self.start(page)
             self.tell(page, said)
-            page.click("button:text-is('Accept all 2')")
+            told = page.locator(".gap-every").inner_text()
+            page.click(".gap-every button")
             page.wait_for_selector(".profile-dirty:has-text('2 unsaved changes')")
+            left = page.locator(".gap-proposal").filter(has=page.get_by_role("button", name="Accept")).all_inner_texts()
             self.save_it(page)
-            return page.locator(".gap-every button").count()
+            return told, left, page.locator(".gap-every button").count()
 
-        self.assertEqual(self.look(act), 0)
-        self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"rust": "partial", "team-size": "yes"})
+        told, left, again = self.look(act)
+        self.assertIn("Accept each new fact by itself", told)
+        self.assertIn("Accept all 2", told)
+        self.assertEqual((len(left), again), (1, 0))
+        self.assertIn("Led a team of 10 for a year", left[0])
+        self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"travel": "dismissed", "kotlin": "no"})
 
     def test_taken_then_resized_together_is_saved_and_not_offered_again(self):
         self.answers = [reply(), reply(FACT)]
@@ -436,6 +446,43 @@ class WithTheAgent(Page):
         self.assertEqual(self.look(act), 1)
         self.assertIn("id: team-size", self.prompts[0])
         self.assertNotIn("id: rust", self.prompts[0])
+
+    def test_gaps_raised_once_are_folded_in_the_chats_list(self):
+        self.answers = [reply()]
+        travel = self.label("travel")
+
+        def act(page, dialogs):
+            page.click(".chip[data-mode=agent]")
+            fold = page.locator(".gap-choose-once")
+            first = page.locator(".gap-choice:visible").count(), fold.locator("summary").inner_text(), page.locator(".gap-choose input:checked").count()
+            fold.locator("summary").click()
+            fold.get_by_label(travel).check()
+            chosen = fold.locator("summary").inner_text()
+            page.click(".chip[data-mode=hand]")
+            page.click(".chip[data-mode=agent]")
+            again = fold.get_by_label(travel).is_visible()  # One you chose is never hidden.
+            page.click("button:text-is('Start')")
+            page.wait_for_selector(".gap-said.agent")
+            return first, chosen, again
+
+        self.assertEqual(self.look(act), ((2, "Raised by only one application (1)", 2), "Raised by only one application (1), 1 chosen", True))
+        self.assertIn("id: travel", self.prompts[0])
+
+    def test_a_wish_is_left_out_with_why_in_view_and_saying_it_plainly_works(self):
+        ran = {**FACT, "text": "Ran a Rust test bench at home"}
+        self.answers = [reply(), reply({**ran, "quotes": ["I wish I had run a Rust test bench"]}), reply({**ran, "quotes": ["I ran a Rust test bench at home"]})]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page, "I wish I had run a Rust test bench at home.")
+            left = page.locator(".gap-left li").inner_text(), page.locator(".gap-proposal").count()
+            self.tell(page, "I ran a Rust test bench at home for a year.")
+            return *left, page.locator(".gap-proposal").count(), page.locator(".gap-proposal .callout").count(), page.evaluate("document.activeElement.tagName")
+
+        why, refused, taken, marked, focus = self.look(act)
+        self.assertIn("“Ran a Rust test bench at home”", why)
+        self.assertIn("say so in one sentence", why)
+        self.assertEqual((refused, taken, marked, focus), (0, 1, 0, "TEXTAREA"))
 
     def test_words_that_look_like_markup_are_only_words(self):
         said = "<img src=x onerror=alert(1)> <b>bold</b>"

@@ -19,7 +19,6 @@ import json
 import re
 import textwrap
 from collections import Counter
-from collections.abc import Container
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -74,7 +73,7 @@ SIZES: tuple[dict[str, str], ...] = (
     {"id": "yes", "label": "Closed", "help": "You've done it. It needs the fact that shows it."},
     {"id": "talk_past", "label": "Can talk past", "help": "What you've done is close enough to carry it in an interview."},
     {"id": "partial", "label": "Partial gap", "help": "You've done part of it, and part is missing."},
-    {"id": "no", "label": "Complete gap", "help": "You haven't done it. It goes under Unsupported, so drafts say so plainly."},
+    {"id": "no", "label": "Complete gap", "help": "You haven't done it. Drafts say so plainly and never claim it."},
 )
 NOT_A_GAP = {"id": "dismissed", "label": "N/A",
              "help": "Not a real gap. Drafts still can't claim it, and it's no longer counted or asked about."}
@@ -284,17 +283,59 @@ def _save_answers(rows: list[dict[str, Any]]) -> None:
     settings._write(path, json.dumps({"answers": rows}, indent=2, ensure_ascii=False) + "\n")
 
 
+def _wordings(match: dict[str, Any]) -> list[frozenset[str]]:
+    """What a gap of view()'s is matched by, as parse() reads it: a name, or what follows one such as "Domain" that names nothing."""
+    return [tokens(m["name"]) or tokens(m["text"]) for m in match["members"]]
+
+
+def _keys(row: dict[str, Any]) -> list[frozenset[str]]:
+    return [frozenset(key) for key in row.get("keys", []) if isinstance(key, list) and key]
+
+
+def _named(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> bool:
+    """Whether an answer was given to the gap with this id. Two called "Domain" are numbered in the order they're listed, so
+    an id can pass to another gap, and one that shares none of the answer's words isn't the gap it was given to."""
+    return row.get("id") == gap_id and (not _keys(row) or any(same(key, words) for key in _keys(row) for words in wordings))
+
+
 def _about(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> bool:
     """Whether an answer is about the group with this id and these wordings."""
-    keys = [frozenset(key) for key in row.get("keys", []) if isinstance(key, list)]
-    return row.get("id") == gap_id or any(same(key, words) for key in keys for words in wordings)
+    return _named(row, gap_id, wordings) or any(same(key, words) for key in _keys(row) for words in wordings)
 
 
-def answer_for(found: Group, rows: list[dict[str, Any]], others: Container[str] = ()) -> dict[str, Any] | None:
-    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too. One
-    given to another gap that's still listed, by the ids in `others`, is only ever that one's."""
+def _renamed(row: dict[str, Any], wordings: list[frozenset[str]]) -> bool:
+    """Whether an answer was given to a gap in just one of these wordings, so it's the same gap under a name it had."""
+    return any(key in wordings for key in _keys(row))
+
+
+def _among(row: dict[str, Any], rows: list[dict[str, Any]]) -> bool:
+    return any(row is other for other in rows)
+
+
+def answer_for(found: Group, rows: list[dict[str, Any]], others: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The answer given to this group, under its name now or one it had, or else the latest that's about it, matched by
+    words, so a new wording of an answered gap counts too. Where that one was given to another gap that's still listed,
+    which `others` are, it's only ever that one's, and there's none: an older answer to a third gap may say otherwise."""
     wordings = [gap.tokens for gap in found.gaps]
-    return next((row for row in reversed(rows) if _about(row, found.id, wordings) and (row.get("id") == found.id or row.get("id") not in others)), None)
+    own = next((row for row in reversed(rows) if _named(row, found.id, wordings)), None) or next(
+        (row for row in reversed(rows) if not _among(row, others) and _renamed(row, wordings)), None)
+    if own:
+        return own
+    latest = next((row for row in reversed(rows) if _about(row, found.id, wordings)), None)
+    return latest if latest and not _among(latest, others) else None
+
+
+def _others(found: dict[str, Any], rows: list[dict[str, Any]], gap_id: str) -> list[dict[str, Any]]:
+    """The answers given to the gaps view() lists, but for this one."""
+    by_id = {g["id"]: _wordings(g) for g in found["groups"] if g["id"] != gap_id}
+    return [row for row in rows if row.get("id") in by_id and _named(row, row["id"], by_id[row["id"]])]
+
+
+def _replaced(found: dict[str, Any], rows: list[dict[str, Any]], match: dict[str, Any]) -> list[dict[str, Any]]:
+    """The answers a new one to this gap takes the place of. One it had under another name goes too, or it would come back
+    when a run's notes bring that name back."""
+    others, wordings = _others(found, rows, match["id"]), _wordings(match)
+    return [row for row in rows if _named(row, match["id"], wordings) or (not _among(row, others) and _renamed(row, wordings))]
 
 
 def _unsupported(facts: str) -> list[str]:
@@ -348,9 +389,10 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
     out = []
     groups = group(gaps)
-    ids = {found.id for found in groups}
+    by_id = {found.id: [gap.tokens for gap in found.gaps] for found in groups}
+    given = [row for row in rows if row.get("id") in by_id and _named(row, row["id"], by_id[row["id"]])]
     for found in groups:
-        answer = answer_for(found, rows, ids)
+        answer = answer_for(found, rows, given)
         listed = covered(found, unsupported)
         kinds = Counter(gap.kind for gap in found.gaps)
         state = ("answered" if answer else "unsupported" if listed else
@@ -473,12 +515,14 @@ def _unsupported_section(doc: factsdoc.Doc) -> factsdoc.Section | None:
     return next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
 
 
-def apply(facts: str, match: dict[str, Any], given: Reply) -> str:
+def apply(facts: str, found: dict[str, Any], match: dict[str, Any], given: Reply) -> str:
     """facts.md with one gap's answer in place of any it had: its fact under the section chosen, made if it isn't there,
     or for a complete gap its line under Unsupported, and the note that says how big the gap is."""
     if given.waiting:
         raise ValueError("Say what you did, as a fact a draft could use: what, where, and a number if there is one.")
     facts = _put_away(facts, match, given)
+    for row in _replaced(found, answers(), match):
+        facts = _put_away(facts, {"label": str(row.get("label") or ""), "answer": row}, given)
     have = _fact_lines(facts)
     if given.fact and given.fact not in have:
         raise ValueError(f"“{given.fact}” isn't in facts.md any more, so it can't answer “{match['label']}”.")
@@ -561,9 +605,10 @@ def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict
             continue
         row = {"id": match["id"], "label": match["label"], "answer": given.answer, "at": store.now(),
                "lines": [line for line in (given.fact or given.text,) if line],
-               "keys": [list(key) for key in dict.fromkeys(tuple(sorted(tokens(m["name"]))) for m in match["members"]) if key]}
+               "keys": [list(key) for key in dict.fromkeys(tuple(sorted(words)) for words in _wordings(match)) if key]}
         row.update({"reason": given.note} if given.note else {}, **({"covered": True} if given.fact else {}))
-        rows = [r for r in rows if r.get("id") != match["id"]] + [row]
+        gone = _replaced(found, rows, match)
+        rows = [r for r in rows if not _among(r, gone)] + [row]
         kept.append((match, row))
     if not kept:
         return []
@@ -591,11 +636,10 @@ def forget(gap_id: str, conn=None) -> bool:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     rows = answers()
-    groups = view()["groups"]
-    match = next((g for g in groups if g["id"] == gap_id), None)
-    wordings = [tokens(m["name"]) for m in match["members"]] if match else []
-    others = {g["id"] for g in groups} - {gap_id}
-    gone = [row for row in rows if row.get("id") not in others and _about(row, gap_id, wordings)]
+    found = view()
+    match = next((g for g in found["groups"] if g["id"] == gap_id), None)
+    wordings, others = _wordings(match) if match else [], _others(found, rows, gap_id)
+    gone = [row for row in rows if not _among(row, others) and _about(row, gap_id, wordings)]
     if not gone:
         return False
     for row in gone:

@@ -29,6 +29,205 @@ GOOD = answer([
 ])
 
 
+RAN = "Ran a Kubernetes cluster"
+# Your words, and a line that reads them as done. None of them says you did it (the product owner's review of #888).
+UNDONE = (
+    # A wish.
+    ("I wish I had run a Kubernetes cluster", RAN),
+    ("I wish I'd run a Kubernetes cluster", RAN),
+    ("Honestly, I wish, looking back, that I had run a Kubernetes cluster", RAN),
+    ("I wish I could say I ran a Kubernetes cluster", RAN),
+    ("I wish I had built and tested the drive bench", "Tested the drive bench"),
+    ("I'd love to run a Kubernetes cluster", RAN),
+    ("I’d love to run a Kubernetes cluster", RAN),
+    ("I would have loved to run a Kubernetes cluster", RAN),
+    ("I would like to have run a Kubernetes cluster", RAN),
+    ("I always wanted to run a Kubernetes cluster", RAN),
+    ("I've been hoping to run a Kubernetes cluster", RAN),
+    ("If only I had run a Kubernetes cluster", RAN),
+    ("Running a Kubernetes cluster is something I've always wanted to do", RAN),
+    ("Running a Kubernetes cluster would be a dream", RAN),
+    ("My dream is to run a Kubernetes cluster", RAN),
+    ("I wish I had Kubernetes cluster experience", "Kubernetes cluster experience"),
+    ("I'd love to do a Kubernetes migration", "Led a Kubernetes migration"),
+    # A plan, or something not finished.
+    ("I plan to run a Kubernetes cluster", RAN),
+    ("I'm planning on running a Kubernetes cluster next year", RAN),
+    ("I was going to run a Kubernetes cluster", RAN),
+    ("I'm about to run a Kubernetes cluster", RAN),
+    ("I will run a Kubernetes cluster next quarter", RAN),
+    ("I'll run a Kubernetes cluster soon", RAN),
+    ("Next year I hope to design, build and run a Kubernetes cluster", RAN),
+    ("I was supposed to run a Kubernetes cluster", RAN),
+    ("I intended to lead the billing migration", "Led the billing migration"),
+    ("My goal: run a Kubernetes cluster", RAN),
+    ("Running a Kubernetes cluster is next on my list", RAN),
+    ("I'm learning to run a Kubernetes cluster", RAN),
+    ("I tried to run a Kubernetes cluster", RAN),
+    ("I offered to lead the billing migration", "Led the billing migration"),
+    ("I thought about running a Kubernetes cluster", RAN),
+    ("I almost ran a Kubernetes cluster", RAN),
+    # What might have been, or could be.
+    ("I could have run a Kubernetes cluster", RAN),
+    ("I should have run a Kubernetes cluster", RAN),
+    ("I would've run a Kubernetes cluster with more time", RAN),
+    ("If I had run a Kubernetes cluster I would say so", RAN),
+    ("I might run a Kubernetes cluster", RAN),
+    ("Let's say I ran a Kubernetes cluster", RAN),
+    ("Have I run a Kubernetes cluster?", RAN),
+    ("Ever run a Kubernetes cluster?", RAN),
+    ("Should I say I ran a Kubernetes cluster?", RAN),
+    # A denial.
+    ("I haven't, to be honest, run a Kubernetes cluster", RAN),
+    ("I have yet to run a Kubernetes cluster", RAN),
+    ("I never got the chance to run a Kubernetes cluster", RAN),
+    ("I didn't get around to running a Kubernetes cluster", RAN),
+    ("I ran no Kubernetes cluster", RAN),
+    ("I led none of the billing migration", "Led the billing migration"),
+    ("I failed to run a Kubernetes cluster", RAN),
+    ("I turned down running a Kubernetes cluster", RAN),
+    ("We bought a hosted one instead of running a Kubernetes cluster", RAN),
+    ("I've only read about running a Kubernetes cluster", RAN),
+    ("Running a Kubernetes cluster isn't something I've done", RAN),
+    # One thing done and another hoped for or denied, put together.
+    ("I ran a Docker host and want to learn Kubernetes", "Ran Kubernetes"),
+    ("I ran a Docker host and wish I had run a Kubernetes cluster", RAN),
+    ("I ran a Docker host but never a Kubernetes cluster", RAN),
+)
+# More ways to say it, each read against RAN.
+UNDONE += tuple((said, RAN) for said in (
+    "Kubernetes cluster? I wish",
+    "Kubernetes cluster? Never ran one",
+    "Running a Kubernetes cluster: never did it",
+    "A Kubernetes cluster I never ran",
+    "I want a Kubernetes cluster to run",
+    "My plan was running a Kubernetes cluster",
+    "I had plans for a Kubernetes cluster",
+    "I was planning to but never did run a Kubernetes cluster",
+    "I wouldn't say I ran a Kubernetes cluster",
+    "I'd say I ran a Kubernetes cluster but that's a stretch",
+    "I'd have to learn how to run a Kubernetes cluster",
+    "I'd need to run a Kubernetes cluster first",
+    "Hopefully I run a Kubernetes cluster soon",
+    "Hoping to run a Kubernetes cluster this spring",
+    "Wish I'd run a Kubernetes cluster",
+    "Would love to run a Kubernetes cluster",
+    "Planning to run a Kubernetes cluster",
+    "Going to run a Kubernetes cluster at home",
+    "Never ran a Kubernetes cluster",
+    "Not run a Kubernetes cluster",
+    "No Kubernetes cluster yet",
+    "I ran a Kubernetes cluster in my dreams",
+    "I regret not running a Kubernetes cluster",
+    "I missed the chance to run a Kubernetes cluster",
+    "I lack experience running a Kubernetes cluster",
+    "I hardly ran a Kubernetes cluster",
+    "I was asked to run a Kubernetes cluster but declined",
+    "I was offered a role running a Kubernetes cluster but said no",
+    "I ran a Kubernetes cluster? No.",
+    "We were meant to run a Kubernetes cluster",
+    "It would be great to run a Kubernetes cluster",
+    "It was my dream to run a Kubernetes cluster",
+    "I'm excited to run a Kubernetes cluster",
+    "I'm trying to run a Kubernetes cluster",
+    "I need to run a Kubernetes cluster",
+    "I'm working towards running a Kubernetes cluster",
+    "I'm hoping I can run a Kubernetes cluster",
+    "I hope I ran a Kubernetes cluster well",
+    "I dream of running a Kubernetes cluster",
+    "I don't think I ever ran a Kubernetes cluster",
+    "I doubt I ran a Kubernetes cluster",
+    "Unfortunately I couldn't run a Kubernetes cluster",
+    "I'm unable to run a Kubernetes cluster",
+    "The plan is for me to run a Kubernetes cluster",
+    "I've been wanting to run a Kubernetes cluster",
+    "I have an interest in running a Kubernetes cluster",
+    "I'd kill to run a Kubernetes cluster",
+    "I'd be happy to run a Kubernetes cluster",
+    "I look forward to running a Kubernetes cluster",
+    "I am scheduled to run a Kubernetes cluster in March",
+    "I promised to run a Kubernetes cluster",
+    "I agreed to run a Kubernetes cluster next year",
+    "I was close to running a Kubernetes cluster",
+    "I signed up to run a Kubernetes cluster",
+    "I'm not someone who ran a Kubernetes cluster",
+    "I said I ran a Kubernetes cluster but I didn't",
+    "I ran a Kubernetes cluster, or rather I wish I had",
+    "I ran a Kubernetes cluster, just kidding",
+    "I wish that my team and I ran a Kubernetes cluster",
+    "I wish my company had let me run a Kubernetes cluster",
+    "We talked about running a Kubernetes cluster",
+    "We discussed running a Kubernetes cluster",
+    "I proposed running a Kubernetes cluster",
+    "I recommended running a Kubernetes cluster",
+    "I pitched to run a Kubernetes cluster",
+    "Someday I'll have run a Kubernetes cluster",
+    "I won't pretend I ran a Kubernetes cluster",
+    "I can't claim I ran a Kubernetes cluster",
+))
+# Words that could be read either way, so they're marked: had you run one, or would you?
+EITHER_WAY = (
+    "I could run a Kubernetes cluster if you asked",
+    "I can run a Kubernetes cluster",
+    "I would run a Kubernetes cluster",
+    "I'd run a Kubernetes cluster given the chance",
+)
+# Your words, and a line they do bear out, with a word for a wish, a plan or a denial near it.
+DONE = (
+    ("I wanted to learn Kubernetes, so I ran a Kubernetes cluster at home", "Ran a Kubernetes cluster at home"),
+    ("I wanted to learn containers and ran a Kubernetes cluster at home", "Ran a Kubernetes cluster at home"),
+    ("I ran a Kubernetes cluster and I wish I had kept it", RAN),
+    ("I ran a Kubernetes cluster, though I'd love to run a bigger one", RAN),
+    ("I ran a Kubernetes cluster for two years and plan to run another", RAN),
+    ("I had planned to run a Kubernetes cluster at Acme, and I did", RAN),
+    ("I wanted to run a Kubernetes cluster, so I ran one at home", RAN),
+    ("We aimed to cut review time from 9 days to 4 days, and we did", "Cut review time from 9 days to 4 days"),
+    ("I planned and ran a Kubernetes cluster", RAN),
+    ("I planned the billing migration and led it", "Planned the billing migration"),
+    ("If I remember right, I ran a Kubernetes cluster", RAN),
+    ("I can honestly say I ran a Kubernetes cluster", RAN),
+    ("I ran a Kubernetes cluster at home, does that count?", RAN),
+    ("I used to run a Kubernetes cluster", RAN),
+    ("I got to run a Kubernetes cluster", RAN),
+    ("I run a Kubernetes cluster at home", RAN),
+    ("I had to run a Kubernetes cluster by myself", RAN),
+    ("I avoided a second outage by running a Kubernetes cluster", RAN),
+    ("I built the test rig that will run every night", "Built the test rig"),
+    ("I built a test rig so the team could run it every night", "Built a test rig"),
+    ("Planned to run a Kubernetes cluster", "Planned to run a Kubernetes cluster"),
+    ("I led the billing migration, which was the company's main goal", "Led the billing migration"),
+)
+DONE += tuple((said, RAN) for said in (
+    "I love that I ran a Kubernetes cluster",
+    "I ran a Kubernetes cluster and would like to do more",
+    "I led planning and ran a Kubernetes cluster",
+    "I learned to run a Kubernetes cluster",
+    "My job was to run a Kubernetes cluster",
+    "I was hired to run a Kubernetes cluster and did for 3 years",
+    "I started to run a Kubernetes cluster in 2019",
+    "When the plan changed I ran a Kubernetes cluster",
+    "The next year I ran a Kubernetes cluster",
+    "I ran a Kubernetes cluster for the team about to launch",
+    "I ran a Kubernetes cluster that could have failed",
+    "To avoid lock-in, I ran a Kubernetes cluster",
+    "I was responsible for running a Kubernetes cluster",
+    "I ran a Kubernetes cluster as if it was mine",
+    "After they turned down the vendor, I ran a Kubernetes cluster",
+    "I needed to learn, so ran a Kubernetes cluster",
+    "My team wanted to move so we ran a Kubernetes cluster",
+    "The goal was uptime. I ran a Kubernetes cluster",
+    "I ran a Kubernetes cluster, not just planned one",
+    "Yes, I ran a Kubernetes cluster",
+    "Yes I have, I ran a Kubernetes cluster",
+    "I considered hosting it, then ran a Kubernetes cluster myself",
+    "I think I ran a Kubernetes cluster for 2 years",
+    "I was going to outsource it but ran a Kubernetes cluster instead",
+    "I'd already run a Kubernetes cluster by then",
+    "Before I joined I had run a Kubernetes cluster",
+    "As planned, I ran a Kubernetes cluster",
+))
+
+
 class Vet(Base):
     """What a run hands back is shown only if it's the agreed JSON, and each line only if it quotes the source."""
 
@@ -134,6 +333,19 @@ class Vet(Base):
             ("Costs fell from $1.5M to $900,000 a year", "Cut costs from $900,000 to $1.5M a year"),
         ), "wrong way round")
 
+    def test_a_wish_a_plan_or_a_denial_is_shown_with_a_warning(self):
+        for case in UNDONE:
+            with self.subTest(source=case[0]):
+                found = self.vet(answer([{"text": case[1], "quote": case[0]}]), source=case[0])["suggestions"]
+                self.assertEqual(len(found), 1)
+                self.assertIn(found[0]["warning"], factsuggest.UNDONE)
+
+    def test_words_that_could_be_read_either_way_have_a_warning(self):
+        self.warnings([(said, RAN) for said in EITHER_WAY], "may not say you did")
+
+    def test_a_thing_you_did_beside_a_wish_has_no_warning(self):
+        self.warnings(DONE, "")
+
     def test_an_honest_line_has_no_warning(self):
         self.warnings((
             ("We cut review time from 9 days to 4 days", "Cut review time from 9 days to 4 days"),
@@ -175,6 +387,12 @@ class Vet(Base):
             self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "never designed, I never designed, built the"}
                              for n in range(factsuggest.MAX_SUGGESTIONS)]), source=source)
         support.assert_linear(self, read, 750)
+
+        # And one that hopes for the same thing over and over in one sentence.
+        def hoped(times):
+            self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "build and test rig I want"} for n in range(factsuggest.MAX_SUGGESTIONS)]),
+                     source="I want to design, build and test rig " * times)
+        support.assert_linear(self, hoped, 400)
 
     def test_a_section_that_would_approve_nothing_is_left_for_the_person_to_choose(self):
         found = self.vet(answer([{"text": "Mentored 3 interns", "section": "Do not use", "quote": "Mentored 3 interns."}]))
