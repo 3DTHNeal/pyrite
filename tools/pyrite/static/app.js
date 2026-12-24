@@ -786,7 +786,7 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then strong fits before good and stretch, then priority.`;
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then postings that look live, then strong fits before good and stretch, then priority.`;
 
 // How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
 function closeDeadline() {
