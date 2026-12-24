@@ -2,6 +2,7 @@
 
 - **Worth a look** says when a draft claims more than a fact with a limit in it, and quotes both: "Holds the PMP" where your fact bank says "Studied for the PMP, but has not sat the exam". It never blocks (#870).
 - **Worth a look** says when a draft claims what your facts list as unsupported in words no pattern matches: "Managed two firmware managers and owned the group's hiring" where they list "People management or hiring". It never blocks, and what a pattern blocks still blocks (#869).
+- **Worth a look** says when a draft gives one employer what your record gives only to another, and names both: "At Lakeshore Instruments I led a team of 7 engineers" where that team was at Northbridge Robotics. It says too when a letter claims you've used the employer's own product and no source names it. Neither blocks (#751).
 
 ### Fixed
 

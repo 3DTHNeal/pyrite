@@ -29,7 +29,7 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
+from assay.numbers import NOT_MEASURED, NUMBER, Quantity, number_errors, number_findings
 from assay.numbers import evidence as number_evidence
 from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
@@ -1773,6 +1773,9 @@ def check_text(
                                      disclaimer_patterns(guard), unsupported)
     warnings += limit_warnings([line for line in lines if line not in exempt], _without_terms(sources, cfg), label,
                                set_aside_text, disclaimer_patterns(guard))
+    if record:
+        warnings += employer_warnings([row for row in cited_text.splitlines() if without_citations(row).strip() not in exempt],
+                                      matchable(record), sources, bank, label, set_aside_text)
     # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
     won = body
     if marked:
@@ -5463,9 +5466,15 @@ def _company_named(company: str, vocab: set[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){'|' + short if short else ''})(?!\w)")
 
 
+# What says you've used a thing, right before it: "I have used", "I've often worked with". "I would like to use" isn't it.
+_USES = (r"\b(?:I|[Ww]e)(?:['’]ve|[ \t\n]+have)?[ \t\n]+(?:(?!not\b|never\b)[a-z]+[ \t\n]+)?(?:use[ds]?|r[au]n|operated?|deployed|administered|"
+         r"maintained|programmed|built[ \t\n]+on|work(?:ed)?[ \t\n]+(?:with|on))[ \t\n]+")
+
+
 def _company_in_body(body: str, company: str, label: str, vocab: set[str], sources: str) -> list[str]:
     """A warning for each sentence of a letter's body that names the company it's sent to. Its greeting, first
-    paragraph and last paragraph may name it; between them it can read as a claim of work there or on its products.
+    paragraph and last paragraph may name it, but not as a thing you've used (#751); between them it can read as a claim of
+    work there or on its products.
     The name counts split across lines, or cut to its first word when the sources never use that word."""
     if not company.strip():
         return []
@@ -5481,6 +5490,12 @@ def _company_in_body(body: str, company: str, label: str, vocab: set[str], sourc
     if named.search(sources):
         return []  # The candidate's own history names it: a former employer, or a product they used.
     warnings = []
+    using = re.compile(_USES + rf"(?:(?:the|an?|your|their|some|several)[ \t\n]+)?(?:{named.pattern})")
+    for block in dict.fromkeys([*prose[:1], *prose[-1:]]):
+        for sentence in re.split(r"(?<=[.!?])\s+", block):
+            if using.search(sentence):
+                warnings.append(f"{label} may say you've used {company.strip()}'s own product in {' '.join(sentence.split())[:120]!r}, "
+                                "which your sources don't name. If you have, add it to your fact bank; if not, take it out.")
     for block in prose[1:-1]:
         for sentence in re.split(r"(?<=[.!?])\s+", block):
             if named.search(sentence):
@@ -6959,6 +6974,168 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
         if any(_claimed(yours, patterns, disclaimers) for patterns in unsupported_alternatives(line)):
             errors.append(f"{ADVICE_LABEL} makes a claim your fact bank lists as unsupported: {line[:120]!r}")
     return list(dict.fromkeys(errors))
+
+
+# Where a sentence that names two employers may turn from one to the other.
+_EMPLOYER_CLAUSE = re.compile(r"[,;:]\s|\s[–—-]\s|\s(?=(?:and|but|then|while|where|before|after)\s)")
+# Right before an employer's name, words that say the rest of the sentence was somewhere else: "After Contoso, I led ...".
+_NOT_THERE = re.compile(r"\b(?:before|after|until|left|leaving|from|than|unlike|to)\s+(?:[a-z]+\s+){0,2}$", re.I)
+# A bullet is another's own when it holds this many of its words, and this much of either is them.
+MOVED_WORDS, MOVED_SHARE = 4, 0.6
+SMALL_COUNT = 12  # A bare count to here is anyone's, so it takes two words of the record's line beside it to be that line's.
+
+
+class _Told(NamedTuple):
+    """A line of the record or the facts under one employer: which one, the line, its words' roots and its numbers."""
+    employer: int
+    said: str
+    roots: frozenset[str]
+    values: frozenset[tuple[str, str]]
+
+
+class _Employers(NamedTuple):
+    """The employers on record, each by name and as a line may name it, what the record says under each, and what any of
+    your sources say of each."""
+    names: tuple[str, ...]
+    named: tuple[re.Pattern[str], ...]
+    record: tuple[_Told, ...]
+    told: tuple[_Told, ...]
+
+    def at(self, text: str) -> list[tuple[int, re.Match[str]]]:
+        """Each employer the text names, and where."""
+        return [(i, m) for i, pattern in enumerate(self.named) for m in pattern.finditer(text)]
+
+    def bare(self, text: str) -> str:
+        """The text without the employers' names, whose words say nothing of the work."""
+        for pattern in self.named:
+            text = pattern.sub(" ", text)
+        return text
+
+
+def _measures_in(text: str) -> list[tuple[Quantity, bool]]:
+    """Each number of a text that could tell one job from another, and whether it's a small bare count. No year is one."""
+    found = [q for q in number_quantities(text) if q.kind in ("percent", "number") and not re.fullmatch(r"(?:19|20)\d\d", q.value)]
+    amounts = units.read(text, found) if found else {}
+    return [(q, q.kind == "number" and q.start not in amounts and q.value.isdigit() and int(q.value) <= SMALL_COUNT) for q in found]
+
+
+@functools.lru_cache(maxsize=16)
+def _under_employers(record: str, sources: str) -> _Employers:
+    """What the record's headings, and the sources' own, put under each employer (#751). Two stints at one are one."""
+    names: dict[str, str] = {}
+    for row in record.splitlines():
+        parts = _role_parts(row.strip()) if row.strip().startswith("### ") else []
+        if parts:
+            names.setdefault(_legal_core(parts[0]).casefold(), parts[0])
+    shown = tuple(names.values())
+    known = _Employers(shown, tuple(_employer_named(name, list(shown)) for name in shown), (), ())
+
+    def read(text: str) -> tuple[_Told, ...]:
+        told: list[_Told] = []
+        under: set[int] = set()
+        for row in text.splitlines():
+            line = row.strip()
+            here = {i for i, _m in known.at(line)}
+            if line.startswith("#"):
+                under = here if here or len(line) - len(line.lstrip("#")) < 4 else under
+                continue
+            # A line under one employer that names another may be of either, so it's evidence for both.
+            for said in _sentences(without_citations(re.sub(r"^(?:[-*+]|\d+\.)\s+", "", line))) if here | under else ():
+                roots = frozenset(_roots(known.bare(said), 4))
+                values = frozenset((q.kind, q.value) for q, _small in _measures_in(said))
+                told += [_Told(i, said.strip(), roots, values) for i in here | under]
+        return tuple(told)
+    held = read(record) if len(shown) > 1 else ()
+    return known._replace(record=held, told=(*held, *read(sources)) if len(shown) > 1 else ())
+
+
+def _placed(sentence: str, known: _Employers, under: int | None) -> list[tuple[str, int]]:
+    """The sentence's parts, each with the one employer it's said of: the one it names, or else the one it stands under.
+    A part that could be of two, or of an employer it only says came before or after, is left out."""
+    named = known.at(sentence)
+    if not named:
+        return [] if under is None else [(sentence, under)]
+    there = [(i, m) for i, m in named if not _NOT_THERE.search(sentence, max(0, m.start() - 40), m.start())]
+    if len({i for i, _m in named}) == 1:
+        # A bullet that only mentions an employer is its own heading's, and not judged.
+        return [(sentence, there[0][0])] if there and under in (None, there[0][0]) else []
+    parts: list[tuple[str, int]] = []
+    ends = [*(cut.start() for cut in _EMPLOYER_CLAUSE.finditer(sentence)), len(sentence)]
+    named_in, there_in = ([set[int]() for _end in ends] for _ in range(2))
+    for mentions, held in ((named, named_in), (there, there_in)):
+        for i, m in mentions:
+            held[bisect.bisect_right(ends, m.start())].add(i)
+    start, opened = 0, None
+    for end, others, here in zip(ends, named_in, there_in, strict=True):
+        if len(others) == 1 and here == others:
+            parts.append((sentence[start:end], next(iter(here))))
+            # "At Contoso, I led ...": what follows an opening that names only the employer is said of it.
+            opened = next(iter(here)) if re.fullmatch(r"\W*(?:and |but |then )?(?:at|with|for)\W+", known.bare(sentence[start:end]).lower()) else None
+        elif not others and opened is not None:
+            parts.append((sentence[start:end], opened))
+            opened = None
+        else:
+            opened = None
+        start = end
+    return parts
+
+
+def _said_elsewhere(part: str, at: int, known: _Employers) -> _Told | None:
+    """The record's line under another employer that this part of a draft gives to the one at `at`, by a number the record
+    gives only there or by the line's own words."""
+    roots = frozenset(_roots(known.bare(part), 4))
+    own = [told for told in known.told if told.employer == at]
+    for q, small in _measures_in(part):
+        value = (q.kind, q.value)
+        holding = [told for told in known.record if value in told.values]
+        if len({told.employer for told in holding}) != 1 or any(value in told.values for told in own):
+            continue
+        best = max(holding, key=lambda told: len(roots & told.roots))
+        if len(roots & best.roots) >= (2 if small else 1):
+            return best
+    others = [told for told in known.record if told.employer != at]
+    best_other = max(others, key=lambda told: len(roots & told.roots), default=None)
+    if best_other is None:
+        return None
+    shared = len(roots & best_other.roots)
+    close = shared >= MOVED_WORDS and shared >= MOVED_SHARE * min(len(roots), len(best_other.roots))
+    return best_other if close and all(len(roots & told.roots) < shared for told in own) else None
+
+
+def employer_warnings(rows: Iterable[str], record: str, sources: str, facts: str, label: str,
+                      set_aside_text: Callable[[str], str]) -> list[str]:
+    """A warning for each sentence that gives one employer what the record, the text of the heading source, gives only to
+    another, naming both and quoting the record (#751): a number or a bullet of its own, or a cited fact that names it.
+    A bullet is its heading's employer's, and a sentence in prose the one it names. One that names none is let be."""
+    known = _under_employers(record, sources)
+    if len(known.names) < 2:
+        return []
+    ids = binding.fact_ids(facts)
+    warnings: list[str] = []
+    under: int | None = None
+    for row in rows:
+        line = row.strip()
+        if line.startswith(("# ", "## ", "### ")):
+            under = next((i for i, _m in known.at(line)), None) if line.startswith("### ") else None
+        if line.startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(line):
+            for part, at in _placed(set_aside_text(sentence), known, under):
+                plain = without_citations(part)
+                found = _said_elsewhere(plain, at, known)
+                said, whose = (found.said, found.employer) if found else ("", -1)
+                for name in CITATION.findall(part) if not found else ():
+                    fact = ids.get(name, "")
+                    held = {i for i, _m in known.at(fact)}
+                    if held and at not in held:
+                        said, whose = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", fact), min(held)
+                if not said:
+                    continue
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", without_citations(sentence)).split())[:160]
+                warnings.append(f"{label} may credit the wrong employer, {known.names[at]}, in {quoted!r}, but your sources say "
+                                f"{said[:LIMIT_QUOTE]!r} under {known.names[whose]}. Move it there, or take it out.")
+                break
+    return list(dict.fromkeys(warnings))
 
 
 def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,

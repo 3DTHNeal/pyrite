@@ -1,7 +1,7 @@
 """What a draft says that its own facts don't back, shown under Worth a look beside the line it rests on: a claim a fact
-limits, as "has not sat the exam" does (#870), or one your facts list as unsupported, said in other words (#869). None
-blocks a draft or starts another Claude call, so each table has true lines that mustn't warn: a warning nobody can act on
-is noise."""
+limits, as "has not sat the exam" does (#870), one your facts list as unsupported, said in other words (#869), or one your
+record gives another employer (#751). None blocks a draft or starts another Claude call, so each table has true lines that
+mustn't warn: a warning nobody can act on is noise."""
 import unittest
 from unittest import mock
 
@@ -12,6 +12,8 @@ from pyrite import allowed, checks, drafts
 
 LIMITED = "may say more than you did"
 NEVER = "may claim what you've ruled out"
+ELSEWHERE = "may credit the wrong employer"
+USED = "may say you've used"
 
 
 class Warned(unittest.TestCase):
@@ -190,6 +192,119 @@ class UnsupportedInOtherWords(Warned):
         self.assertLess(sum(read), 2 * 500 * 20)
 
 
+class TheWrongEmployer(Warned):
+    """#751: a true line under an employer your record doesn't give it to is worth a look, and both are named."""
+
+    said = ELSEWHERE
+    FLEET = "Wrote motor-control firmware in C++ for a fleet of 1,400 warehouse robots."
+    TEAM = "Scope: a team of 7 firmware and test engineers."
+
+    def moved(self, line):
+        """The warnings of a resume whose first bullet under Lakeshore Instruments is this line."""
+        at = "| Milwaukee, WI | Aug 2012 – Jun 2017\n"
+        draft = RESUME.replace(at, f"{at}- {line}\n")
+        self.assertNotEqual(draft, RESUME)
+        errors, warnings = checks.check_drafts({"resume.md": draft}, CFG, SOURCES, corpus.RIVERA.record,
+                                               *corpus.RIVERA.resume_role)["resume.md"]
+        self.assertEqual(errors, [])
+        return [warning for warning in warnings if ELSEWHERE in warning]
+
+    def test_a_moved_bullet_warns_and_names_both(self):
+        bullets = [row[2:] for row in corpus.RIVERA.record.split("### Lakeshore")[0].split("### Northbridge")[1].splitlines()
+                   if row.startswith("- ") and row in RESUME]
+        self.assertIn(self.FLEET, bullets)
+        for line in bullets:
+            with self.subTest(line):
+                found = self.moved(line)
+                self.assertTrue(found)
+                self.assertIn("Lakeshore Instruments", found[0])
+                self.assertIn("Northbridge Robotics", found[0])
+
+    CLAIMED = (
+        ("At Lakeshore Instruments I led a team of 7 engineers.", TEAM),
+        ("At Lakeshore Instruments I wrote motor-control firmware for 1,400 warehouse robots.", FLEET),
+        ("I led a team of 7 engineers at Lakeshore Instruments.", TEAM),
+        ("At Lakeshore I wrote motor-control firmware in C++ for warehouse robots.", FLEET),
+        ("At Lakeshore Instruments, I led a team of 7 engineers, and at Northbridge Robotics I wrote firmware.", TEAM),
+    )
+    TRUE = (
+        "At Northbridge Robotics I led a team of 7 engineers.",
+        "At Lakeshore Instruments I wrote embedded software for industrial instruments.",
+        "I led a team of 7 engineers.",
+        "After Lakeshore Instruments, I led a team of 7 engineers.",
+        "Before I left Lakeshore Instruments for Northbridge Robotics, I led no team of 7 engineers.",
+        "At Lakeshore Instruments I wrote embedded software, and led a team of 7 engineers at Northbridge Robotics.",
+        "I led a team of 7 engineers at Northbridge Robotics, after five years at Lakeshore Instruments.",
+        "At Lakeshore Instruments I wrote firmware in 7 languages.",
+        "At Lakeshore Instruments I worked from 2012 to 2017.",
+    )
+
+    def test_a_letter_that_moves_one_warns_and_names_both(self):
+        for line, held in self.CLAIMED:
+            with self.subTest(line):
+                found = self.warned(line, kinds=("letter", "answer"))
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(repr(held), found[0])
+                self.assertIn("Lakeshore Instruments", found[0])
+                self.assertIn("under Northbridge Robotics", found[0])
+
+    def test_a_line_that_moves_nothing_has_none(self):
+        for line in self.TRUE:
+            with self.subTest(line):
+                self.assertEqual(self.warned(line, kinds=("letter",)), [])
+
+    def test_what_your_facts_give_that_employer_is_its_own(self):
+        line = "At Lakeshore Instruments I led a team of 7 engineers."
+        for fact in ("- Led a team of 7 engineers at Lakeshore Instruments", "## Lakeshore Instruments\n- Led a team of 7 engineers"):
+            with self.subTest(fact):
+                self.assertEqual(self.warned(line, (fact,), kinds=("letter",)), [])
+
+    def test_two_stints_at_one_employer_are_one(self):
+        record = corpus.RIVERA.record.replace("### Lakeshore Instruments", "### Northbridge Robotics, Inc.")
+        found = checks.employer_warnings(["### Northbridge Robotics, Inc. | Aug 2012 – Jun 2017", f"- {self.FLEET}"], record, "", "", "Resume", str)
+        self.assertEqual(found, [])
+
+    def test_a_cited_fact_that_names_another_employer_is_compared(self):
+        bank = "- Managed a team of 7 at Northbridge Robotics, 2020 to 2023 {#team}"
+        record = "### Northbridge Robotics | 2017 – 2026\n### Lakeshore Instruments | 2012 – 2017\n"
+        found = checks.employer_warnings(["At Lakeshore Instruments I managed people [#team]."], record, "", bank, "Letter", str)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("under Northbridge Robotics", found[0])
+        self.assertEqual(checks.employer_warnings(["At Northbridge Robotics I managed people [#team]."], record, "", bank, "Letter", str), [])
+
+    def test_a_long_draft_reads_each_sentence_once(self):
+        rows, read = ["At Lakeshore Instruments I led a team of 7 engineers. " * 200], []
+        checks.employer_warnings(rows, corpus.RIVERA.record, SOURCES, "", "Letter", lambda text: read.append(text) or text)
+        self.assertEqual(len(read), 200)
+
+
+class TheEmployersOwnProduct(unittest.TestCase):
+    """#751: a letter that says you've used what the employer makes, which your sources never name."""
+
+    def found(self, line, sources=SOURCES):
+        letter = LETTER.replace(corpus.CLOSING, f"{line} {corpus.CLOSING}")
+        self.assertNotEqual(letter, LETTER)
+        errors, warnings = checks.check_drafts({"cover-letter.md": letter}, CFG, sources, corpus.RIVERA.record,
+                                               *corpus.RIVERA.letter_role)["cover-letter.md"]
+        self.assertEqual(errors, [])
+        return [warning for warning in warnings if USED in warning]
+
+    def test_using_it_warns(self):
+        name = corpus.RIVERA.letter_role[0]
+        for line in (f"I have used {name} for two years.", f"I've run {name} in a plant.", f"I use {name} arms every day.",
+                     f"I have often worked with {name}."):
+            with self.subTest(line):
+                self.assertEqual(len(self.found(line)), 1)
+                self.assertEqual(self.found(line, f"{SOURCES}\n- Ran {name} arms on a line\n"), [])
+
+    def test_wanting_the_job_has_none(self):
+        name = corpus.RIVERA.letter_role[0]
+        for line in (f"I would like to work at {name}.", f"I want to use what I know at {name}.", f"I want to run tests for {name}.",
+                     f"I use Python, which {name} asks for.", f"I have not used {name} arms."):
+            with self.subTest(line):
+                self.assertEqual(self.found(line), [])
+
+
 class EveryNewWarning(unittest.TestCase):
     """What holds for them all."""
 
@@ -202,6 +317,7 @@ class EveryNewWarning(unittest.TestCase):
         yield corpus.draft_result("resume", "- Holds the PMP.", (f"- {FactsWithALimit.PMP}",))[1][0]
         with mock.patch.object(checks, "unsupported_text", return_value="Managing managers"):
             yield corpus.draft_result("resume", "- Supervised two managers.")[1][0]
+        yield corpus.draft_result("letter", TheWrongEmployer.CLAIMED[0][0])[1][0]
 
     def test_none_starts_another_claude_call(self):
         for warning in self.warnings():
