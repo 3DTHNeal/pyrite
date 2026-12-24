@@ -106,6 +106,7 @@ from .pipeline import (
     finish_job,
     fit_disagreement,
     judge_skip,
+    near_places,
     read_first,
     ready_to_send,
     recheck_after_facts,
@@ -836,7 +837,9 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     if not count:
         return []
     per_run = cfg["run"]["triage_per_day"]
-    them = f"the best {per_run} of them" if count > per_run else "it" if count == 1 else "them"
+    them = f"{per_run} of them" if count > per_run else "it" if count == 1 else "them"
+    # Which it judges, when not all: Prospects, which this opens, is by Priority alone (pipeline.judging_line, #756).
+    first = f" Near deadlines{' and jobs in your area' if near_places(cfg, per_run) else ''} go first." if count > per_run else ""
     does = f"Run Claude now judges {them} and writes drafts for the best."
     if IS_EXAMPLE:
         detail = f"In your own workspace, {does} The demo doesn't run Claude."
@@ -854,7 +857,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         room = (estimate or {}).get("room")
         stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
         size = f": about {estimate['low']} to {estimate['high']} calls" if estimate and estimate["high"] else ","
-        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}. {JUDGE_SENDS}"
+        detail = f"Claude judges {them} and drafts the best{size} on your plan{stops}.{first} {JUDGE_SENDS}"
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).

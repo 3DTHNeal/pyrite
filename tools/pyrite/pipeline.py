@@ -114,6 +114,11 @@ def worth_judging(job: dict[str, Any]) -> bool:
     return not job.get("judge_skip") and _would_judge(job)
 
 
+def near_places(cfg: dict[str, Any], places: int) -> int:
+    """How many of a run's `places` for judging are kept for jobs in your area: half, or none with `near_points` at 0."""
+    return places // 2 if signals.near_points(cfg) else 0
+
+
 def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]:
     """The postings a run judges, in order, from jobs ranked as queue() ranks them: your picks, then postings you added,
     then near deadlines, then the best ones near home, up to half the run's places, then the rest by priority. Points
@@ -124,7 +129,7 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
     line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
     first = [job for job in line if _yours(job) or job["decide_soon"]]
     rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
-    share = places // 2 if signals.near_points(cfg) else 0
+    share = near_places(cfg, places)
     kept = [{**job, "kept_near": True} for job in rest if job["location_kind"] == "local"][:share]
     held = {job["id"] for job in kept}
     return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
