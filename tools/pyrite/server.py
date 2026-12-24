@@ -1412,7 +1412,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
     # Each with what it was in words, for the panel's timeline.
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
-        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY ts DESC, id DESC", (job_id, SEEN)
+        f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
+        "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
     job["notes_md"] = ""
     job["prep_file"] = ""

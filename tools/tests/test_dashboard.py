@@ -1553,7 +1553,8 @@ class StagePages(Base):
             self.conn.execute("UPDATE source_status SET last_ok = NULL WHERE source_key LIKE 'inbox:%'")
             self.conn.commit()
             page.reload()
-            return line, page.text_content(".waiting-mail-line.bad")
+            # The page may first draw the state it kept from before the reload.
+            return line, page.locator(".waiting-mail-line.bad", has_text="no mail has been read yet").text_content()
 
         load = demo.load
 

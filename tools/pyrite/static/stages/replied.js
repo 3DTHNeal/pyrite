@@ -97,7 +97,7 @@ function repliedThread(detail) {
       pending = pending.filter((entry) => !entry.dropped);
     } else if (event.kind === "reached_out") {
       entries.push({ ts: event.ts, them: false, wrote: event.detail || "" });
-    } else if (REPLIED_SETTLES.has(event.kind)) {
+    } else if (REPLIED_SETTLES.has(event.kind) && !event.settles_nothing) {
       const afterMail = pending.length > 0;
       pending = [];
       if (event.kind === "applied") entries.push({ ts: event.ts, them: false, applied: true, note: event.detail || "" });

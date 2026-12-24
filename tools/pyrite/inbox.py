@@ -35,7 +35,7 @@ from . import hosts, interviews, mailtext
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, BY_BOARD_CHECK, REPLY_DETECTED, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
+from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -338,12 +338,12 @@ def _cutoff(job) -> datetime:
 def tracked_jobs(conn) -> list[sqlite3.Row]:
     """The applications mail is read for: the ones still going, and the ones the board check marked ghosted, since a
     posting often comes down when the interviews begin (#747). Each with `updated_by_you`, when you last moved it: a
-    status the board check set isn't an update of yours, so mail from before it still counts."""
+    status the board check set isn't an update of yours, and nor is Reopen (#897), so mail from before either still counts."""
     active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
     rows = conn.execute(
-        f"""SELECT *, CASE WHEN COALESCE((SELECT {BY_BOARD_CHECK} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
+        f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
                                           ORDER BY id DESC LIMIT 1), 0)
-                      THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {BY_BOARD_CHECK}
+                      THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
                             ORDER BY id DESC LIMIT 1)
                       ELSE status_changed_at END AS updated_by_you
             FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",

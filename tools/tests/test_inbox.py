@@ -1157,6 +1157,43 @@ const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismi
                 self.assertEqual([text[1:-1] for text in json.loads(run.stdout) if str(text).startswith("<")], want)
 
 
+    def test_mail_from_before_reopen_still_shows(self):
+        # #897: the invitation came after the board check marked it, and no check had read it when Reopen was pressed.
+        job = self.gone()
+        self.board_check()
+        self.conn.execute("UPDATE events SET ts = ? WHERE kind = 'ghosted'", (self.ago(1).isoformat(timespec="seconds"),))
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.board_check(self.invited(0, 1))
+        self.assertEqual((self.status(job), self.shown(job)), ("applied", "response"))
+
+    def test_mail_from_before_a_status_of_yours_stays_settled_after_reopen(self):
+        job = self.gone(down=1)
+        server.apply_action(self.conn, job, {"action": "status", "status": "ghosted"}, CFG)
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.board_check(self.invited(1))
+        self.assertIsNone(self.shown(job))
+
+    def test_a_status_line_with_no_detail_settles_mail_like_any_other(self):
+        job = self.gone(down=1)
+        self.board_check(self.invited(1))
+        self.assertEqual(self.shown(job), "response")
+        for kind in ("applied", "ghosted"):
+            with self.subTest(kind=kind):
+                line = self.conn.execute("INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, NULL)", (job, store.now(), kind)).lastrowid
+                self.assertIsNone(self.shown(job))
+                self.conn.execute("DELETE FROM events WHERE id = ?", (line,))
+
+    def test_the_exchange_says_you_applied_once_when_the_posting_comes_back(self):
+        # #897, seen on Replied: the board check marks it ghosted, its posting comes back, and then Reopen is pressed.
+        job = self.gone()
+        self.board_check()
+        store.set_status(self.conn, job, "applied", store.AUTO_WAITING)
+        store.set_status(self.conn, job, "applied", store.REOPENED)
+        store.set_status(self.conn, job, "responded")
+        events = server.job_detail(self.conn, job, CFG)["events"]
+        self.assertEqual([entry["applied"] for entry in TheExchangeSoFar.entries(events) if entry.get("applied")], [True])
+
+
 class AfterAnInterview(InboxBase):
     """#846: a rejection after an interview often says so in words no rule lists, so it gets no label rather than the
     wrong one, and the page offers both buttons."""
@@ -1216,17 +1253,21 @@ class TheExchangeSoFar(unittest.TestCase):
     """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
 
     @staticmethod
-    def thread(*events):
-        """The subjects of the mail `repliedThread` shows for a timeline given oldest first, run in node."""
+    def entries(events):
+        """What `repliedThread` shows for a job's timeline as the server sends it, newest first, run in node."""
         found = shutil.which("node")
         if not found:
             raise unittest.SkipTest("node isn't installed")
         page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
         pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
             ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
-        detail = {"events": [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]}
-        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps(detail)}).filter((e) => e.mail).map((e) => e.mail.subject)));"])
+        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps({'events': events})})));"])
         return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+    def thread(self, *events):
+        """The subjects of the mail shown for a timeline given oldest first."""
+        sent = [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]
+        return [entry["mail"]["subject"] for entry in self.entries(sent) if entry.get("mail")]
 
     def test_a_dismissal_takes_out_what_it_settled(self):
         line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"

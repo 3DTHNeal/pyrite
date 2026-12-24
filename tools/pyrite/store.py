@@ -179,6 +179,8 @@ BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothi
 # How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
 # invitation waiting, it's the first button there.
 REOPENED = "Reopened"
+# A status line neither you nor the mail had a say in, which settles no mail. One with no detail is a plain status.
+SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind = 'applied' AND detail = '{REOPENED}', 0)"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
@@ -1647,7 +1649,7 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
     rows = conn.execute(
         f"""SELECT job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
-              AND NOT {BY_BOARD_CHECK} AND NOT (kind = 'applied' AND detail = '{REOPENED}')
+              AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
