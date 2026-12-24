@@ -1769,6 +1769,8 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
+    warnings += unsupported_warnings([line for line in lines if line not in exempt], unbacked, label, set_aside_text,
+                                     disclaimer_patterns(guard), unsupported)
     warnings += limit_warnings([line for line in lines if line not in exempt], _without_terms(sources, cfg), label,
                                set_aside_text, disclaimer_patterns(guard))
     # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
@@ -6759,27 +6761,34 @@ def _unsupported_stem(word: str) -> str:
     return word
 
 
+def _things_named(line: str) -> list[list[str]]:
+    """The words of each thing a line under "Unsupported" names, less those that say nothing of what it's about."""
+    found = []
+    for part in UNSUPPORTED_ALTERNATIVES.split(UNSUPPORTED_EXCEPT.sub("", line)):
+        words = [word for word in re.findall(r"[\w+#][\w+#.-]*[\w+#]|\w", part) if word.lower() not in UNSUPPORTED_STOP
+                 and (len(word) >= 3 or any(ch.isdigit() for ch in word))]
+        if words:
+            found.append(words)
+    return found
+
+
+def _unsupported_pattern(word: str) -> str:
+    """The pattern for a word of a line under "Unsupported": as written for a name with a digit or a mark in it, and
+    otherwise its stem with any ending, and the others of its family."""
+    low = word.lower()
+    if any(ch.isdigit() for ch in low) or not low.isalpha():
+        return rf"(?<![\w+]){re.escape(word)}(?![\w+])"
+    stem = _unsupported_stem(low)
+    family = UNSUPPORTED_FAMILY.get(stem)
+    return rf"\b(?:{stem}\w*{'|' + family if family else ''})\b"
+
+
 def unsupported_alternatives(line: str) -> list[list[str]]:
     """What a line under "Unsupported" names, as patterns: one list for each thing it names, whose patterns must all be
     found in a sentence for the sentence to be about it. "People management or hiring" names two things, "people
     management" and "hiring"; "Medical device software standards beyond writing code under review" one, without the
     part it holds."""
-    found = []
-    for part in UNSUPPORTED_ALTERNATIVES.split(UNSUPPORTED_EXCEPT.sub("", line)):
-        patterns = []
-        for word in re.findall(r"[\w+#][\w+#.-]*[\w+#]|\w", part):
-            low = word.lower()
-            if low in UNSUPPORTED_STOP or (len(low) < 3 and not any(ch.isdigit() for ch in low)):
-                continue
-            if any(ch.isdigit() for ch in low) or not low.isalpha():
-                patterns.append(rf"(?<![\w+]){re.escape(word)}(?![\w+])")
-                continue
-            stem = _unsupported_stem(low)
-            family = UNSUPPORTED_FAMILY.get(stem)
-            patterns.append(rf"\b(?:{stem}\w*{'|' + family if family else ''})\b")
-        if patterns:
-            found.append(patterns)
-    return found
+    return [[_unsupported_pattern(word) for word in words] for words in _things_named(line)]
 
 
 def _posting_clauses(text: str) -> str:
@@ -6810,17 +6819,104 @@ def _posting_clauses(text: str) -> str:
 
 def _claimed(text: str, patterns: list[str], disclaimers: list[str]) -> bool:
     """Whether a sentence of `text` that holds every one of `patterns` makes the claim rather than denying it, as the
-    checks read a denial of a claim under "Unsupported": "never failed to" and the like make it."""
+    checks read a denial of a claim under "Unsupported": "never failed to" and the like make it. Each is read for itself,
+    and one that's only ever denied there denies the whole: "You have not managed people, but the team was that size"
+    says nothing was managed (#869)."""
+    def made(sentence: str, pattern: str) -> bool:
+        errors, denied = _unsupported(sentence, [pattern], disclaimers, ADVICE_LABEL)
+        return bool(errors or denials(sentence, denied, ADVICE_LABEL, disclaimers, errors)[0])
     for sentence in claims.SENTENCE.split(text):
         try:
-            if not all(re.search(pattern, sentence, re.I) for pattern in patterns):
-                continue
+            if all(re.search(pattern, sentence, re.I) for pattern in patterns) and all(made(sentence, pattern) for pattern in patterns):
+                return True
         except re.error:
             continue
-        errors, denied = _unsupported(sentence, patterns, disclaimers, ADVICE_LABEL)
-        if errors or denials(sentence, denied, ADVICE_LABEL, disclaimers, errors)[0]:
+    return False
+
+
+# What's said about a line under "Unsupported" rather than what it names: a note in brackets, "(he contributed to
+# planning)", unless it only gives names, "(ISO 26262)", and what's held all the same, "although I have managed ITAR data".
+_LINE_ASIDE = re.compile(r"\((?P<said>[^()]*)\)?|\b(?:although|though)\b.*", re.I | re.S)
+_SOMEONE_ELSES = re.compile(r"\b(?:someone\s+else|others|another)\b", re.I)
+_ONLY_PLANNED = re.compile(r"\b[\w-]+\s+(?:plans?|proposals?)\b", re.I)  # "Wrote the rollout plan" rolled nothing out.
+# What a clause of a draft doesn't claim, from here to its end: what it denies, wants, or applies for. The assay reads a
+# denial only from the words right before a claim, and a warning on "I have not worked in aerospace or defense" is noise.
+_UNCLAIMED = re.compile(rf"(?:{_DENIES.pattern}|\b(?:no|nor|neither|without|would|want\s+to|hope\s+to|rather\s+than|applying\s+for|"
+                        r"writing\s+about)\b).*", re.I | re.S)
+_CLAUSE_OF_ITS_OWN = re.compile(r"([;:()]|\b(?:but|however|while|whereas|although|though|which|where|I|we)\b|"
+                                r"\band\b(?=\s+(?:my|led|ran|built|\w+ed)\b))", re.I)
+NEAR_WORDS = 5  # How many other words may stand among those that make a claim: "reproduced hard field failures in a simulation".
+
+
+def _names_only(text: str | None) -> bool:
+    """Whether every word of a text is a name, "ISO 26262", or joins them."""
+    return bool(text) and all(re.search(r"[A-Z\d]", word) or word in ("and", "or") for word in re.findall(r"[\w+#.-]+", text or ""))
+
+
+def _named_pattern(word: str, words: list[str]) -> str:
+    """The pattern for one of `words`, what a line names. A name is only itself: CAPA is no capability. So is someone, and
+    beside someone a verb is what was done: the "managers" of "Managing managers" aren't managing."""
+    agent = re.compile(r"[a-z]+ers?", re.I)
+    if word.isupper() or len(words) > 1 and agent.fullmatch(word):
+        return rf"\b{re.escape(word)}\b"
+    pattern = _unsupported_pattern(word)
+    return rf"(?!\w+ers?\b){pattern}" if any(agent.fullmatch(other) for other in words) else pattern
+
+
+@functools.lru_cache(maxsize=256)
+def _things_unsupported(line: str) -> tuple[tuple[str, ...], ...]:
+    """What a line under "Unsupported" names, as a draft is read for it: the patterns of each thing, as
+    unsupported_alternatives() gives them, less what's only said about the line, and less a thing named by one ordinary
+    word, "Materials" or "Domain", which true lines use too. A name, "TwinCAT", counts alone, and so does a word with
+    others for it, as "hiring" has "recruited"."""
+    line = _LINE_ASIDE.sub(lambda m: f", {m['said']}" if _names_only(m["said"]) else " ", line).strip()
+    opens = re.match(r"[\w+#.-]*", line)[0]  # type: ignore[index]
+    found = []
+    for words in _things_named(line):
+        name = any(ch.isupper() or ch.isdigit() for ch in words[0][1:]) or words[0][0].isupper() and words[0] != opens
+        if len(words) > 1 or name or _unsupported_stem(words[0].lower()) in UNSUPPORTED_FAMILY:
+            found.append(tuple(_named_pattern(word, words) for word in words))
+    return tuple(found)
+
+
+def _near(sentence: str, patterns: tuple[str, ...]) -> bool:
+    """Whether a word of its own for each pattern stands among the same few of the sentence."""
+    starts = [m.start() for m in re.finditer(r"\S+", sentence)]
+    at = [sorted({bisect.bisect_right(starts, m.start()) for m in re.finditer(pattern, sentence, re.I)}) for pattern in patterns]
+    for first in sorted({i for found in at for i in found}):
+        taken: set[int] = set()
+        for found in at:
+            k = next((i for i in found[bisect.bisect_left(found, first):] if i not in taken), None)
+            if k is None or k > first + len(patterns) + NEAR_WORDS:
+                break
+            taken.add(k)
+        else:
             return True
     return False
+
+
+def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_aside_text: Callable[[str], str],
+                         disclaimers: list[str], blocked: list[str]) -> list[str]:
+    """A warning for each sentence of a draft that claims what a line under "Unsupported" names by its words, quoting the
+    line, where no pattern under [guard] caught it (#869). They're read as Claude's advice about a stretch is, and the
+    match is loose, so it never blocks. `blocked` holds the errors for sentences a pattern did catch."""
+    named = [(line, things) for line in dict.fromkeys(unsupported.splitlines()) if (things := _things_unsupported(line))]
+    warnings: list[str] = []
+    for row in rows if named else ():
+        if row.startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(row):
+            read = _ONLY_PLANNED.sub(" ", set_aside_text(sentence))
+            if _SOMEONE_ELSES.search(read) or any(repr(sentence.strip()[:140]) in error for error in blocked):
+                continue
+            read = "".join(_UNCLAIMED.sub("", part) for part in _CLAUSE_OF_ITS_OWN.split(claims.NOT_A_NEGATIVE.sub(" ", read)))
+            line = next((line for line, things in named if any(
+                _claimed(read, list(patterns), disclaimers) and _near(read, patterns) for patterns in things)), None)
+            if line is not None:
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
+                warnings.append(f"{label} may claim what you've ruled out in {quoted!r}, but your sources say {line[:120]!r} is "
+                                "unsupported. Take the claim out, or say plainly that you haven't done it.")
+    return list(dict.fromkeys(warnings))
 
 
 def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "",

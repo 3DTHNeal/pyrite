@@ -1,6 +1,7 @@
 """What a draft says that its own facts don't back, shown under Worth a look beside the line it rests on: a claim a fact
-limits, as "has not sat the exam" does (#870). None blocks a draft or starts another Claude call, so each table has true
-lines that mustn't warn: a warning nobody can act on is noise."""
+limits, as "has not sat the exam" does (#870), or one your facts list as unsupported, said in other words (#869). None
+blocks a draft or starts another Claude call, so each table has true lines that mustn't warn: a warning nobody can act on
+is noise."""
 import unittest
 from unittest import mock
 
@@ -10,6 +11,7 @@ import test_title_corpus as corpus
 from pyrite import allowed, checks, drafts
 
 LIMITED = "may say more than you did"
+NEVER = "may claim what you've ruled out"
 
 
 class Warned(unittest.TestCase):
@@ -23,7 +25,8 @@ class Warned(unittest.TestCase):
         for kind in kinds:
             errors, warnings = corpus.draft_result(kind, f"- {line}" if kind == "resume" else line, facts)
             self.assertFalse([error for error in errors if self.said in error])
-            found.append([warning.split(" ", 1)[1].removeprefix("letter ") for warning in warnings if self.said in warning])
+            found.append([warning.split(" ", 1)[1].removeprefix("letter ") for warning in warnings
+                          if self.said in warning and line[:30] in warning])
         self.assertTrue(all(one == found[0] for one in found), found)
         return found[0]
 
@@ -111,6 +114,82 @@ class FactsWithALimit(Warned):
         self.assertEqual([w for w in corpus.draft_result("letter", "I am applying for the role.", (fact,))[1] if LIMITED in w], [])
 
 
+class UnsupportedInOtherWords(Warned):
+    """#869: a line under "Unsupported" is read by its words in a draft, as it is in Claude's advice about a stretch."""
+
+    said = NEVER
+    PEOPLE = "People management or hiring"
+
+    CLAIMED = (
+        ("Managed two firmware managers and owned the group's hiring.", PEOPLE),
+        ("Led a team of firmware engineers.", PEOPLE),
+        ("Recruited for the robot group.", PEOPLE),
+        ("Never failed to manage people well.", PEOPLE),
+        ("Supervised two managers.", "Managing managers"),
+        ("Managed the tooling budget.", "Managing a budget (she contributed to planning; asked 2026-11-09)"),
+        ("Took the drives through medical device software standards.", "Medical device software standards beyond code review"),
+        ("Produced the drives at high volume in production.", "High volume production"),
+        ("Tuned loops in TwinCAT.", "Beckhoff, TwinCAT"),
+        ("Ran CAPA for the plant.", "Root-cause methods such as 8D or CAPA"),
+    )
+    TRUE = (
+        ("Have not managed people, but the launch team was about that size.", PEOPLE),
+        ("Has never worked in aerospace or defense.", "Aerospace work or defense customers"),
+        ("Launched robots in a plant whose hiring someone else owned.", PEOPLE),
+        ("Would like to manage people next.", PEOPLE),
+        ("Wrote the Copilot rollout plan.", "Copilot rollout"),
+        # A note about the line, one ordinary word, and a word that only starts the same.
+        ("Contributed to planning the launches.", "Managing a budget (she contributed to planning; asked 2026-11-09)"),
+        ("Tested the materials of the gripper.", "Materials"),
+        ("Added capability to the test bench.", "Root-cause methods such as 8D or CAPA"),
+        ("Reported to a manager who managed the fleet.", "Managing managers"),
+        # Its words are far apart, on two subjects.
+        ("Kept the drives in production through a long week of tests in the plant, at low cost and with the volume high.",
+         "High volume production"),
+    )
+
+    def warned(self, line, facts=(), kinds=("resume", "letter", "answer")):
+        with mock.patch.object(checks, "unsupported_text", return_value="\n".join(facts)):
+            return super().warned(line, (), kinds)
+
+    def test_a_claim_in_other_words_warns_and_quotes_the_line(self):
+        for line, listed in self.CLAIMED:
+            with self.subTest(line):
+                self.held_to(line, listed, (listed,))
+
+    def test_what_it_doesnt_claim_has_none(self):
+        for line, listed in self.TRUE:
+            with self.subTest(line):
+                self.assertEqual(self.warned(line, (listed,)), [])
+
+    def test_what_a_pattern_blocks_is_said_once(self):
+        errors, warnings = corpus.draft_result("resume", "- Led ISO 26262 safety certification.")
+        self.assertTrue(any("makes an unsupported claim" in error for error in errors))
+        self.assertEqual([warning for warning in warnings if NEVER in warning], [])
+
+    def test_the_same_claim_blocks_as_advice(self):
+        """The advice is held to the same reading, and what it plainly denies no longer blocks it."""
+        def held(said):
+            with mock.patch.object(checks, "unsupported_text", return_value=self.PEOPLE):
+                return [error for error in checks.check_advice(said, CFG, SOURCES) if "lists as unsupported" in error]
+        for said in ("You managed two firmware managers and owned the group's hiring.",
+                     "You have not hired anyone, but you managed people on the launch.",
+                     "You have not managed people, but you ran a team that size."):
+            with self.subTest(said):
+                self.assertTrue(held(said))
+        for said in ("You have not managed people, but the launch team was about that size.",
+                     "You have not managed people or hired anyone."):
+            with self.subTest(said):
+                self.assertEqual(held(said), [])
+
+    def test_a_long_line_is_read_in_linear_steps(self):
+        read = []
+        claimed = checks._claimed
+        with mock.patch.object(checks, "_claimed", side_effect=lambda text, *rest: read.append(len(text)) or claimed(text, *rest)):
+            checks.unsupported_warnings(["Managed people. " * 500], self.PEOPLE, "Resume", str, [r"\bnot\b"], [])
+        self.assertLess(sum(read), 2 * 500 * 20)
+
+
 class EveryNewWarning(unittest.TestCase):
     """What holds for them all."""
 
@@ -121,6 +200,8 @@ class EveryNewWarning(unittest.TestCase):
 
     def warnings(self):
         yield corpus.draft_result("resume", "- Holds the PMP.", (f"- {FactsWithALimit.PMP}",))[1][0]
+        with mock.patch.object(checks, "unsupported_text", return_value="Managing managers"):
+            yield corpus.draft_result("resume", "- Supervised two managers.")[1][0]
 
     def test_none_starts_another_claude_call(self):
         for warning in self.warnings():
