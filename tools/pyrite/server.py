@@ -2947,7 +2947,8 @@ def _stop_allowing(body: dict[str, Any]) -> dict[str, Any]:
 def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
     """Approve one term a draft's findings ask about, from its panel, with your reason: both go into approved-terms.txt,
     the reason as a note the assay leaves out. It holds for every draft, so it needs a code, as approving one on Blocked
-    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it."""
+    words does. Then this draft is checked again, as confirming a line does (#525), and the other ready ones with it, for as
+    long as a save can wait. The rest follow in a worker, as after a new fact (#900)."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so no term can be approved. In your own workspace, this adds it to your approved terms.")
     term, terms_file = body.get("term"), checks.ROOT / profile.FILES["terms"]
@@ -2969,7 +2970,9 @@ def _approve_term(body: dict[str, Any]) -> dict[str, Any]:
         check = _checked_after(conn, cfg, job["id"], job["status"])
         rechecked = None
         with suppress(Exception):  # As recheck_ready: one that can't finish leaves the drafts marked changed.
-            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"])
+            rechecked = recheck_after_facts(conn, cfg, before, profile.FILES["terms"], seconds=SAVE_SECONDS)
+            if rechecked and rechecked.get("left"):
+                recheck.hand_over(conn, cfg)
     return {"ok": True, "check": check, "rechecked": rechecked}
 
 

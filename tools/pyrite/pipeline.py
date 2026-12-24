@@ -912,9 +912,10 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
     they are now, and keeps the new verdict: a draft stays ready only by passing it, and one that doesn't goes back to
     blocked, as Check again would leave it. Nothing is rebuilt, since none of its own files changed.
 
-    Only a draft whose pass was current until this change is checked: one passed against `before`, the fact bank as it
-    was, with nothing else changed since, neither its files, the other sources, the [guard] rules nor the checker. Any
-    other is left marked, as is every ready draft after an edit or a removal in facts.md: those are for you to look at."""
+    Only a draft whose pass was current until this change, or until an update to the check just before it (#900), is
+    checked: one passed against `before`, the fact bank as it was, with nothing else changed since, neither its files, the
+    other sources nor the [guard] rules. Any other is left marked, as is every ready draft after an edit or a removal in
+    facts.md: those are for you to look at."""
     path = checks.ROOT / source
     try:
         after = path.read_bytes() if path.exists() else None
@@ -935,7 +936,7 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source:
             continue
         folder = store.ROOT / row["app_folder"]
         if not folder.is_dir() or checks.changed_since(folder, checked) \
-                or checks.sources_changed(cfg, recorded) != [source]:
+                or set(checks.sources_changed(cfg, recorded)) - {checks.CHECKER_KEY} != {source}:
             continue
         if seconds is not None and found["checked"] and time.monotonic() - begun >= seconds:
             found["left"] = found.get("left", 0) + 1
