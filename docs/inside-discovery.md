@@ -13,7 +13,7 @@ The board check is `pyrite sweep`, started at 05:15 by default ([Scheduling and 
 3. **Undo what an earlier board check couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this board check reads them again (`_places_measured()`, `_let_in_again()`), as are those a newer scoring may let in (`_read_newer_scoring()`). Those left out before each place in a list was read alone are read again once, 100 a day (`_read_places_again()`). Prospects are rescored if the scoring code or your settings changed, always with a backup first (`rescore_if_outdated()`).
 4. **Read every watched board**, three at a time, saving each as it finishes.
 5. **Take in the reposts** that had to wait until every board was read (`_take_in_deferred()`).
-6. **Mark what came down**, board by board (`_close_missing()`).
+6. **Mark what came down**, board by board (`_close_missing()`), then work out each job from the listings it has left (`_settle()`).
 7. **Settle what's expired**: a job not yet sent whose firm deadline has passed is passed on (`settle_expired()`).
 
 The mail check comes next, and last of all `settle_gone()`: a sent application whose posting is down, with nothing heard or done for `ghost_after_down_days` (14 unless set), becomes ghosted. It waits for the mail so an invitation is seen first, and it runs whether or not the mail could be read. `pyrite discover`, which reads no mail, ends with it too.
@@ -89,6 +89,12 @@ The same job often appears once per city or comes back under a new id, lightly e
 
 A twin is either the same job listed again or a repost, and `_still_listed()` decides by asking whether the earlier listing is up: seen by this board check, or on a watched board this board check couldn't read, it's up; marked down, or on a board you've stopped watching, it isn't; on a board this board check hasn't saved yet, it's unknown. Boards finish in whatever order the network allows, so possible reposts wait until every board is read and are then taken in in the watch list's order, and the same boards always tell the same story. A board's first check is a baseline: twins there are one job listed twice, never reposts.
 
+**A job is its best listing.** Each listing keeps its own link, place and workplace, and once every board is read `_follow()` has each unsent job follow the best one still up: one that passes your filters before one that doesn't, then near home, remote, unclear and far (`BEST_PLACE`), then the one it follows already. The job takes that listing's link and place, and is scored there. The order the listings came in changes nothing, a rescore picks the same way, and a move is never a repost. The panel names the other places (`also_listed()`). Three kinds are held back:
+
+- A job you've sent keeps its record. Only its closing follows its listings.
+- One you added keeps the place and score you gave it, and moves only when its own listing comes down.
+- One you passed on stays passed, unless it was far away and this board check saw it near you. Then it's a prospect again, once, with the reason on its timeline.
+
 **A repost can't look new.** The job follows its newest listing, so "posting down" means the live one, but `first_posted_at` keeps the earliest date on record, and age and the **New** tag count from it ([How postings are ranked](inside-ranking.md#priority-age-reposts-and-preferences)).
 
 **Re-dates**, a posted date that jumps forward by more than `redate_tolerance_days` (`_note_redates()`), are counted only on boards whose date is the day a listing was published (`REDATED_BOARDS`, and Workday). Lever and Personio give the day it was created, which never moves, and Greenhouse falls back to the day it was last edited.
@@ -97,12 +103,12 @@ A twin is either the same job listed again or a repost, and `_still_listed()` de
 
 ## When a posting comes down
 
-`_close_missing()` runs per board after every board is saved, so a job still listed on another board isn't touched. For the rest of a board's active jobs that this board check didn't see:
+`_close_missing()` runs per board after every board is saved, and marks listings. `_settle()` then closes a job once none of its listings is up on a board you watch, so one still listed elsewhere only moves, and one whose company changed boards closes with its new listing. For a board's listings that this board check didn't see:
 
 - **A board that failed closes nothing.**
 - **A complete listing that's empty closes nothing.** An empty feed is more likely an outage or a moved board than every job closing at once.
-- **A complete listing with postings in it** closes every active job it no longer lists.
-- **An incomplete listing** closes only what the board confirmed is gone.
+- **A complete listing with postings in it** takes down every listing it no longer has.
+- **An incomplete listing** takes down only what the board confirmed is gone.
 
 Closing sets `posting_closed_at`, and a prospect or a draft in progress moves to Closed. A job you've applied to keeps its status until `settle_gone()` marks it ghosted. When a closed listing reappears, `_mark_seen()` puts the job back where it stood, undoing a ghosting the board check set but not a job you closed yourself, and counts a repost only if it was gone `came_back_after_days` or more; a shorter gap was probably a board hiccup.
 
@@ -153,7 +159,7 @@ Alex Rivera watches Globex Automation's Greenhouse board, with home "Madison, WI
 1. **The light list.** Globex lists 40 postings. One is "Sr. Firmware Engr" in "Hybrid - Fitchburg, WI": its title matches a role type and its place is local, so Pyrite fetches its description.
 2. **Cleaning.** A `<span style="display: none">` telling screening tools to rate the candidate highly is dropped with its contents, as is a zero-width space in the title.
 3. **Judging.** It scores above `min_score`, it's a real opening, and "accepted at least until January 15, 2027" is a floor. No twin exists, so it's a new job with Greenhouse's date as `first_posted_at`, and Alex sees it marked **New**.
-4. **A second city.** Next week the same text appears for Rockford, IL, which the example lists as local. It's an exact twin of a job that board check also saw listed, so a second listing, not a repost.
+4. **A second city.** Next week the same text appears for Rockford, IL, which the example lists as local. It's an exact twin of a job that board check also saw listed, so a second listing, not a repost. Were the first one's place far from home, the job would now follow this one.
 5. **Down.** Three weeks later both are gone while 38 others remain. The listing is complete and not empty, so the job is marked down and moves to Closed.
 6. **Back.** Ten days later a new id appears with the same title and a few words changed. Once every board is read, it's a twin of a job no longer listed: a repost. The job follows the new listing and returns to Prospects with one repost against it, its age still counted from the first date, so it isn't **New** again.
 

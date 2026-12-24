@@ -5798,7 +5798,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : jobStatus(job);
-  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
     ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
