@@ -157,7 +157,8 @@ class FieldReport(FailedRun):
         failed = self.state()["briefing"]["failed"]
         self.assertRegex(failed["line"], r"^The run failed at .*M: Claude Code isn't signed in\. Nothing was lost\.$")
         self.assertIn("claude auth login", failed["next"])
-        self.assertIn("2 postings", failed["detail"])
+        self.assertIn("1 posting to judge waits for the next run.", failed["detail"])
+        self.assertIn("1 posting couldn't be judged", failed["detail"])
         self.assertIn("auth login", last["detail"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claude_runs").fetchone()[0], 1)  # It stopped at the first.
 

@@ -116,6 +116,11 @@ class ClaudeFailed(Exception):
     pass
 
 
+class CantGoOn(ClaudeFailed):
+    """Claude stopped for something no later call gets past either, such as a plan's limit or a lost sign-in, so a run
+    asks no more (#781). whyfailed.STOPS lists them."""
+
+
 class OutOfTime(ClaudeFailed):
     """Too little of the run's time was left to ask Claude again."""
 
@@ -829,13 +834,13 @@ def ask(conn, job_id: int | None, kind: str, cmd: list[str], text: str, cwd: Pat
         record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)
         raise ClaudeFailed(slow) from err
     except OSError as err:
-        raise ClaudeFailed(f"Couldn't run Claude Code: {err}") from err
+        raise CantGoOn(f"Couldn't run Claude Code: {err}") from err
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
     said = failure(cmd, message or (out.stderr or "").strip(), out.returncode) if failed else ""
     run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed, said=said)
     if failed:
-        raise ClaudeFailed(said)
+        raise (CantGoOn if whyfailed.stops(said) else ClaudeFailed)(said)
     answer = Answer(message)
     answer.run_id = run_id
     answer.init = startup(out.stdout or "")

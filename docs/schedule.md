@@ -131,7 +131,7 @@ These are estimates. A call's size depends on the posting and on what the assay 
 Two limits under **Settings › Daily run › Limits on Claude calls**, both off (0) until you set them, and never set by Pyrite. They're `max_calls` and `max_calls_week` under `[run]` in `search.toml`.
 
 - **Stop a run after this many Claude calls** ends a run once it has made that many.
-- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
+- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them, except those that never reached the model because your plan's limit or credit was used up, Claude Code wasn't signed in or couldn't start, or the model isn't one it knows. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
 
 They hold the daily run, whether the schedule, **Run Claude now** or `pyrite run` started it, and **Tailor these now**. `pyrite run --anyway` runs while the daily runs are paused, and still keeps to them. **Refresh resume** and the other buttons for one job ask you every time, so the limits don't hold them, though their calls count towards the week's.
 

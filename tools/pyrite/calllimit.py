@@ -2,7 +2,7 @@
 
 Two settings under [run] in search.toml, both off (0) unless you set them in Settings › Daily run: `max_calls` stops a
 run once it has made that many calls, and `max_calls_week` skips a run, or stops one, once the last 7 days have made
-that many, counting every Claude call Pyrite started. Pyrite never sets either itself, and a run started by hand, from
+that many, counting every Claude call Pyrite started that reached Claude's model. Pyrite never sets either itself, and a run started by hand, from
 the dashboard or with `pyrite run --anyway`, is held to them as a scheduled one is.
 
 A run asks before each call, never during one, so it stops between steps: a draft it wrote has been checked, and one
@@ -12,7 +12,7 @@ first every time and isn't held by these.
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import claude_code
+from . import claude_code, whyfailed
 from .util import clock, day
 
 PER_RUN, PER_WEEK = "max_calls", "max_calls_week"
@@ -33,8 +33,21 @@ def limits(cfg: dict[str, Any]) -> tuple[int, int]:
     return _whole(run.get(PER_RUN)), _whole(run.get(PER_WEEK))
 
 
+# A call your limits count: one that reached Claude's model. One stopped before it, by a plan's limit or a lost sign-in, did
+# no work, so it uses up none of yours (#781). A row's `why` opens with its cause, in rows an older Pyrite wrote too.
+_COUNTED = ("NOT (ok = 0 AND COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) = 0 AND ("
+            + " OR ".join(["substr(COALESCE(why, ''), 1, ?) = ?"] * len(whyfailed.STOPS)) + "))")
+_COUNTED_ARGS = tuple(part for begins in whyfailed.unasked() for part in (len(begins), begins))
+
+
+def _week(conn, now: datetime | None = None) -> list[str]:
+    """When each call the week's limit counts was made, oldest first."""
+    return [row[0] for row in conn.execute(f"SELECT ts FROM claude_runs WHERE ts >= ? AND {_COUNTED} ORDER BY ts",
+                                           (claude_code.week_start(now), *_COUNTED_ARGS))]
+
+
 def week_used(conn) -> int:
-    return int(claude_code.spent(conn, claude_code.week_start())["runs"])
+    return len(_week(conn))
 
 
 def _limit(count: int, limit: int, per: str) -> str:
@@ -53,7 +66,7 @@ def until(conn, cfg: dict[str, Any], now: datetime | None = None) -> str:
     limit = limits(cfg)[1]
     if not limit:
         return ""
-    made = [row[0] for row in conn.execute("SELECT ts FROM claude_runs WHERE ts >= ? ORDER BY ts", (claude_code.week_start(now),))]
+    made = _week(conn, now)
     if len(made) < limit:
         return ""
     lifts = (datetime.fromisoformat(made[len(made) - limit]) + timedelta(days=claude_code.WEEK_DAYS)).astimezone()
@@ -138,8 +151,8 @@ class Budget:
 
     def used(self) -> int:
         marks = ", ".join("?" * len(self.kinds))
-        return int(self.conn.execute(f"SELECT COUNT(*) FROM claude_runs WHERE id > ? AND kind IN ({marks})",
-                                     (self.after, *self.kinds)).fetchone()[0])
+        return int(self.conn.execute(f"SELECT COUNT(*) FROM claude_runs WHERE id > ? AND kind IN ({marks}) AND {_COUNTED}",
+                                     (self.after, *self.kinds, *_COUNTED_ARGS)).fetchone()[0])
 
     def skipped(self) -> str:
         """Why the run makes no call at all, before it starts: the week already at its limit. "" otherwise."""
@@ -175,6 +188,11 @@ def _waits(postings: int, drafts: int) -> str:
 
 def _holds(when: str) -> str:
     return f" The limit holds {when}." if when else ""
+
+
+def wait_said(postings: int, drafts: int) -> str:
+    """"3 postings to judge and 2 drafts wait for the next run.\""""
+    return f"{waiting(postings, drafts)} {_waits(postings, drafts)} for the next run."
 
 
 def stopped(why: str, postings: int, drafts: int, when: str = "") -> str:

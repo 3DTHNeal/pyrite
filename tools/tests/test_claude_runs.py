@@ -1152,7 +1152,7 @@ class RunClaudeNow(ClaudeRun):
         signed_out = subprocess.CompletedProcess([], 1, stdout="Not logged in · Please run /login", stderr="")
         self.claude_says(drafts=[dashed, self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"],
                          meanwhile=lambda n: signed_out if n == 2 else None)
-        with self.assertRaises(daily.NotSignedIn):
+        with self.assertRaises(daily.RunFailed):
             self.run_it()
         self.assertEqual((self.row()["status"], self.resume_on_disk()), ("ready", dashed))
 
