@@ -498,10 +498,9 @@ class PutBack(Database):
         # What the refusal offers, so it has to work while the database itself is refused.
         self.older()
         copy = backup.make(self.root)["name"]
-        self.path.unlink()
         self.newer()
         done = backup.restore(self.root, copy)
-        self.assertEqual(done["set_aside"], "")
+        self.assertEqual((done["set_aside"], version(self.path)), ("", 0))
         with closing(store.connect(self.path)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 4)
         self.assertEqual(version(self.root / "data" / "backups" / done["saved_first"]["name"]), store.DB_VERSION + 1)

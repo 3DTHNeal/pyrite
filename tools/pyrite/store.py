@@ -672,7 +672,12 @@ def load_config() -> dict[str, Any]:
 
 
 class Unusable(sqlite3.DatabaseError):
-    """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
+    """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words. `put_back` says
+    whether putting back a copy is the way out, which the page then opens on (#797)."""
+
+    def __init__(self, said: str, put_back: bool = False):
+        super().__init__(said)
+        self.put_back = put_back
 
 
 class Newer(Unusable):
@@ -691,6 +696,64 @@ def busy(err: BaseException) -> bool:
     """Whether SQLite said the database is in use, rather than wrong: worth trying again, and never a reason to move it."""
     code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
     return isinstance(err, sqlite3.Error) and (code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(err))
+
+
+def damaged(err: BaseException) -> bool:
+    """Whether SQLite said the file isn't a whole database, which a copy put back mends."""
+    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
+    return isinstance(err, sqlite3.Error) and code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+# Where a copy is put back, for each message whose way out it is.
+WHERE_PUT_BACK = "under Profile › Workspace and backup, or with `pyrite restore`"
+
+
+def damaged_said(err: BaseException, path: Path | None = None) -> str:
+    """Where the file is comes last, since the page's top line may have room only for the rest."""
+    return (f"Pyrite can't use its database: {err}. If the file is damaged, put back your latest backup of it {WHERE_PUT_BACK}. "
+            f"The file is {path or DB_PATH}.")
+
+
+def _workspace_of(path: Path) -> Path | None:
+    """The workspace whose own database this is, or None for the demo's and any file elsewhere."""
+    if (path.parent.name, path.name) != ("data", "pyrite.db"):
+        return None
+    root = path.absolute().parents[1]
+    return None if root.resolve() == EXAMPLE_ROOT else root
+
+
+def lost(path: Path | None = None) -> str:
+    """What to say when a workspace had a database and it's gone, or was left empty, or "" when there's one, or never was.
+
+    An empty database looks exactly like a lost one: the search starts over, and the copies made of it each day push out
+    the good ones (#753). So one is only started where nothing says there was one before: a copy of it here or in the
+    second folder, one Put back set aside, what SQLite hadn't written into it yet, or what you sent, which only I applied
+    keeps."""
+    path = path or DB_PATH
+    try:
+        if path.stat().st_size:
+            return ""
+        empty = True
+    except FileNotFoundError:
+        empty = False
+    except OSError:  # It can't be looked at, which SQLite says better.
+        return ""
+    root = _workspace_of(path)
+    if root is None:
+        return ""
+    from . import backup, secondcopy  # Here, since they're built on this module.
+
+    said, was = f"Pyrite's database {'is empty' if empty else 'is missing'}.", f"This workspace had one: {path}. Nothing was changed."
+    if backup.copies(root) or secondcopy.has_one(root):
+        return f"{said} Put back a copy {WHERE_PUT_BACK}. {was}"
+    aside = max((found.name for found in path.parent.glob("pyrite-broken-*.db")), default="")
+    # Not a -journal, which another process may have open as it makes a new workspace's.
+    unwritten = path.with_name(f"{path.name}-wal")
+    if not (aside or (unwritten.is_file() and unwritten.stat().st_size) or next((root / "applications").glob(f"*/{SENT_FOLDER}"), None)):
+        return ""
+    return (f"{said} There's no copy in data/backups to put back, so look for the file where this computer keeps what was deleted, or "
+            "what an antivirus took, and put it there again."
+            + (f" data/{aside} is the last one that was set aside." if aside else "") + f" {was}")
 
 
 def busy_said(path: Path | None = None) -> str:
@@ -747,8 +810,10 @@ def _use_wal(conn) -> None:
 def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connection:
     """The database, opened to read and write, once it's brought up to date with this code. One that newer code has
     moved on raises Newer. `newer_ok` opens that one too, for what must work even then: updating Pyrite, and putting a
-    copy back."""
+    copy back. A new workspace's is made, but never in place of one that was lost, which raises Unusable (#753)."""
     path = path or DB_PATH
+    if gone := lost(path):
+        raise Unusable(gone, put_back=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not os.access(path, os.W_OK):
         # It opens, and the first change fails halfway through a command. Every run writes, so say so before any starts.
@@ -772,8 +837,7 @@ def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connect
             raise  # Busy rather than broken, and the caller decides whether to wait.
         if disk_full(err, path):
             raise Unusable(full_said(path)) from err
-        raise Unusable(f"Pyrite can't use its database, {path}: {err}. If the file is damaged, put back your latest backup "
-                       "of it. Nothing was changed.") from err
+        raise Unusable(f"{damaged_said(err, path)} Nothing was changed.", put_back=damaged(err)) from err
     return conn
 
 
@@ -950,7 +1014,7 @@ def _migrate(conn, path: Path | None = None) -> None:
             conn.rollback()
             raise
     if found > DB_VERSION:
-        raise Newer(_newer_said(path or DB_PATH, found))
+        raise Newer(_newer_said(path or DB_PATH, found), put_back=_code_on_disk() < found)
 
 
 def _copy_first(conn, path: Path) -> None:
@@ -958,8 +1022,8 @@ def _copy_first(conn, path: Path) -> None:
     While it can't be made, they don't run. Called with the database held for writing, which still lets it be read: the
     copy has every write before them, and of two processes one makes it. A new database, the demo's, and one that isn't
     where a workspace keeps its own have none."""
-    root = path.absolute().parents[1]
-    if (path.parent.name, path.name) != ("data", "pyrite.db") or root.resolve() == EXAMPLE_ROOT:
+    root = _workspace_of(path)
+    if root is None:
         return
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone() is None:
         return
@@ -983,9 +1047,10 @@ def _copy_first(conn, path: Path) -> None:
         elif isinstance(err, OSError):
             why = f"{folder} couldn't be used: {err.strerror or type(err).__name__}."
         else:
-            why = str(err) if err.__cause__ else f"{err} `pyrite restore` lists them."  # Damaged.
+            why = str(err) if err.__cause__ else f"{err} That's done {WHERE_PUT_BACK}."  # Damaged.
         raise Unusable("Pyrite was updated and has to change its database to match. It copies the database first, and couldn't, "
-                       f"so the change waits. {why} The database is {path}. Nothing was changed.") from err
+                       f"so the change waits. {why} The database is {path}. Nothing was changed.",
+                       put_back=isinstance(err, ValueError) and err.__cause__ is None) from err
 
 
 def _code_on_disk() -> int:
@@ -1002,9 +1067,9 @@ def _newer_said(path: Path, found: int) -> str:
         return ("Pyrite needs a restart: it was updated while this was running, and its database with it. Press Restart "
                 "to update, or Update available, at the top of the dashboard, or run `pyrite stop` and then "
                 "`pyrite open`. Nothing was changed.")
-    return (f"A newer Pyrite has used this database, {path}, and this copy is too old to read it safely. Update this "
-            f"copy: run `git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before: "
-            "`pyrite restore` lists them. Nothing was changed.")
+    return ("A newer Pyrite has used this database, and this copy is too old to read it safely. Update this copy: run "
+            f"`git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before, {WHERE_PUT_BACK}. "
+            f"The database is {path}. Nothing was changed.")
 
 
 # Early versions cut a triage reason at 300 characters, often through a word and with nothing to say so.

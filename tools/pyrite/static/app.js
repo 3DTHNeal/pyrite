@@ -3463,6 +3463,8 @@ function followRestart(fresh) {
   return true;
 }
 
+let shownPutBack = false;
+
 async function refresh() {
   const asked = ++stateAsked;
   const changes = changesMade;
@@ -3486,6 +3488,11 @@ async function refresh() {
     renderStatus(said);
     // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
     if (err.data && err.data.newer) checkUpdate();
+    // With nothing to draw until a copy of the database is put back, the page opens where that's done, once (#797).
+    if (err.data && err.data.put_back && (!state || keptAt) && !shownPutBack) {
+      shownPutBack = true;
+      location.hash = "#profile/workspace";
+    }
   }
 }
 
