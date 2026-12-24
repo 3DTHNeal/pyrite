@@ -48,9 +48,14 @@ THE = re.compile(r"\A\s*the\s+(?=\S)", re.I)
 
 
 def wordings(company: str) -> str:
-    """The whole list with this employer in it, as the prompt and the error show it."""
+    """The whole list with this employer in it, and what may follow the name, as the prompt and the error show it."""
     said = [shown.format(company) for shown, *_ in FORMS]
-    return "; ".join(said[:-1]) + f"; or {said[-1]}"
+    return "; ".join(said[:-1]) + f'; or {said[-1]}. After the name, end the sentence or go on with "and", "because" or "so"'
+
+
+def _spelled(word: str) -> str:
+    """A pattern for one word of a name, with either apostrophe wherever it has one."""
+    return re.sub("['’]", "['’]", re.escape(word))
 
 
 def _name(company: str) -> str:
@@ -59,7 +64,7 @@ def _name(company: str) -> str:
     words = [word.strip(",;.") for word in THE.sub("", company).split()[:NAME_WORDS]]
     pattern = ""
     for word in reversed([word for word in words if word]):
-        pattern = rf"{re.escape(word)}(?:,?{_GAP}{pattern})?(?!\w)" if pattern else rf"{re.escape(word)}(?!\w)"
+        pattern = rf"{_spelled(word)}(?:,?{_GAP}{pattern})?(?!\w)" if pattern else rf"{_spelled(word)}(?!\w)"
     return pattern
 
 
@@ -99,7 +104,7 @@ def named(text: str, company: str, core: str, sources: str, known: set[str]) -> 
     in lowercase is no name, unless the employer writes its own that way. Nor is an ordinary word that opens a sentence,
     which is left in lowercase, so no later check takes it for the posting's name either."""
     name, whole = _name(company), THE.sub("", core).split()
-    if not name or not whole or re.search(rf"(?<!\w){_GAP.join(map(re.escape, whole))}(?!\w)", sources, re.I):
+    if not name or not whole or re.search(rf"(?<!\w){_GAP.join(map(_spelled, whole))}(?!\w)", sources, re.I):
         return {}, text
     found: dict[str, list[int]] = {}
     spans = []
