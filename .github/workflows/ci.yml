@@ -30,6 +30,8 @@ jobs:
       - run: python -m mypy
       # Each pull request's changelog note is a file in changelog.d/. This holds every one to a shape that folds.
       - run: python tools/changelog.py --check
+      # What the README and the guide say of Drillcore. It's here too since the test job skips an edit to those pages alone.
+      - run: python tools/tests/test_drillcore_docs.py
       # The README offers `pip install -e .` for a `pyrite` command. This holds the command it adds to working.
       - name: The installed pyrite command runs
         run: |

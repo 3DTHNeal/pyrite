@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · [How it works](how-it-works.md)
 
-Pyrite is a few dozen Python modules, one SQLite database and a folder of text files. This page is the map: where your data lives, what the database holds, how the modules are layered, which steps are plain code and which are Claude's, and how one posting travels from a job board to an application you send. It ends with the rule that Pyrite advises but never acts for you, and with how the tests are kept off a real job search.
+Pyrite is a few dozen Python modules, one SQLite database and a folder of text files. This page is the map: where your data lives, what the database holds, how the modules are layered, which steps are plain code and which are Claude's, what comes from Drillcore, and how one posting travels from a job board to an application you send. It ends with the rule that Pyrite advises but never acts for you, and with how the tests are kept off a real job search.
 
 ## Two folders: the code and your workspace
 
@@ -122,6 +122,30 @@ Everything that can be a rule is a rule. Rules are free to run, so the morning b
 
 The line is drawn by what each run can touch, not only by what it's asked. [`daily.py`](../tools/pyrite/daily.py) drives the daily run as code, and starts Claude through [`claude_code.py`](../tools/pyrite/claude_code.py) `command()`. A run that judges a posting gets no tools at all, so everything it needs is in its prompt. A run that writes an application can edit only that job's `resume.md`, `notes.md` and `cover-letter.md`, and can read nothing outside that job's folder. No run that reads a posting's text gets a shell or the web, and the research runs that do search the web get no shell and nothing that writes. Claude's reply is data too: `parse_verdict()` accepts exactly one verdict, so a posting that writes a fake verdict of its own leaves the job unjudged rather than shortlisted. [Inside a Claude run](inside-claude-runs.md) has the rest.
 
+## What comes from Drillcore
+
+[Drillcore](https://github.com/3DTHNeal/drillcore) is a tool by the same author. It keeps the sources behind a set of research notes, checks the notes against them, and checks drafts against the notes. Pyrite carries a copy of both its packages, so there's nothing more to install, and uses part of each:
+
+| Module | What Pyrite uses it for |
+|---|---|
+| `assay.text` | Reading a draft and its sources past look-alike letters, invisible characters and formatting, and finding unfilled blanks |
+| `assay.factbank` | Reading `facts.md`: its sections, fact ids and comments, and what approves nothing |
+| `assay.numbers` | Holding numbers, percentages and multiples to the fact bank at their scale |
+| `assay.names` | Seeing a confidential name that's split, joined or respelled. `checks.py` looks for the names and blocks them |
+| `assay.claims` | Telling a denial from a claim, and saying what one sentence names for `explain_sentence`. In a draft, `checks.py` finds the unsupported claims, and adds denials of its own |
+| `assay.links` | Finding addresses your sources don't write |
+| `assay.terms` | Finding specialist terms your sources don't use, and ones borrowed from the posting |
+| `assay.binding` | Holding each number to the fact its sentence cites, once your facts have ids |
+| `assay.seal` | The hashes that tie a pass to the exact draft, sources and rules |
+| `drillcore.sessions` | Reading the prompts typed in Claude Code's transcripts, which the [AI usage review](inside-ai-usage.md#counting-the-evidence) counts |
+| `drillcore.codedocs`, `drillcore.codefacts` | `check_docs` in [`pyrite mcp`](agents.md#the-tools), which holds documentation to Python code |
+
+The rules are Pyrite's. [`checks.py`](../tools/pyrite/checks.py) calls the assay's functions, adds what's particular to a resume (titles, roles, employers, dates, wins, page limits and a letter's requisition number), and decides what blocks and what warns.
+
+**What it doesn't use.** `assay.titles`, since `checks.py` has a stricter check of its own, and the rest of `tools/drillcore`, which is there because the package is copied whole. So Pyrite never runs Drillcore's commands: nothing fetches a source or checks your fact bank against one. Drillcore has no part in ranking postings or flagging ghost jobs either.
+
+**How a copy changes.** The assay began in Pyrite and moved to Drillcore in November 2026, when that needed it too. A change to either package is made there, and a script there copies both here from one commit, to go in by a pull request. A copy can be behind Drillcore until then. `tools/assay/mirror.txt` and `tools/drillcore/mirror.txt` give the version and digest of each, and a test fails on any edit made here. Drillcore's rule, which no test holds, is to raise the assay's version when a verdict could change. A draft passed under another version is then marked as one the assay may judge differently now.
+
 ## A posting's life
 
 Here is one posting, start to finish. Say Acme Robotics, a company Alex Rivera's `search.toml` watches, lists a Principal Robotics Software Engineer opening on its job board.
@@ -160,4 +184,4 @@ On top of that copy, `support.py`:
 - gives each test in its `Base` class a fresh database in a temporary folder, through the same `store.connect()` the code uses;
 - fails the run if any file, socket or database is left open, and gives each test a time limit (`PYRITE_TEST_LIMIT`, 300 seconds unless set), past which every thread's stack is printed, so a hung test names itself.
 
-Other tests use fakes for the rest of the world: a local web server for `net.py` and a fake IMAP server that refuses writes. `test_assay_core.py` fails if the mirrored [`tools/assay`](../tools/assay/) package is edited here rather than upstream, and `test_drillcore_core.py` does the same for the mirrored [`tools/drillcore`](../tools/drillcore/), which is tested upstream and left out of coverage here. CI runs the suite on Linux and Windows, and fails if coverage drops below the `fail_under` floor in `pyproject.toml` (86%).
+Other tests use fakes for the rest of the world: a local web server for `net.py` and a fake IMAP server that refuses writes. `test_assay_core.py` fails if the mirrored [`tools/assay`](../tools/assay/) package is edited here rather than in Drillcore, and `test_drillcore_core.py` does the same for the mirrored [`tools/drillcore`](../tools/drillcore/), which is tested in its own repository and left out of coverage here. CI runs the suite on Linux and Windows, and fails if coverage drops below the `fail_under` floor in `pyproject.toml` (86%).
