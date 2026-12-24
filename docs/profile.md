@@ -28,7 +28,7 @@ This section sets your name, each part of the contact line and the paper size. A
 
 ### Work history
 
-This section edits employers, roles, titles, places and dates, and lines such as Education. Each change is made to its own line of the Timeline in `facts.md`, so notes after the dates and the way you wrote things stay. The same change is made to the matching `###` and `####` headings in `profile/resume.md`, and an employer's dates follow its roles when they matched them before. A role is refused if `facts.md` wouldn't read it back as typed, such as a title with a comma that isn't in your master resume. **On every resume** sets `expected_on_resume`.
+This section edits employers, roles, titles, places and dates, and lines such as Education. Each change is made to its own line of the Timeline in `facts.md`, so notes after the dates and the way you wrote things stay. The same change is made to the matching `###` and `####` headings in `profile/resume.md`, and an employer's dates follow its roles when they matched them before. An employer you worked at twice has a heading for each time, and a change goes only to the one whose dates and roles match. When they don't show which one it is, the resume is left as it was and a note says so. A role is refused if `facts.md` wouldn't read it back as typed, such as a title with a comma that isn't in your master resume. **On every resume** sets `expected_on_resume`.
 
 ![Work history, with an employer's roles, places and dates as fields and the headings drafts must use beside them](screenshots/profile-history.png)
 
