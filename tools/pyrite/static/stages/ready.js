@@ -54,7 +54,7 @@ function readyDue(job) {
 // What should stop or slow sending a draft, in the job panel's words: a deadline gone by, signs the posting isn't what
 // it seems, what the notes say to settle first, what you've already sent the employer, and a draft that's being
 // rewritten or was written before you answered one of its gaps. Each has a short label and a sentence, and `kind`
-// marks the deadline, the notes' items and what you've sent there, which the queue shows as the cards do. `extra`
+// marks the deadline and what you've sent there, which the queue shows as the cards do, and the notes' items, which it leaves out. `extra`
 // makes a button to go with one.
 function readyHolds(job) {
   const holds = [];
@@ -98,12 +98,12 @@ function readyHolds(job) {
   return holds;
 }
 
-// The same, as tags for a line in the queue. The deadline, the notes' things to settle and what you've sent there show
-// as they do on a card: the deadline's own tag, one Check first tag for all of the notes' items, and the history tags,
-// which also count what you've sent there below your limit.
+// The same, as tags for a line in the queue, without the notes' things to settle, which are on the desk. The deadline and
+// what you've sent there show as they do on a card: the deadline's own tag, and the history tags, which also count what
+// you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [worthLookPill(job.worth_a_look), deadlinePill(job), blockerPill(job), ...historyPills(job), ...rest].filter(Boolean);
+  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.

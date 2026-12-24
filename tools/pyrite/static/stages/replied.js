@@ -18,7 +18,7 @@ const REPLIED_GROUPS = [
   { key: "due", title: "Due now", edge: "bad",
     hint: "The day you set has come. Do it, then set the next step or log what happened." },
   { key: "unset", title: "No next step", edge: "warn",
-    hint: "Nothing reminds you of these, so they can sit unanswered. Write down what you owe them and by when." },
+    hint: "Write down what you owe them and by when." },
   { key: "set", title: "Coming up", edge: "",
     hint: "Each has a step and a date, and comes back on To do when it's due." },
 ];
@@ -343,7 +343,7 @@ function repliedFoot(ctx, job) {
     h("div", { class: "row replied-moves", role: "group", "aria-label": `What happened with ${job.company}` },
       h("span", { class: "replied-label", "aria-hidden": "true" }, "What happened"),
       stageAct(job, "Interview", heard("interview"), { cls: "btn primary", title: "An interview is set. Moves it to Interviewing, next step and all.",
-        done: `${job.company} moved to Interviewing.` }),
+        undo: true, done: `${job.company} moved to Interviewing.` }),
       stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${job.company} moved to Offer.` }),
       repliedRejected(job, "Rejected", "btn"),
       repliedEncouraged(job, "btn"),

@@ -1,6 +1,7 @@
 """Deterministic filtering and ranking. Claude only judges what gets through here."""
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -233,29 +234,51 @@ def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False, des
         name = str(item.get("name") or "")
         if not (name or item.get("match")) or (sure and not _city_said(item)):
             continue
-        if (re.search(item.get("match") or _city_pattern(name, stamp), location, re.I)
+        if (_names_city(item, location, stamp)
                 or (nearby.city(name) and (nearby.area(location, (name,), loc_cfg, stamp)
                                            or _only_your_town(location, (name,), description, link)))):
             found.append(item)
     return found
 
 
-def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str], list[str]]:
+def _names_city(item: dict[str, Any], location: str, stamp: tuple[str, float]) -> bool:
+    """Whether a posting's place names this preferred city itself, rather than somewhere near it."""
+    return bool(re.search(item.get("match") or _city_pattern(str(item.get("name") or ""), stamp), location, re.I))
+
+
+def _city_that_counts(cities: list[dict[str, Any]], location: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Of the preferred cities with a posting's points, the one to name (#864): one its place names, then the nearest,
+    then the first on your list."""
+    if len(cities) == 1:
+        return cities[0]
+    loc_cfg, stamp = _table(cfg.get("location")), nearby._stamp("place")
+
+    def key(item: dict[str, Any]) -> tuple[bool, float]:
+        name = str(item.get("name") or "")
+        near = nearby.area(location, (name,), loc_cfg, stamp) if nearby.city(name) else None
+        return not (_names_city(item, location, stamp) or _only_your_town(location, (name,))), near[1] if near else math.inf
+    return min(cities, key=key)
+
+
+def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str], list[str], list[str]]:
     """Priority points for the cities and industries you named under [promote].
 
-    Returns (points, the names that matched, reasons). Each list counts once, at its best
-    match, so a posting naming five preferred cities doesn't outrank one naming the right one.
+    Returns (points, the names that count, reasons, the other cities it's in the area of). Each list counts once, at its
+    best match, so a posting naming five preferred cities doesn't outrank one naming the right one.
     """
     rules = cfg.get("promote") or {}
-    points, names, reasons = 0, [], []
+    points, names, reasons, too = 0, [], [], []
 
     location = job.get("location") or ""
     cities = preferred_cities(location, cfg)
     if cities:
-        gained = max(c.get("points", rules.get("city_points", 0)) for c in cities)
+        given = [c.get("points", rules.get("city_points", 0)) for c in cities]
+        gained = max(given)
         points += gained
-        names += [c["name"] for c in cities]
-        reasons.append(f"Preferred city {', '.join(c['name'] for c in cities)} {gained:+d}")
+        one = _city_that_counts([c for c, its in zip(cities, given, strict=True) if its == gained], location, cfg)
+        names.append(one["name"])
+        too = [c["name"] for c in cities if c is not one]
+        reasons.append(f"Preferred city {one['name']} {gained:+d}")
 
     needed = rules.get("mentions_needed", 3)
     industries = [i for i in rules.get("industry", []) if _in_industry(i, job, needed)]
@@ -265,7 +288,7 @@ def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str],
         names += [i["name"] for i in industries]
         reasons.append(f"Preferred industry {', '.join(i['name'] for i in industries)} {gained:+d}")
 
-    return points, names, reasons
+    return points, names, reasons, too
 
 
 def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: str | None = None) -> dict[str, Any]:
@@ -298,7 +321,7 @@ def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: s
     penalty = min(reposts * rules["repost_penalty"] + redates * rules["redate_penalty"], rules["max_penalty"])
     if penalty:
         reasons.append(f"Reposted {reposts}, re-dated {redates} -{penalty}")
-    promoted_points, promoted, promoted_reasons = promotion(job, cfg)
+    promoted_points, promoted, promoted_reasons, promoted_too = promotion(job, cfg)
     reasons += promoted_reasons
 
     ghost = []
@@ -319,6 +342,8 @@ def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: s
         "age_days": age,
         "rank": (job.get("score") or 0) + points - penalty + promoted_points,
         "promoted": promoted,
+        # The other preferred cities it's in the area of, which Settings counts it under. No row names them.
+        "promoted_too": promoted_too,
         "is_new": age is not None and age <= rules["new_days"] and not changes and not ghost and not unconfirmed,
         # The latest full sweep didn't see it: its board failed, left the watch list, or Workday's search left it out unanswered.
         "unconfirmed": unconfirmed,

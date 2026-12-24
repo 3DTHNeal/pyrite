@@ -256,7 +256,7 @@ def send_order(jobs) -> list[dict[str, Any]]:
 
 # What each of priority's own points says of the job it's on, {name}, or of what its reason lists, {what}.
 _POINT_SAID = (
-    (re.compile(r"Preferred city (?P<what>.+)"), "{what} is a city you prefer", "{what} are cities you prefer"),
+    (re.compile(r"Preferred city (?P<what>.+)"), "{what} is a city you prefer", None),
     (re.compile(r"Preferred industry (?P<what>.+)"), "{what} is an industry you prefer", "{what} are industries you prefer"),
     (re.compile(r"Posted (?P<what>.+)"), "{name} was posted {what}", None),
     (re.compile(r"Reposted "), "{name} has been reposted or re-dated", None),

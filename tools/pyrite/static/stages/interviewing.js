@@ -17,7 +17,7 @@ const INTERVIEWING_GROUPS = [
   { key: "today", title: "Today", hint: "Read the brief and the gaps once more before it starts." },
   { key: "near", title: `Next ${INTERVIEWING_NEAR} days`, hint: "" },
   { key: "later", title: "Later", hint: "" },
-  { key: "undated", title: "No date set", hint: "Give each one its next step and a date, so it takes its place above and comes up in To do on the day." },
+  { key: "undated", title: "No date set", hint: "Give each one its next step and a date, so it takes its place above and comes up in To do." },
 ];
 
 function interviewingWhen(job) {

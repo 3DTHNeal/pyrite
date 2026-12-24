@@ -238,7 +238,7 @@ function offerHead(job, level) {
     flags.length ? h("div", { class: "row" }, flags) : null);
 }
 
-// The date you set as the next step, which is when To do raises it under Act now. Without one, the editor shows
+// The date you set as the next step, which To do raises from a week before, and under Act now on the day. Without one, the editor shows
 // at once, since an offer with no date is the thing to fix first.
 function offerNext(job, ctx) {
   const open = ctx.memo.next || (ctx.memo.next = {});
@@ -249,7 +249,7 @@ function offerNext(job, ctx) {
   const shown = job.next_action_date
     ? [h("p", { class: "offer-date" }, dayName(job.next_action_date), offerDuePill(job.next_action_date)),
       h("p", {}, job.next_action || "No step written down")]
-    : h("p", { class: "callout" }, "No date yet. Write the day they need your answer by under Terms, or set a step of your own here, and To do lists it under Act now when it comes.");
+    : h("p", { class: "callout" }, "No date yet. Write the day they need your answer by under Terms, or set a step of your own here, and To do lists it from a week before.");
   if (!editing) {
     return [shown, h("button", { class: "linkish offer-change", type: "button", "data-open": "next",
       onclick: () => offerOpenEditor(ctx, job, "next", saved) }, "Change")];

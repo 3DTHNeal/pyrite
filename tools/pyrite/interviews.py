@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -338,6 +338,55 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
         found.append({"rank": TODO_URGENT if (day - today).days <= 1 else TODO_ROUND, "kind": "Act now" if day == today else "Upcoming",
                       "job_id": row["job_id"], "round_id": row["id"], "drawer": "documents",
                       "text": f"{row['company']}: {label(row, clock=False)}", "detail": f"{when}. {line}".strip()})
+    return found
+
+
+def _no_day(job: dict[str, Any], talked: bool) -> str:
+    """What to write down for a job with nothing dated. A step of its own words with no day is named, and `talked` says
+    a round is behind it."""
+    if job["next_action"] and not job["round_step"]:
+        return f"{job['next_action'].rstrip('.')} has no day yet."
+    if job["status"] == "interviewing":
+        return "Add the next interview's day." if talked else "Add the interview's day."
+    return ("Write down the day they need your answer by." if job["status"] == "offer"
+            else "They wrote back. Write down what you owe them and by when.")
+
+
+# The stages after a reply, in the order To do lists what each has coming up: an offer's answer first.
+AFTER_REPLY = ("offer", "interviewing", "responded")
+
+
+def step_orders(conn, jobs: list[dict[str, Any]], said: set[int], taken: bool, today: date) -> list[dict[str, Any]]:
+    """To-do items for the jobs that heard back, by their next step (#754): one within UPCOMING_DAYS is Upcoming, and a
+    job with nothing dated to come is asked for its day. One that's due is Act now's or Follow up's. `said` are the jobs
+    a round's own item covers, so none is listed twice. A job with a possible reply waits until that's read, and once
+    you've `taken` an offer, Wrap up asks for the rest."""
+    last: dict[int, str] = {}
+    for job_id, at in conn.execute("SELECT job_id, MAX(substr(at, 1, 10)) FROM rounds GROUP BY job_id"):
+        last[job_id] = at
+    found = []
+    for job in sorted((j for j in jobs if j["status"] in AFTER_REPLY), key=lambda j: AFTER_REPLY.index(j["status"])):
+        if job["id"] in said or job["possible_reply"]:
+            continue
+        item = {"rank": TODO_ROUND, "job_id": job["id"], "text": f"{job['company']}: {job['title']}", "drawer": "overview", "focus": "step"}
+        try:
+            day = date.fromisoformat(job["next_action_date"] or "")
+        except ValueError:
+            day = None
+        if day and day <= today and job["round_step"]:
+            day = None  # The step of a round that's over, which nothing clears.
+        if day:
+            ahead = (day - today).days
+            if 0 < ahead <= UPCOMING_DAYS and not job["round_step"]:
+                # Tomorrow's leads, as a round's does. A reply's is ranked as its Follow up will be on the day.
+                rank = TODO_DUE if job["status"] == "responded" else TODO_URGENT if ahead == 1 else TODO_ROUND
+                step = job["next_action"] or "Next step"
+                found.append({**item, "rank": rank, "kind": "Upcoming",
+                              "detail": f"{_day_words(day, today)}. {step}{'' if step[-1:] in '.?!…' else '.'}"})
+        elif not taken and last.get(job["id"], "") < today.isoformat():
+            # An offer's answer day is one of its terms, which set the next step.
+            opens = "round" if job["status"] == "interviewing" else "terms" if job["status"] == "offer" and not job["next_action"] else "step"
+            found.append({**item, "kind": "Set a day", "detail": _no_day(job, job["id"] in last), "focus": opens})
     return found
 
 
