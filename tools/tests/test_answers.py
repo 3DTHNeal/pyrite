@@ -89,6 +89,23 @@ LEGAL = (
     "Do you have a conflict of interest to disclose?", "Conflicts of interest", "Have you ever been debarred from federal contracts?",
     "Have you ever filed for bankruptcy?", "Has your professional license ever been suspended or revoked?",
     "Are you a current or former government employee?",
+    # The same kinds, a row each, in the wordings forms use (#896). A new one is a line here and in the table.
+    "Are you willing to take a drug test?", "Employment is contingent on a background check. Do you agree?",
+    "Are you comfortable with a pre-employment background screening?", "Background check consent", "Drug screen consent",
+    "Do you authorize us to obtain a consumer report?", "Do you authorize Brightwater Motion to contact your former employers?",
+    "I certify that the above is true", "By signing below you certify that everything here is true.", "I agree to the terms above",
+    "Please confirm that the information in this application is true and complete.", "Certification of truth",
+    "I understand that false statements are grounds for dismissal.",
+    "Have you been let go from a position?", "Have you ever resigned in lieu of termination?", "Did you ever quit a job to avoid being fired?",
+    "Has an employer ever asked you to resign?", "Have you ever been asked to leave a job?",
+    "Are you related to an employee of Brightwater Motion?", "Does anyone in your family work for Brightwater Motion?",
+    "Do any of your relatives work here?", "Is your spouse employed by Brightwater Motion?", "Are any of your family members current employees?",
+    "Please disclose any potential conflicts of interest.", "Describe any actual or potential conflicts of interest you may have.",
+    "Do you have any outside business interests that could conflict with this role?", "Do you have a financial interest in a competitor?",
+    "Are you debarred, suspended or excluded from federal contracting?", "Are you currently suspended or debarred by any government agency?",
+    "Have you or your company been subject to debarment?", "Are you on any federal exclusion list?", "Debarment status",
+    "Have you ever been through bankruptcy?", "Are you currently in bankruptcy?", "Bankruptcy history",
+    "Employment eligibility", "Please verify your employment eligibility.", "Do you have work authorization?",
 )
 # Questions that share those words and ask about the work, which Claude still drafts.
 DRAFTED = (
@@ -143,6 +160,21 @@ DRAFTED = (
     "Have you sold to a government agency?",
     "What national programs have you worked on?",
     "How do you get consent from users before you store their data?",
+    # And those that share the words of the rows above (#896).
+    "Describe a system you built that checks employment eligibility.",
+    "Describe a system you've designed that verifies work authorization for new hires.",
+    "Tell us about a product you built for employment eligibility verification.",
+    "Have you built a background check system?", "How would you take a drug test kit to market?",
+    "How do you authorize users to share a file?", "Have you built software that lets users certify their answers are true?",
+    "How do you make sure a report is true and complete?", "What declaration files have you written in TypeScript?",
+    "How did you handle a process that was terminated unexpectedly?", "Have you ever had to let someone go?",
+    "Were you asked to leave a design unfinished, and what did you do?",
+    "Are you comfortable with work related to motor control?", "Has your family of products worked on more than one platform?",
+    "How do you work with employees who have families?",
+    "Describe any conflicts of interest you have resolved between teams.", "How would you detect conflicts of interest in a dataset?",
+    "How do you deal with a conflict between business priorities and quality?",
+    "What experience do you have with debarment screening?", "Have you built tools for suspension and debarment checks?",
+    "Have you filed bankruptcy petitions for clients?", "Describe your experience with bankruptcy law software.",
 )
 
 
@@ -382,6 +414,64 @@ class DraftAnswers(ClaudeRun):
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
         shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
         self.assertEqual((shown[0]["ok"], shown[0]["answer"]), (True, "No. I have never been convicted of a crime."))
+
+    NO = "No. I have never been convicted of a crime."
+
+    def applied(self) -> str:
+        """answers.md in the copy kept by I applied, with the answers put as the panel showed them first (#896)."""
+        answers.record_as_shown(store.get_job(self.conn, self.job))
+        store.set_status(self.conn, self.job, "applied")
+        self.conn.commit()
+        return (self.folder / store.SENT_FOLDER / answers.RECORD).read_text(encoding="utf-8")
+
+    def test_what_is_kept_as_sent_has_what_the_panel_showed(self):
+        self.saved((self.CRIME, self.NO), ("If yes, explain.", "There is nothing to explain."), ("Why us?", "I like robots."))
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        title = (self.folder / answers.RECORD).read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(self.applied(), f"{title}\n\n## {self.CRIME}\n\n*Left for you to write.*\n\n## If yes, explain.\n\n*Left for you to write.*\n\n"
+                                         "## Why us?\n\nI like robots.\n")
+        after = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual([(item["question"], item["answer"], item["left"]) for item in after],
+                         [(item["question"], item["answer"], item["left"]) for item in shown])
+
+    def test_what_you_wrote_in_the_file_yourself_goes_with_it(self):
+        self.saved((self.CRIME, self.NO), ("Why us?", "I like robots."))
+        path = self.folder / answers.RECORD
+        yours = path.read_text(encoding="utf-8").replace(self.NO, "No.").replace("I like robots.", "I like robots a lot.")
+        path.write_text(yours, encoding="utf-8")
+        self.assertEqual(self.applied(), yours)
+
+    def test_only_an_old_answer_to_a_question_left_to_you_is_taken_out(self):
+        for name, prepare in (("none is legal", lambda: self.saved(("Why us?", "I like robots."))),
+                              ("already left", lambda: answers.save_questions(self.conn, self.job, self.CRIME)),
+                              ("no answers", lambda: [(self.folder / file).unlink() for file in (answers.DATA, answers.RECORD)])):
+            with self.subTest(name):
+                prepare()
+                before = {path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}
+                self.assertFalse(answers.record_as_shown(store.get_job(self.conn, self.job)))
+                self.assertEqual({path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}, before)
+
+    def test_a_record_already_made_isnt_touched(self):
+        self.saved((self.CRIME, self.NO))
+        store.set_status(self.conn, self.job, "applied")
+        self.conn.commit()
+        before = (self.folder / answers.RECORD).read_bytes()
+        self.assertFalse(answers.record_as_shown(store.get_job(self.conn, self.job)))
+        # Nor with I applied undone, when the copy in sent/ is still there to be the record again.
+        self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL WHERE id = ?", (self.job,))
+        self.assertFalse(answers.record_as_shown(store.get_job(self.conn, self.job)))
+        self.assertEqual((self.folder / answers.RECORD).read_bytes(), before)
+        self.assertIn(self.NO, (self.folder / store.SENT_FOLDER / answers.RECORD).read_text(encoding="utf-8"))
+
+    def test_a_file_open_elsewhere_stops_it_and_the_next_press_goes_on(self):
+        self.saved((self.CRIME, self.NO))
+        real = answers.util.write_atomic
+        for file in (answers.RECORD, answers.DATA):
+            with self.subTest(file), mock.patch.object(answers.util, "write_atomic", side_effect=lambda path, text, file=file:
+                                                       (_ for _ in ()).throw(PermissionError(13, "in use")) if path.name == file else real(path, text)):
+                with self.assertRaisesRegex(ValueError, "press I applied again. Nothing was recorded."):
+                    answers.record_as_shown(store.get_job(self.conn, self.job))
+        self.assertNotIn(self.NO, self.applied())
 
     def test_an_answer_over_its_limit_is_sent_back_to_be_cut(self):
         long = " ".join(["robots"] * 101)
