@@ -314,6 +314,64 @@ class Vetting(unittest.TestCase):
         self.assertEqual((text, result["usage"]["output_tokens"]), ("{}", 5))
         self.assertEqual(seen, {"https://fetched.example/a", "https://found.example/b", "https://listed.example/e"})
 
+    def test_a_page_that_couldnt_be_opened_isnt_a_source(self):
+        page = "https://news.example/made-up"
+        asked = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "f1", "name": "WebFetch", "input": {"url": page, "prompt": "x"}}]}}
+        # The two failures given as data are in WebFetch's own words, as it answered on 2026-12-24. The rest are the family
+        # of wordings Claude Code has for a page it didn't read, whether or not it marks them.
+        unread = '{"error_type":"ROBOTS_UNREACHABLE","source":"target","message":"This site\'s rules for automated access (robots.txt) could not be read, so the page was not fetched."}'
+        limited = '{"error_type":"RATE_LIMIT_EXCEEDED","source":"target","message":"Fetches of this site are limited for now, so this page was not read."}'
+        opened = "[WebFetch note: this answer is from https://news.example/made-up]\n\nAcme cut 400 jobs."
+        cases = (
+            ("marked as failed", {"content": unread, "is_error": True}, None, False),
+            ("marked, with a status", {"content": "Request failed with status code 404", "is_error": True}, "Error: Request failed", False),
+            ("marked, in parts", {"content": [{"type": "text", "text": "Acme cut 400 jobs."}], "is_error": True}, None, False),
+            ("unmarked, an error as data", {"content": limited}, None, False),
+            ("unmarked, a status in words", {"content": "Request failed with status code 404"}, None, False),
+            ("unmarked, the server's status", {"content": [{"type": "text", "text": "The server returned HTTP 404 Not Found."}]}, None, False),
+            ("unmarked, a status beside it", {"content": "Nothing here by that name."}, {"code": 404, "url": page, "result": "x"}, False),
+            ("a redirect that wasn't followed", {"content": "REDIRECT DETECTED: The URL redirects to a different host."}, {"code": 302}, False),
+            ("the same, in words alone", {"content": "REDIRECT DETECTED: The URL redirects to a different host."}, None, False),
+            ("refused as a repeat of a failure", {"content": "Not fetched: this page failed at its site."}, None, False),
+            ("nothing came back", {"content": ""}, None, False),
+            ("opened", {"content": opened}, None, True),
+            ("opened, and marked so", {"content": opened, "is_error": False}, {"code": 200, "url": page, "result": opened}, True),
+            ("a page about errors", {"content": "Error handling is what the story is about."}, None, True),
+            ("a page about failures", {"content": "The story says the server returned HTTP 404 and requests failed."}, {"code": 200}, True),
+        )
+        for name, came, beside, is_source in cases:
+            with self.subTest(name):
+                back = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "f1", **came}]}}
+                seen = outlook.read_stream("\n".join(json.dumps(line) for line in (asked, {**back, "tool_use_result": beside})))[2]
+                self.assertEqual(seen, {page} if is_source else set())
+                data = {"sections": [{"heading": "In short", "points": [{"text": "Acme cut 400 jobs.", "sources": [1]}]}], "sources": [{"id": 1, "url": page}]}
+                sections, _, dropped = outlook.vet(json.dumps(data), seen)
+                self.assertEqual((len(sections), dropped["points"]), (1, 0) if is_source else (0, 1))
+        self.assertEqual(outlook.read_stream(json.dumps(asked))[2], set())  # Cut off before anything came back.
+
+    def test_a_page_that_opened_on_a_second_try_is_a_source(self):
+        page = "https://news.example/story"
+        for order in ((True, False), (False, True)):
+            with self.subTest(failed=order):
+                lines = []
+                for number, failed in enumerate(order):
+                    lines += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"f{number}", "name": "WebFetch", "input": {"url": page}}]}},
+                              {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"f{number}", "content": "Text", "is_error": failed}]}}]
+                self.assertEqual(outlook.read_stream("\n".join(map(json.dumps, lines)))[2], {page})
+
+    def test_every_point_kept_cites_a_source_thats_shown(self):
+        count = outlook.MAX_SOURCES + 8
+        pages = [f"https://news.example/{number}" for number in range(count)]
+        points = [{"text": f"Point {number}.", "sources": [number]} for number in range(count)]
+        points[-1]["sources"] = [0, count - 1]  # One source that's shown is enough.
+        sections = [{"heading": heading, "points": points[at * 8:at * 8 + 8]} for at, heading in enumerate(outlook.HEADINGS)]
+        sections, kept, dropped = outlook.vet(json.dumps({"sections": sections, "sources": [{"id": i, "url": url} for i, url in enumerate(pages)]}), pages)
+        shown = {source["n"] for source in kept}
+        found = [point for section in sections for point in section["points"]]
+        self.assertEqual((len(kept), len(found), dropped["points"]), (outlook.MAX_SOURCES, outlook.MAX_SOURCES + 1, 7))
+        self.assertTrue(all(point["sources"] and set(point["sources"]) <= shown for point in found))
+        self.assertEqual(found[-1], {"text": f"Point {count - 1}.", "scope": "", "sources": [1]})
+
 
 class Research(Base):
     def setUp(self):

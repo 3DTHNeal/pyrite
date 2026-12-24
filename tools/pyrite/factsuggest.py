@@ -5,10 +5,13 @@ role or kind of work. Either way Claude runs with no tools at all, from an empty
 only thing it's given is that text, fenced as data. It must hand back one JSON object in a fixed shape. An answer of
 any other shape is refused whole and nothing is shown. Each line it proposes must quote, word for word, the passage of
 the text it rests on, and the line may say no more than its quote: a number, name or specialist term the quote
-doesn't have, or a quote too short to tie the line to anything, and the line is dropped. So a run can't put a claim
-in the person's mouth that their own words don't make. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
+doesn't have, or a quote too short to tie the line to anything, and the line is dropped. A line whose words are the
+quote's may still turn them round. Where the sentence it rests on seems to deny it, give it to someone else or have its
+two numbers the other way round, it's shown with a warning (#787). Those are a few plain rules, so the page asks the person to
+read each line against its quote. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
 with its diff and History, and the assay still judges every draft against what was saved.
 """
+import itertools
 import json
 import re
 import tempfile
@@ -16,7 +19,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from assay.numbers import number_errors
+from assay import claims
+from assay.numbers import number_errors, quantities
 from assay.terms import vocabulary
 
 from . import checks, claude_code, factsdoc, forms
@@ -102,6 +106,158 @@ def _rests_on(text: str, quote: str) -> bool:
     return not words or len(words & known) >= SHARED_WORDS * len(words)
 
 
+# Someone else, as the one who did a thing: "my manager", "the outside vendor", "another team", "she". "My team" isn't:
+# it's shared, as "we" is.
+OTHER_PEOPLE = "|".join(sorted((checks.PERSON_NOUNS - {"report", "hire", "reference", "contact", "people", "staff", "person"})
+                               | {"vendor", "supplier", "contractor", "consultant", "agency", "predecessor", "successor",
+                                  "director", "head", "chief", "cto", "ceo", "vp", "co-worker"}))
+SOMEONE_ELSE = re.compile(
+    r"\b(?:(?P<with>with|for|to|from|under|as|of|by|at|alongside)\s+)?(?:(?:my|our|the|an?|another|his|her|their)\s+(?:[\w-]+\s+){0,2}?"
+    rf"(?:{OTHER_PEOPLE})s?|(?:another|a\s+different|the\s+other)\s+(?:team|group|department|company|firm)"
+    r"|he|she|they|someone(?:\s+else)?|somebody(?:\s+else)?|others)\b", re.I)
+DONE_BY = re.compile(rf"[^,;:.!?]{{0,80}}?\bby\s+(?!with\b){SOMEONE_ELSE.pattern}", re.I)
+PASSIVE = re.compile(r"\b(?:was|were|been|being|is|are|got)\s+(?:\w+ly\s+)?$", re.I)
+# A name on its own before a verb: "Dana led it", not "Successfully led it".
+NAMED = re.compile(r"\s*(?!(?:Also|Then|Later|Now|First|Next|Once|I|We)\b)(?![A-Z]\w*ly\b)[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)?\s*")
+OURSELVES = re.compile(r"\b(?:I|we|me|us|myself|ourselves)\b", re.I)
+# "I couldn't have built it alone" and "nobody else built it" say you did.
+DID_AFTER_ALL = re.compile(r"\b(?:could|would)(?:n['’]?t|\s+not|\s+never)\s+have\b|\b(?:nobody|no\s+one)\s+else\b", re.I)
+# A negative of a verb denies all its clause goes on to say, however far on.
+NOT_DONE = (r"(?:\b(?:not|never|nobody|no\s+one|none|neither)\b|n['’]t\b|\b(?:did|do|does|was|were|have|has|had|is|are)nt\b)")
+# And every verb of a list after it: "never designed, built or tested".
+NOT_DONE_LIST = re.compile(rf"{NOT_DONE}(?:\s+\w+ly)?\s+[\w-]+(?:(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)[\w-]+)*"
+                           r"(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)$", re.I)
+DENIERS = [r"\b(?:not|never|no|without|cannot|yet\s+to)\b", r"n['’]t\b"]
+# Where a sentence of the person's text ends. A line break inside one is only how the text was wrapped.
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n(?!\s*[a-z])")
+SENTENCE_REACH = 600
+WORD = re.compile(r"[A-Za-z][\w'’-]*")
+# Verbs a fact often opens with whose past isn't the verb with an ending.
+PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "ran": "run", "made": "make", "taught": "teach",
+        "brought": "bring", "took": "take", "taken": "take", "gave": "give", "given": "give", "held": "hold", "grew": "grow",
+        "grown": "grow", "drove": "drive", "driven": "drive", "chose": "choose", "chosen": "choose", "sold": "sell", "won": "win",
+        "found": "find", "oversaw": "oversee", "overseen": "oversee", "began": "begin", "kept": "keep", "spoke": "speak",
+        "did": "do", "done": "do", "got": "get", "bought": "buy", "sped": "speed"}
+# What may stand between two figures that one line goes from and to: "9 days to 4", "4 days from 9", "9 days down to under 4".
+TO = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?\s+(?:down\s+|up\s+)?to(?:\s+(?:about|around|under|over|just))?\s+[$£€]?|\s*(?:→|->)\s*[$£€]?", re.I)
+FROM = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?,?\s+(?:down\s+|up\s+)?from(?:\s+(?:about|around|under|over|just))?\s+[$£€]?", re.I)
+DENIED = "Check this one: your words may say you didn't do it."
+NOT_YOURS = "Check this one: your words may say someone else did it."
+SWAPPED = "Check this one: its two numbers may be the wrong way round."
+
+
+def _root(word: str) -> str:
+    """A word without its ending, so "built", "building" and "build" are one, and "managed" and "managing"."""
+    word = word.lower().replace("’", "'")
+    word = PAST.get(word, word)
+    if len(word) > 4 and word.endswith("ing"):
+        word = word[:-3]
+    elif len(word) > 3 and word.endswith("ed"):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]
+    word = word[:-1] if len(word) > 3 and word.endswith("e") else word
+    return word[:-1] + "i" if word.endswith("y") else word
+
+
+def _changes(text: str) -> set[tuple[str, str]]:
+    """Each pair of figures the text goes from and to, in that order."""
+    figures = quantities(text)
+    found = set()
+    for a, b in zip(figures, figures[1:], strict=False):
+        between = text[a.end:b.start]
+        if TO.fullmatch(between):
+            found.add((a.form(), b.form()))
+        elif FROM.fullmatch(between):
+            found.add((b.form(), a.form()))
+    return found
+
+
+def _denies(sentence: str, start: int, end: int) -> bool:
+    """Whether the sentence denies what it says at [start:end], as the assay reads a denial, or with a negative of the
+    verb, however far before it in the clause. One that is taken back, as in "..., but now I do", doesn't."""
+    before, after = sentence[max(0, start - claims.DENIAL_WINDOW):start], sentence[end:end + claims.DENIAL_WINDOW]
+    before = DID_AFTER_ALL.sub(" ", before)
+    plain = claims.NOT_A_NEGATIVE.sub(" ", before)
+    denied = (checks._disclaimed(before, after, DENIERS) or re.search(NOT_DONE, claims.CLAUSE_BREAK.split(plain)[-1], re.I)
+              or NOT_DONE_LIST.search(plain))
+    return bool(denied) and checks._affirmed(sentence, start, end, DENIERS) is None
+
+
+def _someone_elses(sentence: str, start: int, end: int) -> bool:
+    """Whether the verb at [start:end] is given to someone else: "my manager led", "I helped my manager lead", "she led",
+    "built by a contractor"."""
+    if PASSIVE.search(sentence, max(0, start - 40), start) and DONE_BY.match(sentence, end):
+        return True
+    before = re.split(r"[;,:()]|\s[-–]\s|—|\b(?:but|while|when|because|so|then)\b", sentence[max(0, start - claims.DENIAL_WINDOW):start])[-1]
+    if NAMED.fullmatch(before):
+        return sentence[start].islower()
+    you = list(re.finditer(r"\b(?:I|we)\b", before, re.I))
+    if you:
+        before = re.split(r"\band\b", before[you[-1].end():])[-1]
+    return any(not who["with"] and not OURSELVES.search(before, who.end()) for who in SOMEONE_ELSE.finditer(before))
+
+
+def _sentence(text: str, passage: str) -> str:
+    """The sentence of a passage that says the most of what the line does."""
+    ours = {_root(word) for word in WORD.findall(text)}
+    parts = [SPACE.sub(" ", part).strip() for part in SENTENCE_END.split(passage)]
+    return max(parts, key=lambda part: len(ours & {_root(word) for word in WORD.findall(part)}))
+
+
+def _passages(quote: str, source: str) -> list[str]:
+    """The passages of the source that a quote is from, out to the ends of their sentences, since a quote may leave out
+    the words that turn it round. The quote itself where it can't be placed."""
+    found = []
+    wanted = re.compile(r"\s+".join(re.escape(word) for word in quote.split()), re.I)
+    for match in itertools.islice(wanted.finditer(source), 5):
+        opening = max(0, match.start() - SENTENCE_REACH)
+        # Searched past the quote's start, so a break is judged by what follows it.
+        breaks = [m.end() for m in SENTENCE_END.finditer(source, opening, match.end()) if m.end() <= match.start()]
+        start = breaks[-1] if breaks else opening
+        closing = SENTENCE_END.search(source, max(match.start(), match.end() - 1), match.end() + SENTENCE_REACH)
+        found.append(source[start:closing.start() if closing else match.end() + SENTENCE_REACH])
+    return found or [quote]
+
+
+def _warning(text: str, passage: str) -> str:
+    """What to check in a line against the passage it rests on, or "" (#787). It reads the line's opening verb where its
+    sentence says it most like the line does, or, where the verb isn't there, the line's other words."""
+    ours, theirs = _changes(text), _changes(passage)
+    if any((b, a) in theirs and (a, b) not in theirs for a, b in ours):
+        return SWAPPED
+    words = [m for m in WORD.finditer(text) if not m.group(0).lower().endswith("ly")]
+    if not words:
+        return ""
+    sentence = _sentence(text, passage)
+    verb = _root(words[0].group(0))
+    longer = {_root(m.group(0)) for m in CONTENT_WORD.finditer(text.lower())}
+    said = [(m, _root(m.group(0))) for m in WORD.finditer(sentence)]
+    at = [m for m, root in said if root == verb]
+    for found in (at, [m for m, root in said if root in longer]):
+        if found:
+            break
+    else:
+        return ""
+
+    def alike(m: re.Match[str]) -> int:
+        """How many of the line's words the clause from here on has."""
+        rest = claims.CLAUSE_BREAK.split(sentence[m.start():m.start() + claims.DENIAL_WINDOW])[0]
+        return len({_root(w) for w in WORD.findall(rest)} & longer)
+
+    best = max(found, key=alike)
+    same = [m.span() for m in words if _root(m.group(0)) == _root(best.group(0))]
+    # A line that says so itself says what the sentence does: "Did not lose a controller", "Was trained by my manager".
+    if _denies(sentence, *best.span()):
+        return "" if any(_denies(text, *span) for span in same) else DENIED
+    if at and _someone_elses(sentence, *best.span()) and not any(
+            _someone_elses(text, *span) or DONE_BY.match(text, span[1]) for span in same):
+        return NOT_YOURS
+    return ""
+
+
 def _section(raw: str | None) -> str:
     """The suggested section's title, or "" for the person to choose, when it's unusable or approves nothing."""
     try:
@@ -114,7 +270,8 @@ def _section(raw: str | None) -> str:
 
 
 def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
-    """The suggestions to show: each a line, the passage of `source` it quotes, and a section. Raises ClaudeFailed when
+    """The suggestions to show: each a line, the passage of `source` it quotes, a section, and what to check
+    in it, if anything, with the whole sentence it rests on. Raises ClaudeFailed when
     the answer isn't the agreed JSON. A line is dropped, and counted, when its quote isn't in the source, when it can't
     be a single line of facts.md, or when the fact bank or an earlier suggestion already has it."""
     items = _parse(answer)
@@ -130,7 +287,13 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
             dropped += 1
             continue
         have.add(_plain(text))
-        kept.append({"text": text, "quote": SPACE.sub(" ", item["quote"]).strip(), "section": _section(item.get("section"))})
+        shown, warning = SPACE.sub(" ", item["quote"]).strip(), ""
+        for passage in _passages(item["quote"], source):
+            warning = _warning(text, passage)
+            if warning:
+                shown = SPACE.sub(" ", passage).strip()
+                break
+        kept.append({"text": text, "quote": shown, "section": _section(item.get("section")), "warning": warning})
     return {"suggestions": kept, "dropped": dropped}
 
 
@@ -224,7 +387,7 @@ def _payload(kind: str, payload: dict[str, Any], facts: str) -> tuple[str, str]:
                 answers.append({"question": row["question"], "answer": _text(row["answer"], "An answer", MAX_ANSWER)})
         if not answers:
             raise ValueError("Answer at least one question, so there's something to draft facts from.")
-        return prompt_interview(about, answers, facts), "\n".join(row["answer"] for row in answers)
+        return prompt_interview(about, answers, facts), "\n\n".join(row["answer"] for row in answers)
     raise ValueError("Say whether to import a document or run the interview.")
 
 

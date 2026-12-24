@@ -129,21 +129,19 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
         except ValueError:
             tax = None
         who = raw.get("who") if raw.get("who") in WHO else "residents"
-        if not cited or tax is None:
+        shown = outlook.number(cited, numbers) if tax is not None else []
+        if tax is None or not shown:
             dropped += 1
             continue
-        for i in cited:
-            numbers.setdefault(i, len(numbers) + 1)
         year = raw.get("year") if isinstance(raw.get("year"), int) and 2000 <= raw["year"] <= 2100 else None
         kept.append({**entry, "who": who, "year": year, "note": outlook._text(raw.get("note"), 300),
-                     "said": taxes.describe(tax), "sources": sorted({numbers[i] for i in cited})})
+                     "said": taxes.describe(tax), "sources": shown})
     # "None found" counts only with a source that shows it.
     none_found = data.get("none_found") is True and not kept and bool(sources)
     if none_found:
-        for i in sources:
-            numbers.setdefault(i, len(numbers) + 1)
+        outlook.number(sources, numbers)
     cited_sources = [{"n": n, **sources[i]} for i, n in sorted(numbers.items(), key=lambda pair: pair[1])]
-    return {"taxes": kept, "none_found": none_found, "sources": cited_sources[:outlook.MAX_SOURCES],
+    return {"taxes": kept, "none_found": none_found, "sources": cited_sources,
             "dropped": {"taxes": dropped, "sources": unconfirmed}}
 
 

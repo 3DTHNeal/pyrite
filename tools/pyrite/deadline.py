@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import nearby, pay, score
+from . import hosts, nearby, pay, score
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -226,9 +226,10 @@ _LINK_ENDINGS = (("DE", re.compile(r"\.de$")), ("IN", re.compile(r"\.in$")), ("I
                  ("CO", re.compile(r"\.(?:com|org|net|gov|edu|mil|nom)\.co$")), ("US", re.compile(r"\.(?:gov|mil|edu|us)$")))
 # Indeed's sites for one country each, as de.indeed.com, list only that country's jobs.
 _INDEED = re.compile(r"^(de|in|il|co|ar|id)\.indeed\.com$")
-# Hosts on a country's domain that say nothing of where the job or its employer is: Personio serves every employer's
-# careers site on jobs.personio.de, and a search engine, LinkedIn or Glassdoor answers on the domain of whoever is looking.
-_LINK_ANYWHERE = re.compile(r"(?:^|\.)(?:personio|google|bing|yahoo|linkedin|glassdoor|facebook|xing)\.[a-z.]+$")
+# Hosts on a country's domain that say nothing of where the job or its employer is: a search engine, LinkedIn or
+# Glassdoor answers on the domain of whoever is looking. Nor do the hosts employers share for hiring (hosts.py), as
+# Personio serves every employer's careers site on jobs.personio.de.
+_LINK_ANYWHERE = re.compile(r"(?:^|\.)(?:google|bing|yahoo|linkedin|glassdoor|facebook|xing)\.[a-z.]+$")
 # "December 1" and "1 December" with no year after them, as a posting near its closing date often writes them.
 _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\d)"
                       rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?!,?\s*20\d\d)", re.I)
@@ -611,7 +612,7 @@ def link_country(link: str) -> str | None:
         host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
     except ValueError:  # Not a web address, as "http://[::1" isn't.
         return None
-    if not host or _LINK_ANYWHERE.search(host):
+    if not host or _LINK_ANYWHERE.search(host) or hosts.within(host, hosts.SHARED):
         return None
     indeed = _INDEED.match(host)
     if indeed:

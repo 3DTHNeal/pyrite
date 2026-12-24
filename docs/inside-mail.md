@@ -26,12 +26,16 @@ inbox.run()                          mail.run()
 
 ## What is fetched, and what is kept
 
-**Over IMAP**, `_read_mailbox()` chooses folders with `_choose_folders()`: those `IMAP_FOLDER` names in `imap.env`, if any; else Gmail's All Mail where there is one, so a reply you read and archived before the morning check still counts; else the folder flagged `\All`; else the inbox and the folder flagged `\Archive`. It searches from the later of `lookback_days` ago (14 by default) and the earliest point a tracked job was last updated, a day early because IMAP's `SINCE` ignores time zones. Then two steps:
+**Over IMAP**, `_read_mailbox()` chooses folders with `_choose_folders()`: those `IMAP_FOLDER` names in `imap.env`, if any; else Gmail's All Mail where there is one, so a reply you read and archived before the morning check still counts; else the folder flagged `\All`; else the inbox and the folder flagged `\Archive`. `_start()` picks the day to search from: `lookback_days` ago (14 by default), or where the last check stopped if that's earlier. It's never before the earliest point a tracked job was last updated, and it's a day early because IMAP's `SINCE` ignores time zones. Then two steps:
 
-1. **Headers for everything,** in batches of `BATCH_SIZE` (200), at most `MAX_MESSAGES` (5,000) a folder. `HEADER_FETCH` asks for `From`, `Subject`, `Date` and `List-Unsubscribe`, nothing else.
-2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages with `BODY.PEEK[]<0.65536>`: the first 64 KiB of each, up to `MAX_BODIES` (40) a folder, one at a time so each answer is known to be its own.
+1. **Headers for everything,** in batches of `BATCH_SIZE` (200), at most `MAX_MESSAGES` (5,000) a folder. With more, `_to_look_at()` takes the newest and the oldest, and later checks work through what's between. `HEADER_FETCH` asks for `From`, `Subject`, `Date` and `List-Unsubscribe`, nothing else.
+2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages with `BODY.PEEK[]<0.65536>`: the first 64 KiB of each, one at a time so each answer is known to be its own. It takes the newest first, up to `MAX_BODIES` (40) a folder. Nothing is made of the rest until a later check reads them, and the Sources tab says how many there are.
 
-Nothing is written until the network is done, so a slow server never holds the database.
+A message is read once. One already on the timeline it belongs to is skipped, and so is a receipt an earlier check judged: receipts are on no timeline, so `READ_META` keeps a hash of each one's sender, subject and date for as long as the search still finds it.
+
+No match goes unread for its age. `READ_META` also keeps one day, `Place.start`: everything that arrived before it has been read. A check that leaves anything unread leaves the day where it was, so the next one searches from there however long that takes, and so does the first check after weeks without one. Once nothing is left, the day moves up to the newest message found or today, whichever is earlier, since this computer's clock or a sender's may be ahead. It's a day and not a message number, so a mailbox that numbers its messages again changes nothing. The day holds for one account and its folders. When those differ from the last check's, the search goes back to the earliest point a tracked job was last updated. The first check ever reads only `lookback_days`. One limit is left: where a single day brought more than 2,500 messages to a folder, as an import can, that day is never finished, and only the newest 2,500 or so after it are looked through.
+
+Nothing is written until the network is done and every message is matched, so neither a slow server nor a long list holds the database.
 
 **Through Gmail**, the search from `QUERY` covers mail since the start date, not sent by you, in Primary and Updates only, and not from the job boards in `JOB_BOARDS`. A board's alert names employers in every line but is never a reply, so leaving the rest out saves paying Claude to page through it. `window()` starts the search `lookback_days` back at most, and otherwise `OVERLAP_DAYS` (2) before the last good check, so late mail is still seen and later runs stay short.
 
@@ -42,7 +46,7 @@ Claude reads a message's text only in the two cases the prompt names: hiring mai
 | Table | What | For which mail | How long |
 |---|---|---|---|
 | `events` (timeline) | `From <sender> \| Subject: <subject> \| Date: <date>`, from `Message.detail()` | Each match | With the job |
-| `reply_mail` | The kind (rejection or response; blank when there's too little to tell) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
+| `reply_mail` | The kind (rejection or response; blank when the words don't settle it) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
 | `mail_alerts` | Sender, subject, date, reasons, start of the text | Each scam warning | Text cleared after 30 days, or on dismissal |
 | `source_status` | When it ran, whether it worked, the error, the count | Each check | Until the next |
 
@@ -68,19 +72,21 @@ The jobs checked are those you applied to that are still active (`tracked_jobs()
 1. **Mailing-list mail** (it has `List-Unsubscribe`) is out unless the subject is about hiring: from an employer, that's a holiday sale rather than an interview.
 2. **A person on the job** matches by exact address, unless it's at a board or tracking system.
 3. **No usable company name** (such as "Company not recorded") matches nothing, and **a job board** never matches.
-4. **A tracking system** (`ATS_DOMAINS`: Greenhouse, Lever, Workday, iCIMS and more) sends for many employers, so its domain says nothing. The company must be named as a whole word in the display name or subject (`_names_company()`, so "Initech" doesn't match "Applied Initechnics"), or be the local part, as in a Workday tenant's `stark@myworkday.com`.
+4. **A tracking system** (`ATS_DOMAINS`, the shared hosts in [`hosts.py`](../tools/pyrite/hosts.py): Greenhouse, Lever, Personio, Workday, iCIMS and more) sends for many employers, so its domain says nothing. The company must be named as a whole word in the display name or subject (`_names_company()`, so "Initech" doesn't match "Applied Initechnics"), or be the local part, as in a Workday tenant's `stark@myworkday.com`.
 5. **Otherwise the registered domain** must be one of the employer's, or be the company's name: `acme.example` for Acme, or `aperture.ai` for Aperture AI. Legal suffixes and bracketed words are dropped from the name first.
 
 `registrable()` takes the last two labels, or three under an ending like `co.uk`. That refuses lookalikes: `acme.evil.example` registers as `evil.example`, so a sender who puts the company in front of their own domain gets nothing, nor does `acme-careers.example`, nor a display name of `"sam@acme.example"` over another address. `test_lookalike_domains_do_not_match` holds those cases.
 
 Around that, `record_matches()` adds rules that came from real mistakes. PR #24 fixed a check where every flagged message was a receipt; #121 found order confirmations from an employer that also sells to the public, and one update flagged on every application at a company.
 
-- **Receipts are skipped.** `is_receipt()` drops orders, deliveries and returns (`SHOP_SUBJECT`) unless the subject is about hiring, and whatever [`mailtext.py`](../tools/pyrite/mailtext.py) `reply_kind()` calls a receipt.
+- **Receipts are skipped.** `is_receipt()` drops orders, deliveries and returns (`SHOP_SUBJECT`) unless the subject is about hiring, password resets and sign-in codes, and what [`mailtext.py`](../tools/pyrite/mailtext.py) `reply_kind()` calls a receipt if it came within `RECEIPT_WINDOW` (two days) of when you applied to a job there. A receipt comes by itself, moments after you apply, so later mail in the same words is shown with no label.
 - **Only mail since your last update on that job counts.**
 - **Two roles at one company:** a subject naming one title goes to that one; naming another job there, such as a closed one, to none; otherwise to all, since there's no telling.
 - **Once only:** a job never gets the same line twice.
 
-`reply_kind()` is plain rules, not a model. A rejection's words win over everything, since rejections often thank you for applying. A response's words (interview, phone screen, next steps) beat a receipt's, so mail that's both is shown rather than dropped. A sentence hanging on "if" or "once we" doesn't count, so "if you're selected, we'll schedule an interview" stays a receipt. "Thank you for your interest" is a receipt only when the text is at hand and says neither.
+`reply_kind()` is plain rules, not a model. A rejection's words win over a receipt's and most of a response's, since rejections often thank you for applying or interviewing. Beside someone asking you to talk now, or offering you the job (`ASKS_YOU`), they may be about something else, as in "we haven't filled this role yet and we'd love to interview you", so that mail gets no label. A response's words (interview, phone screen, next steps) beat a receipt's, so mail that's both is shown rather than dropped. A sentence hanging on "if" or "once we" doesn't count, so "if you're selected, we'll schedule an interview" stays a receipt, but "we won't be moving forward, though do apply again if…" still turns you down. Nor does a sentence about every applicant, such as "we regret that we can't reply to each candidate". "Unfortunately" beside a response's words may be a call that has to move, so that mail gets no label. A receipt is a claim that needs its own words: "thank you for applying" isn't one, since most rejections open with it. Whatever is left gets no label.
+
+These rules are held to a table of made-up mails, [`mail_wordings.py`](../tools/tests/mail_wordings.py), with rejections, receipts and responses side by side (#752). Add a wording there, and one it mustn't catch, before changing a rule.
 
 ## What a match does, and why so little
 

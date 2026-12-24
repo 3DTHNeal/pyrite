@@ -110,3 +110,168 @@ class History(support.ProfileSection):
         employers = [{"line": None, "name": "", "roles": [{"line": None, "title": "", "place": "", "start": "", "end": ""}]},
                      *self.employers()]
         self.assertEqual(self.draft("history", {"employers": employers})["changes"], {})
+
+
+class TwoStints(support.ProfileSection):
+    """An employer worked at twice: a change to one stint changes that stint's block of the master resume alone (#761)."""
+
+    TIMELINE = """## Timeline
+- **Lakeshore Instruments,** Principal Engineer, Madison, WI, Jan 2020 – Present
+- **Northbridge Robotics,** Senior Engineer, Madison, WI, Jan 2016 – Dec 2019
+- **Lakeshore Instruments, Jun 2010 – Dec 2015**
+  - Engineer, Milwaukee, WI, Jan 2013 – Dec 2015
+  - Technician, Milwaukee, WI, Jun 2010 – Dec 2012
+"""
+    NEW = "### Lakeshore Instruments | Jan 2020 – Present\n#### Principal Engineer | Madison, WI | Jan 2020 – Present\n- Leads the bench\n"
+    MIDDLE = "### Northbridge Robotics | Jan 2016 – Dec 2019\n#### Senior Engineer | Madison, WI | Jan 2016 – Dec 2019\n- Wrote firmware\n"
+    OLD = ("### Lakeshore Instruments | Jun 2010 – Dec 2015\n#### Engineer | Milwaukee, WI | Jan 2013 – Dec 2015\n- Built probes\n"
+           "#### Technician | Milwaukee, WI | Jun 2010 – Dec 2012\n- Repaired probes\n")
+
+    def write(self, *blocks, timeline=TIMELINE):
+        (self.root / "profile" / "facts.md").write_bytes(f"# Fact bank\n\n{timeline}\n## Skills\n- C++\n".encode())
+        (self.root / "profile" / "resume.md").write_bytes(
+            f"# Alex Rivera\n\n## Experience\n{''.join(blocks)}\n## Education\n- B.S.\n".encode())
+        self.view = {**profile.view(), **steps.view()}
+
+    def experience(self, result):
+        """The resume's Experience section after the change: as it was where the change leaves the file alone."""
+        text = lf(result, "resume") if "resume" in result["changes"] else profile.read("resume").replace("\r\n", "\n")
+        return text.split("## Experience\n")[1].split("\n## Education")[0]
+
+    @staticmethod
+    def undated(block):
+        """The block as import-resume writes it: no dates on the ### line."""
+        first, rest = block.split("\n", 1)
+        return f"{first.split(' | ')[0]}\n{rest}"
+
+    def shapes(self):
+        """The resume's three blocks with dates on their ### lines and without, newest first and oldest first."""
+        for dated in (True, False):
+            new, middle, old = (b if dated else self.undated(b) for b in (self.NEW, self.MIDDLE, self.OLD))
+            for order in ((new, middle, old), (old, middle, new)):
+                with self.subTest(dated=dated, oldest_first=order[0] == old):
+                    self.write(*order)
+                    yield new, middle, old, order
+
+    def test_a_change_to_one_stint_changes_its_block_alone(self):
+        def rename(e): e["name"] = "Lakeshore Labs"
+        def retitle(e): e["roles"][0]["title"] = "Staff Engineer"
+        def replace(e): e["roles"][0] = {"line": None, "title": "Fellow", "place": "Remote", "start": "Mar 2021", "end": "Apr 2021"}
+        def start(e): e["roles"][-1]["start"] = "Feb 2009"
+        def add(e): e["roles"].insert(0, {"line": None, "title": "Fellow", "place": "Remote", "start": "Mar 2011", "end": "Apr 2011"})
+        for index, own in ((0, 0), (2, 2)):
+            for change, gone, said in ((rename, "### Lakeshore Instruments", "### Lakeshore Labs"),
+                                       (retitle, "", "#### Staff Engineer |"), (replace, "", "#### Fellow | Remote | Mar 2021 – Apr 2021"),
+                                       (start, "", "Feb 2009 – "), (add, "", "#### Fellow | Remote | Mar 2011 – Apr 2011")):
+                for new, middle, old, order in self.shapes():
+                    block = (new, middle, old)[own]
+                    with self.subTest(stint=index, change=change.__name__):
+                        employers = self.employers()
+                        change(employers[index])
+                        result = self.draft("history", {"employers": employers})
+                        after = self.experience(result)
+                        at = order.index(block)
+                        before, behind = "".join(order[:at]), "".join(order[at + 1:])
+                        self.assertTrue(after.startswith(before), after)
+                        self.assertTrue(after.endswith(behind), after)
+                        mine = after[len(before):len(after) - len(behind)]
+                        self.assertIn(said, mine)
+                        if gone:
+                            self.assertNotIn(gone, mine)
+                        self.assertEqual(result["notes"], [])
+
+    def test_removing_one_stint_removes_its_block_alone(self):
+        for index in (0, 2):
+            for new, middle, old, order in self.shapes():
+                with self.subTest(stint=index):
+                    employers = self.employers()
+                    del employers[index]
+                    result = self.draft("history", {"employers": employers})
+                    self.assertEqual(self.experience(result), "".join(b for b in order if b != (new, middle, old)[index]))
+                    self.assertEqual(result["notes"], [])
+
+    def test_removing_a_role_from_one_stint_leaves_the_other(self):
+        for new, _, _, _ in self.shapes():
+            employers = self.employers()
+            del employers[2]["roles"][1]
+            after = self.experience(self.draft("history", {"employers": employers}))
+            self.assertIn(new, after)
+            self.assertNotIn("Technician", after)
+
+    def test_a_second_stint_added_gets_a_heading_of_its_own(self):
+        timeline = self.TIMELINE.split("- **Lakeshore Instruments, Jun")[0]
+        old = {"line": None, "name": "Lakeshore Instruments", "roles": [
+            {"title": "Engineer", "place": "Milwaukee, WI", "start": "Jun 2010", "end": "Dec 2015"}]}
+        for new in (self.NEW, self.undated(self.NEW)):
+            with self.subTest(new=new):
+                self.write(new, self.MIDDLE, timeline=timeline)
+                result = self.draft("history", {"employers": [*self.employers(), old]})
+                self.assertEqual(self.experience(result), new + self.MIDDLE + "### Lakeshore Instruments | Jun 2010 – Dec 2015\n"
+                                 "#### Engineer | Milwaukee, WI | Jun 2010 – Dec 2015\n")
+        # The resume may have both stints before the Timeline does, as after import-resume.
+        for new in (self.NEW, self.undated(self.NEW)):
+            with self.subTest(both=new):
+                self.write(new, self.MIDDLE, self.undated(self.OLD), timeline=timeline)
+                result = self.draft("history", {"employers": [*self.employers(), {**old, "roles": [
+                    {"title": "Technician", "place": "Milwaukee, WI", "start": "Jun 2010", "end": "Dec 2012"}]}]})
+                self.assertEqual(self.experience(result), new + self.MIDDLE + self.undated(self.OLD))
+
+    def test_a_stint_that_cant_be_told_apart_changes_nothing_and_says_so(self):
+        bare = "### Lakeshore Instruments\n- Did the work\n"
+        both = "### Lakeshore Instruments\n#### Engineer\n- Did the work\n"
+        grouped = "### Lakeshore Instruments | Jun 2010 – Present\n" + self.NEW.split("\n", 1)[1] + self.OLD.split("\n", 1)[1]
+        for blocks in ((bare, self.MIDDLE, bare), (both, self.MIDDLE, both), (grouped, self.MIDDLE), (bare, self.MIDDLE)):
+            for change in ("rename", "remove", "role"):
+                with self.subTest(blocks=blocks, change=change):
+                    self.write(*blocks)
+                    employers = self.employers()
+                    if change == "rename":
+                        employers[2]["name"] = "Lakeshore Labs"
+                    elif change == "remove":
+                        del employers[2]
+                    else:
+                        employers[2]["roles"][0]["title"] = "Staff Engineer"
+                    result = self.draft("history", {"employers": employers})
+                    self.assertEqual(self.experience(result), "".join(blocks))
+                    self.assertEqual(len(result["notes"]), 1, result["notes"])
+                    self.assertIn("Lakeshore Instruments, Jun 2010 – Dec 2015", result["notes"][0])
+                    self.assertIn("nothing was changed there", result["notes"][0])
+
+    def test_a_stint_the_resume_leaves_out_never_changes_the_other(self):
+        for new in (self.NEW, self.undated(self.NEW)):
+            with self.subTest(new=new):
+                self.write(new, self.MIDDLE)
+                employers = self.employers()
+                del employers[2]
+                result = self.draft("history", {"employers": employers})
+                self.assertEqual(self.experience(result), new + self.MIDDLE)
+                self.assertIn("no ### heading for Lakeshore Instruments, Jun 2010 – Dec 2015", " ".join(result["notes"]))
+
+    def test_a_stint_whose_dates_the_resume_has_a_little_wrong_is_still_its_own(self):
+        # Hand-edited since, so nothing matches whole: the dates overlap one stint's alone, or it's the one left.
+        for old in (self.OLD.replace("Jun 2010 – Dec 2015", "2010 – 2016").replace("Jan 2013 –", "2013 –"), "### Lakeshore Instruments\n- Built probes\n"):
+            with self.subTest(old=old):
+                self.write(old, self.NEW, self.MIDDLE)
+                employers = self.employers()
+                del employers[2]
+                result = self.draft("history", {"employers": employers})
+                self.assertEqual(self.experience(result), self.NEW + self.MIDDLE)
+                self.assertEqual(result["notes"], [])
+
+    def test_a_heading_from_other_years_is_never_the_one_left(self):
+        third = "### Lakeshore Instruments | 2017 – 2018\n- Contracted\n"
+        self.write(self.NEW, third, self.MIDDLE)
+        employers = self.employers()
+        del employers[2]
+        result = self.draft("history", {"employers": employers})
+        self.assertEqual(self.experience(result), self.NEW + third + self.MIDDLE)
+        self.assertIn("no ### heading for Lakeshore Instruments, Jun 2010 – Dec 2015", result["notes"][0])
+
+    def test_another_employers_change_says_nothing_of_the_stints(self):
+        bare = "### Lakeshore Instruments\n"
+        self.write(bare, self.MIDDLE, bare)
+        employers = self.employers()
+        employers[1]["roles"][0]["title"] = "Staff Engineer"
+        result = self.draft("history", {"employers": employers})
+        self.assertEqual(result["notes"], [])
+        self.assertIn("#### Staff Engineer", self.experience(result))

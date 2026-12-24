@@ -169,7 +169,7 @@ BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "
 # The boards added in December 2026, whose keys are checked at every run as the Profile tab checks them. The older
 # boards' keys were never checked there, and a watchlist that works shouldn't start failing.
 NEW_KINDS = ("smartrecruiters", "recruitee", "personio", "teamtailor", "workable", "oracle")
-SUBDOMAIN_KINDS = {"recruitee": "recruitee.com", "personio": "jobs.personio.de", "teamtailor": "teamtailor.com"}
+SUBDOMAIN_KINDS = ("recruitee", "personio", "teamtailor")
 # What a board's key may be. Each one is put into the address of its board's own feed, so nothing in it may change
 # which site that address names: no slash, colon, at sign, question mark or anything else that ends a path segment.
 BOARD_KEY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9])?")

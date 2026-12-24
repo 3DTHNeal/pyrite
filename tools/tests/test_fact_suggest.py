@@ -2,6 +2,7 @@
 Nothing is written until the person saves the lines they kept, through the Profile tab's usual save."""
 import base64
 import json
+import time
 import unittest.mock as mock
 from pathlib import Path
 
@@ -82,6 +83,99 @@ class Vet(Base):
         ]), source=source)
         self.assertEqual([s["text"] for s in found["suggestions"]], ["Maintained the build scripts for a small team"])
         self.assertEqual(found["dropped"], 4)
+
+    def warnings(self, cases, warned):
+        """Vet each (source, line, quote) case, the whole source quoted where none is given, and hold it to `warned`."""
+        for source, text, *quote in cases:
+            with self.subTest(source=source, line=text):
+                found = self.vet(answer([{"text": text, "quote": quote[0] if quote else source}]), source=source)["suggestions"]
+                self.assertEqual(len(found), 1)
+                self.assertEqual(bool(found[0]["warning"]), bool(warned), found[0])
+                if warned:
+                    self.assertIn(warned, found[0]["warning"])
+
+    def test_a_line_the_answer_denies_is_shown_with_a_warning(self):
+        self.warnings((
+            ("I did not build the test rig myself, the vendor did", "Built the test rig"),
+            ("I never managed the platform team directly", "Managed the platform team directly"),
+            ("I didn’t build the test rig", "Built the test rig"),
+            ("i didnt build the test rig", "Built the test rig"),
+            ("I never designed, built or tested the drive bench", "Built and tested the drive bench"),
+            ("I did not personally design or build the new test rig", "Designed the new test rig"),
+            ("I have no experience managing the platform team", "Managed the platform team"),
+            ("I led the mobile team but never led the platform team", "Led the platform team"),
+            ("Nobody on my side wrote the bootloader for the controllers", "Wrote the bootloader for the controllers"),
+            ("The test rig was a big job, and I did not build it", "Built the test rig, a big job"),
+            # The quote leaves the denial out, so the sentence it's from is read, across a wrapped line too.
+            ("Honestly I did not build the test rig myself.", "Built the test rig", "build the test rig myself"),
+            ("Honestly I did not\nbuild the test rig myself.", "Built the test rig", "build the test rig myself"),
+        ), "didn't do")
+
+    def test_a_line_the_answer_gives_to_someone_else_is_shown_with_a_warning(self):
+        self.warnings((
+            ("My manager led the migration to the new billing platform, I supported testing",
+             "Led the migration to the new billing platform"),
+            ("My manager led the migration to the new billing platform, I supported testing",
+             "Led the migration to the new billing platform", "led the migration to the new billing platform"),
+            ("My manager planned and led the billing migration", "Led the billing migration"),
+            ("I helped my manager lead the billing migration", "Led the billing migration"),
+            ("The vendor built the test rig", "Built the test rig"),
+            ("The test rig was built by an outside contractor", "Built the test rig"),
+            ("Another team wrote the bootloader for us", "Wrote the bootloader"),
+            ("She wrote the bootloader and I tested it", "Wrote the bootloader"),
+            ("Dana led the billing migration and I tested it", "Led the billing migration"),
+        ), "someone else")
+
+    def test_two_numbers_the_wrong_way_round_are_shown_with_a_warning(self):
+        self.warnings((
+            ("We cut review time from 9 days to 4 days", "Cut review time from 4 days to 9 days"),
+            ("We cut review time from 9 days to 4", "Cut review time from 4 to 9 days"),
+            ("Review time went to 4 days from 9 days", "Cut review time from 4 days to 9 days"),
+            ("Review time: 9 days down to 4 days", "Cut review time to 9 days from 4 days"),
+            ("Costs fell from $1.5M to $900,000 a year", "Cut costs from $900,000 to $1.5M a year"),
+        ), "wrong way round")
+
+    def test_an_honest_line_has_no_warning(self):
+        self.warnings((
+            ("We cut review time from 9 days to 4 days", "Cut review time from 9 days to 4 days"),
+            ("Review time went to 4 days from 9 days", "Cut review time from 9 days to 4 days"),
+            ("Moved 14 controllers, from 3 hours to 20 minutes, then from 20 minutes to 3 minutes",
+             "Moved 14 controllers from 3 hours to 20 minutes"),
+            ("I built the test rig, not the vendor", "Built the test rig"),
+            ("I didn't just maintain the test rig, I built it", "Maintained the test rig"),
+            ("I had no budget but built the test rig", "Built the test rig"),
+            ("With no added headcount, cut review time from 9 days to 4 days", "Cut review time from 9 days to 4 days"),
+            ("Moved 14 controllers with no downtime", "Moved 14 controllers with no downtime"),
+            ("I did not lose a single controller in the move", "Did not lose a single controller in the move"),
+            ("I never led the platform team before, but now I do", "Led the platform team"),
+            ("I couldn't have built the test rig without my team", "Built the test rig with my team"),
+            ("My manager asked me to lead the billing migration", "Led the billing migration"),
+            ("My manager and I led the billing migration", "Led the billing migration"),
+            ("I worked with my manager and led the billing migration", "Led the billing migration"),
+            ("Working with the vendor, built the test rig", "Built the test rig"),
+            ("Wrote the spec used by the vendor", "Wrote the spec used by the vendor"),
+            ("I was trained by my manager on the test rig", "Was trained by my manager on the test rig"),
+            ("I was trained by my manager on the test rig", "Trained by my manager on the test rig"),
+            ("The team I managed shipped 3 robots", "Managed a team that shipped 3 robots"),
+            ("Successfully led the billing migration and I trained the team", "Led the billing migration"),
+            ("The new test rig cut review time from 9 days to 4 days", "Cut review time from 9 days to 4 days"),
+            ("My manager led the hiring. I led the billing migration", "Led the billing migration"),
+            ("I did not manage people\n\nBuilt the test rig", "Built the test rig"),
+            ("- Never managed people\n- Built the test rig", "Built the test rig", "Built the test rig"),
+        ), "")
+
+    def test_a_warned_line_shows_the_whole_sentence_it_rests_on(self):
+        found = self.vet(answer([{"text": "Built the test rig", "quote": "build the test rig"}]),
+                         source="It went well. I did not build the test rig myself, the vendor did. I ran it.")
+        self.assertEqual(found["suggestions"][0]["quote"], "I did not build the test rig myself, the vendor did.")
+
+    def test_a_long_document_is_vetted_quickly(self):
+        source = "I never designed, " * 3000 + "built the test rig from 9 days to 4 days"
+        start = time.monotonic()
+        self.vet(answer([{"text": "Built the test rig", "quote": "built the test rig"}] * factsuggest.MAX_SUGGESTIONS), source=source)
+        self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "never designed, I never designed, built the"}
+                         for n in range(factsuggest.MAX_SUGGESTIONS)]), source=source)
+        self.assertLess(time.monotonic() - start, 20)
 
     def test_a_section_that_would_approve_nothing_is_left_for_the_person_to_choose(self):
         found = self.vet(answer([{"text": "Mentored 3 interns", "section": "Do not use", "quote": "Mentored 3 interns."}]))

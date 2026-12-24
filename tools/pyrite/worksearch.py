@@ -627,16 +627,21 @@ COLUMNS = ("Week", "Date", "Activity", "Employer or event", "Position", "How", "
 
 
 def csv_text(conn, cfg: dict[str, Any], today: date | None = None) -> str:
-    """Every week's activities as a spreadsheet, oldest first, for your records or the state's form."""
+    """Every week's activities as a spreadsheet, oldest first, for your records or the state's form. Unlike `weeks`, it
+    goes back to the first one on record, whenever your claim started: a state can ask about an earlier claim, and a file
+    that left weeks out would look whole (#816)."""
+    today, starts = today or date.today(), rule(cfg)["week_starts"]
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(COLUMNS)
-    for week in reversed(weeks(conn, cfg, today)):
-        for item in week["activities"]:
-            writer.writerow([_cell(value) for value in (
-                f"{week['start']} to {week['end']}", item["day"], item["label"], item["employer"], item["position"],
-                item["method"], item["contact"], item["result"], item["note"],
-                "Pyrite, from the job" if item["source"] == "pyrite" else "You")])
+    for item in activities(conn, today):
+        week = week_start(item["day"], starts)
+        if week > today:  # A week still to come, as the page leaves it out.
+            continue
+        writer.writerow([_cell(value) for value in (
+            f"{week.isoformat()} to {(week + timedelta(days=6)).isoformat()}", item["day"].isoformat(), item["label"],
+            item["employer"], item["position"], item["method"], item["contact"], item["result"], item["note"],
+            "Pyrite, from the job" if item["source"] == "pyrite" else "You")])
     return out.getvalue()
 
 
@@ -862,12 +867,13 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
                 by_url[url] = len(kept)
             if url in by_url:
                 found["sources"].append(by_url[url])
+    if found["sources"]:
         found["per_week"], contacts, others = (_whole(raw.get(key), 0, MAX_PER_WEEK) for key in NUMBERS)
         found["employer_contacts"], found["other_activities"] = _fits(found["per_week"], contacts, others)
         starts = str(raw.get("week_starts") or "").lower()
         found["week_starts"] = starts if starts in WEEKDAYS else None
         found["sources"] = sorted(set(found["sources"]))
-    elif raw:
+    elif raw:  # No source, or none the list had room to show.
         dropped["rule"] = True
     return {"rule": found, "sections": sections, "sources": kept, "dropped": dropped}
 

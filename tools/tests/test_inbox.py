@@ -8,20 +8,23 @@ import subprocess
 import sys
 import unittest
 import unittest.mock as mock
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import claude_code, cli, inbox, mailtext, server, store
+from mail_wordings import REJECTIONS
+from pyrite import claude_code, cli, discover, hosts, inbox, mailtext, server, sources, store
 from pyrite import mail as mailcheck
 
 
 class FakeImap:
     """Refuses anything but login, a read-only select, UID SEARCH, UID FETCH and logout.
 
-    Like a real server, it marks a message seen if fetched without PEEK, and hands
-    back the body unless only header fields are requested.
+    Like a real server, it marks a message seen if fetched without PEEK, hands back the
+    body unless only header fields are requested, and searches by the day a message
+    arrived: the day in its Date line, unless `arrived` gives another by its UID.
     """
 
     def __init__(self, messages=(), folders=("[Gmail]/All Mail", "INBOX"), login_error=None):
@@ -32,6 +35,22 @@ class FakeImap:
         self.commands = []
         self.seen = set()
         self.logged_out = False
+        self.arrived = {}
+
+    def arrival(self, uid):
+        if uid in self.arrived:
+            return self.arrived[uid]
+        try:
+            return parsedate_to_datetime(re.search(rb"^Date: (.*?)\r$", self.messages[uid], re.M).group(1).decode()).date()
+        except ValueError:
+            return date.max
+
+    def search(self, *criteria):
+        days = {key: datetime.strptime(day, "%d-%b-%Y").date() for key, day in zip(criteria[::2], criteria[1::2], strict=True)}
+        if not days or set(days) - {"SINCE", "BEFORE"}:
+            raise AssertionError(f"Search not allowed: {criteria}")
+        return [uid for uid in self.messages if days.get("SINCE", date.min) <= self.arrival(uid) < days.get("BEFORE", date.max)
+                or "BEFORE" not in days and self.arrival(uid) == date.max]
 
     def login(self, user, password):
         if self.login_error:
@@ -51,7 +70,7 @@ class FakeImap:
     def uid(self, command, *args):
         self.commands.append((command, *args))
         if command == "SEARCH":
-            return "OK", [" ".join(str(uid) for uid in self.messages).encode()]
+            return "OK", [" ".join(str(uid) for uid in self.search(*args)).encode()]
         if command == "FETCH":
             spec = args[1]
             parts = []
@@ -141,6 +160,29 @@ class ReplyMatching(InboxBase):
         self.scan(mail("no-reply@greenhouse.io", "Your application to Globex"))
         self.assertEqual(self.replies(job), [])
 
+    def test_a_personio_posting_does_not_make_personio_the_employer(self):
+        # #805: every employer on Personio mails from it, so its host counted as Contoso's own.
+        for ending in ("de", "com"):
+            with self.subTest(ending=ending):
+                job = self.applied(url=f"https://contoso.jobs.personio.{ending}/job/1", source_key="personio:contoso")
+                self.scan(mail("initech@m.personio.de", "Invitation to interview at Initech"))
+                self.assertEqual(self.replies(job), [])
+                self.scan(mail("no-reply@m.personio.de", "Invitation to interview at Contoso"))
+                self.assertEqual(len(self.replies(job)), 1)
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_every_board_pyrite_reads_has_its_host_on_the_shared_list(self):
+        self.assertEqual(set(hosts.BOARDS), set(discover.BOARD_KINDS))
+        self.assertEqual(set(sources.FEEDS) - set(hosts.BOARDS), set())
+        for kind in discover.BOARD_KINDS:
+            address = discover._example_address(kind).split("/")[0]
+            with self.subTest(kind=kind):
+                self.assertTrue(inbox._within(address, hosts.BOARDS[kind]), address)
+        for address in discover.BOARD_HOSTS:
+            with self.subTest(address=address):
+                self.assertTrue(inbox._within(address, inbox.ATS_DOMAINS))
+
     def test_ats_mail_matches_only_when_the_company_is_named(self):
         job = self.applied()
         other = self.applied("Initech")
@@ -219,6 +261,7 @@ class ReplyMatching(InboxBase):
     def test_your_own_mail_and_unparseable_mail_are_skipped(self):
         job = self.applied("Example")
         self.scan(mail("me@example.test", "Hi"), mail("not an address", "Hi"), mail("a@example.test", "Hi", date="garbage"),
+                  mail("a@example.test", "Hi", date="Fri, 31 Dec 9999 23:59:59 -1200"),
                   mail("a@example.test, b@example.test", "Hi"))
         self.assertEqual(self.replies(job), [])
 
@@ -281,6 +324,30 @@ class ReplyMatching(InboxBase):
                        body="Unfortunately we have decided to move forward with other candidates."))
         self.assertEqual(len(self.replies(job)), 1)
 
+    def test_no_rejection_is_dropped_or_called_a_response(self):
+        # #752: 14 of these were dropped as receipts, and 9 shown as responses.
+        for number, (subject, text, kind) in enumerate(REJECTIONS):
+            with self.subTest(text=text):
+                job = self.applied(f"Employer{number}")
+                result = self.scan(mail(f"hr@employer{number}.com", subject, body=text, extra="Content-Type: text/plain; charset=utf-8\r\n"))
+                self.assertEqual([(hit["job_id"], hit["kind"]) for hit in result["found"]], [(job, kind)])
+
+    def test_a_receipt_long_after_you_applied_is_shown_with_no_label(self):
+        job = self.applied()
+        received = "We have received your application."
+        self.scan(mail("sam@contoso.com", "Your application", body=received),
+                  mail("sam@contoso.com", "Your verification code", date="Mon, 16 Nov 2026 16:30:00 +0000"))
+        self.assertEqual(self.replies(job), [])
+        found = self.scan(mail("sam@contoso.com", "Your application", date="Mon, 16 Nov 2026 16:30:00 +0000", body=received))["found"]
+        self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "")])
+
+    def test_a_second_applications_receipt_isnt_put_on_the_first(self):
+        first = self.applied()
+        # It came a minute before the second application was logged, so it's older than that one's last update.
+        second = self.applied(applied_at="2026-12-01T12:00:00+00:00", status_changed_at="2026-12-01T12:00:00+00:00")
+        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000"))
+        self.assertEqual((self.replies(first), self.replies(second)), ([], []))
+
     def test_a_plain_subject_over_a_receipts_text_is_a_receipt(self):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "Your application to Contoso",
@@ -309,6 +376,96 @@ class ReplyMailboxAccess(InboxBase):
         self.assertNotIn("OTHER", stored)
         self.assertEqual(len(self.replies(job)), 1)
 
+    def read(self):
+        """The messages whose text the last scan read, by where they are in the mailbox."""
+        return [int(command[1]) for command in self.fake.commands if command[-1] == inbox.BODY_FETCH]
+
+    def said(self):
+        state = server.build_state(self.conn, CFG)
+        return next(source for source in state["sources"] if source["source_key"] == inbox.SOURCE_KEY)["note"]
+
+    def test_the_newest_matches_are_read_first_and_none_is_read_twice(self):
+        # #776: the 40 oldest were read at every scan, so with 45 receipts a rejection after them never was.
+        job = self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", date=f"Fri, 06 Nov 2026 16:{minute:02}:00 +0000",
+                    body="We have received your application.") for minute in range(45)]
+        box.append(mail("sam@contoso.com", "Your application", date="Sat, 07 Nov 2026 09:00:00 +0000", body="Your application was not selected."))
+        found = self.scan(*box)["found"]
+        self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "rejection")])
+        self.assertEqual(self.read(), list(range(46, 6, -1)))
+        self.assertEqual(self.said(), "6 older messages that may be replies weren't read this time. Later checks read them.")
+        # The next check takes up where that one stopped, and after it there's nothing left to read.
+        self.assertEqual(self.scan(*box)["found"], [])
+        self.assertEqual(self.read(), list(range(6, 0, -1)))
+        self.assertIsNone(self.said())
+        self.assertEqual(self.scan(*box)["found"], [])
+        self.assertEqual(self.read(), [])
+        self.assertEqual(len(self.replies(job)), 1)
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        self.assertEqual((reply["kind"], reply["excerpt"]), ("rejection", "Your application was not selected."))
+
+    def test_an_older_message_read_later_isnt_shown_as_the_latest(self):
+        job = self.applied()
+        box = [mail("sam@contoso.com", "Older", body="First"), mail("sam@contoso.com", "Newer", date="Sat, 07 Nov 2026 09:00:00 +0000", body="Second")]
+        with mock.patch.object(inbox, "MAX_BODIES", 1):
+            self.scan(*box)
+            self.assertEqual(self.said(), "1 older message that may be a reply wasn't read this time. A later check reads it.")
+            self.scan(*box)
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        self.assertEqual((reply["count"], reply["excerpt"]), (2, "Second"))
+
+    def test_a_check_that_fails_halfway_reads_the_same_mail_again(self):
+        class Dropped(FakeImap):
+            def uid(self, command, *args):
+                if args[-1] == inbox.BODY_FETCH and args[0] == "1":
+                    raise OSError("connection reset")
+                return super().uid(command, *args)
+
+        job = self.applied()
+        box = [mail("sam@contoso.com", f"Hello {number}") for number in range(3)]
+        self.assertEqual(self.scan(fake=Dropped(box))["state"], "error")
+        self.assertEqual(self.replies(job), [])
+        self.scan(*box)
+        self.assertEqual(self.read(), [3, 2, 1])
+        self.assertEqual(len(self.replies(job)), 3)
+
+    def test_mail_about_another_job_there_is_never_read(self):
+        self.applied(title="Staff Firmware Engineer")
+        self.applied(title="Principal Robotics Engineer", status="rejected")
+        self.scan(mail("sam@contoso.com", "Principal Robotics Engineer at Contoso"))
+        self.assertEqual(self.read(), [])
+
+    def test_a_damaged_record_of_what_was_read_is_started_again(self):
+        self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", body="We have received your application.")]
+        for damaged in ("{", "[]", "null", '{"receipts": 7, "left": "x", "unseen": [], "start": "soon", "mailbox": 3}', '{"start": 20261101}'):
+            with self.subTest(damaged=damaged):
+                store.set_meta(self.conn, inbox.READ_META, damaged)
+                self.assertEqual(self.scan(*box)["found"], [])
+                self.assertEqual(self.read(), [1])
+                self.scan(*box)
+                self.assertEqual(self.read(), [])
+
+    def test_matching_works_out_each_employer_once_and_never_holds_the_database(self):
+        for number in range(5):
+            self.applied(f"Employer{number}")
+        self.conn.commit()
+        worked_out, matching = [], inbox.is_match
+
+        def watched(job, message, domains):
+            self.assertFalse(self.conn.in_transaction)
+            return matching(job, message, domains)
+
+        def domains_of(job, *more):
+            worked_out.append(job["id"])
+            return original(job, *more)
+
+        original = inbox.employer_domains
+        with mock.patch.object(inbox, "is_match", watched), mock.patch.object(inbox, "employer_domains", domains_of):
+            result = self.scan(*(mail(f"sam@employer{number % 5}.com", f"Hello {number}") for number in range(20)))
+        self.assertEqual(len(result["found"]), 20)
+        self.assertEqual(len(worked_out), 5)
+
     def test_a_reply_shows_its_text_and_what_it_looks_like(self):
         job = self.applied()
         page = ("<html><head><style>p{}</style></head><body>"
@@ -333,7 +490,7 @@ class ReplyMailboxAccess(InboxBase):
         self.conn.execute("UPDATE reply_mail SET ts = ?", (old,))
         self.scan(mail("sam@contoso.com", "Unrelated", date="Sat, 07 Nov 2026 16:30:00 +0000", body="Second"))
         rows = [tuple(row) for row in self.conn.execute("SELECT kind, excerpt FROM reply_mail ORDER BY ts")]
-        self.assertEqual(rows, [("response", ""), ("response", "Second")])
+        self.assertEqual(rows, [("response", ""), ("", "Second")])
         self.assertEqual(len(self.replies(job)), 2)
 
     def test_writing_to_the_mailbox_is_refused_by_the_fake(self):
@@ -368,6 +525,154 @@ class ReplyMailboxAccess(InboxBase):
             inbox.imaplib.IMAP4_SSL = original
         self.assertEqual(contexts[0].verify_mode, inbox.ssl.CERT_REQUIRED)
         self.assertTrue(contexts[0].check_hostname)
+
+
+class NoMailAgesOut(InboxBase):
+    """A match waits to be read for as long as it takes, whatever days the checks run on (#776)."""
+
+    END = datetime(2026, 11, 20, 7, tzinfo=UTC)
+
+    def setUp(self):
+        super().setUp()
+        limit = mock.patch.object(inbox, "MAX_BODIES", 10)
+        limit.start()
+        self.addCleanup(limit.stop)
+
+    def check(self, fake, day, clock=None):
+        """A check `day` days after END, by a computer whose clock says `clock` days after it."""
+        at = self.END + timedelta(days=day if clock is None else clock)
+        self.fake = fake
+        fake.commands.clear()
+        result = inbox.run(self.conn, {"inbox": {}}, self.creds, lambda creds: fake, at=at)
+        self.assertEqual(result["state"], "ok", result)
+        fetched = [args for command, *args in fake.commands if command == "FETCH"]
+        folders = len(fake.selected) or 1
+        fake.selected.clear()
+        self.assertLessEqual(sum(spec == inbox.BODY_FETCH for _, spec in fetched), inbox.MAX_BODIES * folders)
+        self.assertLessEqual(sum(len(uids.split(",")) for uids, spec in fetched if spec == inbox.HEADER_FETCH), inbox.MAX_MESSAGES * folders)
+        return result
+
+    def invitation(self, name, day, **kw):
+        """An application to `name`, long since sent, and an invitation from there `day` days after END."""
+        applied = (self.END - timedelta(days=60)).isoformat()
+        self.applied(name, applied_at=applied, status_changed_at=applied)
+        return mail(f"sam@{name.lower()}.com", "Your application", date=format_datetime(self.END + timedelta(days=day)),
+                    body="We would like to invite you to an interview.", **kw)
+
+    def unshown(self):
+        return [row["company"] for row in self.conn.execute(
+            "SELECT company FROM jobs WHERE id NOT IN (SELECT job_id FROM events WHERE kind = 'reply_detected') ORDER BY id")]
+
+    def start_again(self):
+        for table in ("reply_mail", "events", "jobs", "meta"):
+            self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_backlog_is_read_whatever_days_the_checks_run_on(self):
+        for days in ((0, 1, 2, 3), (0, 3, 4, 5), (0, 7, 8, 30), (0, 45, 90, 135)):
+            with self.subTest(days=days):
+                self.start_again()
+                fake = FakeImap([self.invitation(f"Employer{n}", n / 3 - 13.9) for n in range(35)])
+                for day, left in zip(days, (25, 15, 5, 0), strict=True):
+                    self.assertEqual((self.check(fake, day)["left"], len(self.unshown())), (left, left))
+
+    def test_mail_that_came_during_a_long_pause_is_read(self):
+        box = [self.invitation("Contoso", 5)]
+        self.check(FakeImap(), 0)
+        self.check(FakeImap(box), 40)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_first_check_reads_the_days_settings_says_and_no_more(self):
+        self.check(FakeImap([self.invitation("Contoso", -20), self.invitation("Initech", -13)]), 0)
+        self.assertEqual(self.unshown(), ["Contoso"])
+
+    def test_once_nothing_waits_the_search_goes_back_to_the_usual_days(self):
+        fake = FakeImap([self.invitation(f"Employer{n}", -13) for n in range(11)])
+        starts = []
+        for day in (0, 30, 31, 32):
+            self.check(fake, day)
+            starts.append(next(args[1] for command, *args in fake.commands if command == "SEARCH"))
+        self.assertEqual(starts, ["05-Nov-2026", "05-Nov-2026", "06-Nov-2026", "06-Nov-2026"])
+        fake = FakeImap([self.invitation("Contoso", 31)])
+        self.check(fake, 32)
+        self.check(fake, 33)
+        self.assertEqual(next(args[1] for command, *args in fake.commands if command == "SEARCH"), "08-Dec-2026")
+
+    def test_a_clock_that_was_wrong_for_a_check_hides_nothing(self):
+        for wrong in (400, 20, -400):
+            with self.subTest(wrong=wrong):
+                self.start_again()
+                before, after = self.invitation("Contoso", -1), self.invitation("Initech", 5)
+                self.check(FakeImap(), -2)
+                self.check(FakeImap([before]), 0, clock=wrong)
+                self.check(FakeImap([before, after]), 40)
+                self.assertEqual(self.unshown(), [])
+
+    def test_a_first_check_by_a_clock_far_ahead_hides_nothing(self):
+        box = [self.invitation("Contoso", -1)]
+        self.check(FakeImap(box), 0, clock=400)
+        self.check(FakeImap(box), 40)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_senders_wrong_date_moves_nothing_on(self):
+        wrong = [mail("news@elsewhere.example", "Hello", date=date) for date in (
+            format_datetime(self.END + timedelta(days=300)), "Fri, 31 Dec 9999 23:59:59 -1200", "Mon, 01 Jan 0001 00:00:00 +1200")]
+        box = [*wrong, self.invitation("Contoso", 5)]
+        first = FakeImap(wrong)
+        first.arrived = dict.fromkeys((1, 2, 3), self.END.date())
+        self.check(first, 0)
+        self.check(FakeImap(box), 40)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_backlog_outlasts_new_numbers_a_renamed_folder_and_a_move(self):
+        def boxes():
+            return [self.invitation(f"Employer{n}", n / 3 - 13) for n in range(15)]
+
+        self.creds.write_text("IMAP_USER=me@example.test\nIMAP_PASSWORD=x\nIMAP_HOST=imap.example.test\n", encoding="utf-8")
+        archive = {"flags": {"Archive": "\\Archive", "Everything": "\\All"}}
+        for what, after in (
+            ("new numbers", lambda box: FakeProvider({"INBOX": [mail("a@b.example", "x", date=format_datetime(self.END))] * 20 + box[::-1]})),
+            ("renamed", lambda box: FakeProvider({"Everything": box}, **archive)),
+            ("moved to the archive", lambda box: FakeProvider({"INBOX": [], "Archive": box}, **archive)),
+        ):
+            with self.subTest(what=what):
+                self.start_again()
+                box = boxes()
+                self.assertEqual(self.check(FakeProvider({"INBOX": box}), 0)["left"], 5)
+                self.check(after(box), 30)
+                self.assertEqual(self.unshown(), [])
+
+    def test_going_back_to_a_mailbox_reads_what_came_meanwhile(self):
+        # Reading a folder that holds less, or another account, says nothing of the mail in the first one.
+        box = [self.invitation(f"Employer{n}", n / 3 - 13) for n in range(15)]
+        self.check(FakeImap(box), 0)
+        self.check(FakeImap(folders=("INBOX",)), 20)
+        self.check(FakeImap(box), 21)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_check_with_no_application_open_keeps_its_place(self):
+        fake = FakeImap([self.invitation(f"Employer{n}", n / 3 - 13) for n in range(15)])
+        self.check(fake, 0)
+        self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+        self.assertEqual(self.check(fake, 1)["left"], 0)
+        self.assertEqual(inbox.unread_note(self.conn), "")
+        self.conn.execute("UPDATE jobs SET status = 'applied'")
+        self.check(fake, 30)
+        self.assertEqual(self.unshown(), [])
+
+    def test_more_mail_than_a_check_looks_through_is_got_through(self):
+        noise = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(days=n / 5))) for n in range(200)]
+        wanted = [self.invitation(f"Employer{n}", n) for n in range(40)]
+        box = sorted(noise + wanted, key=lambda raw: parsedate_to_datetime(re.search(rb"Date: (.*?)\r", raw).group(1).decode()))
+        with mock.patch.object(inbox, "MAX_MESSAGES", 60), mock.patch.object(inbox, "MAX_BODIES", 5):
+            self.check(FakeImap(), 0)
+            result = self.check(FakeImap(box), 40)
+            # The newest are still first.
+            self.assertEqual([hit["company"] for hit in result["found"]], [f"Employer{n}" for n in range(35, 40)])
+            self.assertIn("180 messages weren't looked at", inbox.unread_note(self.conn))
+            for day in range(41, 65):
+                self.check(FakeImap(box), day)
+        self.assertEqual(self.unshown(), [])
+        self.assertEqual(inbox.unread_note(self.conn), "")
 
 
 class ReplyNeverChangesStatus(InboxBase):

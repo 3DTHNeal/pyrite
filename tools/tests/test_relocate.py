@@ -593,6 +593,14 @@ class LocalTaxResearch(Base):
         empty["sources"] = [{"id": 1, "title": "No local income tax", "url": "https://arlen.example/taxes"}]
         self.assertTrue(localtax.vet(json.dumps(empty), {"https://arlen.example/taxes"})["none_found"])
 
+    def test_a_tax_whose_source_isnt_shown_is_dropped(self):
+        most = localtax.outlook.MAX_SOURCES
+        pages = [f"https://pawnee.example/{number}" for number in range(most + 1)]
+        said = {"taxes": [{"name": "Shown", "rate": 1.0, "sources": list(range(most))}, {"name": "Not shown", "rate": 2.0, "sources": [most]}],
+                "sources": [{"id": at, "url": url} for at, url in enumerate(pages)]}
+        found = localtax.vet(json.dumps(said), set(pages))
+        self.assertEqual(([tax["name"] for tax in found["taxes"]], found["dropped"]["taxes"], len(found["sources"])), (["Shown"], 1, most))
+
     def test_a_run_keeps_its_report_and_a_failed_one_keeps_the_last(self):
         with mock.patch.object(localtax.outlook, "ask_web", return_value=(json.dumps(ANSWER), {"https://pawnee.example/taxes"})):
             report = localtax.run(self.conn, CFG, "Pawnee,  IN", claude="claude")
