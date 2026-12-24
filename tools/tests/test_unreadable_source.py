@@ -19,6 +19,10 @@ DAMAGE = {
     "one Windows-1252 byte": lambda data: data + b"\x96\n",
     "UTF-16": lambda data: data.decode("utf-8").encode("utf-16"),
     "cut inside a character": lambda data: data + "–".encode()[:2],
+    # What a power cut can leave: the file's length, with none of its text or not the last of it. NUL is valid UTF-8.
+    "all NULs": lambda data: b"\0" * len(data),
+    "NULs at the end": lambda data: data[:-40] + b"\0" * 40,
+    "UTF-16 with no mark": lambda data: data.decode("utf-8").encode("ascii", "ignore").decode().encode("utf-16-le"),
 }
 
 
@@ -50,7 +54,7 @@ class Damaged(Dashboard):
         status, data = self.call(path, body)
         self.assertEqual(status, 400, data)
         self.assertIn(source, data["error"])
-        self.assertIn("UTF-8", data["error"])
+        self.assertRegex(data["error"], "UTF-8|can't be read")
         self.assertEqual(self.held(), before)
         self.assertIsNone(confirm._pending)
 
@@ -180,6 +184,43 @@ class OtherWaysToMissASource(Damaged):
         with self.assertRaisesRegex(store.UnreadableFile, "cover-letter.md"):
             confirm.refuse_unreadable({"resume": ""})
         path.rmdir()
+
+    def test_a_link_to_a_drive_thats_away_isnt_an_empty_file(self):
+        body, text = self.body(), profile.read("resume")
+        for source in SOURCES:
+            path = WORKSPACE / source
+            good = path.read_bytes()
+            path.unlink()
+            try:
+                try:
+                    path.symlink_to(self.folder / "away" / path.name)
+                except OSError as err:
+                    self.skipTest(f"No links here: {err}")
+                for name, read in (("confirm", confirm._read), ("checks", checks._source_text), ("the page", lambda rel: profile.read(KEYS[rel]))):
+                    with self.subTest(source=source, reader=name), self.assertRaisesRegex(store.UnreadableFile, source):
+                        read(source)
+                with self.subTest(source=source, reader="the check itself"), self.assertRaisesRegex(store.UnreadableFile, source):
+                    checks._sealed_sources(CFG)
+                with self.subTest(source=source, saving="a line confirmed"):
+                    self.refused("/api/facts/confirm-line", body, source)
+                if source != profile.FILES["resume"]:
+                    with self.subTest(source=source, saving="resume"):
+                        self.refused("/api/profile", {"changes": {"resume": f"{text}\n- Ran {SECRET}.\n"}, "reason": "",
+                                                      "based_on": {"resume": profile.version(text)}}, source)
+            finally:
+                path.unlink()
+                path.write_bytes(good)
+
+    def test_a_folder_linked_to_a_drive_thats_away_isnt_an_empty_one(self):
+        linked = PROFILE / "linked"
+        try:
+            linked.symlink_to(self.folder / "away", target_is_directory=True)
+        except OSError as err:
+            self.skipTest(f"No links here: {err}")
+        self.addCleanup(linked.unlink)
+        with self.assertRaisesRegex(store.UnreadableFile, "facts.md"):
+            store.source_text(linked / "facts.md")
+        self.assertEqual(store.source_text(PROFILE / "never" / "facts.md"), "")
 
     def test_saying_a_stopped_runs_change_was_yours_doesnt_skip_its_code(self):
         ts = store.now()

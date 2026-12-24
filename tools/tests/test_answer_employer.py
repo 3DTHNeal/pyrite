@@ -2,6 +2,7 @@
 
 The list is employer_forms.FORMS and it's closed. When an honest line blocks, the prompt teaches the wording: the list
 doesn't grow. ALLOWED and REFUSED hold the lines its rules were agreed on, so a new wording belongs in REFUSED."""
+import time
 import unittest
 import unittest.mock
 
@@ -34,6 +35,26 @@ ALLOWED = (
     "I like robots. Why Contoso is a longer story.",
     "I want to join Contoso's firmware team.",
     "I like robots, and I managed a team of 7 firmware and test engineers.",
+    "I also want to join Contoso.",
+    "I like robots and want to work at Contoso.",
+    "I want to join Contoso, and I like robots.",
+    "I want to work at Contoso so I can build robots.",
+    "I want to work for Contoso as a firmware engineer.",
+    "I want to work for Contoso in Madison.",
+    "I hope to join **Contoso**.",
+    "- I want to join Contoso\n- I like robots",
+    "The role at Contoso is a good fit.",
+    "The role at Contoso needs firmware work, which I have done.",
+    "The role at Contoso would let me build robots.",
+    "The role at Contoso and my firmware work fit.",
+    "My firmware work fits the role at Contoso.",
+    "I am interested in this role at Contoso because I like robots.",
+    "I am excited about the role at Contoso.",
+    "After reading about the role at Contoso, I decided to apply.",
+    "What draws me to the role at Contoso is the robots.",
+    "I read your role at Contoso, and I like robots.",
+    "Why Contoso: I like robots.",
+    "Why Contoso and why now? I like robots.",
 )
 
 # Each line alone blocks: a claim, or an honest line outside the list, which is to be reworded.
@@ -63,7 +84,48 @@ REFUSED = (
     "I have not only run Contoso, I tuned it.",
     "I have not used Contoso for less than ten years.",
     "I have never seen Contoso fail, since I ran it for years.",
+    # Inside a wording on the list, and yet a claim: what stands right beside the name says so.
+    "The role at Contoso I held taught me its engine.",
+    "The role at Contoso was mine for three years.",
+    "The role at Contoso ended last year.",
+    "The role at Contoso has taught me its engine.",
+    "This role at Contoso taught me a lot.",
+    "The role at Contoso, which I have done for years, suits me.",
+    "The role at Contoso, held for three years, suits me.",
+    "Your role at Contoso was mine before.",
+    "I left the role at Contoso last year.",
+    "I learned a lot in the role at Contoso.",
+    "I enjoyed the role at Contoso.",
+    "The tuning I apply to Contoso cut costs.",
+    "I apply to Contoso the tuning I learned.",
+    "I learned to apply to Contoso the tuning it needs.",
+    "I want to work at Contoso again.",
+    "I want to work for Contoso as I did before.",
+    "I want to join Contoso\nagain.",
+    "I hope to join Contoso tables faster than last year.",
+    "I hope to join Contoso-scale tables faster.",
+    "I did not want to join Contoso, but I stayed for years.",
+    "Why Contoso is my daily tool: it is fast.",
+    "Why Contoso is\nmy daily tool is a long story.",
+    "Why Contoso fails under load is something I solved in production.",
+    "Why Contoso won there is simple: I tuned it.",
 )
+
+# These pass, and are claims: each says so without the name, or in a sentence of its own. The list isn't grown to catch them.
+STILL_PASS = ("Why Contoso? I ran it for years.",)
+
+# An employer whose name opens with an ordinary word, or is one, and lines that only open with that word.
+ORDINARY = {
+    "First Solar": ("First, I managed a team of 7 engineers.", "I like robots. First I built the firmware.", "- First, I like robots."),
+    "Our Next Energy": ("Our firmware team had 7 engineers.",),
+    "When I Work": ("When I managed a team of 7 engineers, I built robots.", "When I work on robots, I like it."),
+    "General Contoso": ("General firmware work is what I like.",),
+    "Applied Contoso": ("Applied firmware work is what I like.",),
+    "Best Contoso": ("Best of all, I like robots.",),
+    "Two Contoso": ("Two teams used the firmware.",),
+    "Open Contoso": ("Open firmware is what I like.",),
+    "Indeed": ("Indeed, I managed a team of 7 engineers.",),
+}
 
 # A skill only the job's title names, blocked as any term your sources don't have.
 TITLE_WORDS = (
@@ -96,7 +158,7 @@ class TheList(unittest.TestCase):
         found, prompt = errors(REFUSED[0])[0], answers_prompt()
         self.assertNotIn("approved-terms", found)
         self.assertEqual(len(employer_forms.FORMS), 4)
-        for shown, _ in employer_forms.FORMS:
+        for shown, *_ in employer_forms.FORMS:
             self.assertIn(shown.format(EMPLOYER), found)
             # The name itself comes from a job board, so the prompt gives it only in a fence.
             self.assertIn(shown.format("[employer]"), prompt)
@@ -107,9 +169,23 @@ class TheList(unittest.TestCase):
     def test_every_wording_the_list_shows_passes(self):
         said = [f"I {wish} to {verb} Contoso." for wish in ("want", "would like", "hope") for verb in ("join", "work at", "work for")]
         said += [f"{which} role at Contoso fits my firmware work." for which in ("The", "This", "Your")]
-        for line in (*said, "I decided to apply to Contoso.", "Why Contoso? I like robots."):
+        for line in (*said, "I'd like to join Contoso.", "I decided to apply to Contoso.", "Why Contoso? I like robots."):
             with self.subTest(line):
                 self.assertEqual(errors(line), [])
+
+    def test_what_the_list_cant_catch_is_known(self):
+        for line in STILL_PASS:
+            with self.subTest(line):
+                self.assertEqual(errors(line), [])
+
+    def test_a_long_answer_reads_in_time_in_step_with_its_length(self):
+        def took(times):
+            text = "I want to join Contoso because I like robots. Why Contoso is a long story and " * times
+            start = time.perf_counter()
+            employer_forms.named(employer_forms.clear(text, EMPLOYER), EMPLOYER, EMPLOYER, "", set())
+            return time.perf_counter() - start
+        small, large = min(took(200) for _ in range(3)), min(took(1600) for _ in range(3))
+        self.assertLess(large, max(small, 0.002) * 30)  # Eight times the text: 64 times as long if it read back.
 
     def test_a_name_with_no_posting_to_read_it_in_blocks_too(self):
         for line in ("Contoso pipelines are my daily work.", "Kubernetes is second nature to me."):
@@ -163,6 +239,23 @@ class NamesOfEveryShape(unittest.TestCase):
         self.assertEqual(errors(self.PASS.format(company), company=company), [])
         self.assertEqual(len(errors(self.BLOCK.format(company), company=company)), 1)
         self.assertEqual(errors("I like robot firmware.", company=company), [])
+
+    def test_an_ordinary_word_that_opens_a_sentence_is_no_name(self):
+        for company, lines in ORDINARY.items():
+            for posting in ("", f"{company} builds robots. At {company} we like firmware."):
+                for line in lines:
+                    with self.subTest(line, company=company, posting=posting):
+                        self.assertEqual(errors(line, company=company, posting=posting), [])
+
+    def test_and_the_name_itself_still_blocks(self):
+        for company in ORDINARY:
+            first = company.split()[0]
+            # Whole, and cut to its first word anywhere but at the head of a sentence.
+            for line in (f"I have run {company} for years.", f"{company} tuning is second nature to me.", f"I have run {first} for years."):
+                with self.subTest(line, company=company):
+                    self.assertTrue(errors(line, company=company, posting=""))
+        # The word that opens the sentence hides nothing after it.
+        self.assertTrue(errors("Our Kubernetes cluster had 7 engineers.", company="Our Next Energy", title="", posting=""))
 
     def test_no_employer_or_title_is_as_before(self):
         self.assertEqual(errors("I managed a team of 7 firmware and test engineers.", company="", title=""), [])

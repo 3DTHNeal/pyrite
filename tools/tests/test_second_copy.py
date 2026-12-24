@@ -716,7 +716,10 @@ class Page(Second, support.OnThePage):
         def look(page, dialogs):
             page.locator("button", has_text="Back up now").click()
             self.panel(page).get_by_text("isn't there").wait_for()
-            return page.locator("body").inner_text(), page.locator("section[aria-label='Copies'] li").count()
+            # A moment later it's repeated for screen readers, outside what's on the page, which isn't said twice.
+            page.locator("#said", has_text="isn't there").wait_for(state="attached")
+            seen = "\n".join(page.locator("body > :not(#said, script)").all_inner_texts())
+            return seen, page.locator("section[aria-label='Copies'] li").count()
         text, copies = self.on_page(look, "#profile/workspace")
         self.assertEqual(copies, 1)
         self.assertEqual(text.count("isn't there"), 1)

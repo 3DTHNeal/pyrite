@@ -37,7 +37,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, employer_forms, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, sent_copies, source_bytes, source_text, unreadable
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -556,7 +556,7 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
     texts: dict[str, str] = {}
     for rel, data in raw.items():
         try:
-            texts[rel] = _decode(data or b"")
+            texts[rel] = refuse_nuls(ROOT / rel, _decode(data or b""))
         except UnicodeDecodeError as err:
             raise unreadable(ROOT / rel, err) from None
     parts = [source_body(rel, texts[rel]) for rel in guard["approved_sources"] if raw[rel] is not None]
@@ -8833,10 +8833,10 @@ def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
     """The documents in a folder named as finish once named this job's, before the company's name or the candidate's
     changed, and not as it names them now. Finish builds under the new name, so nothing rebuilds or checks these (#316).
     Without the company the job has on record, the name finish gives is unknown, so none is called old."""
-    from .pipeline import file_prefix, file_token
+    from .pipeline import document_names
     if not company.strip():
         return []
-    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    named = document_names(cfg, company)
     return [path for path in sorted(folder.iterdir()) if path.is_file() and _built(path) and SENT_BUILD.search(path.stem)
             and path.stem not in named and not (LETTER_DOCUMENT in path.name and not (folder / "cover-letter.md").exists())]
 
