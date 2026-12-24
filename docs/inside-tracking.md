@@ -155,7 +155,7 @@ People are the recruiter, the hiring manager and anyone else on the job. `add_pe
 
 The key numbers come from the stamps, worked out each time the dashboard loads in `server.build_state()`. The **response rate** is jobs with `response_at` over jobs with `applied_at`, and a rejection stamps `response_at`, since it's still hearing back. The **reply rate** counts only replies, interviews and offers: a rejection isn't progress, and ghosted applications sit beside it, never inside it. **Median days to reply** runs from `applied_at` to `response_at`. The funnel counts each job once, at its stage now.
 
-The stamps, not the status, carry the history: a job that interviewed and was then rejected keeps its `interview_at` and still counts as an interview. That's why going back a stage clears stamps and reopening doesn't.
+The stamps, not the status, carry the history: a job that interviewed and was then rejected keeps its `interview_at` and still counts as an interview. So does a job with an interview round held, whether or not you pressed **Interviewing**: `interviews.interviewed()` is the one answer to whether an application got you an interview, for the numbers, the Companies and Industries tabs, the spreadsheet, ranking and triage. A take-home test isn't one, and nor is a round called off by a rejection. That's why going back a stage clears stamps and reopening doesn't.
 
 Outcomes feed ranking too: [`outcomes.py`](../tools/pyrite/outcomes.py) reads a rejection before any interview as the resume not clearing a screen, lowers another opening at that employer, and tells triage which applications were turned down that way and which got replies. [How postings are ranked](inside-ranking.md) has the numbers.
 

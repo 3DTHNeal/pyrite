@@ -1041,7 +1041,6 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
         job["build_trouble"] = build_trouble(job)
 
-    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
     applied =[j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
@@ -1088,7 +1087,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
-        "interviews": sum(bool(j["interview_at"]) or j["id"] in booked for j in jobs),
+        "interviews": len(interviews.interviewed(conn, booked=True) & {j["id"] for j in jobs}),
         "offers": sum(bool(j["offer_at"]) for j in jobs),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),

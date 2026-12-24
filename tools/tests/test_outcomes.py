@@ -7,7 +7,7 @@ from typing import Any
 
 from support import CFG, Base, local_noon  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, outcomes, server, signals, store
+from pyrite import daily, interviews, outcomes, server, signals, store
 
 TODAY = date(2026, 11, 8)
 NOTES = """# Acme - Staff Firmware Engineer
@@ -85,6 +85,37 @@ class FromTheDatabase(Base):
         self.add(source_id="g1", company="Hooli", status="ghosted", applied_at=day(30))  # Silence isn't a no.
         found = outcomes.turned_down(self.conn, date.today(), outcomes.TURNED_DOWN_DAYS)
         self.assertEqual(list(found), ["acme"])
+
+    def test_a_round_held_counts_as_an_interview_everywhere(self):
+        # #768: a phone screen on record, without the Interview button, then a no. Ranking and triage blamed the resume.
+        from pyrite import companies, export, market
+
+        def found(kind, days_ago=5, booked=True):
+            self.conn.execute("DELETE FROM rounds")
+            self.conn.execute("DELETE FROM events")
+            self.conn.execute("DELETE FROM jobs")
+            job = self.reject("r1")
+            interviews.add_round(self.conn, job, {"at": (date.today() - timedelta(days=days_ago)).isoformat(), "kind": kind})
+            if booked:
+                self.conn.execute("UPDATE rounds SET created_at = ?", (day(8),))
+            robots = {**CFG, "promote": {**CFG["promote"], "industry": [{"name": "Any", "terms": ["."]}]}}
+            state = server.build_state(self.conn, CFG)
+            return (bool(outcomes.turned_down(self.conn, date.today(), 180)), outcomes.history(self.conn, self.root, date.today())[0]["answer"],
+                    state["stats"]["interviews"], companies.of_job(self.conn, store.get_job(self.conn, job))["interviews"],
+                    market.view(self.conn, robots)["industries"][0]["seen"]["interviews"], export.rows(self.conn)[0]["Outcome"])
+        reached = (False, "interview", 1, 1, 1, "Turned down after an interview")
+        never = (True, "turned down before an interview", 0, 0, 0, "Turned down before an interview")
+        self.assertEqual(found("phone_screen"), reached)
+        self.assertEqual(found("take_home"), never)
+        self.assertEqual(found("onsite", days_ago=0), never, "booked before the no, for a day after it")
+        self.assertEqual(found("onsite", days_ago=1, booked=False), reached, "added since")
+
+    def test_an_earlier_applications_answer_doesnt_say_it_came_the_day_it_was_sent(self):
+        self.reject("r1", days_ago=30)
+        self.conn.execute("UPDATE jobs SET closed_out_at = applied_at, status_changed_at = applied_at")
+        entry = outcomes.history(self.conn, self.root, date.today())[0]
+        self.assertIsNone(entry["days_to_answer"])
+        self.assertIn("Turned down, before any interview: Acme", outcomes.prompt_section([entry]))
 
     def test_another_opening_there_ranks_lower_and_says_why(self):
         self.reject("r1")

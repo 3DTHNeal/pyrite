@@ -17,7 +17,7 @@ from .secondcopy import _holds
 
 COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "Reply recorded", "First interview", "Offer", "Closed", "Link")
 # The day you recorded each, but for the interview, which has a day of its own: its earliest round's (#713).
-DATES = ("response_at", "first_round", "offer_at", "closed_out_at")
+DATES = ("response_at", "offer_at", "closed_out_at")
 ENDED = {"rejected": "Turned down", "ghosted": "Nothing more", "withdrawn": "You withdrew"}
 
 
@@ -36,8 +36,9 @@ def days(start: Any, end: Any) -> tuple[date | None, date | None]:
     return first, last
 
 
-def outcome(job: Any) -> str:
-    """What came of an application that has ended, with how far it got, or "" for one still open."""
+def outcome(job: Any, interviewed: bool) -> str:
+    """What came of an application that has ended, with how far it got, or "" for one still open. `interviewed` is
+    whether it got you an interview (interviews.interviewed)."""
     status = job["status"]
     if status == "accepted":
         return "Took the offer"
@@ -47,7 +48,7 @@ def outcome(job: Any) -> str:
         return "You passed on it"
     if status not in ENDED:
         return ""
-    reached = ("an offer" if job["offer_at"] else "an interview" if job["interview_at"]
+    reached = ("an offer" if job["offer_at"] else "an interview" if interviewed
                else "a reply" if job["response_at"] and status != "rejected" else "")  # A rejection is itself the reply.
     if reached:
         return f"{ENDED[status]} after {reached}"
@@ -57,16 +58,16 @@ def outcome(job: Any) -> str:
 def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[str, str]]:
     """Each application sent from `start` to `end`, both included, by the day it was here, oldest first."""
     found = []
-    for job in conn.execute("SELECT *, (SELECT MIN(substr(at, 1, 10)) FROM rounds WHERE job_id = jobs.id) AS first_round "
-                            "FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
+    talked, first_round = interviews.interviewed(conn), interviews.interview_days(conn, booked=True)
+    for job in conn.execute("SELECT * FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
         applied = score.parse_date(job["applied_at"])
         if applied is None or (start and applied < start) or (end and applied > end):
             continue
-        reply, interview, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
+        reply, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
         if not interviews.closing_known(job):
             closed = ""
         values = (job["company"], job["title"], job["location"], applied.isoformat(), words.status_name(job["status"]),
-                  outcome(job), reply, interview, offer, closed, job["url"])
+                  outcome(job, job["id"] in talked), reply, first_round.get(job["id"], ""), offer, closed, job["url"])
         found.append({name: " ".join(str(value or "").split()) for name, value in zip(COLUMNS, values, strict=True)})
     return found
 

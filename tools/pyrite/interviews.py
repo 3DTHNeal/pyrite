@@ -345,8 +345,9 @@ def interview_days(conn, moment: datetime | None = None, booked: bool = False) -
 def interviewed(conn, moment: datetime | None = None, booked: bool = False) -> set[int]:
     """The jobs that got you an interview: the ones you moved to Interviewing or an offer, and those with a round held,
     or `booked` (#768). Every count and judgement of how far an application got goes by this."""
-    return {row[0] for row in conn.execute("SELECT id FROM jobs WHERE interview_at IS NOT NULL OR offer_at IS NOT NULL")} \
-        | set(interview_days(conn, moment, booked))
+    moved = conn.execute("SELECT id FROM jobs WHERE interview_at IS NOT NULL OR offer_at IS NOT NULL "
+                         "OR status IN ('interviewing', 'offer', 'accepted')")
+    return {row[0] for row in moved} | set(interview_days(conn, moment, booked))
 
 
 def _day_words(day: date, today: date) -> str:

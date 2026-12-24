@@ -188,7 +188,7 @@ class Seen(Base):
         jobs = [
             {"company": "Cyberdyne Research", "title": "Engineer", "description": "", "location_kind": "local", "first_seen": "2026-11-01T00:00:00+00:00",
              "posting_closed_at": None, "applied_at": "2026-11-02", "response_at": "2026-11-05", "interview_at": None, "offer_at": None,
-             "replied": 1},
+             "replied": 1, "interviewed": False},
             {"company": "Acme", "title": "Robot Software Lead", "description": "", "location_kind": "remote", "first_seen": "2026-09-20",
              "posting_closed_at": "2026-10-01", "applied_at": None, "response_at": None, "interview_at": None, "offer_at": None},
             {"company": "Acme", "title": "Accountant", "description": "", "location_kind": "local", "first_seen": "2026-11-01",

@@ -61,6 +61,20 @@ class Rows(Sent):
         rows = {row["Employer"]: row["First interview"] for row in self.rows()}
         self.assertEqual(rows, {"Acme": "", "Søren & Müller": "2026-12-09", "Hooli": "2026-12-20"})
 
+    def test_a_round_held_before_a_no_says_after_an_interview(self):
+        # #722: the phone screen was on record beside "Turned down before an interview", without the Interview button.
+        for kind, held, outcome in (("phone_screen", "2026-11-10", "Turned down after an interview"),
+                                    ("take_home", "", "Turned down before an interview")):
+            with self.subTest(kind):
+                self.conn.execute("DELETE FROM rounds")
+                job = self.conn.execute("SELECT id FROM jobs WHERE company = 'Acme'").fetchone()[0]
+                interviews.add_round(self.conn, job, {"at": "2026-11-10", "kind": kind})
+                self.assertEqual({key: self.rows()[0][key] for key in ("Outcome", "First interview")}, {"Outcome": outcome, "First interview": held})
+
+    def test_an_earlier_application_doesnt_give_its_day_as_the_day_it_closed(self):
+        self.conn.execute("UPDATE jobs SET closed_out_at = applied_at WHERE company = 'Acme'")
+        self.assertEqual(self.rows()[0]["Closed"], "")
+
     def test_the_days_chosen_count_both_ends_by_the_day_applied(self):
         for start, end, found in (("2026-12-01", "2026-12-15", 2), ("2026-12-02", None, 1), (None, "2026-12-01", 2),
                                   ("2026-11-03", "2026-11-30", 0)):
@@ -89,7 +103,7 @@ class Rows(Sent):
     def test_every_status_has_an_outcome_or_is_still_open(self):
         for status in store.STATUSES:
             with self.subTest(status=status):
-                self.assertEqual(bool(export.outcome({"status": status, "interview_at": None, "offer_at": None, "response_at": None})),
+                self.assertEqual(bool(export.outcome({"status": status, "interview_at": None, "offer_at": None, "response_at": None}, False)),
                                  status not in store.ACTIVE)
 
     def test_text_that_would_run_as_a_formula_is_made_harmless(self):
