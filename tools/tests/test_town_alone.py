@@ -43,8 +43,8 @@ class TownAlone(unittest.TestCase):
         self.table((
             ("Boston, MA", ("Boston, TX", "Boston, Texas", "Boston, Lincolnshire", "Boston, UK", "Boston, England", "Boston, Canada",
                             "US-NY-Boston", "New York", "Boston, NY", "South Boston", "New Boston", "Boston Heights", "Bostonia",
-                            "Boston, Chicago", "Boston / Chicago", "Boston | Chicago", "Boston; Austin, TX", "Boston or New York",
-                            "Boston and Austin", "East Boston Mills", "Massachusetts", "Office", "HQ", "United States", "Greater")),
+                            "Boston, Chicago", "Boston / Chicago", "Boston and Austin", "East Boston Mills", "Chicago | Austin, TX",
+                            "Texas", "Germany")),
             ("Madison, WI", ("Madison, AL", "Madison, Alabama", "Madison County", "Madison Heights", "Fort Madison")),
             ("New York, NY", ("York", "New York Mills", "Albany, New York")),
         ), "out")

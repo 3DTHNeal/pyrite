@@ -383,20 +383,22 @@ def _undot(place: str) -> str:
 
 def towns_and_states(location: str) -> list[tuple[str, str]]:
     """Each (town, state) a posting's place could be naming, likeliest first. "Madison, WI | Chicago, IL" gives both;
-    "Madison" alone gives nothing, since a town without its state could be in any of several."""
+    "Madison" alone gives nothing, since a town without its state could be in any of several. A place that names one
+    state may have its town anywhere in it. One that names more, as "Madison, AL / Chicago, IL", has each town in the
+    state beside it alone (towns_beside), since no Madison is meant in Illinois (#762)."""
     found: list[tuple[str, str]] = []
-    for place in _LISTED.split(location or ""):
+    for place in _LISTED.split((location or "")[:MAX_READ]):
         place = _undot(place)
         coded = _CODED.match(place)
         if coded and coded.group(1) in score.US_STATES:
             found.append((coded.group(2), coded.group(1)))
             continue
         split = _parts_of(place)
-        # The last part that's a state first, as in "Washington, District of Columbia", where Washington is the town.
-        states = [(at, _state(part)) for at, part in enumerate(split)][::-1]
+        states = [(at, state) for at, part in enumerate(split) if (state := _state(part))]
+        if len(states) > 1:
+            found += [pair for pair in towns_beside(place) if pair not in found]
+            continue
         for at, state in states:
-            if not state:
-                continue
             # The part beside the state is likeliest to be its town: before it, as in "Madison, WI", then after it, as
             # in "Wisconsin - Madison".
             for near in (at - 1, at + 1, *range(len(split))):

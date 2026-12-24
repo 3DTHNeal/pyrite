@@ -91,8 +91,10 @@ def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
 def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
                 description: str = "", link: str = "") -> str:
     """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
-    area because it's in a preferred city or an industry kept anywhere."""
-    kind = score.classify_location(location, workplace, cfg, description, link)
+    area because you'd relocate, or it's in a preferred city or an industry kept anywhere."""
+    kind = score.placed(location, workplace, cfg, description, link)
+    if kind == score.FAR:
+        kind = score.ELSEWHERE if cfg["location"].get("accept_relocation") else "out"
     if kind == "out" and (score.kept_for_city(location, cfg, description, link, workplace)
                           or (company and score.kept_anywhere(company, title, location, cfg, description, link))):
         return score.ELSEWHERE
@@ -127,6 +129,9 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
     if cities:
         return (f"It's in or near {_and([f'“{name}”' for name in cities])}, a city you'd move to under Settings › Cities and "
                 f"industries, so a job there is kept when it scores at least {score.moving_score(cfg):g}.")
+    if kind == "unknown" and not score.REMOTE.search(location) and score.placed(location, "", cfg) != score.FAR:
+        return ("It names no place to judge, so it's kept." if score.names_no_town(location, loc) else
+                "It names your town but no state, so it's kept as a place Pyrite isn't sure of.")
     if far is not None and reach is not None and not score.REMOTE.search(location):
         beyond = f"It's {_miles(far)} from home, past your {_miles(reach)}, and isn't one of your places"
         return f"{beyond}, but you'll relocate, so it's kept." if loc.get("accept_relocation") else f"{beyond}."
@@ -137,11 +142,8 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
             return mine
     if kind == "remote":
         return "It reads as a remote role open to you."
-    if kind == "unknown" and not remote and score.names_your_town(location, loc):
-        return "It names your town but no state, so it's kept as a place Pyrite isn't sure of."
     if kind == "unknown":
-        return "It names no place to judge, so it's kept." if not location.strip() or score.MULTI_LOCATION.match(location) \
-            else "It isn't one of your places, but you'll relocate, so it's kept."
+        return "It isn't one of your places, but you'll relocate, so it's kept."
     if remote and loc.get("accept_remote", True):
         return "It reads as a remote role open only somewhere else."
     if remote:
