@@ -279,11 +279,11 @@ def cmd_answers(args, conn):
 
     folder = ROOT / (get_job(conn, args.id)["app_folder"] or "")
     if not args.worker and not args.questions:
-        items = answers.load(folder)["questions"] if get_job(conn, args.id)["app_folder"] else []
+        items = answers.questions_of(get_job(conn, args.id))
         if not items:
             sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
-        for item in items:
-            said = item["answer"] if item.get("ok") else f"(left for you to write) {answers.LEFT_TO_YOU}" if item.get("left") \
+        for item, left in zip(items, answers.why_left(items), strict=True):
+            said = item["answer"] if item.get("ok") else f"(left for you to write) {left}" if left \
                 else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
             print(f"## {item['question']}\n\n{said}\n")
             _worth_a_look(item)
