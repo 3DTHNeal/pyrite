@@ -70,9 +70,11 @@ def _name(company: str) -> str:
 
 def _blanked(text: str, spans: list[tuple[int, int]]) -> str:
     """The text with these spans blanked out, its line breaks kept, so every row stays the row it was."""
-    for start, end in sorted(spans, reverse=True):
-        text = text[:start] + " " + "\n" * text.count("\n", start, end) + text[end:]
-    return text
+    kept, at = [], 0
+    for start, end in sorted(set(spans)):
+        kept += [text[at:start], " " + "\n" * text.count("\n", start, end)]
+        at = end
+    return "".join([*kept, text[at:]])
 
 
 def clear(text: str, company: str) -> str:
@@ -108,8 +110,10 @@ def named(text: str, company: str, core: str, sources: str, known: set[str]) -> 
         return {}, text
     found: dict[str, list[int]] = {}
     spans = []
+    row = at = 0
     text = re.sub(rf"(?<!\w)(?i:{name})", lambda match: match.group(0).lower() if _opens_with(text, match, whole) else match.group(0), text)
     for match in re.finditer(rf"(?<!\w)(?i:{name})", text):
+        row, at = row + text.count("\n", at, match.start()), match.start()  # Counted on, not again from the top.
         said = " ".join(match.group(0).split())
         if said.islower() and not company.islower():
             continue
@@ -119,7 +123,6 @@ def named(text: str, company: str, core: str, sources: str, known: set[str]) -> 
                 len(whole) > 1 and len(said.split()) >= len(whole)):
             continue
         spans.append(match.span())
-        row = text.count("\n", 0, match.start())
         if row not in found.setdefault(said, []):
             found[said].append(row)
     return found, _blanked(text, spans)
