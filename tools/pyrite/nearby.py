@@ -61,6 +61,8 @@ _ZIP_IN = re.compile(r"\b\d{5}(?:-\d{4})?\b")
 _LISTED = re.compile(r"[|;]|\s+or\s+")
 # Longer than any place that names only a town, or a few.
 MAX_ALONE = 200
+# As much of a posting's place as is read for the towns it names: over a hundred of them.
+MAX_READ = 4000
 # Workday's way of writing a place: "US-WI-Madison" or "USA-WI-Madison".
 _CODED = re.compile(r"^\s*(?:US|USA)\s*-\s*([A-Z]{2})\s*-\s*(.+?)\s*$")
 # What separates the parts of a place: commas, slashes and brackets, and a dash with space around it, since a dash
@@ -335,6 +337,13 @@ def _state_names() -> dict[str, str]:
     return {name.lower(): abbr for abbr, name in score.US_STATES.items()}
 
 
+@lru_cache(maxsize=1)
+def _state_tails() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """A part that ends in a state, by its abbreviation in capitals and by its name."""
+    return (re.compile(rf"^(.+?)\s+({'|'.join(score.US_STATES)})$"),
+            re.compile(rf"^(.+?)\s+({'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})$", re.I))
+
+
 def _state(part: str) -> str | None:
     """The state a part of a place is, by its abbreviation in capitals (so "in" and "or" stay words) or its name."""
     bare = part.replace(".", "").strip()
@@ -383,9 +392,9 @@ def _parts_of(place: str) -> list[str]:
     parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
     split: list[str] = []
     # "Madison WI" and "Madison Wisconsin", with no comma: the state is the last word or words.
+    code, name = _state_tails()
     for part in (part for part in parts if part and not _COUNTRY.match(part)):
-        tail = re.match(rf"^(.+?)\s+({'|'.join(score.US_STATES)})$", part) or re.match(
-            rf"^(.+?)\s+({'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})$", part, re.I)
+        tail = code.match(part) or name.match(part)
         split += [tail.group(1), tail.group(2)] if tail and not _state(part) and _state(tail.group(2)) else [part]
     return split
 
@@ -395,7 +404,7 @@ def towns_beside(location: str) -> list[tuple[str, str]]:
     """Each (town, state) a posting's place names, each town with the state it's written beside and no other, nearest that
     state first. "Madison, AL / Chicago, IL" names no Madison in Illinois, which towns_and_states would guess at."""
     found: list[tuple[str, str]] = []
-    for place in map(_undot, _LISTED.split(location or "")):
+    for place in map(_undot, _LISTED.split((location or "")[:MAX_READ])):
         coded = _CODED.match(place)
         if coded and coded.group(1) in score.US_STATES:
             # A site's name may follow its town, as in "US-WI-Middleton-Parmenter St", and a dash may be the town's own.

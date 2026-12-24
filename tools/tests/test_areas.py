@@ -98,6 +98,11 @@ class Area(WithPlaces):
             with self.subTest(location):
                 self.assertEqual(nearby.towns_beside(location), towns)
 
+    def test_a_place_that_goes_on_and_on_is_read_only_so_far(self):
+        many = " | ".join(["Austin, TX"] * 100 + ["Madison, WI"])
+        self.assertEqual(self.kind(many, places=["Middleton, WI"]), "local")
+        self.assertLess(len(nearby.towns_beside(", ".join(f"Town{n}, WI" for n in range(20000)))), 500)
+
     def test_a_list_kept_before_it_had_sizes_is_downloaded_again(self):
         fresh = (self.folder / "places.tsv").read_text(encoding="utf-8")
         old = "\n".join("\t".join(line.split("\t")[:4]) for line in fresh.splitlines()) + "\n"
