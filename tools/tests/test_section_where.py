@@ -174,7 +174,8 @@ class Where(unittest.TestCase):
         self.load()
         with mock.patch.object(where_section.nearby, "ensure", side_effect=where_section.nearby.Unavailable("It was down")):
             tested = self.where(places=["Rockford, IL"], test="Loves Park, IL")["preview"]["test"]
-        self.assertIn("The towns around the cities you name can't be measured", tested["why"])
+            self.assertTrue(tested["unmeasured"])
+            self.assertFalse(self.where(places=["Rockford, IL"], test="Rockford, IL")["preview"]["test"]["unmeasured"])
 
     def test_a_promoted_city_with_its_state_is_kept_outside_your_area(self):
         config = profile.read("config").replace('{ name = "Eagleton", points = 5 }', '{ name = "Milwaukee, WI", points = 5 }')

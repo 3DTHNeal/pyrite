@@ -146,10 +146,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
         return "It reads as a remote role open only somewhere else."
     if remote:
         return "It reads as remote, and you don't take remote roles."
-    if nearby.waiting(cfg) and nearby.towns_and_states(location):
-        what = "Miles from home" if unmeasured else "The towns around the cities you name"
-        return (f"{what} can't be measured until the Census Bureau's list of places is downloaded, which the next check of "
-                "the boards tries again. Until then it's judged by name: it isn't one of your places, and you won't relocate.")
+    if unmeasured and nearby.towns_and_states(location):
+        return ("Miles from home can't be measured until the Census Bureau's list of places is downloaded, which the next "
+                "check of the boards tries again. Until then it's judged by name: it isn't one of your places, and you "
+                "won't relocate.")
     return "It isn't one of your places, and you won't relocate."
 
 
@@ -411,7 +411,10 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     tested = None
     if test:
         tested = {"location": test, "now": _place_kind(test, "", old_cfg), "after": _place_kind(test, "", new_cfg),
-                  "why": _why_place(test, new_cfg)}
+                  "why": _why_place(test, new_cfg),
+                  # Beside why and not in it, so adding a first city doesn't have the answer read out again.
+                  "unmeasured": _place_kind(test, "", new_cfg) == "out" and bool(nearby.towns_and_states(test))
+                  and nearby.waiting(new_cfg) and not nearby.unmeasured(new_cfg["location"])}
     return Draft(out, count, notes, {"test": tested, "prospects": prospects, "where": after, "promoted_out": promoted_out,
                                      "left_out": discover.left_out_preview("location", new_cfg, old_cfg)})
 

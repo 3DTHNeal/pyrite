@@ -27,3 +27,9 @@
 - **Symptom:** functional QA found a typed city said "Adds 10 to 2 prospects" before it was saved, nothing marked it once you left Settings, and one typed while a save was out was called saved.
 - **Cause:** feedback was worded as fact whatever the file held, and a save's answer cleared edits made after it was sent.
 - **Rule:** proposed, *say what's on disk*: an unsaved edit says so where it is and where you go next, and a save clears only the edits it sent.
+
+### 2026-12-24 A longer answer broke what a screen reader hears
+
+- **Symptom:** CI's browser tests failed after a push: the place test's new reason was over the length a live region may say, and was read out again when a place was added.
+- **Cause:** the reason went into a live region, and only the section's own tests were run after the change, not `test_profile_said`.
+- **Rule:** proposed, *a live region is an interface*: after changing words shown in one, run the test that listens to that page.

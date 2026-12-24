@@ -27,6 +27,7 @@ profileStep("where", {
     const kindPill = (kind) => pill(...(KINDS[kind] || ["", kind]));
     const review = h("div", { class: "profile-review" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
+    const testedUnmeasured = h("div", {});
     const counted = h("div", {});
     const around = h("div", { "aria-live": "polite" });
     const leftOut = h("div", { class: "stack" });
@@ -111,6 +112,8 @@ profileStep("where", {
     location.addEventListener("input", () => { form.test = location.value; changed(); });
     function showTest() {
       const test = last && last.test;
+      fill(testedUnmeasured, test && test.unmeasured && form.test.trim()
+        ? h("small", { class: "muted" }, "The towns around the cities you name can't be measured until the Census Bureau's list of places is downloaded, which the next check of the boards tries again. Until then only the city itself counts.") : null);
       if (!form.test.trim() || !test) {
         profileFillTried(tested, form.test, h("p", { class: "muted" }, "Type a location to see how the filters would judge it."));
         return;
@@ -314,7 +317,7 @@ profileStep("where", {
           form.test = text;
           changed(true);
         } }, text))),
-        tested),
+        tested, testedUnmeasured),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects"),
         h("small", { class: "muted" }, "The postings from the boards still new under Prospects, judged by place with these settings."),
