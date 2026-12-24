@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator, Set
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from assay import __version__ as ASSAY_VERSION
 from assay import binding, claims, seal
@@ -1769,6 +1769,8 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
+    warnings += limit_warnings([line for line in lines if line not in exempt], _without_terms(sources, cfg), label,
+                               set_aside_text, disclaimer_patterns(guard))
     # A win your sources call less is for you to say, as a title is, so it's read without the lines you confirmed (#736).
     won = body
     if marked:
@@ -6301,6 +6303,134 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                     if rows_out is not None:
                         rows_out.setdefault(message, set()).add(at)
     return list(dict.fromkeys(errors))
+
+
+# #870: a fact that says what you didn't do, as "Studied for the PMP, but has not sat the exam" does, approves its words,
+# and nothing read its limit. A draft that says more of what it names than its other words do is worth a look. These few
+# words are the limits read, by the Product Owner's ruling: "the only engineer" and "not only" limit nothing, and what
+# "isn't on record" is the record's own gap.
+_DENIES = re.compile(r"\b(?:not|never|cannot|someone\s+else)\b|n['’]t\b", re.I)
+_LIMIT = re.compile(rf"{_DENIES.pattern}|(?<!\bthe )(?<!\bmy )(?<!\bour )(?<!-)\bonly\b(?!-|\s+other\b)", re.I)
+_ON_RECORD = re.compile(r"\bon\s+record\b", re.I)
+# Where what a limit is about stops: it reaches over a comma or a "but", not to another thing said in the same line.
+_LIMIT_PART = re.compile(r"[;()]|—|\s[-–]\s|\b(?:while|whereas)\b|(?<=[.!?])\s+", re.I)
+_LIMIT_CLAUSE = re.compile(r"[,:]|\b(?:but|though|although|however|so)\b", re.I)
+# A limit that points back at the part before it: "someone else administered it".
+_POINTS_BACK = re.compile(r"\b(?:it|them|that|this|one|either|those)\W*$", re.I)
+_LIMIT_WORD = re.compile(r"[A-Za-z][\w+#'’-]*")
+LIMIT_QUOTE = 200
+
+
+class _Limited(NamedTuple):
+    """What one fact limits: the fact as quoted, the roots of its words, of those outside the limit itself, and of what
+    each limit denies, as "owned the budget" is in "someone else owned the budget"."""
+    said: str
+    roots: frozenset[str]
+    done: frozenset[str]
+    denied: tuple[frozenset[str], ...]
+
+
+def _roots(text: str, least: int = 1) -> set[str]:
+    """The roots of a text's words, or of those of `least` letters or more that say something of their own."""
+    return {_root(_stem(word)) for word in _LIMIT_WORD.findall(text) if len(word) >= least and (least == 1 or word.lower() not in COUNT_STOP)}
+
+
+@functools.lru_cache(maxsize=16)
+def _limits(sources: str) -> tuple[tuple[_Limited, ...], frozenset[str], frozenset[str]]:
+    """Each thing the sources limit, and the vocabulary() and the roots of all they say with no limit, which is enough to
+    say a thing plainly whatever another fact limits."""
+    limited: list[_Limited] = []
+    plain: list[str] = []
+    for row in sources.splitlines():
+        read = re.sub(r"[^;.()]+", lambda m: " " * len(m[0]) if _ON_RECORD.search(m[0]) else m[0], row)
+        read = claims.NOT_A_NEGATIVE.sub(lambda m: " " * len(m[0]), read)
+        if row.startswith("#") or not _LIMIT.search(read):
+            plain.append(row)
+            continue
+        parts, at = [], 0
+        for cut in _LIMIT_PART.finditer(read):
+            parts.append((at, cut.start(), read[max(0, at - 1):at] == "("))
+            at = cut.end()
+        parts.append((at, len(row), read[max(0, at - 1):at] == "("))
+        kept = 0  # Where what's still to be called plain begins.
+        for i, (start, end, aside) in enumerate(parts):
+            ends = [cut.start() + start for cut in _LIMIT_CLAUSE.finditer(read[start:end])] + [end]
+            clauses = list(itertools.pairwise([start, *ends]))
+            held = [clause for clause in clauses if _LIMIT.search(read, *clause)]
+            if not held:
+                continue
+            reach = held[-1][1]
+            back = i and (aside or _POINTS_BACK.search(read, max(start, reach - 24), reach))
+            begins = parts[i - 1][0] if back else start
+            # What was done all the same: the words before a "not", and all of a clause that only says "only".
+            done = " ".join([row[begins:start], *(row[a:b] if (stop := _DENIES.search(read, a, b)) is None else row[a:stop.start()]
+                                                  for a, b in clauses if a < reach)])
+            said = re.sub(r"^[\s>*+.,-]*", "", row[begins:reach + (row[reach:reach + 1] == ")")]).strip().rstrip(" .")
+            limited.append(_Limited(said if len(said) <= LIMIT_QUOTE else f"…{said[-LIMIT_QUOTE:]}",
+                                    frozenset(_roots(row[begins:reach])), frozenset(_roots(done)),
+                                    tuple(frozenset(_roots(row[stop.end():b], 4)) for a, b in held if (stop := _DENIES.search(read, a, b)))))
+            plain.append(row[kept:max(kept, begins)])
+            kept = reach
+        plain.append(row[kept:])
+    said_plainly = "\n".join(plain)
+    return tuple(limited), frozenset(vocabulary(said_plainly)), frozenset(_roots(said_plainly))
+
+
+def _doings(clause: str, opens: bool) -> list[str]:
+    """The words of a clause that say what was done, "Holds" or "shipped", or "running" where there's no other. `opens`
+    says it opens its sentence, where a capital is no name's."""
+    words = _LIMIT_WORD.findall(clause)
+    return ([word for i, word in enumerate(words) if _verb_like(word.lower()) or word.lower() in IRREGULAR_VERBS
+             or opens and i == 0 and re.fullmatch(r"[A-Z][a-z]+(?:s|ed)", word)] or [word for word in words if word.endswith("ing")])
+
+
+def limit_warnings(rows: Iterable[str], sources: str, label: str, set_aside_text: Callable[[str], str],
+                   disclaimers: list[str]) -> list[str]:
+    """A warning for each sentence that names what your sources give only with a limit, and says more of it than they do,
+    quoting the fact (#870). It names one by a term no other fact gives, by two ordinary words no other has, or by one
+    beside the very thing the fact denies, as "Took the vision system to production" does. A sentence that says the
+    limit, or only what the fact says was done, has none. It never blocks."""
+    limited, plain, plain_roots = _limits(sources)
+    if not limited:
+        return []
+    warnings: list[str] = []
+    for row in rows:
+        if row.lstrip().startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(row):
+            read = set_aside_text(sentence)
+            if _LIMIT.search(read):
+                continue
+            rare = {word: root for word in _LIMIT_WORD.findall(read) if (root := _root(_stem(word))) not in plain_roots
+                    and len(word) > 1 and word.lower() not in COUNT_STOP}
+            clauses = re.split(r"[;,:()]", read)
+            label_first = read[len(clauses[0]):len(clauses[0]) + 1] == ":"  # "Skills: Kubernetes" says nothing was done.
+            done = [_doings(clause, not i and not label_first) for i, clause in enumerate(clauses)]
+            named = {part.strip("+") for term in _novel_terms(read, set(plain), set()) for part in (term, *re.split(r"[-/]", term))}
+            content = _roots(read, 4)
+            best: tuple[int, str] | None = None
+            for fact in limited:
+                shared = {word for word, root in rare.items() if root in fact.roots}
+                things = {word for word in shared if len(word) > 3 and not any(word in said for said in done)}
+                claims_it = any(denied and denied <= content and {rare[word] for word in shared} - denied for denied in fact.denied)
+                if not shared & named and len(things) < 2 and not claims_it or best and len(shared) <= best[0]:
+                    continue
+                # What it says was done with it: in the clause that names it, or the nearest one before that says anything.
+                said_done: list[str] = []
+                for i, clause in enumerate(clauses):
+                    if shared & set(_LIMIT_WORD.findall(clause)):
+                        said_done += next((done[j] for j in range(i, -1, -1) if done[j]), [])
+                if not claims_it and said_done and all(_root(_stem(word)) in fact.done for word in said_done):
+                    continue
+                at = min(read.index(word) for word in shared)
+                if _disclaimed(read[max(0, at - claims.DENIAL_WINDOW):at], read[at:at + claims.DENIAL_WINDOW], disclaimers):
+                    continue
+                best = len(shared), fact.said
+            if best:
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
+                warnings.append(f"{label} may say more than you did in {quoted!r}, but your sources say {best[1]!r}. "
+                                "Say what they do, or, if the line is true now, change that fact.")
+    return list(dict.fromkeys(warnings))
 
 
 def wording_warnings(body: str, kind: str, label: str) -> list[str]:
