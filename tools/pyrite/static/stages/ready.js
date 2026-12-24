@@ -27,7 +27,8 @@ function readyGroups(jobs) {
 
 // In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
 // "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
-// them, so a deadline is never lost behind a better fit. Then strong fits before good before stretch, then priority.
+// them, so a deadline is never lost behind a better fit. Then postings that look live before those that may not be open, then
+// strong fits before good before stretch, then priority.
 const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
 const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 
@@ -36,7 +37,7 @@ const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 function readyLineNote() {
   const days = state && state.run ? state.run.decide_days : null;
   const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
-  return `Closing ${within} first, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
+  return `Closing ${within} first, then postings that look live, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
@@ -279,13 +280,8 @@ function readyWhy(ctx, job, send) {
   }
   if (send.length === 1) return job.decide_soon ? `The only draft that can go now, and ${readyDue(job)}.` : "The only draft that can go now.";
   if (job.decide_soon) return `First because ${readyDue(job)}.`;
-  // Past the deadlines, the fit leads, then priority among drafts of the same fit, then the Score. None of the others
-  // closes soon, or it would be first.
-  // The numbers that decided it, against the second in line, follow (#548).
-  const against = job.send_why ? ` ${job.send_why}` : "";
-  if (!job.fit) return `First in line, and none of the others closes soon.${against}`;
-  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.`;
-  return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
+  // What decided it, against the second in line, in the server's words (#548), so the page never gives a reason of its own.
+  return `First in line. ${job.send_why || ""}`.trim();
 }
 
 // The demo doesn't rebuild documents, so its buttons say so up front rather than being pressed and refused.

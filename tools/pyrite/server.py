@@ -97,7 +97,7 @@ from . import (
     workspace,
 )
 from . import score as scoring
-from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
+from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
     build_trouble,
@@ -124,7 +124,6 @@ from .store import (
     ACTIVE,
     DEFAULT_FIX_ATTEMPTS,
     IS_EXAMPLE,
-    REPLY_DISMISSED,
     ROOT,
     STATUSES,
     TAILOR_REQUESTED,
@@ -494,15 +493,19 @@ def _attach_judging(job: dict[str, Any], unclear: dict[int, int]) -> None:
 
 
 def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
-    """What happens to a sent application whose posting came down, and when."""
+    """What happens to a sent application whose posting came down, and when, as discover.ghosting() has it."""
     down = quiet_days_since(job["posting_closed_at"]) or 0
     since = {0: "today", 1: "yesterday"}.get(down, f"{down} days ago")
     if not ghost_days:
         return f"The posting came down {since} and you haven't heard. Mark it ghosted or rejected if you think it's filled."
-    left = ghost_days - down
-    when = "on the next sweep" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
-    return (f"The posting came down {since} and you haven't heard. It counts as ghosted {when} "
-            "unless you log a reply or set a next step.")
+    due = job.get("ghosting") or {}
+    if not due.get("on"):
+        return f"The posting came down {since} and you haven't heard. An interview is still to come, so it stays here."
+    left = (due["on"] - date.today()).days
+    when = "on the next board check" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
+    counted = f", counted from {due['counted']}," if due["counted"] else ""
+    return (f"The posting came down {since} and you haven't heard. It counts as ghosted {when}{counted} "
+            f"unless you log a reply or set a next step. {due['unread']}").strip()
 
 
 def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
@@ -999,10 +1002,14 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
     encouraged = companies.encouraged(conn)
+    ghosted_on = ghosting(conn, cfg)
+    unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
+        if job["id"] in ghosted_on:
+            job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])
@@ -1604,7 +1611,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "applied_without_draft":
         tracking.record_applied(conn, job_id, _text(body, "date", "The day", 40), note, follow_up)
     elif action == "dismiss_reply":
-        log_event(conn, job_id, REPLY_DISMISSED, note)
+        # The message the page showed, so mail that came since is still there to read. A page from before #861 names none.
+        if "reply" in body and not isinstance(body["reply"], str):
+            raise ValueError("The mail to dismiss should be its line, as the page showed it.")
+        store.dismiss_reply(conn, job_id, body.get("reply"))
     elif action == "acknowledge_changes":
         store.acknowledge_sent_changes(conn, job_id)
     elif action == "reached_out":
@@ -1652,7 +1662,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
-        set_status(conn, job_id, _reopen_target(job, cfg), "Reopened", follow_up)
+        set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":

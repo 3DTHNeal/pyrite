@@ -4,9 +4,9 @@
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 
-`pyrite inbox` runs after each morning board check. It reads the sender, subject and date of recent mail and compares them with every active job you've applied to. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
+`pyrite inbox` runs after each morning board check. It reads the sender, subject and date of recent mail and compares them with every active job you've applied to, and with those a board check marked ghosted, since a posting often comes down when the interviews begin. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
 
-A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't.
+A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't. With several on one job, a message that reads as an answer shows before one that doesn't, then the newest, and **Dismiss** settles only the one shown.
 
 There are two ways to read the mailbox. IMAP with an app password is the plain one, and reads the text only of mail that matches an application. The Gmail connector in Claude Code needs no password on disk and also warns about job scams, at the cost of one short Claude run per board check. **Settings** on the dashboard, under **Mail**, picks between them and says whether the last read worked. It sets `source` and `lookback_days` under `[inbox]`, and the IMAP login stays in its own file, which Settings never shows or changes.
 
@@ -15,7 +15,7 @@ There are two ways to read the mailbox. IMAP with an app password is the plain o
 A match's text is read too, the newest 40 at each check with any others left for later checks however old they get, so you can work through the list without opening your mailbox for each one. In the to-do list, **Read its text** opens the start of the email under the line; the job's panel shows it under **Possible reply**. Each one is marked with what it looks like:
 
 - **Looks like a rejection**: it says so in the usual words, such as "unfortunately", "we've decided to move forward with other candidates" "we won't be moving forward" or "the position has been filled". The panel offers **Log the rejection**.
-- **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer. The panel offers **Log the reply** for a job still marked applied.
+- **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer. The panel offers **Log the reply** for a job still marked applied. A ghosted job's panel offers both, whatever the mark.
 - **No mark**: its words don't settle it, so read it. That includes mail in a language other than English, a receipt that comes more than two days from when you applied, mail that only thanks you for applying, as most rejections do first, and mail with a rejection's words that also asks you to talk.
 - **Receipts** from around the day you applied never reach the list: "we've received your application", "your application is under review". Nor do password resets and sign-in codes, whenever they come. A receipt that promises an interview "if your experience matches" is still a receipt. Words of a rejection or a response win over a receipt's, so mail that's both is shown rather than left out.
 

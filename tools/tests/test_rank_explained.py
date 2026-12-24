@@ -3,8 +3,10 @@ plus points for a fresh posting and your preferred places and industries, so a S
 Score 75 one. Each draft that can go says what put it where it is. And Score, how well the posting matches what you
 asked for in search.toml, can disagree with Fit, Claude's read of your record against it: Overview says so when they
 fall far apart. None of this changes either number or the order."""
+import re
 import unittest
 import unittest.mock as mock
+from datetime import date, timedelta
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
@@ -17,6 +19,11 @@ from pyrite import score as scoring
 def draft(name, fit, rank, score=None, soon=False, days=None, reasons=(), seen="2026-12-01"):
     return {"id": sum(map(ord, name)), "company": name, "fit": fit, "rank": rank, "score": rank if score is None else score,
             "decide_soon": soon, "days_to_deadline": days, "freshness_reasons": list(reasons), "first_seen": seen}
+
+
+def doubted(name, fit, rank, ghost="", unseen=False):
+    """A draft whose posting may not be open, by the marks Pyrite works out itself (score.freshness)."""
+    return {**draft(name, fit, rank), "ghost_risk": bool(ghost), "ghost_reason": ghost, "unconfirmed": unseen}
 
 
 class SendReasons(unittest.TestCase):
@@ -38,33 +45,49 @@ class SendReasons(unittest.TestCase):
         ("a pick judged skip", draft("Quill", "good", 50), draft("Skipped", "skip", 99), "Quill is a good fit, Claude said skip Skipped."),
         # A skip goes with the unjudged, so priority decides between them.
         ("a skip goes with the unjudged", draft("Unjudged", None, 90), draft("Skipped", "skip", 80),
-         "Unjudged has no fit yet, Claude said skip Skipped; Unjudged has the higher priority (90 to 80)."),
+         "Unjudged has the higher priority (90 to 80)."),
         ("priority, scores agree", draft("Brightwater", "strong", 90, 85), draft("Halcyon", "strong", 80, 80),
-         "both are strong fits; Brightwater has the higher priority (90 to 80)."),
-        ("two stretches", draft("Kestrel", "stretch", 90), draft("Fenwick", "stretch", 80), "both are stretches; Kestrel has the higher priority (90 to 80)."),
-        ("two skips", draft("Kestrel", "skip", 90), draft("Fenwick", "skip", 80), "Claude said skip both; Kestrel has the higher priority (90 to 80)."),
-        ("two unjudged", draft("Kestrel", None, 90), draft("Fenwick", None, 80), "neither has a fit yet; Kestrel has the higher priority (90 to 80)."),
+         "Brightwater has the higher priority (90 to 80)."),
+        ("two stretches", draft("Kestrel", "stretch", 90), draft("Fenwick", "stretch", 80), "Kestrel has the higher priority (90 to 80)."),
+        ("two skips", draft("Kestrel", "skip", 90), draft("Fenwick", "skip", 80), "Kestrel has the higher priority (90 to 80)."),
+        ("two unjudged", draft("Kestrel", None, 90), draft("Fenwick", None, 80), "Kestrel has the higher priority (90 to 80)."),
         # What decided it over a higher Score comes first, in one sentence with one pair of figures (#635): the point that
         # weighs most of those the two don't share, either job's.
         ("priority over a higher score", draft("Brightwater", "strong", 80, 70, reasons=["Preferred city Sunnydale +10", "Reposted 1, re-dated 0 -15"]),
          draft("Kestrel", "strong", 75, 75, reasons=["Posted 40 days ago -10", "Rare near you, 1 in 90 days +10"]),
-         "both are strong fits, and Sunnydale is a city you prefer (priority 80 to 75)."),
+         "Sunnydale is a city you prefer (priority 80 to 75)."),
         ("one point decides it", draft("Quill Robotics", "strong", 80, 70, reasons=["Preferred industry Robotics +10"]),
          draft("Halcyon Instruments", "strong", 75, 75),
-         "both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)."),
+         "Robotics is an industry you prefer (priority 80 to 75)."),
         ("no points of its own to name", draft("Quill", "strong", 80, 70, reasons=["Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 75, 75, reasons=["Posted 1 day ago +8"]),
-         "both are strong fits; Quill has the higher priority (80 to 75)."),
+         "Quill has the higher priority (80 to 75)."),
         # A point both drafts have decides nothing between them, so only one they don't share is named.
         ("shared points left out", draft("Quill", "strong", 88, 70, reasons=["Preferred industry Robotics +10", "Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 85, 75, reasons=["Preferred industry Robotics +10", "Posted 40 days ago -10"]),
-         "both are strong fits, and Halcyon was posted 40 days ago (priority 88 to 85)."),
+         "Halcyon was posted 40 days ago (priority 88 to 85)."),
+        # A posting that may not be open goes after one that looks live, whatever its fit and priority (#865).
+        ("a possible ghost", draft("Quill", None, 58), doubted("Brightwater", None, 61, ghost="listed for 90 days"),
+         "Brightwater may be a ghost (listed for 90 days)."),
+        ("a possible ghost of a better fit", draft("Quill", "stretch", 58), doubted("Brightwater", "strong", 90, ghost="reposted or re-dated 3 times"),
+         "Brightwater may be a ghost (reposted or re-dated 3 times)."),
+        ("not seen by the last check", draft("Quill", "good", 58), doubted("Brightwater", "strong", 90, unseen=True),
+         "the last board check didn't see Brightwater."),
+        ("both marks, said once", draft("Quill", "good", 58), doubted("Brightwater", "strong", 90, ghost="listed for 90 days", unseen=True),
+         "Brightwater may be a ghost (listed for 90 days)."),
+        ("two in doubt go by fit", doubted("Brightwater", "strong", 60, ghost="listed for 90 days"), doubted("Quill", "good", 90, unseen=True),
+         "Brightwater is a strong fit, Quill is a good fit."),
+        ("a deadline leads a live posting", dict(doubted("Fenwick", "good", 60, ghost="listed for 90 days"), decide_soon=True, days_to_deadline=2),
+         draft("Quill", "strong", 90), "Fenwick closes in 2 days."),
+        ("the same deadline", draft("Quill", "good", 60, soon=True, days=2),
+         dict(doubted("Fenwick", "strong", 90, ghost="listed for 90 days"), decide_soon=True, days_to_deadline=2),
+         "Fenwick may be a ghost (listed for 90 days)."),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
-         "the same fit and priority; Kestrel has the higher Score (78 to 72)."),
+         "the same priority; Kestrel has the higher Score (78 to 72)."),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),
-         "the same fit, priority and Score; Older was added first."),
+         "the same priority and Score; Older was added first."),
         ("a full tie", draft("Older", "good", 70, seen="2026-12-01"), draft("Newer", "good", 70, seen="2026-12-10"),
-         "the same fit, priority and Score; Older has waited longer."),
+         "the same priority and Score; Older has waited longer."),
     ]
 
     def test_each_key_of_the_order_is_named_from_both_places(self):
@@ -92,7 +115,7 @@ class SendReasons(unittest.TestCase):
         # The same title in two cities: with "this one" gone, the names alone would say "Acme 80, Acme 70".
         ordered = pipeline.send_order([dict(draft("Acme", "good", rank), id=job, title="Firmware Engineer") for job, rank in ((7, 80), (9, 70))])
         pipeline.send_reasons(ordered)
-        self.assertEqual(ordered[1]["send_why"], "After Firmware Engineer at Acme (job 7): both are good fits; Firmware Engineer "
+        self.assertEqual(ordered[1]["send_why"], "After Firmware Engineer at Acme (job 7): Firmware Engineer "
                                                  "at Acme (job 7) has the higher priority (80 to 70).")
 
     def test_every_kind_of_point_has_its_words(self):
@@ -110,10 +133,16 @@ class SendReasons(unittest.TestCase):
                 ahead = draft("Ahead", "good", 80, 60, reasons=[reason] if on_ahead else [])
                 behind = draft("Behind", "good", 70, 75, reasons=[] if on_ahead else [reason])
                 ordered = pipeline.send_reasons(pipeline.send_order([behind, ahead]))
-                self.assertEqual(ordered[1]["send_why"], f"After Ahead: both are good fits, and {said} (priority 80 to 70).")
+                self.assertEqual(ordered[1]["send_why"], f"After Ahead: {said} (priority 80 to 70).")
         # One it has no words for, as from a newer Pyrite's reasons, is left to the figures.
         ordered = pipeline.send_reasons(pipeline.send_order([draft("Behind", "good", 70, 75), draft("Ahead", "good", 80, 60, reasons=["Something new +20"])]))
-        self.assertEqual(ordered[1]["send_why"], "After Ahead: both are good fits; Ahead has the higher priority (80 to 70).")
+        self.assertEqual(ordered[1]["send_why"], "After Ahead: Ahead has the higher priority (80 to 70).")
+
+    def test_a_line_speaks_of_fit_only_when_it_decides(self):
+        for name, ahead, behind, said in self.CASES:
+            with self.subTest(name):
+                same = (ahead["fit"] or "") == (behind["fit"] or "")
+                self.assertFalse(same and re.search(r"\bfits?\b|stretch|skip", said), said)
 
     def test_one_draft_alone_has_no_place_to_explain(self):
         alone = [draft("Quill", "strong", 90)]
@@ -174,7 +203,7 @@ class OnThePage(Base):
         state = server.build_state(self.conn, CFG)
         jobs = {j["company"]: j for j in state["jobs"]}
         self.assertEqual([jobs["Brightwater"]["send_place"], jobs["Kestrel"]["send_place"]], [1, 2])
-        self.assertEqual(jobs["Brightwater"]["send_why"], "Ahead of Kestrel: both are strong fits, and Sunnydale is a city you prefer (priority 80 to 75).")
+        self.assertEqual(jobs["Brightwater"]["send_why"], "Ahead of Kestrel: Sunnydale is a city you prefer (priority 80 to 75).")
         self.assertIn("After Brightwater", jobs["Kestrel"]["send_why"])
         sends = {o["text"].split(":")[0]: o for o in state["orders"] if o["kind"] == "Send"}
         self.assertIn(jobs["Kestrel"]["send_why"], sends["Kestrel"]["detail"])
@@ -194,6 +223,34 @@ class OnThePage(Base):
                            fit="stretch", fit_reason="A level above anything on the record.")
         self.assertIn("calls it a stretch", server.job_detail(self.conn, stretch, CFG)["fit_gap"])
         self.assertEqual(server.job_detail(self.conn, stretch, CFG)["send_why"], "")
+
+    def test_every_place_that_names_a_first_draft_names_the_same_one(self):
+        # Two of your own picks, never judged: a possible ghost with the higher priority, and one posted days ago (#865).
+        # Notes that say it may be closed don't count, nor do the assay's warnings: only what Pyrite works out itself.
+        today = date.today()
+        seen = store.now()
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                                ("2020-01-01T00:00:00+00:00", "2020-01-01T00:10:00+00:00", '{"partial": false, "sources": 1, "failed": 0, "postings": 3, "new": 0}'))
+        ghost = self.ready("Brightwater Motion", "", 100, priority=1, last_seen=seen, posted_at=(today - timedelta(days=90)).isoformat())
+        live = self.ready("Quill Robotics", "", 58, priority=1, last_seen=seen, posted_at=(today - timedelta(days=4)).isoformat(),
+                          notes="May be closed. Check before sending.", check_result='{"ok": true, "errors": [], "warnings": ["Read this"]}')
+        unseen = self.ready("Kestrel Controls", "strong", 95, last_seen="2019-12-01T00:00:00+00:00", posted_at=(today - timedelta(days=4)).isoformat())
+        state = server.build_state(self.conn, CFG)
+        jobs = {j["id"]: j for j in state["jobs"]}
+        self.assertGreater(jobs[ghost]["rank"], jobs[live]["rank"])
+        self.assertTrue(jobs[unseen]["unconfirmed"])
+        sends = [o for o in state["orders"] if o["kind"] == "Send"]
+        report = pipeline.ready_to_send(self.conn, CFG)  # The field report's "send first" is the first of these.
+        # To do; the Pipeline and Ready to send, which both sort by send_place; and the report: all in one order.
+        self.assertEqual([o["job_id"] for o in sends], [live, unseen, ghost])
+        self.assertEqual(sorted(jobs, key=lambda i: jobs[i]["send_place"]), [live, unseen, ghost])
+        self.assertEqual([j["id"] for j in report], [live, unseen, ghost])
+        self.assertTrue(sends[0]["first"])
+        self.assertEqual(jobs[live]["send_why"], "Ahead of Kestrel Controls: the last board check didn't see Kestrel Controls.")
+        self.assertEqual(server.job_detail(self.conn, live, CFG)["send_why"], jobs[live]["send_why"])
+        self.conn.execute("DELETE FROM jobs WHERE id = ?", (unseen,))
+        jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual(jobs[live]["send_why"], "Ahead of Brightwater Motion: Brightwater Motion may be a ghost (listed for 90 days).")
 
     def test_a_draft_that_cant_go_has_no_place_to_explain(self):
         self.ready("Gone", "strong", 99, posting_closed_at="2026-01-01T00:00:00+00:00")

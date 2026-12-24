@@ -16,6 +16,8 @@ from . import backup, deadline, nearby, quality, sources, store
 from . import score as scoring
 from .store import (
     ACTIVE,
+    AUTO_GHOSTED,
+    AUTO_WAITING,
     NEW_JOB_ID,
     REPLY_DETECTED,
     ROOT,
@@ -26,6 +28,7 @@ from .store import (
     forget_job,
     get_job,
     get_meta,
+    ghosted_by_board_check,
     load_config,
     local_day,
     log_event,
@@ -49,8 +52,6 @@ TITLE_WORDS = {"sr": "senior", "jr": "junior", "mgr": "manager", "engr": "engine
                "assoc": "associate", "tpm": "technical program manager"}
 # Days a sent application's posting can be down, with nothing heard, before it counts as ghosted. 0 turns this off.
 DEFAULT_GHOST_AFTER_DOWN_DAYS = 14
-# How a ghosted status set by the sweep starts, so a posting that comes back can undo it without touching your own calls.
-AUTO_GHOSTED = "The posting came down"
 # How a pass set because a posting's deadline went by starts, so Undo pass sticks: the sweep passes on a job once.
 AUTO_PASSED = "Passed automatically: its deadline"
 # Jobs a passed deadline can still pass on: anything not yet sent.
@@ -628,6 +629,8 @@ CUT_SHORT = json.dumps({"partial": True, "unfinished": True})
 
 
 def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
+    """Read the boards. Applications whose posting is gone are left for settle_gone(), which the caller runs once mail
+    has been read, so an invitation that came this morning is seen before its job is marked ghosted (#747)."""
     cfg = cfg or load_config()
     check_patterns(cfg)
     # The Census list that measures miles from home, downloaded the first time home and radius_miles are both set.
@@ -732,7 +735,6 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
 
-        stats["ghosted"] = len(settle_gone(conn, cfg))
         stats["expired"] = len(settle_expired(conn, cfg=cfg))
         conn.execute(
             "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
@@ -875,24 +877,54 @@ def waiting_on_gone(job) -> bool:
             and (job["next_action"] or "") in ("", "Follow up"))
 
 
-def settle_gone(conn, cfg: dict[str, Any]) -> list[int]:
-    """Mark ghosted each sent application whose posting has been down for the set days with nothing heard.
+def ghosting(conn, cfg: dict[str, Any], clock: datetime | None = None) -> dict[int, dict[str, Any]]:
+    """When each application waiting on a posting that's gone counts as ghosted, by job: the day ("on"), and the day and
+    the words of what it's counted from ("since", "counted"). To do, Waiting to hear and the board check all read it
+    here, so the day the page names is the day it happens (#746).
 
-    Mail the inbox flagged that you haven't dealt with yet holds a job back, since it may be the reply.
+    It's `ghost_after_down_days` after the last thing that happened: the posting came down, you applied, an interview was
+    held, you wrote to them, or you changed its status. With an interview still to come, or the setting at 0, "on" is None."""
+    from . import interviews, outreach  # Here, since outreach reads a good deal that a board check never needs.
+
+    clock, days = clock or datetime.now(), ghost_after_days(cfg)
+    found: dict[int, dict[str, Any]] = {}
+    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
+        if not waiting_on_gone(job):
+            continue
+        rounds = interviews.rounds(conn, job["id"])
+        held = [date.fromisoformat(row["at"][:10]) for row in rounds if interviews._over(row["at"], clock)]
+        # The first of two on one day is the one named, so the posting's own day is, unless something came after it.
+        since, counted = max([(local_day(job["posting_closed_at"]), ""),
+                              *([(local_day(job["applied_at"]), "when you applied")] if job["applied_at"] else []),
+                              *((day, "your last interview") for day in held),
+                              *((outreach._sent_day(row), "your last note") for row in outreach._sent(conn, job["id"])),
+                              *([(local_day(job["status_changed_at"]), "your last update")] if job["status_changed_at"] else [])],
+                             key=lambda event: event[0])
+        waits = not days or len(held) < len(rounds)
+        found[job["id"]] = {"on": None if waits else since + timedelta(days=days), "since": since, "counted": counted}
+    return found
+
+
+def settle_gone(conn, cfg: dict[str, Any], clock: datetime | None = None, unread: str = "") -> list[int]:
+    """Mark ghosted each sent application whose posting is down and whose day has come (ghosting()). The last step of a
+    board check, after mail.
+
+    Mail the inbox flagged that you haven't dealt with yet holds a job back, since it may be the reply. Mail that
+    couldn't be read doesn't, or an expired login would hold every one for good: its line then says when it last was,
+    which is `unread` (mail.unread_said()), and the job is still watched for a reply.
     """
-    days = ghost_after_days(cfg)
-    if not days:
-        return []
+    clock = clock or datetime.now()
     flagged = possible_replies(conn)
     settled = []
-    for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
-        if not waiting_on_gone(job) or job["id"] in flagged or (quiet_days_since(job["posting_closed_at"]) or 0) < days:
+    for job_id, due in ghosting(conn, cfg, clock).items():
+        if due["on"] is None or clock.date() < due["on"] or job_id in flagged:
             continue
-        down = local_day(job["posting_closed_at"])
-        set_status(conn, job["id"], "ghosted",
-                   f"{AUTO_GHOSTED} on {down:%b} {down.day} and nothing came back in {days} days. "
-                   "Reopen it if they get in touch.", cfg["run"]["follow_up_days"])
-        settled.append(job["id"])
+        down, since = local_day(get_job(conn, job_id)["posting_closed_at"]), due["since"]
+        counted = f", counted from {due['counted']} on {since:%b} {since.day}" if due["counted"] else ""
+        set_status(conn, job_id, "ghosted",
+                   f"{AUTO_GHOSTED} on {down:%b} {down.day} and nothing came back in {ghost_after_days(cfg)} days{counted}. "
+                   f"{unread + ' ' if unread else ''}Reopen it if they get in touch.", cfg["run"]["follow_up_days"])
+        settled.append(job_id)
     conn.commit()
     return settled
 
@@ -927,14 +959,6 @@ def gate(description: str, today: date | None = None, place: str = "", places: t
     places you list (`places`) for a town written alone and the posting's `link`."""
     found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link)
     return "expired" if deadline.expired(found) else ""
-
-
-def _ghosted_by_sweep(conn, job_id: int) -> bool:
-    last = conn.execute(
-        f"SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1",
-        (job_id, *STATUSES),
-    ).fetchone()
-    return bool(last and last["kind"] == "ghosted" and (last["detail"] or "").startswith(AUTO_GHOSTED))
 
 
 def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None = None):
@@ -1114,9 +1138,9 @@ def _reopen_if_closed(conn, job, ts: str) -> None:
         )
         # A job back to being tailored gets a line of its own, since logging needs_fix again would count as a failed check.
         log_event(conn, job["id"], "new" if status == "new" else "posting_up", BACK_UP)
-    elif job["status"] == "ghosted" and _ghosted_by_sweep(conn, job["id"]):
+    elif job["status"] == "ghosted" and ghosted_by_board_check(conn, job["id"]):
         # Only the sweep's own call is undone. A job you marked ghosted yourself stays that way.
-        set_status(conn, job["id"], "applied", "The posting is back up, so this is waiting to hear again")
+        set_status(conn, job["id"], "applied", AUTO_WAITING)
 
 
 def _mark_seen(conn, key: str, source_id: str, ts: str, cfg: dict[str, Any], stats: dict[str, Any]) -> None:

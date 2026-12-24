@@ -162,7 +162,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 ### The order to send them
 
-In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
+In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then postings that look live, before any marked **Possible ghost** or not seen by the last full board check, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
 
 The first is tagged **Send first**, the draft the field report names. When it has warnings, both say to read them first, as **(read its 1 thing worth a look first)**, and its place stays, since a warning can be a false alarm.
 
@@ -171,12 +171,13 @@ A draft that passed with warnings is tagged **Worth a look** on its Pipeline car
 With two or more, each after the first says what put it behind the one just before it, in one sentence:
 
 - a closer deadline
+- a posting that may not be open
 - a better fit
 - a higher priority
 - a higher Score
 - a longer wait
 
-When a lower Score goes first, it names the point that weighed most, as **After Quill Robotics: both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)**. The sentence is shown whole. On a phone it's cut to two lines, and **Full reason** under it opens the rest.
+When a lower Score goes first, it names the point that weighed most, as **After Quill Robotics: Robotics is an industry you prefer (priority 80 to 75)**. The sentence is shown whole. On a phone it's cut to two lines, and **Full reason** under it opens the rest.
 
 ### A blocked draft on To do
 
@@ -256,7 +257,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by priority, then by score.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 

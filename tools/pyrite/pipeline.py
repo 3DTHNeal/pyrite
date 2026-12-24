@@ -229,18 +229,27 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
 SEND_FIT_ORDER = {"strong": 0, "good": 1, "stretch": 2}
 
 
+def _doubt(job: dict[str, Any], name: str) -> str:
+    """Why a draft's posting may not be open, by name, or "" when it looks live. Only the marks Pyrite works out itself
+    count, not what the notes say: the board may have listed it that same day."""
+    if job.get("ghost_risk"):
+        return f"{name} may be a ghost ({job.get('ghost_reason')})"
+    return f"the last board check didn't see {name}" if job.get("unconfirmed") else ""
+
+
 def send_order(jobs) -> list[dict[str, Any]]:
     """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
-    a deadline is never lost behind a better fit. Then strong fits before good before stretch, and the best priority
-    first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
+    a deadline is never lost behind a better fit. Then postings that look live before those that may not be open
+    (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good before stretch, and the best
+    priority first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
     its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
     orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
     order they came in."""
-    def key(job: dict[str, Any]) -> tuple[bool, int, int, float, float, str, int]:
+    def key(job: dict[str, Any]) -> tuple[bool, int, bool, int, float, float, str, int]:
         soon = bool(job.get("decide_soon"))
         days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
-        return (not soon, days, SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0),
+        return (not soon, days, bool(_doubt(job, "")), SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0),
                 -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
     return sorted(jobs, key=key)
 
@@ -301,11 +310,6 @@ def _fit_said(job: dict[str, Any], name: str) -> str:
             else f"{name} is a stretch" if fit == "stretch" else f"{name} is a {fit} fit")
 
 
-# The same, once for two drafts that share it.
-_FITS_SAID = {"strong": "both are strong fits", "good": "both are good fits", "stretch": "both are stretches", "skip": "Claude said skip both",
-              "": "neither has a fit yet"}
-
-
 def _told_apart(ahead: dict[str, Any], behind: dict[str, Any]) -> tuple[str, str]:
     """What to call each of two drafts: the company, with the title where they share it, and the number where both do."""
     if ahead.get("company") != behind.get("company"):
@@ -327,16 +331,18 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
     soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
     if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
         return f"{lead}: {a} {_closes(ahead)}" + (f"; {b} {_closes(behind)}." if soon_b else ".")
+    if not _doubt(ahead, a) and (doubt := _doubt(behind, b)):
+        return f"{lead}: {doubt}."
     fit_a, fit_b = ahead.get("fit") or "", behind.get("fit") or ""
-    fits = _FITS_SAID.get(fit_a, f"both {fit_a}") if fit_a == fit_b else f"{_fit_said(ahead, a)}, {_fit_said(behind, b)}"
-    # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them.
+    # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them. A fit that
+    # didn't decide isn't said, since it helps with nothing (#865).
     last = len(SEND_FIT_ORDER)
     if SEND_FIT_ORDER.get(fit_a, last) != SEND_FIT_ORDER.get(fit_b, last):
-        return f"{lead}: {fits}."
+        return f"{lead}: {_fit_said(ahead, a)}, {_fit_said(behind, b)}."
     rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
     score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
     if rank_a != rank_b:
-        higher = f"{lead}: {fits}; {a} has the higher priority ({rank_a} to {rank_b})."
+        higher = f"{lead}: {a} has the higher priority ({rank_a} to {rank_b})."
         if score_a >= score_b:
             return higher
         # The puzzle a card's Score poses: priority's own points outweigh the Score, so say the one that weighs most, of
@@ -345,12 +351,12 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
                   + [(reason, b) for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
         weight = {reason: abs(int(found[1])) for reason, _ in points if (found := _POINTS.search(reason))}
         said = next(filter(None, (_point_said(*point) for point in sorted(points, key=lambda point: -weight[point[0]]))), "")
-        return f"{lead}: {fits}, and {said} (priority {rank_a} to {rank_b})." if said else higher
+        return f"{lead}: {said} (priority {rank_a} to {rank_b})." if said else higher
     if score_a != score_b:
-        return f"{lead}: the same fit and priority; {a} has the higher Score ({score_a} to {score_b})."
+        return f"{lead}: the same priority; {a} has the higher Score ({score_a} to {score_b})."
     # Then the one waiting longer, then the older row, as send_order() breaks a tie.
     waited = "has waited longer" if (ahead.get("first_seen") or "") != (behind.get("first_seen") or "") else "was added first"
-    return f"{lead}: the same fit, priority and Score; {a} {waited}."
+    return f"{lead}: the same priority and Score; {a} {waited}."
 
 
 def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:

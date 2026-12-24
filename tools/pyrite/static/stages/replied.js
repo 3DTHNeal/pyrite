@@ -87,12 +87,14 @@ function repliedThread(detail) {
   let pending = [];
   for (const event of [...(detail.events || [])].reverse()) {
     if (event.kind === "reply_detected") {
-      const entry = { ts: event.ts, them: true, mail: repliedMail(event.detail) };
+      const entry = { ts: event.ts, them: true, line: event.detail, mail: repliedMail(event.detail) };
       pending.push(entry);
       entries.push(entry);
     } else if (event.kind === "reply_dismissed") {
-      pending.forEach((entry) => { entry.dropped = true; });
-      pending = [];
+      // One that names no message settles them all, as store.open_replies has it.
+      const named = entries.filter((entry) => entry.line && entry.line === event.detail);
+      (named.length ? named : pending).forEach((entry) => { entry.dropped = true; });
+      pending = pending.filter((entry) => !entry.dropped);
     } else if (event.kind === "reached_out") {
       entries.push({ ts: event.ts, them: false, wrote: event.detail || "" });
     } else if (REPLIED_SETTLES.has(event.kind)) {
@@ -154,7 +156,7 @@ function repliedNewMail(ctx, job) {
   if (!reply) return null;
   const mail = repliedMail(reply.detail);
   const looks = REPLY_LOOKS[reply.kind];
-  const more = reply.count > 1 ? ` It's the latest of ${reply.count}: the job's timeline has the rest.` : "";
+  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   return h("div", { class: "callout replied-mail" },
     h("strong", {}, `New mail since the reply${looks ? `, which ${looks}` : ""}`),
     h("p", { class: "reply-detail" }, mail.subject),
@@ -164,7 +166,7 @@ function repliedNewMail(ctx, job) {
     h("p", { class: "muted" }, `An automatic match on the sender and company, which changes nothing by itself.${more}`),
     h("div", { class: "row" },
       reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")] : null,
-      stageAct(job, "Dismiss", { action: "dismiss_reply" }, { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
+      stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
         done: `Dismissed. The mail stays in ${job.company}'s timeline.` })));
 }
 

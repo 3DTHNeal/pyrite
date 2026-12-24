@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -15,7 +16,7 @@ from pathlib import Path
 from support import CFG, Base
 
 from mail_wordings import REJECTIONS
-from pyrite import claude_code, cli, discover, hosts, inbox, mailtext, server, sources, store
+from pyrite import claude_code, cli, discover, hosts, inbox, mailtext, server, sources, store, tasks
 from pyrite import mail as mailcheck
 
 
@@ -734,6 +735,339 @@ class ReplyNeverChangesStatus(InboxBase):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "x" * 1000))
         self.assertLess(len(self.replies(job)[0]), 330)
+
+
+class WhichReplyShows(InboxBase):
+    """#861: an answer isn't hidden by later mail from the same employer, and Dismiss settles only the message shown."""
+
+    NO = ("careers@contoso.com", "An update on your application", 6, "Unfortunately, we have decided not to move forward with your application.")
+    YES = ("dana@contoso.com", "Next steps", 6, "We'd love to schedule an interview with you. What times work this week?")
+    SHOP = ("shop@contoso.com", "Your monthly statement is ready", 12, "Your statement for October is ready to view in your account.")
+    LATER = ("news@contoso.com", "Hello from Contoso", 20, "A short hello from all of us.")
+
+    def read(self, *messages):
+        box = [mail(sender, subject, date=f"Fri, 06 Nov 2026 {hour:02}:30:00 +0000", body=body) for sender, subject, hour, body in messages]
+        return self.scan(*box)
+
+    def shown(self, job):
+        """The subject of the message To do and the panel show, held to be the same one, and how many wait."""
+        state = server.build_state(self.conn, CFG)
+        orders = [o for o in state["orders"] if o["kind"] == "Possible reply" and o["job_id"] == job]
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        if reply is None:
+            self.assertEqual(orders, [])
+            return None
+        self.assertEqual(len(orders), 1)
+        self.assertIn(reply["detail"], orders[0]["detail"])
+        return reply["detail"].split(" | ")[1].removeprefix("Subject: "), reply["count"]
+
+    def dismiss(self, job, **body):
+        server.apply_action(self.conn, job, {"action": "dismiss_reply", **body}, CFG)
+
+    def test_mail_that_answers_leads_mail_that_says_nothing(self):
+        for name, messages, first in (
+            ("a no, then the shop", (self.NO, self.SHOP), self.NO),
+            ("a yes, then the shop", (self.YES, self.SHOP), self.YES),
+            ("the shop first", (self.SHOP[:2] + (1,) + self.SHOP[3:], self.NO), self.NO),
+            ("two answers, the newest", (self.NO, self.YES[:2] + (9,) + self.YES[3:], self.SHOP), self.YES),
+            ("two that say nothing, the newest", (self.SHOP, self.LATER), self.LATER),
+        ):
+            with self.subTest(name):
+                job = self.applied()
+                self.read(*messages)
+                self.assertEqual(self.shown(job), (first[1], len(messages)))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_the_rejection_is_marked_as_one(self):
+        self.applied()
+        self.read(self.NO, self.SHOP)
+        order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Possible reply")
+        self.assertTrue(order["detail"].startswith("Looks like a rejection. "), order["detail"])
+        self.assertEqual(order["reply_kind"], "rejection")
+
+    def test_dismiss_settles_the_message_it_names_and_the_next_shows(self):
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        both = self.replies(job)
+        self.dismiss(job, reply=next(line for line in both if "statement" in line))
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+        self.dismiss(job, reply=next(line for line in both if "update" in line))
+        self.assertIsNone(self.shown(job))
+        self.read(self.NO, self.SHOP)  # The next check meets both again.
+        self.assertIsNone(self.shown(job))
+
+    def test_dismiss_that_names_none_settles_the_one_shown(self):
+        # A page open since before the update sends no message.
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        self.dismiss(job)
+        self.assertEqual(self.shown(job), (self.SHOP[1], 1))
+
+    def test_a_second_tabs_dismiss_leaves_the_next_message(self):
+        job = self.applied()
+        self.read(self.NO, self.SHOP)
+        line = next(line for line in self.replies(job) if "statement" in line)
+        self.dismiss(job, reply=line)
+        self.dismiss(job, reply=line)
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reply_dismissed'").fetchone()[0], 1)
+
+    def test_a_message_not_on_the_job_is_refused(self):
+        job, other = self.applied(), self.applied(company="Initech")
+        self.read(self.NO)
+        for wrong in ("From nobody", "", 3, None, ["x"]):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.dismiss(job, reply=wrong)
+        with self.assertRaises(ValueError):
+            self.dismiss(other, reply=self.replies(job)[0])
+        self.assertEqual(self.shown(job), (self.NO[1], 1))
+
+    def test_a_dismissal_already_on_record_still_settles_all_before_it(self):
+        for note in ("", "Only their shop"):
+            with self.subTest(note=note):
+                job = self.applied()
+                self.read(self.NO, self.SHOP)
+                store.log_event(self.conn, job, store.REPLY_DISMISSED, note)
+                self.assertIsNone(self.shown(job))
+                self.read(self.NO, self.SHOP, self.LATER)
+                self.assertEqual(self.shown(job), (self.LATER[1], 1))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_logging_what_it_says_settles_them_all(self):
+        for kind in ("reply", "rejected"):
+            with self.subTest(kind=kind):
+                job = self.applied()
+                self.read(self.NO, self.SHOP, self.LATER)
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind}, CFG)
+                self.assertIsNone(self.shown(job))
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+
+    def test_a_dismissal_on_one_job_leaves_the_same_mail_on_another(self):
+        one, two = self.applied(title="Firmware Engineer"), self.applied(title="Test Engineer")
+        self.read(self.NO)
+        self.dismiss(one, reply=self.replies(one)[0])
+        self.assertIsNone(self.shown(one))
+        self.assertEqual(self.shown(two), (self.NO[1], 1))
+
+
+class GhostedByTheBoardCheck(InboxBase):
+    """#747: a posting often comes down when the interviews begin. An application the board check marks ghosted is still
+    watched, mail is read before anything is marked, and no status the board check sets settles a reply."""
+
+    INVITED = ("dana@contoso.com", "Next steps", "We'd love to schedule an interview with you. What times work this week?")
+
+    def ago(self, days, hours=0):
+        return datetime.now(UTC) - timedelta(days=days, hours=hours)
+
+    def gone(self, applied=30, down=15, **kw):
+        """An application sent `applied` days ago whose posting came down `down` days ago, as I applied records one."""
+        job = self.add(company="Contoso", source_id=f"gone-{applied}-{down}", **kw)
+        store.set_status(self.conn, job, "applied")
+        at = self.ago(applied).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ?, posting_closed_at = ? WHERE id = ?",
+                          (at, at, self.ago(down).isoformat(timespec="seconds"), job))
+        self.conn.execute("UPDATE events SET ts = ? WHERE job_id = ?", (at, job))
+        self.conn.commit()
+        return job
+
+    def invited(self, days, hours=0):
+        return mail(self.INVITED[0], self.INVITED[1], date=format_datetime(self.ago(days, hours)), body=self.INVITED[2])
+
+    def board_check(self, *messages, trouble=None):
+        """One board check, its boards already read, with this in the mailbox, or `trouble` reading it."""
+        def check(conn, cfg):
+            return inbox.run(conn, FAR_FUTURE_LOOKBACK, self.creds, lambda creds: FakeImap(messages, login_error=trouble))
+        stats = {"postings": 1, "sources": 1, "new": 0, "failed": 0}
+        with mock.patch.object(discover, "run", return_value=stats), mock.patch.object(mailcheck, "check", check):
+            tasks._sweep(self.conn, CFG, tasks.begin(self.conn, tasks.SWEEP))
+        self.conn.execute("UPDATE tasks SET finished_at = ?", (store.now(),))
+        return stats
+
+    def status(self, job):
+        return store.get_job(self.conn, job)["status"]
+
+    def shown(self, job):
+        return (server.job_detail(self.conn, job, CFG)["possible_reply"] or {}).get("kind")
+
+    def put_away(self, job):
+        """Out of the way of the next case, which adds the same job again."""
+        self.conn.execute("UPDATE jobs SET status = 'withdrawn', source_id = 'old-' || id WHERE id = ?", (job,))
+
+    def ghosted_line(self, job):
+        return self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'ghosted' ORDER BY id DESC", (job,)).fetchone()[0]
+
+    def test_mail_is_read_before_the_job_is_marked(self):
+        job = self.gone()
+        stats = self.board_check(self.invited(0, 5))
+        self.assertEqual((self.status(job), self.shown(job), stats["ghosted"]), ("applied", "response", 0))
+
+    def test_an_invitation_shows_whenever_it_came(self):
+        # Dated before the job was marked but only read after, and dated after it was marked.
+        for name, days in (("before", 3), ("the same day", 0)):
+            with self.subTest(name):
+                job = self.gone()
+                self.assertEqual(self.board_check()["ghosted"], 1)
+                self.assertEqual(self.status(job), "ghosted")
+                self.board_check(self.invited(days))
+                self.assertEqual((self.status(job), self.shown(job)), ("ghosted", "response"))
+                order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job)
+                self.assertEqual((order["kind"], order["drawer"]), ("Possible reply", "overview"))
+                self.put_away(job)
+
+    def test_it_still_shows_once_the_posting_returns(self):
+        for name, read_first in (("read while ghosted", True), ("read after", False)):
+            with self.subTest(name):
+                job = self.gone()
+                self.board_check()
+                if read_first:
+                    self.board_check(self.invited(0, 1))
+                discover._reopen_if_closed(self.conn, store.get_job(self.conn, job), store.now())
+                self.conn.execute("UPDATE jobs SET posting_closed_at = NULL WHERE id = ?", (job,))
+                self.assertEqual(self.status(job), "applied")
+                self.board_check(self.invited(0, 1))
+                self.assertEqual(self.shown(job), "response")
+                self.assertEqual(len(self.replies(job)), 1)
+                self.put_away(job)
+
+    def test_reopen_keeps_the_mail_it_was_pressed_over(self):
+        # Reopen is the first button on a ghosted job, and it says nothing about what the mail said.
+        job = self.gone()
+        self.board_check()
+        self.board_check(self.invited(0, 1))
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.assertEqual((self.status(job), self.shown(job)), ("applied", "response"))
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "rejected"}, CFG)
+        server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+        self.assertIsNone(self.shown(job))  # What the rejection settled stays settled.
+
+    def test_a_status_of_yours_still_settles_and_ends_the_watch(self):
+        job = self.gone()
+        self.board_check()
+        self.board_check(self.invited(0, 1))
+        store.set_status(self.conn, job, "ghosted", "I gave up on this one")
+        self.assertIsNone(self.shown(job))
+        self.board_check(self.invited(0, 1), mail("sam@contoso.com", "Hello again", date=format_datetime(self.ago(0))))
+        self.assertIsNone(self.shown(job))
+
+    def test_mail_you_settled_before_it_was_marked_stays_settled(self):
+        job = self.gone()
+        note = self.invited(20)
+        self.board_check(note)
+        server.apply_action(self.conn, job, {"action": "dismiss_reply", "reply": self.replies(job)[0]}, CFG)
+        self.assertEqual(self.board_check(note)["ghosted"], 1)
+        self.board_check(note)
+        self.assertIsNone(self.shown(job))
+
+    def test_mail_from_before_you_applied_is_still_ignored(self):
+        job = self.gone()
+        self.board_check()
+        self.board_check(self.invited(40))
+        self.assertEqual(self.replies(job), [])
+
+    def test_the_reply_and_the_rejection_can_be_logged_from_it(self):
+        for kind, status in (("reply", "responded"), ("rejected", "rejected")):
+            with self.subTest(kind=kind):
+                job = self.gone()
+                self.board_check()
+                self.board_check(self.invited(0, 1))
+                server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind}, CFG)
+                self.assertEqual((self.status(job), self.shown(job)), (status, None))
+                self.put_away(job)
+
+    def test_a_job_is_marked_on_its_day_when_mail_fails_and_says_when_it_was_last_read(self):
+        # The day To do names is the day it happens, so trouble with the mailbox never holds it back.
+        read = self.ago(4)
+        for name, last_ok, said in (("read before", read.isoformat(timespec="seconds"), f"Mail was last read on {read.astimezone():%b} {read.astimezone().day}."),
+                                    ("never read", None, "Mail hasn't been read yet.")):
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM source_status")
+                self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error) VALUES (?, ?, ?, ?, 'Login refused')",
+                                  (inbox.SOURCE_KEY, "Email replies", store.now(), last_ok))
+                job = self.gone()
+                order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job)
+                self.assertTrue(order["detail"].endswith(said), order["detail"])
+                self.assertEqual(self.board_check(trouble="Login refused")["ghosted"], 1)
+                self.assertIn(said, self.ghosted_line(job))
+                self.assertTrue(store.ghosted_by_board_check(self.conn, job))
+                self.board_check(self.invited(0, 1))  # And once mail can be read again, the invitation shows.
+                self.assertEqual(self.shown(job), "response")
+                self.put_away(job)
+
+    def test_nothing_is_said_of_mail_that_was_read_or_was_never_set_up(self):
+        job = self.gone()
+        self.board_check()
+        self.assertNotIn("ail ", self.ghosted_line(job))
+        self.put_away(job)
+        other = self.gone()
+        self.creds.unlink()
+        with mock.patch.object(inbox, "CREDENTIALS_PATH", self.creds):
+            self.conn.execute("DELETE FROM source_status")
+            self.assertNotIn("ail ", next(o for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == other)["detail"])
+            self.board_check()
+        self.assertNotIn("ail ", self.ghosted_line(other))
+
+    def test_the_command_that_reads_only_the_boards_settles_the_same_way(self):
+        read = self.ago(4)
+        self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok) VALUES (?, ?, ?, ?)",
+                          (inbox.SOURCE_KEY, "Email replies", read.isoformat(timespec="seconds"), read.isoformat(timespec="seconds")))
+        job = self.gone()
+        stats = {"postings": 1, "sources": 1, "new": 0, "failed": 0, "new_ids": []}
+        with mock.patch.object(discover, "run", return_value=stats), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.cmd_discover.__wrapped__(cli.argparse.Namespace(only=None, fresh=False, max_minutes=1, json=True, scheduled=False), self.conn)
+        self.assertEqual((self.status(job), json.loads(out.getvalue())["ghosted"]), ("ghosted", 1))
+        self.assertIn("Mail was last read on", self.ghosted_line(job))
+
+    def test_a_subject_naming_the_ghosted_job_goes_to_it_alone(self):
+        ghost = self.gone(title="Firmware Engineer")
+        self.board_check()
+        live = self.applied(title="Test Engineer", applied_at=self.ago(9).isoformat(), status_changed_at=self.ago(9).isoformat())
+        self.board_check(mail("dana@contoso.com", "Interview for Firmware Engineer", date=format_datetime(self.ago(0, 1)), body=self.INVITED[2]))
+        self.assertEqual((len(self.replies(ghost)), len(self.replies(live))), (1, 0))
+
+    def test_the_panel_offers_both_logs_on_a_ghosted_job(self):
+        found = shutil.which("node")
+        if not found:
+            self.skipTest("node isn't installed")
+        app = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        at = app.index("function replyBlock(")
+        code = """const h = (tag, props, ...kids) => tag === "button" ? [`<${kids.join("")}>`] : kids.flat(9).filter(Boolean);
+const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
+const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismissReply = () => ({});
+""" + app[at:app.index("\n}\n", at) + 3]
+        for status, kind, want in (("ghosted", "response", ["Log the reply", "Log the rejection", "Dismiss"]),
+                                   ("ghosted", "", ["Log the reply", "Log the rejection", "Dismiss"]),
+                                   ("ghosted", "rejection", ["Log the rejection", "Encouraged", "Log the reply", "Dismiss"]),
+                                   ("applied", "response", ["Log the reply", "Dismiss"]), ("applied", "", ["Dismiss"]),
+                                   ("applied", "rejection", ["Log the rejection", "Encouraged", "Dismiss"])):
+            with self.subTest(status=status, kind=kind):
+                job = json.dumps({"id": 1, "status": status, "possible_reply": {"kind": kind, "detail": "From x", "count": 1}})
+                run = subprocess.run([found, "-e", f"{code}\nconsole.log(JSON.stringify(replyBlock({job}).flat(9)));"], capture_output=True,
+                                     text=True, encoding="utf-8", check=True)
+                self.assertEqual([text[1:-1] for text in json.loads(run.stdout) if str(text).startswith("<")], want)
+
+
+class TheExchangeSoFar(unittest.TestCase):
+    """The Replied page's exchange leaves out what you dismissed, as the server reads the same timeline."""
+
+    @staticmethod
+    def thread(*events):
+        """The subjects of the mail `repliedThread` shows for a timeline given oldest first, run in node."""
+        found = shutil.which("node")
+        if not found:
+            raise unittest.SkipTest("node isn't installed")
+        page = (Path(server.__file__).parent / "static" / "stages" / "replied.js").read_text(encoding="utf-8")
+        pieces = [page[page.index(start):page.index(end, page.index(start)) + len(end)] for start, end in (
+            ("function repliedMail(", "\n}\n"), ("const REPLIED_SETTLES", "]);\n"), ("function repliedThread(", "\n}\n"))]
+        detail = {"events": [{"ts": "2026-11-06T10:00:00+00:00", "kind": kind, "detail": line} for kind, line in reversed(events)]}
+        code = "\n".join([*pieces, f"console.log(JSON.stringify(repliedThread({json.dumps(detail)}).filter((e) => e.mail).map((e) => e.mail.subject)));"])
+        return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+    def test_a_dismissal_takes_out_what_it_settled(self):
+        line = lambda subject: f"From a@contoso.com | Subject: {subject} | Date: 2026-11-06 16:30 UTC"
+        one, two = ("reply_detected", line("One")), ("reply_detected", line("Two"))
+        for name, dismissed, shown in (("names one", line("One"), ["Two"]), ("names none", "", []), ("a note of yours", "Not for me", [])):
+            with self.subTest(name):
+                self.assertEqual(self.thread(("applied", ""), one, two, ("reply_dismissed", dismissed), ("responded", "")), shown)
 
 
 class ReplySetup(InboxBase):
