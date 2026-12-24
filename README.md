@@ -12,7 +12,7 @@ I built this for my own job search. Every morning it reads company job boards, r
 
 Pyrite is fool's gold. The name covers both halves of the job: telling real openings from listings that only look like them, and stopping a draft that only looks true.
 
-The interesting problem isn't generating a resume. It's that a language model will happily write a confident, plausible, false one. So the model isn't trusted to police itself. A deterministic fact checker stands between every draft and "ready to send", and it can't be talked out of its answer. Pyrite calls it the assay, after the test that tells gold from fool's gold.
+The interesting problem isn't generating a resume. It's that a language model will happily write a confident, plausible, false one. So the model isn't trusted to police itself. A deterministic fact checker stands between every draft and "ready to send", and it can't be talked out of its answer. Pyrite calls it the assay, after the test that tells gold from fool's gold. Its general checks come from [Drillcore](#supported-by-drillcore).
 
 ![The dashboard: the rail of views with a count at each stage, the status line, the key numbers, and the to-do list under the field report](docs/screenshots/dashboard.png)
 
@@ -68,6 +68,17 @@ No model is involved in any of those verdicts, so there's nothing to persuade. T
 
 It has limits that I don't paper over. It works from patterns, so it can't catch a true fact twisted into a false impression, or a real number attached to the wrong claim. In a cover letter, a skill that isn't in the fact bank only draws a warning, since a letter talks about the role in its own words. That's why a human reads every draft.
 
+## Supported by Drillcore
+
+The general half of the assay comes from [Drillcore](https://github.com/3DTHNeal/drillcore), another project of mine. It keeps the sources behind a set of research notes, checks the notes against them and checks drafts against the notes, with no model in the verdict. The [`assay`](tools/assay/__init__.py) package it shares with Pyrite holds numbers, links and specialist terms to whatever evidence it's given, which here is your fact bank. It also reads text past its disguises and tells a denial from a claim.
+
+- **What it catches above.** The numbers, the link, the blank and the unknown terms are caught by Drillcore's checks.
+- **What's Pyrite's own.** The inflated title and the changed job line are caught by [`checks.py`](tools/pyrite/checks.py), which adds the resume rules: titles, roles, employers, dates, wins and page limits. It also finds the codename and the three unsupported claims, from the example's own list of patterns. Drillcore's code helps there with a name in disguise and with a claim that's denied, and this draft has neither. `checks.py` decides what blocks and what only warns.
+- **How it gets here.** The assay began in this repository and moved to Drillcore in November 2026, when that needed it too. Pyrite carries a copy, so there's nothing more to install. The copy is pinned: a test fails on any edit made here, and it changes only by a pull request that mirrors it again, so it can be behind Drillcore. The last two of the [probe's](docs/technique.md#measure-the-gate) 97 lines to be stopped were stopped by a change made there.
+- **What it doesn't do here.** Pyrite doesn't run Drillcore's source checks, so nothing goes out to confirm that your fact bank is true. Drillcore has no part in judging postings either: the ranking and the ghost job flags are Pyrite's own.
+
+[What comes from Drillcore](docs/inside-architecture.md#what-comes-from-drillcore) lists every part Pyrite uses, two small ones outside the fact check included.
+
 ## How it works
 
 ```mermaid
@@ -97,7 +108,7 @@ The split is deliberate. Everything that can be a rule is a rule, which keeps it
 
 **The AI has a narrow lane, and the code builds the walls.** The daily run is [`daily.py`](tools/pyrite/daily.py), not a free-roaming agent. The code does every step that changes anything: it records verdicts, makes folders, builds documents and runs the assay. Claude is started once per posting to judge it, with no tools at all, and once per application to write it, able to read only that application's folder and change only its three files. It never gets a shell or web access, so it can't apply, send mail, fetch a URL or edit the fact bank, whatever a posting tells it. Only the assay marks a draft ready, no command or button sets that by hand, and a draft that changes after it passed is flagged until it's checked again. The field report is written by the code from what the run did, so no posting can word it.
 
-**The gate is measured, not asserted.** A probe adds 94 fabricated lines, one at a time, to the example's passing resume and letter. The first run stopped 60. Every miss became a test, and the assay stops 88 now, with the 6 left listed as limits. The probe runs with the tests and fails if a count moves. [Keeping an agent honest on hard data](docs/technique.md) has the technique and the numbers.
+**The gate is measured, not asserted.** A probe adds 97 fabricated lines, one at a time, to the example's passing resume and letter. The first run stopped 60 of the 94 there were then. Every miss became a test, and the assay stops 97 now. Another 16 lines sit in the limits the guide lists, such as a real number on the wrong claim, and all of them get through. The probe runs with the tests and fails if a count moves. [Keeping an agent honest on hard data](docs/technique.md) has the technique and the numbers.
 
 **Rewriting on request doesn't widen that lane.** The dashboard's Refresh resume button starts a Claude Code run in [`refresh.py`](tools/pyrite/refresh.py). That run reads a posting from the internet, so it gets no tools at all: no shell, no web access and nothing that writes. It hands the rewrite back as its closing message, and the code writes only that draft's resume and notes. It can't run the assay either. The assay runs after it stops, and if the rewrite still fails after three tries, the earlier draft goes back.
 
