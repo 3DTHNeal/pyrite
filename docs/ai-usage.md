@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · Inside: [How the AI usage review is checked](inside-ai-usage.md)
 
-More and more jobs ask how you use AI. The AI usage review answers from evidence rather than from your own say-so: Pyrite counts how you use AI tools from records you name, Claude writes its judgment of those figures, and every line of that judgment is checked against them. Its short fact lines can then go on a resume, a letter or an answer, but only for a job that asks for AI skills. Find it on the Profile tab, under **About you › AI usage review**, or with `pyrite ai-usage`.
+More and more jobs ask how you use AI. The AI usage review answers from evidence rather than from your own say-so: Pyrite counts how you use AI tools from records you name, Claude writes its judgment of those figures, and every line of that judgment is checked against them. Its short fact lines can then go on a resume, a letter or an answer, but only for a job that asks for AI skills. Find it on the Profile tab, under **Resumes and gaps › AI usage review**, or with `pyrite ai-usage`.
 
 The example workspace has one, for its fictional candidate, so the demo shows a review that's sealed and in use.
 
@@ -17,7 +17,7 @@ The review comes in two steps, each a file under `profile/ai-usage/`:
 
 ## What it reads, and what it never copies
 
-Nothing is read unless you name it, under `[ai_usage]` in `profile/search.toml`. Set the three lists on the Profile tab, under **What the evidence is counted from** in **About you › AI usage review**, or write them by hand:
+Nothing is read unless you name it, under `[ai_usage]` in `profile/search.toml`. Set the three lists on the Profile tab, under **What the evidence is counted from** in **Resumes and gaps › AI usage review**, or write them by hand:
 
 ```toml
 [ai_usage]

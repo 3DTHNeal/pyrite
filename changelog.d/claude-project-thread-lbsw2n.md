@@ -1,0 +1,16 @@
+### Changed
+
+- Profile's overview shows every section on one sheet, so all of them fit a desktop window. Once setup is done, only a section that needs you or a required one that isn't set has a label. **Gaps to answer** and what follows it are under a heading of their own, **Resumes and gaps**.
+- On a wide window, a Profile section's form and what's beside it use the width. **Test a location**, **Your prospects** and **Test a sentence** sit beside the form they answer to.
+- Settings lists its sections down the side, as Profile does, or in one box on a narrow window. Short panels go two to a row where there's room.
+- **Go to** finds Where you'll work by "miles", "commute" or "remote", Name and contact by "phone", "email" or "address", and Dealbreakers by "salary".
+
+### Fixed
+
+- On a short window, the list beside a Profile section opened at its top with the last sections out of sight, even the one you were in.
+- **What comes first**, **What to avoid** and **Schedule and mail** in that list open their Settings section, not a page that only points there, and Back returns to the section you left. With edits not saved it asks first. On a narrow window, the box of sections says which are in Settings.
+- Leaving Profile for another view and coming straight back dropped an edit made just before.
+- An edit refused because its file had changed, as after a save on Settings, showed as **No changes**. It shows as unsaved, and leaving the section or reloading the page asks first.
+- Profile's list of notes was headed **Needs you · 0**, and its sections were marked as needing you. A list of notes alone is headed **Worth knowing**, and a note marks no section.
+- Beside a job's pinned panel, a Profile section's form was squeezed to a narrow strip by the notes beside it, which now go under it.
+- On a phone, the Sources table and Generic resume's **Lean towards** box no longer run off the screen.
