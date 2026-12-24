@@ -74,7 +74,7 @@ SIZES: tuple[dict[str, str], ...] = (
     {"id": "yes", "label": "Closed", "help": "You've done it. It needs the fact that shows it."},
     {"id": "talk_past", "label": "Can talk past", "help": "What you've done is close enough to carry it in an interview."},
     {"id": "partial", "label": "Partial gap", "help": "You've done part of it, and part is missing."},
-    {"id": "no", "label": "Complete gap", "help": "You haven't done it. It goes under Unsupported, so drafts say so plainly."},
+    {"id": "no", "label": "Complete gap", "help": "You haven't done it. Drafts say so plainly and never claim it."},
 )
 NOT_A_GAP = {"id": "dismissed", "label": "N/A",
              "help": "Not a real gap. Drafts still can't claim it, and it's no longer counted or asked about."}
@@ -291,10 +291,15 @@ def _about(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> 
 
 
 def answer_for(found: Group, rows: list[dict[str, Any]], others: Container[str] = ()) -> dict[str, Any] | None:
-    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too. One
-    given to another gap that's still listed, by the ids in `others`, is only ever that one's."""
+    """The answer given to this group, or else the latest that's about it, matched by words, so a new wording of an answered
+    gap counts too. Where that one was given to another gap that's still listed, by the ids in `others`, it's only ever
+    that one's, and there's none: an older answer to a third gap would say what neither of you did."""
+    own = next((row for row in reversed(rows) if row.get("id") == found.id), None)
+    if own:
+        return own
     wordings = [gap.tokens for gap in found.gaps]
-    return next((row for row in reversed(rows) if _about(row, found.id, wordings) and (row.get("id") == found.id or row.get("id") not in others)), None)
+    latest = next((row for row in reversed(rows) if _about(row, found.id, wordings)), None)
+    return latest if latest and latest.get("id") not in others else None
 
 
 def _unsupported(facts: str) -> list[str]:

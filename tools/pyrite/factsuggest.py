@@ -6,7 +6,7 @@ only thing it's given is that text, fenced as data. It must hand back one JSON o
 any other shape is refused whole and nothing is shown. Each line it proposes must quote, word for word, the passage of
 the text it rests on, and the line may say no more than its quote: a number, name or specialist term the quote
 doesn't have, or a quote too short to tie the line to anything, and the line is dropped. A line whose words are the
-quote's may still turn them round. Where the sentence it rests on seems to deny it, give it to someone else or have its
+quote's may still turn them round. Where the sentence it rests on seems to deny it, only hope or plan for it, give it to someone else or have its
 two numbers the other way round, it's shown with a warning (#787). Those are a few plain rules, so the page asks the person to
 read each line against its quote. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
 with its diff and History, and the assay still judges every draft against what was saved.
@@ -134,6 +134,7 @@ DENIERS = [r"\b(?:not|never|no|without|cannot|yet\s+to)\b", r"n['’]t\b"]
 # Where a sentence of the person's text ends. A line break inside one is only how the text was wrapped.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n(?!\s*[a-z])")
 SENTENCE_REACH = 600
+MAX_MENTIONS = 20  # Of one word in one sentence, which only a pasted wall of text reaches.
 WORD = re.compile(r"[A-Za-z][\w'’-]*")
 # Verbs a fact often opens with whose past isn't the verb with an ending.
 PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "ran": "run", "made": "make", "taught": "teach",
@@ -144,7 +145,82 @@ PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "
 # What may stand between two figures that one line goes from and to: "9 days to 4", "4 days from 9", "9 days down to under 4".
 TO = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?\s+(?:down\s+|up\s+)?to(?:\s+(?:about|around|under|over|just))?\s+[$£€]?|\s*(?:→|->)\s*[$£€]?", re.I)
 FROM = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?,?\s+(?:down\s+|up\s+)?from(?:\s+(?:about|around|under|over|just))?\s+[$£€]?", re.I)
+# What a sentence may say of a thing you haven't done, before the words for it. A wish, or what might have been:
+UNREAL = re.compile(
+    r"\bwish(?:ed|es|ing)?\b(?!\s+list)|\bif\s+only\b|\bif\s+(?:I|we)\b(?!\s+(?:remember|recall|count|may)\b)"
+    r"|\b(?:could|would|should|might|must)(?:['’]ve|a|\s+(?:\w+ly\s+)?have)\b|['’]d\s+(?:\w+ly\s+)?have\b"
+    r"|\b(?:pretend|imagine|suppose|as\s+(?:if|though)|like\s+(?:I|we)|let['’]?s\s+say|what\s+if)\b", re.I)
+# What you mean to do, hoped to do or didn't finish. "I planned and ran it" and "I wanted to learn it, so I ran one" say you did.
+TO_COME = re.compile("|".join((
+    # "want to", "was going to", "my goal is to". Not "I read to the team", or "about to the letter".
+    r"\b(?:want|wanna|hop(?:e|ed|es|ing)|plan|intend|aim|aspir(?:e|ed|es|ing)|mean|meant|offer|try|tried"
+    r"|attempt|prepar(?:e|ed|ing)|long|dream"
+    r"|need|supposed|scheduled|ready|eager|keen|about|going|learning|goal|ambition|idea|intention|next\s+step|like|love|prefer|yet)"
+    r"(?:s|ed|ned|ing|ning)?(?:\s+(?:is|was|has\s+(?:always\s+)?been|would\s+be))?(?:\s+[\w'’]+){0,2}?\s+to\b(?!\s+(?:a|an|the|my|our)\b)",
+    r"\b(?:gonna|wanna)\b", r"\bplan(?:s|ned|ning)?\s+on\b", r"\bplans\s+for\b", r"\bconsider(?:ed|ing|s)?\b", r"\bclose\s+to\b",
+    r"\b(?:think(?:ing)?|thought|dream(?:t|ed|ing)?|read(?:ing)?|heard|learning|learn)\s+(?:up\s+)?(?:about|of|on|how)\b",
+    r"\binterest(?:ed)?\s+in\b", r"\blook(?:ed|ing)?\s+forward\s+to\b",
+    r"['’]ll\b", r"\b(?:I|we|it|they)\s+(?:will|shall|won['’]?t|may|might|should|can|could|would)\b",
+    r"['’]d\s+(?:like|love|prefer|rather)\b", r"['’]d\s+(?:\w+ly\s+)?$",
+    r"\b(?:goals?|plans?|dreams?|hopes?|idea)\s+(?:is|was|had\s+been)\b",
+    # "My to-do list: run one".
+    r"\b(?:goals?|plans?|dreams?|wish(?:es)?|to-?dos?|list|next(?:\s+(?:up|steps?))?|someday|some\s+day)\s*(?::|is|are)\s+(?:to\s+)?(?:[\w'’]+\s+){0,3}$",
+    # Right before a thing rather than a verb: "I want more Kubernetes".
+    r"\b(?:want(?:s|ed)?|hop(?:e|ed|ing)|plan(?:ned|ning)?|need|love|like)\s+(?:(?:some|more|an?|the|my|own)\s+){0,3}$")), re.I)
+# A verb after "to" or in "-ing" says nothing was done by itself, so it needs one of these before it: "my job was to run",
+# "I was responsible for running", "I spent a year running".
+TO_DO = re.compile(r"\bto\s+(?:\w+ly\s+)?(?:[\w-]+(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+))*$", re.I)
+DID_TO = re.compile(r"\b(?:had|used|got|managed|began|begun|started|continued|came|helped|learned|learnt|asked|hired|brought|chosen|picked|appointed|promoted"
+                    r"|tasked|trusted|assigned|told|paid|job|role|work|task|duty|responsibility|assignment|enough)(?:\s+[\w'’]+){0,3}?\s+to\b", re.I)
+DID_ING = re.compile(r"(?:^|[,;:(]|\b(?:by|while|when|am|is|are|was|were|been|spent|spend|for|of|in|from|after|before|through|on|years?|months?|weeks?|hours"
+                     r"|time|experience|started|began|kept|continued|enjoy(?:ed)?|loved?|job|role|work(?:ed)?|busy|included?|involved|includes|involves|remember"
+                     r"|and|or)|['’](?:m|ve\s+been))\s*(?:\w+ly\s+)?$", re.I)
+# What you doubt or won't claim: "I don't think I ran it", "I wouldn't say I led it", "I hope I ran it well".
+DOUBTED = re.compile(r"\b(?:doubt|hope)\s+(?:that\s+)?(?:I|we)\b|(?:n['’]?t|\b(?:not|cannot|never))\s+(?:\w+ly\s+)?(?:think|say|claim|believe|call|pretend|sure"
+                     r"|certain|someone|somebody|one)\b"
+                     r"|\b(?:hardly|barely|unable|lack(?:ed|ing)?|hopefully|promised|agreed|signed\s+up|volunteered"
+                     r"|talked\s+about|discussed|proposed|recommended|suggested|pitched)\b", re.I)
+# And what takes it back after: "..., but I declined", "..., just kidding", "... in my dreams".
+UNSAID = re.compile(r"\b(?:but|and)\s+(?:then\s+)?(?:(?:I|we)\s+)?(?:declined|refused|said\s+no|turned\s+(?:it|them)\s+down|passed\s+on\s+it)\b"
+                    r"|\b(?:just\s+)?(?:kidding|joking)\b"
+                    r"|\bin\s+my\s+dreams\b|\bor\s+rather\s+(?:I\s+)?(?:wish|want|hope|plan)"
+                    r"|\ba\s+(?:bit\s+of\s+a\s+)?(?:stretch|lie|joke)\b|\b(?:not\s+(?:really|true)|never\s+did(?:\s+it)?)\b", re.I)
+# What you kept from, unless you did it "by" the thing the line says.
+KEPT_FROM = re.compile(r"\b(?:avoid(?:ed|ing)?|skipp(?:ed|ing)|declin(?:ed|ing)|refus(?:ed|ing)|turn(?:ed|ing)\s+down|pass(?:ed|ing)\s+(?:on|up)"
+                       r"|miss(?:ed|ing)\s+out\s+on"
+                       r"|stopp(?:ed|ing)\s+short\s+of|rul(?:ed|ing)\s+out|g[ai]v(?:e|en|ing)\s+up\s+on|put\s+off|postpon(?:ed|ing)|cancell?(?:ed|ing)"
+                       r"|fail(?:ed|ing)?\s+to"
+                       r"|instead\s+of|rather\s+than)\b", re.I)
+BY = re.compile(r"\bby\s+(?:\w+ly\s+)?$", re.I)
+NEARLY = re.compile(r"\b(?:almost|nearly|all\s+but)\s+$", re.I)
+# "Running X is something I've always wanted to do", "X would be a dream", "X is next".
+WISHED_AFTER = re.compile(
+    r"^[^.;:!?]{0,80}?\b(?:(?:is|was|are|has\s+(?:always\s+)?been|would\s+be|sounds)\b[^.;:!?]{0,60}?"
+    r"\b(?:want(?:ed)?|wish|hop(?:e|ed|ing)|plan(?:ned|ning)?|like\s+to|love\s+to"
+    r"|intend(?:ed)?|goal|dream|next|to-?do|list|ambition)\b|would\s+be\b)", re.I)
+# "Running X isn't something I've done", "X? I never have".
+NOT_AFTER = re.compile(r"^[^.;:!]{0,80}?(?:\b(?:is|was)(?:n['’]?t|\s+not)\s+(?:something|a\s+thing|anything|what|one)\b"
+                       r"|\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:never|not|haven['’]?t|didn['’]?t|don['’]?t)\b)", re.I)
+LATER = re.compile(r"^[^,.;:!?]*\b(?:next\s+(?:year|month|week|quarter|spring|summer|fall|autumn|winter)|someday|some\s+day)\b", re.I)
+NONE_OF_IT = re.compile(r"^\s+(?:exactly\s+|absolutely\s+)?(?:no|zero|none|nobody|no\s+one|nothing|neither)\b", re.I)
+# Where what comes next is said of its own: "..., so I ran one", "... and I led it". "I wish, I'd say, I had" isn't.
+OF_ITS_OWN = re.compile(r";|\s[-–]\s|—|\b(?:but|however|although|though|whereas|because|since)\b"
+                        r"|(?:,|\b(?:so|and|then))\s*(?:(?:so|and|then|later|\w+ly)\s+){0,2}(?:I|we)\b(?!['’]d\b|\s+(?:had|could|would|were)\b)", re.I)
+AND_ME = re.compile(r"\b(?:my|our|the)\s+(?:\w+\s+)?\w+\s+and\s+I\b", re.I)
+AND_THEN = re.compile(r"(?:,|\b(?:and|then|so))\s+(?:(?:then|later|\w+ly)\s+)?$", re.I)
+CAN_SAY = re.compile(r"(?<!wish )\b(?:I|we)\s+can\s+(?:\w+ly\s+)?say\b(?:\s+that)?", re.I)
+# Words set between commas: "I haven't, to be honest, run one".
+ASIDE = re.compile(r",\s*(?:to\s+be\s+(?:honest|fair|clear)|honestly|frankly|sadly|unfortunately|admittedly|actually|personally|really|so\s+far"
+                   r"|as\s+yet|yet|as\s+of\s+now"
+                   r"|looking\s+back|in\s+hindsight|I['’]m\s+afraid|I\s+admit|if\s+I['’]m\s+honest)\s*,", re.I)
+SAID_OF_YOU = re.compile(r"\b(?:I|we)\b", re.I)
+AND_I_DID = re.compile(r"(?:[,;:.]|\s[-–]|—|\b(?:and|but|so|then))\s*(?:(?:and|but|so|then|later|\w+ly)\s+){0,2}(?:I|we)\s+(?:\w+ly\s+)?"
+                       r"(?:did|have\s+(?:since|done))\b(?!\s+not\b)(?:\s+(?:it|that|so|just\s+that|both|since))?"
+                       r"\s*(?:$|[.,;!]|\b(?:in|at|for|last|later|once|twice)\b)", re.I)
+IT = re.compile(r"\s+(?:it|one|that|this|them|mine|both|two)\b", re.I)
 DENIED = "Check this one: your words may say you didn't do it."
+WISHED = "Check this one: your words may say you hoped or planned to, not that you did."
+UNDONE = (DENIED, WISHED)
 NOT_YOURS = "Check this one: your words may say someone else did it."
 SWAPPED = "Check this one: its two numbers may be the wrong way round."
 
@@ -182,11 +258,57 @@ def _denies(sentence: str, start: int, end: int) -> bool:
     """Whether the sentence denies what it says at [start:end], as the assay reads a denial, or with a negative of the
     verb, however far before it in the clause. One that is taken back, as in "..., but now I do", doesn't."""
     before, after = sentence[max(0, start - claims.DENIAL_WINDOW):start], sentence[end:end + claims.DENIAL_WINDOW]
-    before = DID_AFTER_ALL.sub(" ", before)
+    before = ASIDE.sub(" ", DID_AFTER_ALL.sub(" ", before))
     plain = claims.NOT_A_NEGATIVE.sub(" ", before)
     denied = (checks._disclaimed(before, after, DENIERS) or re.search(NOT_DONE, claims.CLAUSE_BREAK.split(plain)[-1], re.I)
               or NOT_DONE_LIST.search(plain))
     return bool(denied) and checks._affirmed(sentence, start, end, DENIERS) is None
+
+
+def _taken_up(sentence: str, start: int, end: int, verb: str) -> bool:
+    """Whether what's hoped for at [start:end] is said later to be done: "..., and I did", "..., so I ran one"."""
+    after = sentence[end:end + claims.DENIAL_WINDOW]
+    if AND_I_DID.search(after):
+        return True
+    for again in WORD.finditer(after):
+        if _root(again.group(0)) == verb and again.group(0).lower() != sentence[start:end].lower() and IT.match(after, again.end()):
+            before = after[:again.start()]
+            if re.search(r"\b(?:I|we)\s+(?:\w+ly\s+)?$", before, re.I) or (AND_THEN.search(before) and not SOMEONE_ELSE.search(before)):
+                return True
+    return False
+
+
+def _hoped(sentence: str, start: int, end: int, verb: str, done: bool = False) -> bool:
+    """Whether the sentence only wishes for, plans, asks about or stops short of what it says at [start:end], rather than
+    saying you did it. `verb` is the root of the line's verb, for one taken up later, and `done` says the sentence opens
+    after a verb it does say you did."""
+    word = sentence[start:end].lower()
+    before, after = sentence[max(0, start - claims.DENIAL_WINDOW):start], sentence[end:end + claims.DENIAL_WINDOW]
+    plain = AND_ME.sub("we", DID_AFTER_ALL.sub(" ", CAN_SAY.sub(" ", ASIDE.sub(" ", before))))
+    lead = OF_ITS_OWN.split(plain)[-1]
+    past = word in PAST or word.endswith("ed")
+    # "I wanted to learn it and ran one": a verb in the past is no part of what you wanted to do.
+    apart = past and AND_THEN.search(lead)
+    yours = done or SAID_OF_YOU.search(before)
+    asked = sentence.rstrip().endswith("?") and not re.search(r"[,;:—]|\s[-–]\s", after)  # "..., does that count?" asks of something else.
+    unsaid = False
+    if _root(word) == verb and not past:
+        unsaid = not DID_TO.search(lead) if TO_DO.search(lead) else word.endswith("ing") and not DID_ING.search(lead)
+    hoped = (UNREAL.search(lead) or DOUBTED.search(lead) or UNSAID.search(after) or NEARLY.search(lead) or asked or unsaid
+             or (not apart and (TO_COME.search(lead) or (KEPT_FROM.search(lead) and not BY.search(lead))))
+             or (not past and LATER.search(after)) or (not past and not yours and WISHED_AFTER.search(after)))
+    return bool(hoped) and not _taken_up(sentence, start, end, verb)
+
+
+def _undone(sentence: str, start: int, end: int, verb: str, done: bool = False) -> str:
+    """What to say of a sentence that doesn't say you did what it names at [start:end], or ""."""
+    before, after = sentence[max(0, start - claims.DENIAL_WINDOW):start], sentence[end:end + claims.DENIAL_WINDOW]
+    if _denies(sentence, start, end) or NONE_OF_IT.search(after):
+        return DENIED
+    past = sentence[start:end].lower() in PAST or sentence[start:end].lower().endswith("ed")
+    if not past and not done and not SAID_OF_YOU.search(before) and NOT_AFTER.search(after) and not _taken_up(sentence, start, end, verb):
+        return DENIED
+    return WISHED if _hoped(sentence, start, end, verb, done) else ""
 
 
 def _someone_elses(sentence: str, start: int, end: int) -> bool:
@@ -253,8 +375,22 @@ def _warning(text: str, passage: str) -> str:
     best = max(found, key=alike)
     same = [m.span() for m in words if _root(m.group(0)) == _root(best.group(0))]
     # A line that says so itself says what the sentence does: "Did not lose a controller", "Was trained by my manager".
-    if _denies(sentence, *best.span()):
-        return "" if any(_denies(text, *span) for span in same) else DENIED
+    if undone := _undone(sentence, *best.span(), verb):
+        return "" if any(_undone(text, *span, verb) for span in same) else undone
+    # What it was done to may be only hoped for, or denied: "I ran X and want to learn Y" is no "Ran Y".
+    rest = best.end()  # What follows the verb is its own, so only words between the two can turn it round.
+    for root in longer - {verb, _root(best.group(0))}:
+        first = ""
+        for m in itertools.islice((m for m, other in said if other == root), MAX_MENTIONS):
+            own = at and m.start() > rest
+            undone = _undone(sentence[rest:m.end() + claims.DENIAL_WINDOW], m.start() - rest, m.end() - rest, verb, True) if own \
+                else _undone(sentence, *m.span(), verb)
+            if not undone:
+                break
+            first = first or undone
+        else:
+            if first and not any(_undone(text, *m.span(), verb) for m in words if _root(m.group(0)) == root):
+                return first
     if at and _someone_elses(sentence, *best.span()) and not any(
             _someone_elses(text, *span) or DONE_BY.match(text, span[1]) for span in same):
         return NOT_YOURS

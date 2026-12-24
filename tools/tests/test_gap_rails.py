@@ -7,7 +7,8 @@ from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import claude_code, cli, factsuggest, forms, gaps, profile, server
+from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, server
+from test_fact_suggest import DONE, UNDONE
 from test_gap_chat import FACT, SAID, Chat, reply
 from test_gap_sizes import SECTION, Sized
 
@@ -35,6 +36,22 @@ class Kept(Sized):
         gaps.forget("haskell")
         self.assertEqual((self.sizes()["zig"], self.sizes()["haskell"]), ("partial", "triage"))
         self.assertEqual(self.notes(), [("Zig", "Partial gap. Only a parser")])
+
+    def test_a_gaps_own_answer_comes_before_any_other(self):
+        def row(gap_id, answer, *words):
+            return {"id": gap_id, "label": gap_id, "answer": answer, "at": "2026-12-01T10:00:00+00:00", "keys": [sorted(words)]}
+
+        found = gaps.Group("team-size", "Team size", [gaps.Gap("a", 1, "Team size", "", "open", frozenset({"team", "size"}))])
+        own, renamed = row("team-size", "no", "team", "size"), row("size-of-team", "yes", "team", "size")
+        budget = row("team-budget", "no", "team", "size", "budget")
+        for rows, listed, wanted in (
+                ([own, renamed], (), own), ([renamed, own], (), own),
+                ([renamed], (), renamed), ([budget, renamed], (), renamed),
+                # The newest match is another listed gap's, so an older yes isn't taken in its place.
+                ([renamed, budget], ("team-budget",), None), ([budget, renamed], ("team-budget",), renamed),
+                ([renamed, budget, own], ("team-budget",), own)):
+            with self.subTest(rows=[r["id"] for r in rows], listed=listed):
+                self.assertEqual(gaps.answer_for(found, rows, {"team-size", *listed}), wanted)
 
     def test_two_gaps_with_one_name_are_told_apart_and_both_kept(self):
         self.notes_file("2026-12-a", ("Domain", "Data center power infrastructure."))
@@ -140,6 +157,28 @@ class Rails(Chat):
         for said in ((SAID, back), (back, SAID)):
             with self.subTest(first=said[0][:20]):
                 self.assertIn("Check this one", self.one(FACT, *said)["warning"])
+
+    def test_a_wish_a_plan_or_a_denial_never_becomes_a_fact(self):
+        for said, text in UNDONE:
+            with self.subTest(said=said):
+                found = self.say(reply({**FACT, "text": text, "quotes": [said]}), said)
+                self.assertEqual((found["proposals"], [row["why"] for row in found["left_out"]]), ([], [gapchat.NOT_DONE]))
+
+    def test_nor_when_the_agent_quotes_only_the_part_that_sounds_done(self):
+        said = "I wish I had run a Kubernetes cluster."
+        for before, quotes in (((), ["run a Kubernetes cluster"]), (("We talked about a Kubernetes cluster.",), ["a Kubernetes cluster"]),
+                               (("They have a Kubernetes cluster.",), ["have a Kubernetes cluster", "run a Kubernetes cluster"])):
+            with self.subTest(quotes=quotes):
+                self.assertEqual(self.say(reply({**FACT, "text": "Ran a Kubernetes cluster", "quotes": quotes}), *before, said)["proposals"], [])
+
+    def test_a_thing_you_did_is_still_proposed_beside_a_wish(self):
+        for said, text in DONE:
+            with self.subTest(said=said):
+                self.assertEqual(self.one({**FACT, "text": text, "quotes": [said]}, said)["text"], text)
+        # A wish in one message, and what you did about it in the next.
+        did = "I ran a Kubernetes cluster at home last year."
+        self.assertEqual(self.one({**FACT, "text": "Ran a Kubernetes cluster at home", "quotes": [did]},
+                                  "I'd love to run a Kubernetes cluster at work.", did)["warning"], "")
 
     def test_a_new_section_says_no_more_than_you_did(self):
         for title, kept in (("Led 40 engineers at NASA on Kubernetes", ""), ("Kubernetes", ""), ("Rust drivers", "Rust drivers"),

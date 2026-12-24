@@ -68,12 +68,13 @@ function gapChatPanel(ctx, { form, groups, changed }) {
 
   // ---- choosing ----
   const chooser = () => {
-    const triage = groups.filter((g) => g.size === "triage");
+    const triage = groups.filter((g) => g.size === "triage" && g.count >= found.ask_from);
+    const once = groups.filter((g) => g.size === "triage" && g.count < found.ask_from);
     const sized = groups.filter((g) => g.size !== "triage" && g.size !== "dismissed" && g.size !== "yes");
     // What you'd selected in the list, or the ones that come up most.
     if (!gapChat.gaps.length) {
       gapChat.gaps = (gapLook.picked.size ? groups.filter((g) => gapLook.picked.has(g.id)).slice(0, GAP_CHAT_MOST)
-        : (triage.length ? triage : sized).slice(0, GAP_CHAT_START)).map((g) => g.id);
+        : ([triage, once, sized].find((some) => some.length) || []).slice(0, GAP_CHAT_START)).map((g) => g.id);
     }
     const said = h("p", { class: "muted", "aria-live": "polite" });
     const go = h("button", { class: "btn primary", type: "button", onclick: () => {
@@ -97,12 +98,13 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         `${g.size === "triage" ? "" : `${gapLabel(found, g.size)}, `}${profileCount(g.count, "application")}`)));
     };
     const picked = (those) => those.some((g) => gapChat.gaps.includes(g.id));
-    const others = groups.filter((g) => !triage.includes(g) && !sized.includes(g) && gapChat.gaps.includes(g.id));
+    const others = groups.filter((g) => !triage.includes(g) && !once.includes(g) && !sized.includes(g) && gapChat.gaps.includes(g.id));
     fill(root,
       h("p", {}, "Your agent asks what you've really done, then proposes how big each gap still is. You take, edit or turn down each one, and nothing is saved until you save."),
       groups.length ? h("fieldset", { class: "gap-choose" }, h("legend", {}, "Which gaps to work on"),
         [...triage, ...others].map(box),
-        sized.length ? h("details", { open: !triage.length || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`), sized.map(box)) : null)
+        once.length ? h("details", { class: "gap-choose-once", open: picked(once) }, h("summary", {}, `Raised by only one application (${once.length})`), once.map(box)) : null,
+        sized.length ? h("details", { open: !(triage.length || once.length) || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`), sized.map(box)) : null)
         : h("p", { class: "muted" }, "There are no gaps to work on yet."),
       h("div", { class: "row" }, go, said),
       off ? h("p", { class: "muted" }, "The demo doesn't run Claude. In your own workspace, this works through your gaps with you.") : cost(),
@@ -158,7 +160,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
           state === "kept" ? pill("warn", "not saved yet") : state === "saved" ? pill("good", "saved") : state === "dropped" ? pill("", "turned down")
             : state === "old" ? pill("", "replaced") : null),
         state !== "kept" || !p.editing ? [
-          fact ? h("p", {}, `${now.size === "no" ? "Under Unsupported" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
+          fact ? h("p", {}, `${now.size === "no" ? "Listed as something drafts can't claim (Unsupported)" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
           now.note ? h("p", {}, "Note for the drafter: ", now.note) : null,
           p.quotes.length ? h("p", { class: "muted" }, "From your words: ", p.quotes.map((q) => `“${q}”`).join(" ")) : null,
           p.warning ? h("p", { class: "callout warn" }, p.warning) : null] : null,

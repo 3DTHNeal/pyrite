@@ -125,7 +125,7 @@ class ByHand(Page):
             return empty, chips, len(self.rows(page))
 
         empty, chips, shown = self.look(act)
-        self.assertIn("Nothing in triage", empty)
+        self.assertIn("No new gaps to size", empty)
         self.assertEqual((chips, shown), ({"triage": "0", "no": "1", "dismissed": "3"}, 3))
         self.assertEqual({(row["answer"], row["reason"]) for row in gaps.answers()}, {("dismissed", "Not skills")})
 
@@ -436,6 +436,26 @@ class WithTheAgent(Page):
         self.assertEqual(self.look(act), 1)
         self.assertIn("id: team-size", self.prompts[0])
         self.assertNotIn("id: rust", self.prompts[0])
+
+    def test_gaps_raised_once_are_folded_in_the_chats_list(self):
+        self.answers = [reply()]
+        travel = self.label("travel")
+
+        def act(page, dialogs):
+            page.click(".chip[data-mode=agent]")
+            fold = page.locator(".gap-choose-once")
+            first = page.locator(".gap-choice:visible").count(), fold.locator("summary").inner_text(), page.locator(".gap-choose input:checked").count()
+            fold.locator("summary").click()
+            fold.get_by_label(travel).check()
+            page.click(".chip[data-mode=hand]")
+            page.click(".chip[data-mode=agent]")
+            again = fold.get_by_label(travel).is_visible()  # One you chose is never hidden.
+            page.click("button:text-is('Start')")
+            page.wait_for_selector(".gap-said.agent")
+            return first, again
+
+        self.assertEqual(self.look(act), ((2, "Raised by only one application (1)", 2), True))
+        self.assertIn("id: travel", self.prompts[0])
 
     def test_words_that_look_like_markup_are_only_words(self):
         said = "<img src=x onerror=alert(1)> <b>bold</b>"

@@ -85,10 +85,10 @@ class Rails(Chat):
         # Neither half can be from the other side of the chat.
         self.assertEqual(self.say(reply(proposal), "I led the firmware team there.", "a few")["proposals"], [])
 
-    def test_a_fact_your_words_deny_is_marked(self):
+    def test_a_fact_your_words_deny_is_left_out(self):
         found = self.say(reply({**FACT, "text": "Shipped a CAN driver in Rust", "quotes": ["shipped a CAN driver in Rust"]}),
                          "I have never shipped a CAN driver in Rust.")
-        self.assertIn("didn't do it", found["proposals"][0]["warning"])
+        self.assertEqual((found["proposals"], [row["why"] for row in found["left_out"]]), ([], [gapchat.NOT_DONE]))
 
     def test_only_the_gaps_in_the_chat_can_be_touched(self):
         found = self.say(reply({**FACT, "gap": "travel"}, {**FACT, "gap": "made-up"}), SAID)

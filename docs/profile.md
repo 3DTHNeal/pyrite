@@ -38,7 +38,7 @@ Claude drafts fact lines from a resume or cover letter you already have. Paste i
 
 ![Import facts, with a box to paste a resume or letter into and a button to pick a file](screenshots/profile-import-facts.png)
 
-A line can still use its quote's words and turn them round, so three plain rules mark one with "Check this one" and show the whole sentence it's from: where your words may say you didn't do it ("I did not build the test rig myself"), where they may say someone else did ("My manager led the migration"), and where a line's two numbers go the other way round ("from 4 days to 9" for "from 9 days to 4"). They don't catch every wording, and now and then mark an honest line, so read each line before you keep it.
+A line can still use its quote's words and turn them round, so a few plain rules mark one with "Check this one" and show the whole sentence it's from: where your words may say you didn't do it ("I did not build the test rig myself"), where they may say you only hoped or planned to ("I wish I had led the migration"), where they may say someone else did ("My manager led the migration"), and where a line's two numbers go the other way round ("from 4 days to 9" for "from 9 days to 4"). They don't catch every wording, and now and then mark an honest line, so read each line before you keep it.
 
 Each suggestion shows its quote. **Keep** it as it is or edited into your own words, under the section you choose, or **Drop** it. The kept lines go through the usual save, with the diff first and History after, each with an id when your facts already use them (see [Binding numbers to facts](assay.md#binding-numbers-to-facts)), and a line that names something on Off limits is pointed out first. Nothing is written until you save, and the document isn't kept. Each run is counted under **Importing facts** on the [Claude usage](schedule.md#claude-usage) panel.
 
@@ -86,13 +86,13 @@ You may have done something you never thought to put in `facts.md`, and then eve
 
 ![Gaps to answer, with a chip for each size and two requirements in triage that two applications each raised](screenshots/profile-gaps.png)
 
-A new gap waits in **Triage** until you say how big it really is:
+A new gap waits in **Triage**, the list nobody has sized yet, until you say how big it really is:
 
 | Size | What it means | What it writes in `facts.md` |
 |---|---|---|
 | **Can talk past** | What you've done is close enough to carry it in an interview | A note for the drafter, and a fact if you give one |
 | **Partial gap** | You've done part of it, and part is missing | The same |
-| **Complete gap** | You haven't done it | A line under "Unsupported", in the gap's words or yours |
+| **Complete gap** | You haven't done it | A line under "Unsupported", the list of what drafts can't claim, in the gap's words or yours |
 | **Closed** | You've done it | The fact that shows it, or a note naming the one you already have |
 | **N/A** | It isn't a real gap, such as a choice about travel | A note. Drafts still can't claim it, and it's no longer counted or asked about |
 
@@ -107,13 +107,14 @@ A new gap waits in **Triage** until you say how big it really is:
 
 #### Work with my agent
 
-**Work with my agent** does the same in a chat, for up to 12 gaps at a time. Your agent, which is Claude Code, asks what you've done, a gap or two at a time, and one message of yours can cover several. When your words settle a gap it proposes a size, with the fact or the note to go with it, and you **Accept**, edit or **Turn down** each one. What you accept joins your unsaved changes, and nothing is written until you save.
+**Work with my agent** does the same in a chat, for up to 12 gaps at a time. The gaps raised by only one application are folded away under the ones that keep coming up. Your agent, which is Claude Code, asks what you've done, a gap or two at a time, and one message of yours can cover several. When your words settle a gap it proposes a size, with the fact or the note to go with it, and you **Accept**, edit or **Turn down** each one. What you accept joins your unsaved changes, and nothing is written until you save.
 
 Pyrite's own code holds the agent to this, whatever it says:
 
 - It has no tools and never sees your files. It's given the chat, the gaps you chose with what your notes said, and the lines of your fact bank about your work.
 - A new fact has to quote your messages word for word, and one with a number, name or term you didn't say is left out. A new section's title is held to the same.
-- It's marked for you to read when any message of yours may say that you didn't do it or that someone else did, when no one sentence of yours has all of it, or when its note names something you didn't. **Accept all** leaves the marked ones to you.
+- What you only wish for, plan or say you haven't done never becomes a fact. "I wish I had run one", "I'm going to run one" and "Have I run one?" are left out, and so is a sentence that could be read either way, such as "I would run one". Say it plainly, as in "I ran one at home", and the agent can use it.
+- It's marked for you to read when another message of yours may say that you didn't do it, when your words may say someone else did, when no one sentence of yours has all of it, or when its note names something you didn't. **Accept all** leaves the marked ones to you.
 - It can't close a gap or make it smaller with nothing to show, and can't call one complete or **N/A** unless you said something it can quote.
 - What the checks leave out is listed under its message, with why.
 

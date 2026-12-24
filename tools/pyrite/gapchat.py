@@ -9,7 +9,8 @@ What holds the agent is checked here, whatever it was told:
 
 - It can only speak to the gaps in the chat, and give one of the sizes in gaps.SIZES or N/A.
 - A new fact has to quote your messages, never its own, and may say no more than the quotes: a number, name or specialist
-  term they don't have, and it's left out. One your words seem to deny, or give to someone else, is marked (factsuggest).
+  term they don't have, and it's left out. So is one your words only wish for, plan or
+  deny. One they seem to give to someone else, or that you took back in another message, is marked (factsuggest).
 - A gap is only closed or made smaller on a new fact like that or on a line the fact bank already has, which it names by
   number, so it can't misquote one.
 - A complete gap or N/A has to quote you too, so neither is the agent's own guess.
@@ -44,6 +45,7 @@ REFUSED = "Claude's answer couldn't be read, so nothing came of it. Send it agai
 
 NOT_YOUR_WORDS = "The fact it proposed doesn't rest on your own words. Say it in a message, and it can use that."
 SAYS_MORE = "The fact it proposed says more than you did, such as a number or a name you didn't give."
+NOT_DONE = "Your words may say you hoped to, planned to or didn't, not that you did. If you did it, say so in a message, and it can use that."
 NO_FACT = "It gave no fact, new or already in your fact bank, to show for it."
 NO_NOTE = "It didn't say what's missing."
 NOT_SAID = "You hadn't said so."
@@ -183,20 +185,25 @@ def _an_answer(quote: str, said: list[str]) -> bool:
         _plain(quote).strip(" .!") == _plain(part) for message in said for part in re.split(r"[.,;:!?\n]+", message))
 
 
-def _check(text: str, said: list[str]) -> str:
+def _check(text: str, said: list[str]) -> tuple[str, bool]:
     """What to check in a new fact against everything you've said, or "": that you didn't take it back in another message, or
     say that someone else did it, and that one sentence of yours has it all, the verb it opens with too, so it doesn't join
-    what you said about two things."""
+    what you said about two things. And whether a sentence does have it all, as something you did."""
     opens = WORD.search(text)
     ours = {_root(word) for word in WORD.findall(text)}
     sentences = [part for message in said for part in SENTENCE_END.split(message) if part and part.strip()]
+    found, whole = [], []
     for sentence in sentences:
+        theirs = {_root(word) for word in WORD.findall(sentence)}
         # Only a sentence that's about the same thing, so a no to something else isn't read as a no to this.
-        if 2 * len(ours & {_root(word) for word in WORD.findall(sentence)}) >= len(ours) and (warned := _warning(text, sentence)):
-            return warned
-    whole = any(_rests_on(text, sentence) and (opens is None or _root(opens.group(0)) in {_root(word) for word in WORD.findall(sentence)})
-                for sentence in sentences)
-    return "" if whole else JOINED
+        warned = _warning(text, sentence) if 2 * len(ours & theirs) >= len(ours) else ""
+        found.append(warned)
+        if _rests_on(text, sentence) and (opens is None or _root(opens.group(0)) in theirs):
+            whole.append(warned)
+    done = any(warned not in factsuggest.UNDONE for warned in whole)
+    # Hoping for more in one message takes nothing from what you did in another.
+    taken_back = next((warned for warned in found if warned and not (done and warned == factsuggest.WISHED)), "")
+    return taken_back or ("" if done else JOINED), done
 
 
 class _LeftOut(Exception):  # Not an error: the page says why a proposal isn't shown.
@@ -239,7 +246,10 @@ def _proposal(item: dict[str, Any], said: list[str], facts: list[str], bank: str
     if not _rests_on(text, ". ".join(quotes)):
         raise _LeftOut(SAYS_MORE)
     looked = [factsuggest.caution(text, quote, source) for quote, source in zip(quotes, placed, strict=True)]
-    warning = next((warned for _, warned in looked if warned), "") or _check(text, said) or found["warning"]
+    checked, done = _check(text, said)
+    warning = next((warned for _, warned in looked if warned), "") or checked or found["warning"]
+    if not done and (checked in factsuggest.UNDONE or any(warned in factsuggest.UNDONE for _, warned in looked)):
+        raise _LeftOut(NOT_DONE)
     return {**found, "text": text, "section": _section(item.get("section"), "\n".join(said), bank), "warning": warning,
             "quotes": [shown for shown, _ in looked]}
 

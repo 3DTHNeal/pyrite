@@ -13,7 +13,7 @@ const GAP_NEW_SECTION = "\u0000new";
 // The states in the order they're shown: triage, the sizes that are still gaps, then what's settled.
 const gapStates = (found) => {
   const settled = ["yes", "dismissed"];
-  return [{ id: "triage", label: "Triage" }, ...found.sizes.filter((s) => !settled.includes(s.id)), ...found.sizes.filter((s) => settled.includes(s.id))];
+  return [{ id: "triage", label: "Triage", help: "New gaps, which nobody has sized yet." }, ...found.sizes.filter((s) => !settled.includes(s.id)), ...found.sizes.filter((s) => settled.includes(s.id))];
 };
 const gapLabel = (found, id) => (gapStates(found).find((s) => s.id === id) || { label: id }).label;
 
@@ -70,7 +70,7 @@ function gapEditor(ctx, group, a, { changed: tell, redraw, clear, done }) {
   }), size.help)];
   if (a.answer === "no") {
     parts.push(profileField("What you haven't done", typed("lack", { "aria-label": about("What you haven't done") }),
-      "Added under Unsupported in facts.md. To have the assay block it as a claim too, add it on Off limits."));
+      "Added under Unsupported in facts.md, the list of what drafts can't claim. To have the assay block it as a claim too, add it on Off limits."));
   } else if (a.answer !== "dismissed") {
     const lines = [...new Set([a.fact, group.fact, group.hint].filter(Boolean))];
     const how = [...lines.map((line, n) => [`line${n}`, `Already in your facts: ${line}`]), ["new", "A fact I'll write"],
@@ -152,7 +152,7 @@ profileStep("gaps", {
     const members = (group) => h("details", { class: "gap-notes" },
       h("summary", {}, `What the notes said (${profileCount(group.count, "application")})`),
       h("ul", {}, group.members.map((m) => h("li", {},
-        h("b", {}, m.title), " ", m.sent ? pill("", "sent") : null, m.kind === "silent" ? pill("info", "record silent") : null,
+        h("b", {}, m.title), " ", m.sent ? pill("", "sent") : null, m.kind === "silent" ? pill("info", "not in your facts") : null,
         h("p", { class: "muted" }, m.text)))));
 
     const pick = (group) => {
@@ -169,7 +169,7 @@ profileStep("gaps", {
     // What an answer kept, on one line.
     const kept = (group) => {
       const answer = group.answer;
-      if (!answer) return "Under Unsupported in your facts";
+      if (!answer) return "Under Unsupported in your facts, the list of what drafts can't claim";
       return [String(answer.at).slice(0, 10), (answer.lines || []).length ? `“${answer.lines[0]}”` : "", answer.reason || ""].filter(Boolean).join(" · ");
     };
 
@@ -207,7 +207,7 @@ profileStep("gaps", {
             a || triage || !group.answer || group.size === "no" ? null : h("button", { class: "btn small", type: "button", disabled: off, "aria-label": `Back to triage: ${group.label}`,
               onclick: (e) => reopen(group, e.currentTarget) }, "Back to triage")),
           triage ? null : h("p", { class: "muted gap-kept" }, kept(group)),
-          triage && silent ? h("small", { class: "muted" }, `In ${silent} of them the notes say the record is only silent, so you may have done it.`) : null,
+          triage && silent ? h("small", { class: "muted" }, `In ${silent} of them the notes only say your facts don't mention it, so you may have done it.`) : null,
           triage && group.hint ? h("small", {}, h("b", {}, "Your facts may already cover this: "), group.hint) : null,
           folded ? h("div", { class: "row" }, h("span", {}, "To ", h("b", {}, gapLabel(found, a.answer)), a.note ? `: ${a.note}` : ""),
             h("button", { class: "btn small", type: "button", "aria-label": `Edit ${group.label}`, onclick: () => { a.folded = false; draw("select"); } }, "Edit"),
@@ -223,6 +223,7 @@ profileStep("gaps", {
 
     // ---- the list ----
     const chips = h("div", { class: "chip-row", role: "group", "aria-label": "Show gaps that are" });
+    const meaning = h("p", { class: "muted gap-meaning" }); // What the size on show means, in plain words.
     const bulk = h("div", { class: "gap-bulk" });
     const list = h("div", { class: "gap-list" });
     const inFilter = () => groups.filter((g) => g.size === gapLook.filter);
@@ -290,7 +291,7 @@ profileStep("gaps", {
       const once = inFilter().filter(rare).length;
       const none = gapLook.filter !== "triage" ? "None of your gaps are this size now."
         : !found.applications ? "No application has notes yet. Each tailored draft lists its gaps there, and the ones that recur show up here."
-        : once ? "Nothing in triage has come up in more than one application." : "Nothing in triage. A gap new to your notes will show up here.";
+        : once ? "No new gap has come up in more than one application." : "No new gaps to size. A gap new to your notes will show up here.";
       fill(list, rows.length ? rows.map(row) : h("p", { class: "muted" }, none),
         once ? h("div", {}, h("button", { class: "btn small gap-once", type: "button", "aria-expanded": String(gapLook.once), onclick: () => {
           gapLook.once = !gapLook.once;
@@ -299,7 +300,7 @@ profileStep("gaps", {
           list.querySelector(".gap-once").focus();
         } }, gapLook.once ? "Hide the gaps raised once" : `Show ${profileCount(once, "gap")} raised by one application`)) : null);
     };
-    const drawAll = () => { drawChips(); drawBulk(); drawList(); };
+    const drawAll = () => { drawChips(); meaning.textContent = gapStates(found).find((s) => s.id === gapLook.filter).help; drawBulk(); drawList(); };
 
     // ---- the two ways to work ----
     const modes = h("div", { class: "chip-row", role: "group", "aria-label": "How to work on them" });
@@ -314,7 +315,7 @@ profileStep("gaps", {
       if (gapLook.mode === "agent") fill(body, gapChatPanel(ctx, { form, groups, changed }));
       else {
         drawAll();
-        fill(body, chips, bulk, list);
+        fill(body, chips, meaning, bulk, list);
       }
     };
     renderMode();
@@ -326,7 +327,7 @@ profileStep("gaps", {
           + "Gaps are grouped by their wording, and each shows what the notes said, so check a group is one question before you answer it."),
         modes, body, error, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "The sizes"),
-        h("dl", { class: "gap-sizes" }, h("div", {}, h("dt", {}, gapLabel(found, "triage")), h("dd", {}, "New, and waiting for you.")),
+        h("dl", { class: "gap-sizes" }, h("div", {}, h("dt", {}, gapLabel(found, "triage")), h("dd", {}, "New. Say how big each one really is, or that it isn't a gap.")),
           gapStates(found).slice(1).map((s) => h("div", {}, h("dt", {}, s.label), h("dd", {}, s.help)))),
         h("p", { class: "muted" }, "Drafts you haven't sent that list the gap are flagged on the to-do list for rework. Sent applications are records and stay as they are.")),
     };

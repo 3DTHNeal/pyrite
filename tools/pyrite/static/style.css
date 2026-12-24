@@ -864,7 +864,7 @@ html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .gap-list { display: grid; gap: 8px; }
 .gap-row, .gap-proposal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; overflow-wrap: anywhere; }
 .gap-head h3 { margin: 0; min-width: 0; }
-.gap-kept { margin: 0; font-size: 13px; }
+.gap-kept, .gap-meaning { margin: 0; font-size: 13px; }
 .gap-editor { border-top: 1px solid var(--line); padding-top: 10px; }
 .gap-editor select { width: 100%; min-width: 0; }
 .gap-bulk { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
