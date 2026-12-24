@@ -37,7 +37,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, employer_forms, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, sent_copies, source_bytes, source_text, unreadable
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -556,7 +556,7 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
     texts: dict[str, str] = {}
     for rel, data in raw.items():
         try:
-            texts[rel] = _decode(data or b"")
+            texts[rel] = refuse_nuls(ROOT / rel, _decode(data or b""))
         except UnicodeDecodeError as err:
             raise unreadable(ROOT / rel, err) from None
     parts = [source_body(rel, texts[rel]) for rel in guard["approved_sources"] if raw[rel] is not None]
