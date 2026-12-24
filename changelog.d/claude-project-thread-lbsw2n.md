@@ -14,3 +14,4 @@
 - Profile's list of notes was headed **Needs you · 0**, and its sections were marked as needing you. A list of notes alone is headed **Worth knowing**, and a note marks no section.
 - Beside a job's pinned panel, a Profile section's form was squeezed to a narrow strip by the notes beside it, which now go under it.
 - On a phone, the Sources table and Generic resume's **Lean towards** box no longer run off the screen.
+- Settings refused every save under **Cities and industries** while there was no industry, so a new workspace couldn't add its first city or change the points, and the last industry couldn't be removed.
