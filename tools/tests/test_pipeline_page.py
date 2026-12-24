@@ -37,7 +37,8 @@ class Pipeline(Browser):
 class CardWidth(Pipeline):
     def test_nothing_on_a_card_is_cut_off_with_its_longest_marks(self):
         self.add(source_id="1", company="Larkspur Instrumentation", title="Principal Electromechanical Instrumentation Engineer",
-                 status="shortlisted", fit="strong", score=88, flags=json.dumps(LONGEST), location_kind="local")
+                 status="shortlisted", fit="strong", score=88, flags=json.dumps(LONGEST), location_kind="local",
+                 description="")  # No text to read the flags from again, so these stay.
         ready = self.job("Tidewater Sensors", RESUME)
         self.conn.execute("UPDATE jobs SET flags = ?, description = '', score = 83, fit = 'good' WHERE id = ?", (json.dumps(LONGEST), ready))
         self.conn.commit()

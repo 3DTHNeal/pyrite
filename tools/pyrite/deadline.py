@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hosts, nearby, pay, score
+from .util import PER_POSTING
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -388,7 +389,7 @@ def day_first(text: str, place: str = "", places: tuple[str, ...] = (), link: st
     return _day_first(text or "", place or "", nearby._stamp("place"), tuple(places), link or "")
 
 
-@lru_cache(maxsize=5000)
+@lru_cache(maxsize=PER_POSTING)
 def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[str, ...] = (), link: str = "") -> bool:
     if place:
         # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
@@ -708,7 +709,7 @@ def _unsettled(place: str, _places: tuple[str, float]) -> bool:
     return False
 
 
-@lru_cache(maxsize=5000)
+@lru_cache(maxsize=PER_POSTING)
 def _written_out(place: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...],
                  _places: tuple[str, float]) -> tuple[str, str]:
     """`written_out`'s place, without and with `states`."""
@@ -873,7 +874,7 @@ def in_posting(description: str, today: date | None = None, place: str = "",
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
 # part of the key, as `day_first` reads it.
-@lru_cache(maxsize=5000)
+@lru_cache(maxsize=PER_POSTING)
 def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float],
                 yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
     by_day: bool | None = None

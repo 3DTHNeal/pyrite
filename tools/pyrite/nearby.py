@@ -27,7 +27,7 @@ import threading
 import unicodedata
 import urllib.error
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -105,6 +105,8 @@ _lock = threading.Lock()
 # Why each list's last download failed, by the file it would be kept in, while this program runs. A list that isn't
 # here was only tried and failed when it's in this, or a check of the boards says so (`discover.PLACES_MISSING_SINCE`).
 _failed: dict[str, str] = {}
+# What `one_look` holds, for the thread that opened it.
+_look = threading.local()
 
 
 class Unavailable(Exception):
@@ -120,7 +122,7 @@ def path(kind: str = "place") -> Path:
 
 
 def have(kind: str = "place") -> bool:
-    return path(kind).is_file()
+    return bool(_stamp(kind)[1])
 
 
 def normalize(name: str) -> str:
@@ -257,14 +259,32 @@ def failed(kind: str = "place") -> bool:
     return not have(kind) and str(path(kind)) in _failed
 
 
+@contextlib.contextmanager
+def one_look() -> Iterator[None]:
+    """Within this, each list's file is looked at once and the answer kept, for work that reads the place of every job:
+    asking the disk for each is slow with thousands of them (#791). Only around work that downloads no list."""
+    outer = getattr(_look, "stamps", None)
+    _look.stamps = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _look.stamps = outer
+
+
 def _stamp(kind: str) -> tuple[str, float]:
     """The kept list and when it last changed, so a fresh download, or another workspace's list, is read afresh. The
     time is 0 when there's none."""
+    held = getattr(_look, "stamps", None)
+    if held is not None and kind in held:
+        return held[kind]
     file = path(kind)
     try:
-        return str(file), file.stat().st_mtime
+        found = str(file), file.stat().st_mtime
     except OSError:
-        return str(file), 0.0
+        found = str(file), 0.0
+    if held is not None:
+        held[kind] = found
+    return found
 
 
 @lru_cache(maxsize=2)
@@ -445,6 +465,17 @@ def towns(location: str) -> list[tuple[str, str]]:
     return found
 
 
+def names_nowhere(location: str) -> bool:
+    """Whether a posting's place names nowhere: nothing, or only the words boards put round a place and the US, as
+    "Hybrid" and "On-site, United States" do."""
+    return len(location) <= MAX_ALONE and not any(map(_said, _LISTED.split(location)))
+
+
+def _said(place: str) -> list[str]:
+    """What one place says, in its parts, without the words boards put round one (`_NOT_NAME`) and the US."""
+    return [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+
+
 @lru_cache(maxsize=5000)
 def towns_alone(location: str) -> tuple[str, ...]:
     """The town each place a posting lists names, as it's compared, when none of them says more than a town, which may
@@ -456,7 +487,7 @@ def towns_alone(location: str) -> tuple[str, ...]:
     for place in _LISTED.split(location):
         if not place.strip():
             continue
-        parts = [part for part in map(_clean, _PARTS.split(_undot(place))) if part and not _COUNTRY.match(part)]
+        parts = _said(place)
         if len(parts) != 1 or not _town_name(parts[0]):
             return ()
         found.append(_town_name(parts[0]))

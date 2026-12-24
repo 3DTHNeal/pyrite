@@ -170,9 +170,16 @@ def pay_is_yours(conn, job) -> bool:
                                            (job["id"],)).fetchone() is not None
 
 
+def text_is_yours(conn, job) -> bool:
+    """Whether a board's posting came with no text, or has what you pasted in for it, which you can change again (#808)."""
+    return not (job["description"] or "").strip() or conn.execute(
+        "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
+
+
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
-    """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay when
-    the posting gave none. Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
+    """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay or its
+    text when the posting gave none. One that can move the score has the job scored again, so text pasted into a posting
+    that came with none gives it its place in line (#808). Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
     from . import postings  # Here, since postings records what it adds through this module.
     from . import score as scoring
 
@@ -185,7 +192,8 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
         value = _clean(field, raw)
         if (job[field] or None) == (value or None):
             continue
-        if not added_by_you(job) and not (field == "closes_on" or (field == "comp" and pay_is_yours(conn, job))):
+        if not added_by_you(job) and not (field == "closes_on" or (field == "comp" and pay_is_yours(conn, job))
+                                              or (field == "description" and text_is_yours(conn, job))):
             raise ValueError(f"{EDITABLE[field]} comes from the board's posting, so it can't be changed here. "
                              "A board's posting takes only what the board left out, such as a closing date.")
         if field == "url" and value:
@@ -199,12 +207,15 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
         changes[field] = value
     if not changes:
         return []
-    if any(field in changes for field in SCORED) and added_by_you(job):
+    if any(field in changes for field in SCORED):
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
-        verdict = scoring.evaluate(merged["title"], merged["location"], "", merged["description"], cfg, merged["company"], added=True,
-                                   link=merged["url"])
-        changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
-                       flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
+        verdict = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
+                                   merged["company"], added=True, link=merged["url"])
+        # A board's posting whose title or place your settings no longer take keeps its score, as a rescore leaves it.
+        moved = verdict.location_kind == scoring.ELSEWHERE != job["location_kind"]
+        if added_by_you(job) or (verdict.track and not moved):
+            changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
+                           flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job_id))
     lines = []
     for field, label in EDITABLE.items():

@@ -35,6 +35,8 @@ from . import (
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import (
     BOARD_FIELDS,
+    JUDGE_SAID,
+    JUDGE_TRIES,
     apply_triage,
     document_names,
     ensure_folder,
@@ -49,7 +51,7 @@ from .pipeline import (
     ready_to_send,
     worth_a_look,
 )
-from .store import ROOT, UnreadableFile, get_job, log_event, now, shorten
+from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, log_event, now, shorten, unclear_verdicts
 
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
@@ -222,7 +224,15 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
         return None  # Moved on meanwhile, or nothing to read. An empty posting is left for you.
     reply = _ask(conn, job_id, "triage", claude_code.command(claude, [], cfg), triage_prompt(job, marks, history), deadline)
     verdict = parse_verdict(reply)
-    if not verdict or get_job(conn, job_id)["status"] != "new":
+    if not verdict:
+        claude_code.mark_failed(conn, reply)
+    if get_job(conn, job_id)["status"] != "new":
+        return None
+    if not verdict:
+        last = unclear_verdicts(conn).get(job_id, 0) + 1 >= JUDGE_TRIES
+        log_event(conn, job_id, NO_VERDICT, JUDGE_SAID["verdict"] if last else
+                  "Claude's answer held no single verdict, so this posting wasn't judged. The next run asks again.")
+        conn.commit()
         return None
     apply_triage(conn, job_id, *verdict, verdict_advice(reply))
     conn.commit()
@@ -456,7 +466,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
              send_first: tuple[str, str, bool, int] | None, not_judged: int = 0, not_written: list[str] | None = None,
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None,
-             not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "") -> str:
+             not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "", unclear: list[str] | None = None,
+             yours: list[str] | None = None, near: int = 0) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
@@ -470,17 +481,26 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     whose next try your limit left for the next run, which needn't be fixed by hand. `rewriting` are those a rewrite you
     started had when their turn came (#616). `not_tried` is how many drafts were
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
-    as dealbreakers.held_said() puts it (#606)."""
+    as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
+    run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
+    of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
+    there adds (#756)."""
     parts = []
     total = sum(judged.values())
     if total:
         parts.append(f"Judged {_count(total, 'new posting')}: {judged['strong']} strong, {judged['good']} good, "
                      f"{judged['stretch']} a stretch and {judged['skip']} skipped.")
+        if near:
+            parts.append(f"Of those, {near} {'was' if near == 1 else 'were'} in your area.")
     elif not unjudged and not held_back:
         parts.append("No new postings to judge.")
     if unjudged:
         why = ", since Claude failed," if not_judged == unjudged else f" ({not_judged} since Claude failed)" if not_judged else ""
         parts.append(f"{_count(unjudged, 'posting')} couldn't be judged{why} and {'is' if unjudged == 1 else 'are'} still on the radar.")
+    if unclear:
+        parts.append(f"Claude gave no clear verdict on {claude_code.some(unclear)}, so the next run asks again.")
+    if yours:
+        parts.append(f"Left to you to judge, since Claude can't: {claude_code.some(yours)}. To do says why.")
     parts.append(dealbroken)
     send = ""
     if send_first:
@@ -538,6 +558,19 @@ def headline(judged: int, ready: int, blocked: int, not_written: int, why: str =
     return f"{why}; {', '.join(parts)}" if why else ", ".join(parts)
 
 
+def _named(job: Any) -> str:
+    return f"{job['company']} ({job['title']})"
+
+
+def _say_no_text(conn, yours: list[dict[str, Any]]) -> None:
+    """Put on the timeline of each prospect with no text, once, that Claude can't judge it and what to do about it (#808)."""
+    said = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (NO_TEXT,))}
+    for job in yours:
+        if job["judge_skip"] == "text" and job["id"] not in said:
+            log_event(conn, job["id"], NO_TEXT, JUDGE_SAID["text"])
+    conn.commit()
+
+
 def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], claude: str, report) -> list[dict[str, Any]] | None:
     """Date the skills these postings ask years of that the table doesn't know, and queue again with what was learned.
     Returns None when there was nothing to look up. A failed lookup costs only itself: the run goes on without it."""
@@ -565,7 +598,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, RUN_KINDS)
-    judged, unjudged = dict.fromkeys(FITS, 0), 0
+    judged, unjudged, near = dict.fromkeys(FITS, 0), 0, 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
     errors: list[str] = []
     not_judged, worked = 0, 0
@@ -576,6 +609,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         report(f"Passed on {_count(len(passed), 'posting')} whose deadline has gone by.")
     found = queue(conn, cfg)
     waiting = found["to_triage"]
+    _say_no_text(conn, found["yours"])
+    tries = unclear_verdicts(conn)
     skipped = budget.skipped()
     if skipped:
         # The last 7 days already made as many calls as you allow in a week, so this run makes none (#562).
@@ -615,12 +650,16 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             worked += 1
         if fit:
             judged[fit] += 1
+            near += job["location_kind"] == "local" and signals.near_points(cfg) > 0
         else:
             unjudged += 1
 
     # Asked again, since judging has just shortlisted more.
     found = queue(conn, cfg)
     drafts = found["to_tailor"]
+    again = unclear_verdicts(conn)
+    left = {job["id"] for job in found["yours"]}
+    unclear = [_named(job) for job in waiting if again.get(job["id"], 0) > tries.get(job["id"], 0) and job["id"] not in left]
     ready: list[str] = []
     blocked: list[str] = []
     not_written: list[str] = []
@@ -682,7 +721,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     held = dealbreakers.held_said([{**dict(get_job(conn, job_id)), "dealbreakers": why} for job_id, why in found["why_held"].items()])
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back, retrying,
-                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "")
+                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near)
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
