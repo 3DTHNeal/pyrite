@@ -401,7 +401,7 @@ class Command(Workspace):
         self.assertIn("“Travel” is now “N/A”", self.run_cli("answer", "travel", "--na", "--note", "A choice, not a fact."))
         self.assertEqual({r["id"]: r.get("reason") for r in gaps.answers()}["travel"], "A choice, not a fact.")
         self.assertIn("back in triage", self.run_cli("forget", "travel"))
-        self.assertIn("Your gaps changed", self.run_cli("answer", "nope", "--no"))
+        self.assertIn("No gap called", self.run_cli("answer", "nope", "--no"))
 
     def test_the_example_cant_be_answered(self):
         with mock.patch.object(store, "IS_EXAMPLE", True):

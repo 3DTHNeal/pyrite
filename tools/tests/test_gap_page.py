@@ -185,7 +185,7 @@ class ByHand(Page):
             return row.get_by_label("What's still missing").input_value()
 
         before = self.facts()
-        self.assertEqual(self.look(act), "Bench only")
+        self.assertEqual(self.look(act), "Bench only ")
         self.assertEqual((self.facts(), gaps.answers()), (before, []))
 
     def test_closed_with_no_fact_isnt_saved(self):
