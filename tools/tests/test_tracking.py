@@ -509,6 +509,43 @@ class ReaddedAsApplied315(Dated):
         self.add(source_id="w3", url="https://jobs.example.com/view?source=7")
         self.assertIsNone(postings.tracked_by_url(self.conn, "https://jobs.example.com/view?source=8"))
 
+    WORKDAY = "https://brightwater.wd1.myworkdayjobs.com/careers/job/Madison-WI/Controls-Lead_R-1001"
+    LEVER = "https://jobs.lever.co/brightwater/6d1c2f0e-1111-4a4a-9b9b-000000000001"
+    ASHBY = "https://jobs.ashbyhq.com/Brightwater%20Motion/6d1c2f0e-2222-4a4a-9b9b-000000000002"
+
+    def test_a_postings_apply_page_is_the_same_posting_in_either_order(self):
+        # #866: added again from the address bar while applying, a job became a second application.
+        for number, (posting, apply) in enumerate((
+                (self.WORKDAY, f"{self.WORKDAY}/apply"), (self.WORKDAY, f"{self.WORKDAY}/apply/applyManually?source=LinkedIn"),
+                (self.WORKDAY, f"{self.WORKDAY.replace('/careers/', '/en-US/careers/')}/apply/autofillWithResume/"),
+                ("https://wd1.myworkdaysite.com/recruiting/brightwater/careers/job/Madison-WI/Controls-Lead_R-1001",
+                 "https://wd1.myworkdaysite.com/en-US/recruiting/brightwater/careers/job/Madison-WI/Controls-Lead_R-1001/apply"),
+                (self.LEVER, f"{self.LEVER}/apply"), (self.LEVER, f"{self.LEVER}/apply/?lever-source=LinkedIn"),
+                (self.LEVER.replace("jobs.", "jobs.eu."), f"{self.LEVER.replace('jobs.', 'jobs.eu.')}/apply"),
+                (self.ASHBY, f"{self.ASHBY}/application"), (self.ASHBY, f"{self.ASHBY}/application?utm_source=x"))):
+            for first, second in ((posting, apply), (apply, posting)):
+                with self.subTest(first=first, second=second):
+                    self.conn.executescript("DELETE FROM events; DELETE FROM jobs")
+                    job = self.add(source_id=f"p{number}", company="Brightwater Motion", title="Controls Lead", url=first)
+                    made = server.add_posting(self.conn, CFG, {"company": "Brightwater Motion, Inc.", "title": "Controls Lead", "url": second})
+                    self.assertEqual((made["id"], made.get("existing")), (job, True))
+
+    def test_only_an_apply_page_is_taken_for_its_posting(self):
+        other = self.WORKDAY.replace("Controls-Lead_R-1001", "Learn-to-Apply_R-1002")
+        for number, (one, two) in enumerate((
+                (self.WORKDAY, other), (f"{self.WORKDAY}/apply", f"{other}/apply"), (self.LEVER, f"{self.LEVER[:-1]}9/apply"),
+                (self.ASHBY, f"{self.ASHBY[:-1]}9/application"),
+                # A title, a place or a board of that name is no apply page, and nor is another site's.
+                (other, other.removesuffix("-Apply_R-1002")), ("https://jobs.lever.co/apply", "https://jobs.lever.co"),
+                (self.WORKDAY.replace("Madison-WI", "apply"), self.WORKDAY.rsplit("/", 2)[0]),
+                ("https://jobs.lever.co/apply/6d1c2f0e", "https://jobs.lever.co/6d1c2f0e"), (self.LEVER, f"{self.LEVER}/application"),
+                ("https://jobs.example.com/roles/7", "https://jobs.example.com/roles/7/apply"),
+                ("https://evil.example/jobs.lever.co/brightwater/7", "https://evil.example/jobs.lever.co/brightwater/7/apply"))):
+            with self.subTest(one=one, two=two):
+                self.conn.execute("DELETE FROM jobs")
+                self.add(source_id=f"d{number}", url=one)
+                self.assertIsNone(postings.tracked_by_url(self.conn, two))
+
     def test_a_parameter_that_names_the_posting_still_tells_two_apart(self):
         # A careers page that shows a board's posting by ?gh_jid=, or any other parameter, is another posting per value.
         first = self.add(source_id="a", url="https://careers.acme.example/jobs?gh_jid=101&utm_source=x")

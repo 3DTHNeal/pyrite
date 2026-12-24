@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
-from support import Base, local_noon
+from support import Base, local_noon, page_code
 
 from pyrite import cli, interviews, outlook, server, settings, store, tracking, worksearch
 from test_job_panel import Panel
@@ -943,13 +943,62 @@ class Switch(Base):
         self.assertFalse(state["work_search_on"])
         self.assertIsNone(state["work_search"])
         self.assertFalse([o for o in state["orders"] if o["kind"] == "Work search"])
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        app = page_code()
         self.assertTrue("work_search_on" in app)
 
     def test_settings_has_the_switch(self):
         from pyrite import options
         field = options.FIELDS["work_search.claiming"]
         self.assertEqual((field["kind"], field["default"]), ("switch", True))
+
+
+class OnRecordTwice(Base):
+    """#866: one posting, tracked as two jobs before its apply page was known for it, counts as two applications on a
+    record you may certify. The two are named, and nothing is merged or taken off by itself."""
+    LINK = "https://brightwater.wd1.myworkdayjobs.com/careers/job/Madison-WI/Controls-Lead_R-1001"
+
+    def applied(self, number, day, url, **kw):
+        return self.add(source_id=str(number), company="Brightwater Motion", title="Controls Lead", status="applied",
+                        applied_at=local_noon(day), url=url, **kw)
+
+    def twice(self):
+        return [[item["id"] for item in pair] for pair in worksearch.view(self.conn, config(), THURSDAY)["twice"]]
+
+    def test_a_pair_is_named_until_one_is_taken_off(self):
+        first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
+        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+        found = worksearch.view(self.conn, config(), THURSDAY)
+        self.assertEqual(sum(week["count"] for week in found["weeks"]), 2)  # Still both, until you say.
+        self.assertEqual({key: found["twice"][0][1][key] for key in ("job_id", "employer", "position", "day", "label")},
+                         {"job_id": second, "employer": "Brightwater Motion", "position": "Controls Lead", "day": "2026-11-12",
+                          "label": "Applied for a job"})
+        json.dumps(found)
+        worksearch.remove(self.conn, f"applied-{second}")
+        self.assertEqual(self.twice(), [])
+        worksearch.remove(self.conn, f"applied-{second}", undo=True)
+        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+
+    def test_only_applications_on_record_to_one_posting_are_a_pair(self):
+        self.applied(1, "2026-11-10", self.LINK)
+        self.applied(2, "2026-11-10", self.LINK.replace("1001", "1002"))
+        self.applied(3, "2026-11-10", "")
+        self.applied(4, "2026-11-10", "")
+        self.applied(5, "2026-11-10", "not a link")
+        self.applied(6, "2026-11-10", "not a link")
+        self.applied(8, "2026-11-10", "https://[half-an-address/apply")  # One urllib refuses to read.
+        self.add(source_id="7", company="Brightwater Motion", title="Controls Lead", url=f"{self.LINK}/apply")  # Never sent.
+        self.assertEqual(self.twice(), [])
+
+    def test_the_command_names_them_and_how_to_take_one_off(self):
+        first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._print_twice(worksearch.view(self.conn, config(), THURSDAY)["twice"])
+        for day, job in ((10, first), (12, second)):
+            self.assertIn(f"  Nov {day}  Brightwater Motion, Controls Lead  [job {job}, applied-{job}]\n", out.getvalue())
+        self.assertIn(f"pyrite worksearch remove applied-{second}", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._print_twice([])
+        self.assertEqual(out.getvalue(), "")
 
 
 class NoClaimNoQuota(Base):
@@ -972,7 +1021,7 @@ class NoClaimNoQuota(Base):
         self.assertNotIn("(short)", out.getvalue())
 
     def test_the_tiles_dont_talk_of_the_rule_without_a_claim(self):
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        app = page_code()
         tiles = app[app.index("function workTiles"):app.index("function workUndated")]
         # Each quota phrase is said only for a judged week.
         for phrase in ("more to meet the rule", "Today is the last day"):
@@ -1018,12 +1067,38 @@ class RuleFolds(Panel):
                                                         page.locator("#worksearch-view button:text-is('Cancel')").count()), **missing), (2, 0, 0))
 
 
+class TwiceOnThePage(Panel):
+    """The tab names one posting on record as two applications, takes the one you pick off, and offers it back (#866)."""
+
+    def test_take_off_settles_it_and_undo_brings_it_back(self):
+        link, day = OnRecordTwice.LINK, local_noon(date.today() - timedelta(days=1))
+        ids = [self.add(source_id=f"t{at}", company="Brightwater Motion", title="Controls Lead", status="applied", applied_at=day, url=url)
+               for at, url in enumerate((link, f"{link}/apply"))]
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+            page.wait_for_selector("#work-twice")
+            said = page.inner_text("#work-twice")
+            page.click("#work-twice li:nth-child(2) button:text-is('Take off')")
+            page.wait_for_selector("#work-twice", state="detached")
+            page.click("#worksearch-view button:text-is('Undo')")
+            page.wait_for_selector("#work-twice")
+            return said, page.evaluate("document.body.scrollWidth <= innerWidth")
+        with mock.patch.object(server, "load_config", return_value={**support.CFG, "work_search": {**RULE, "claiming": True, "claim_start": None}}):
+            said, fits = self.panel(look, "Overview", width=390)
+        self.assertTrue(fits)
+        self.assertIn("If you applied once, take one off.", said)
+        for job in ids:
+            self.assertIn(f"Job {job} ", said)
+
+
 class AfterAChange(unittest.TestCase):
     """Saving the rule, or logging, changing or taking out an activity, changes the rail's count and To do's items, so
     the page reads its state again then, not only the tab (QA round 2)."""
 
     def test_each_change_reads_the_whole_page_again(self):
-        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        script = page_code()
         handlers = script.split("async function loadWorkSearch()", 1)[1]
         self.assertIn("async function workSearchChanged()", script)
         self.assertNotIn("await loadWorkSearch();", handlers.split("\n}\n", 1)[1])

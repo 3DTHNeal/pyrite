@@ -656,7 +656,7 @@ textarea { width: 100%; resize: vertical; }
 .work-found { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .work-week > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .work-week > summary .industry-name { font-weight: 700; font-size: 14px; }
-#work-undated { margin: 0 0 12px; }
+#work-undated, #work-twice { margin: 0 0 12px; }
 #work-undated ul { margin: 4px 0 0; }
 .work-week[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* Wide enough that words stay whole: a narrow window scrolls the table rather than breaking "Phone" into letters. */

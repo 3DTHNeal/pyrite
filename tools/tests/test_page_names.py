@@ -6,13 +6,14 @@ static/ has to be declared in one of the scripts or be the browser's own.
 
 It errs quiet: a name declared anywhere, a parameter or a local included, counts as declared everywhere, and a function
 passed by name without being called isn't looked at.
+
+No name is declared twice in that shared scope either: a second `const` stops the whole of its script from loading, and
+a second function silently takes the first one's place.
 """
 import re
 import unittest
 
-import support  # noqa: F401  First, before anything from pyrite.
-
-from pyrite import server
+from support import page_scripts  # First, before anything from pyrite.
 
 NAME = r"[A-Za-z_$][\w$]*"
 
@@ -130,10 +131,39 @@ def missing(scripts: dict[str, str]) -> list[str]:
     return found
 
 
+def shared(text: str) -> list[str]:
+    """Each name a script declares outside any function or block, which every other script sees, as often as it does."""
+    code = bare(text)
+    # The same length as `code`, with whatever is inside brackets blanked, so a place in one is a place in the other.
+    depth, outside = 0, []
+    for c in code:
+        depth -= c in ")]}"
+        outside.append(c if not depth or c == "\n" else " ")
+        depth += c in "([{"
+    top = "".join(outside)
+    names = re.findall(rf"\b(?:function\*?|class)\s+({NAME})", top)
+    for kept in re.finditer(r"\b(?:const|let|var)\s([^;]*)", top):
+        at = kept.start(1)
+        for part in kept[1].split(","):
+            left = code[at:at + len(part.split("=")[0])]  # What's before the =, with a {a, b: c} pattern whole.
+            found = re.findall(NAME, re.sub(rf"{NAME}\s*:", "", left))
+            names += found if left.lstrip()[:1] in "{[" else found[:1]
+            at += len(part) + 1
+    return names
+
+
+def declared_twice(scripts: dict[str, str]) -> list[str]:
+    """Each name declared more than once in the scope the scripts share, as "name: file, file"."""
+    where: dict[str, list[str]] = {}
+    for file, text in scripts.items():
+        for name in shared(text):
+            where.setdefault(name, []).append(file)
+    return [f"{name}: {', '.join(files)}" for name, files in where.items() if len(files) > 1]
+
+
 class PageNames(unittest.TestCase):
     def test_every_function_the_page_calls_is_declared(self):
-        scripts = {path.relative_to(server.STATIC).as_posix(): path.read_text(encoding="utf-8")
-                   for path in sorted(server.STATIC.rglob("*.js"))}
+        scripts = page_scripts()
         self.assertIn("app.js", scripts)
         self.assertEqual(missing(scripts), [])
 
@@ -148,6 +178,23 @@ class PageNames(unittest.TestCase):
                      "const gone = 1; gone(job);", "const o = { gone(job) { return job; } };", "function f(gone) { gone(); }"):
             with self.subTest(line=line):
                 self.assertEqual(missing({"a.js": f"const say = (x) => x;\n{line}\n"}), [])
+
+    def test_no_two_scripts_declare_one_name(self):
+        self.assertEqual(declared_twice(page_scripts()), [])
+        self.assertIn("openJob", shared(page_scripts()["app.js"]))  # So an empty answer isn't from reading nothing.
+
+    def test_a_name_declared_twice_is_found_however_it_is_declared(self):
+        for line in ("const twice = 1;", "let twice;", "var twice = [1, 2];", "function twice(a) { return a; }", "async function twice() {}",
+                     "function* twice() {}", "class twice {}", "const a = (x, y) => [x, y], twice = 2;", "let a,\n  twice = `;${a}`;",
+                     "const { a, b: twice } = go({ c: 1 });", "const [a, twice] = go();", "if (a) { go(); }\nconst twice = 1;"):
+            with self.subTest(line=line):
+                self.assertEqual(declared_twice({"a.js": "const twice = 1;\n", "b.js": line}), ["twice: a.js, b.js"])
+
+    def test_a_name_of_a_scripts_own_isnt_one(self):
+        for line in ("function f() { const twice = 1; }", "const f = (twice) => twice;", "for (const twice of all) go(twice);", "f({ twice: 1 });",
+                     "{ let twice = 1; }", "const a = twice;", "// const twice = 1;", "const a = 'const twice = 1;';", "const { twice: a } = go();"):
+            with self.subTest(line=line):
+                self.assertEqual(declared_twice({"a.js": "const twice = 1;\n", "b.js": line}), [])
 
 
 if __name__ == "__main__":
