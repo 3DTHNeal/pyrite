@@ -4,7 +4,6 @@ import csv
 import errno
 import io
 import threading
-import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -121,10 +120,11 @@ class Rows(Sent):
         self.assertEqual(util.sheet_cell("Engineer;=1+2;"), "Engineer;'=1+2;")
 
     def test_a_very_long_cell_is_quick(self):
-        for text in (";" * 200_000, "\n" * 200_000 + "x", '; "' * 70_000, ";" + " " * 200_000 + "x"):
-            began = time.perf_counter()
-            util.sheet_cell(text)
-            self.assertLess(time.perf_counter() - began, 2)
+        for start, piece, end in (("", ";", ""), ("", "\n", "x"), ("", '; "', ""), (";", " ", "x")):
+            def read(size, start=start, piece=piece, end=end):
+                util.sheet_cell(start + piece * (size // len(piece)) + end)
+            with self.subTest(piece=piece):
+                support.assert_linear(self, read, 50_000)
 
     def test_a_name_over_two_lines_is_one_line(self):
         self.sent("Two\r\nLines  Inc", "Engineer", "2026-12-20", "applied")

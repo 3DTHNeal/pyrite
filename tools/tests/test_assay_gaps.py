@@ -2,12 +2,11 @@
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
 import functools
 import re
-import time
 import tomllib
 import unittest
 from collections.abc import Callable
 
-from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
+from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES, assert_linear
 
 from pyrite import checks, store
 
@@ -20,28 +19,6 @@ def resume_check(line, company="Acme", title="Principal Engineer", cfg=CFG, sour
 
 def letter_check(text, company=LETTER_ROLE[0], title=LETTER_ROLE[1]):
     return checks.check_text(text, "letter", CFG, SOURCES, company, title)
-
-
-def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
-    """Fail unless read(4 * size) takes under twice the time a linear read would, four times read(size): read
-    quadratically, it takes sixteen. A ratio holds on a slow machine as on a fast one, where a number of seconds
-    doesn't. Each read starts with the checks' cache of lines empty, and a ratio a pause in one read could explain is
-    measured again, where one nearer quadratic fails at once."""
-    def seconds(n: int) -> float:
-        checks._title_spans.cache_clear()
-        start = time.perf_counter()
-        read(n)
-        return time.perf_counter() - start
-
-    seconds(size // 4)  # Warmed up, so the first read timed isn't also compiling patterns.
-    for _attempt in range(3):
-        small, large = seconds(size), seconds(4 * size)
-        if large < 8 * small:
-            return
-        if large > 12 * small:
-            break
-    test.fail(f"{4 * size:,} characters took {large:.2f} s, {large / small:.1f} times the {small:.2f} s {size:,} took: "
-              "read in linear time, that's about 4, and quadratically 16.")
 
 
 OPENING = "I am applying for the Principal Robotics Software Engineer role at Acme Robotics."

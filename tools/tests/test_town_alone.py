@@ -1,12 +1,11 @@
 """A posting that names your town and leaves out its state, as "Boston" when your place is "Boston, MA", is kept as a place
 Pyrite isn't sure of, unless something says it's another Boston (#695)."""
-import time
 import unittest
 
 import support
 from support import Base
 
-from pyrite import discover, nearby, score, store
+from pyrite import discover, score, store
 
 BOTH = (lambda town: {"places": [town]}, lambda town: {"home": town, "radius_miles": 25})
 
@@ -90,17 +89,11 @@ class TownAlone(unittest.TestCase):
 
     def test_a_long_place_or_posting_is_read_quickly(self):
         # It runs on every posting left out for its place, whatever a board put there.
-        def timed(place, description):
-            nearby.towns_alone.cache_clear()
-            start = time.perf_counter()
-            kind(place, description=description)
-            return time.perf_counter() - start
-
-        kind("Boston")
         for place, line in (("Boston Office, Greater Boston ", ""), ("Boston", "Boston, Boston Boston , "), ("Boston", "Boston          ")):
+            def read(count, place=place, line=line):
+                kind(place * (count if not line else 1), description=line * count)
             with self.subTest(place=place, line=line):
-                small, big = (min(timed(place * (count if not line else 1), line * count) for _ in range(5)) for count in (2000, 8000))
-                self.assertLess(big, max(0.02, 8 * small))
+                support.assert_linear(self, read, 2000)
 
 
 class LeftOutBefore(Base):

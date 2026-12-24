@@ -17,7 +17,7 @@ academic's research record, whose numbers and credit a draft can overstate with 
 import unittest
 from typing import NamedTuple
 
-from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
+from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES, assert_linear
 
 from pyrite import checks, confirmed, store
 
@@ -2596,16 +2596,12 @@ class Awards(unittest.TestCase):
                 self.assertEqual(len(self.findings("resume", line, facts)[0]), 1)
 
     def test_a_long_line_of_wins_takes_linear_time(self):
-        import time
         facts = AWARDS
         sources = RIVERA.sources + "".join(f"\n{fact}\n" for fact in facts)
-        times = []
-        for repeat in (200, 800):
-            body = " ".join(["Won the ICRA 2024 Best Paper Award."] * repeat)
-            started = time.perf_counter()
-            checks.award_errors(body, sources, "Resume")
-            times.append(time.perf_counter() - started)
-        self.assertLess(times[1], times[0] * 8 + 0.05)
+
+        def read(repeat):
+            checks.award_errors(" ".join(["Won the ICRA 2024 Best Paper Award."] * repeat), sources, "Resume")
+        assert_linear(self, read, 200)
 
 
 class LegalNames(unittest.TestCase):

@@ -15,7 +15,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, ClaudeRun, resume_errors
+from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, ClaudeRun, assert_linear, resume_errors
 
 import assay
 from assay import factbank, links, names, terms
@@ -805,19 +805,13 @@ class BriefChecker(unittest.TestCase):
                         self.assertEqual("CUDA" in said, warned, said)
 
     def test_reading_a_briefs_gaps_takes_linear_time(self):
-        import time
-        self.check("\n- Simulink.\n")
         for opening, piece in (("", "I have not used Simulink, but I ran Kubernetes. "), ("## Gaps\n\n- ", "CUDA: the record has none of it. "),
                                ("## Gaps\n\n- You haven't used ", "CUDA, "), ("## Gaps\n\n", "- **CUDA**\n  - none of it\n"),
                                ("## Gaps\n\n- They ask for ", "strong deep experience with ")):
-            times = []
-            for repeat in (300, 1200):
-                text = f"\n{opening}{piece * repeat}CUDA\n"
-                started = time.perf_counter()
-                self.check(text)
-                times.append(time.perf_counter() - started)
-            with self.subTest(piece, times=times):
-                self.assertLess(times[1], times[0] * 8 + 0.1)
+            def read(repeat, opening=opening, piece=piece):
+                self.check(f"\n{opening}{piece * repeat}CUDA\n")
+            with self.subTest(piece):
+                assert_linear(self, read, 300)
 
 
 class Evasion(unittest.TestCase):
@@ -1039,10 +1033,9 @@ class Evasion(unittest.TestCase):
                 self.assertEqual(errors, [])
 
     def test_a_long_sentence_is_checked_in_reasonable_time(self):
-        import time
-        start = time.process_time()
-        resume_errors(RESUME + "\n- " + "I have not worked under ISO 26262 and " * 1500 + "that is all.\n")
-        self.assertLess(time.process_time() - start, 10)
+        def read(repeat):
+            resume_errors(RESUME + "\n- " + "I have not worked under ISO 26262 and " * repeat + "that is all.\n")
+        assert_linear(self, read, 375)
 
     def test_comment_lines_in_a_plain_text_source_approve_nothing(self):
         self.assertNotIn("Zigbee", factbank.source_body("profile/approved-terms.txt", "CAN\n# Zigbee LoRaWAN\n"))

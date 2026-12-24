@@ -2,10 +2,9 @@
 still be caught. A letter's request for a meeting, whose length measures nothing; updates given "at director and VP
 level", which are the audience's titles; and a gap that's about the offer's pay, which is no requirement."""
 import re
-import time
 import unittest
 
-from support import CFG, LETTER, LETTER_ROLE, SOURCES
+from support import CFG, LETTER, LETTER_ROLE, SOURCES, assert_linear
 
 from pyrite import checks, gaps
 
@@ -122,11 +121,12 @@ class MeetingAsked(unittest.TestCase):
         self.assertIn("I cut it 45 minutes.", read)
 
     def test_a_long_line_is_read_in_little_time(self):
-        for line in ("I would welcome " * 4000, "Could we take " * 4000 + "30 minutes", "I am glad to " + "walk through it " * 4000,
-                     "I would like a 45-minute " * 3000):
-            started = time.monotonic()
-            checks.set_aside_meetings(line)
-            self.assertLess(time.monotonic() - started, 2, line[:40])
+        for start, piece, end in (("", "I would welcome ", ""), ("", "Could we take ", "30 minutes"), ("I am glad to ", "walk through it ", ""),
+                                  ("", "I would like a 45-minute ", "")):
+            def read(times, start=start, piece=piece, end=end):
+                checks.set_aside_meetings(start + piece * times + end)
+            with self.subTest(piece):
+                assert_linear(self, read, 1000)
 
 
 class LevelReportedTo(unittest.TestCase):

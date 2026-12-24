@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hosts, nearby, pay, score
-from .util import PER_POSTING
+from .util import PER_POSTING, FileStamp
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -390,7 +390,7 @@ def day_first(text: str, place: str = "", places: tuple[str, ...] = (), link: st
 
 
 @lru_cache(maxsize=PER_POSTING)
-def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[str, ...] = (), link: str = "") -> bool:
+def _day_first(text: str, place: str, _places: FileStamp, yours: tuple[str, ...] = (), link: str = "") -> bool:
     if place:
         # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
         # the country it follows, and a US place anywhere in the list still makes it the US way.
@@ -412,7 +412,7 @@ def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[s
     return _DAY_FIRST_MONEY.search(text) is not None
 
 
-def _listed(place: str, stamp: tuple[str, float] | None = None) -> list[tuple[str, bool, bool | None]]:
+def _listed(place: str, stamp: FileStamp | None = None) -> list[tuple[str, bool, bool | None]]:
     """Each place a posting lists, with whether pay in dollars can say where it is, and what the others written with
     the same code that a US state shares with a country say it means. Dollars can't say where one is when another is
     plainly in the US or Canada, whose dollars they'd be, as in "Austin, TX | Kassel, DE". The others say the code is
@@ -485,7 +485,7 @@ def _deciding(place: str) -> tuple[str, str]:
 
 
 def _country_way(place: str, text: str, link: str = "", yours: tuple[str, ...] = (), dollars: bool = True,
-                 settle: bool = True, sibling: bool | None = None, stamp: tuple[str, float] | None = None) -> bool | None:
+                 settle: bool = True, sibling: bool | None = None, stamp: FileStamp | None = None) -> bool | None:
     """How the country one place names writes its dates: True for day first, False for month first, None when it names
     no country. The last part that names one decides, so "Lebanon, PA" is in Pennsylvania and "Hamburg, DE, Germany" in
     Germany. A part may be a US state, a country's code or a country's name. A place written code first, as
@@ -518,7 +518,7 @@ def _country_way(place: str, text: str, link: str = "", yours: tuple[str, ...] =
 
 def state_or_country(code: str, place: str, text: str = "", link: str = "", yours: tuple[str, ...] = (),
                      dollars: bool = True, sibling: bool | None = None, pays: tuple[str, ...] | None = None,
-                     stamp: tuple[str, float] | None = None) -> bool | None:
+                     stamp: FileStamp | None = None) -> bool | None:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
     first. In this order:
 
@@ -563,7 +563,7 @@ def state_or_country(code: str, place: str, text: str = "", link: str = "", your
     return True if towns and nearby.have("place") else None
 
 
-def _known_where(code: str, place: str, stamp: tuple[str, float] | None = None) -> bool | None:
+def _known_where(code: str, place: str, stamp: FileStamp | None = None) -> bool | None:
     """Whether what Pyrite knows of a place's town says a code a US state shares with a country is the country (True)
     or the state (False), by `state_or_country`'s first three steps, or None when it says neither. `stamp` is the
     Census list's (`nearby._stamp`), when the caller has it."""
@@ -571,7 +571,7 @@ def _known_where(code: str, place: str, stamp: tuple[str, float] | None = None) 
 
 
 @lru_cache(maxsize=5000)
-def _known_at(code: str, place: str, _places: tuple[str, float]) -> bool | None:
+def _known_at(code: str, place: str, _places: FileStamp) -> bool | None:
     if _known_abroad(code, place):
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
@@ -582,7 +582,7 @@ def _known_at(code: str, place: str, _places: tuple[str, float]) -> bool | None:
 
 
 @lru_cache(maxsize=256)
-def _yours_say(code: str, place: str, _places: tuple[str, float]) -> tuple[bool | None, re.Pattern[str]]:
+def _yours_say(code: str, place: str, _places: FileStamp) -> tuple[bool | None, re.Pattern[str]]:
     """Whether a place of yours names the country that shares a code with a US state (True), as "Kassel, Germany" or
     "Hamburg, DE", or that state (False), as "Kassel, Delaware" or "Wilmington, DE", in words or by a town Pyrite or the
     Census list knows, or None when it names neither, as "Kassel, DE" before the list is downloaded. With the pattern
@@ -663,7 +663,7 @@ def _pay_currencies(text: str) -> tuple[str, ...]:
 
 
 def readings(place: str, text: str = "", link: str = "", places: tuple[str, ...] = (),
-             stamp: tuple[str, float] | None = None) -> tuple[str, str]:
+             stamp: FileStamp | None = None) -> tuple[str, str]:
     """`written_out`'s place, without and with `states`, worked out together. `stamp` is the Census list's
     (`nearby._stamp`), when the caller has it."""
     if not place or not _SHARED_CODE.search(place):
@@ -698,7 +698,7 @@ def as_country(place: str) -> str:
 
 
 @lru_cache(maxsize=5000)
-def _unsettled(place: str, _places: tuple[str, float]) -> bool:
+def _unsettled(place: str, _places: FileStamp) -> bool:
     """Whether a place lists one with a code a US state shares with a country that what Pyrite knows of its town
     doesn't settle (`_known_where`)."""
     for part in _PLACE_LIST.split(place):
@@ -711,7 +711,7 @@ def _unsettled(place: str, _places: tuple[str, float]) -> bool:
 
 @lru_cache(maxsize=PER_POSTING)
 def _written_out(place: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...],
-                 _places: tuple[str, float]) -> tuple[str, str]:
+                 _places: FileStamp) -> tuple[str, str]:
     """`written_out`'s place, without and with `states`."""
     listed = iter(_listed(place, _places))
     pieces = _PLACE_LIST_PIECES.split(place)
@@ -724,7 +724,7 @@ def _written_out(place: str, pays: tuple[str, ...], link: str, yours: tuple[str,
 
 
 def _written(part: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...], dollars: bool,
-             sibling: bool | None, stamp: tuple[str, float]) -> tuple[str, str]:
+             sibling: bool | None, stamp: FileStamp) -> tuple[str, str]:
     """One place a posting lists, with its code written as the country where it's read as the country, and with it
     written as the state as well where it's read as the state."""
     if score.US_MARKER.search(part):
@@ -875,7 +875,7 @@ def in_posting(description: str, today: date | None = None, place: str = "",
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
 # part of the key, as `day_first` reads it.
 @lru_cache(maxsize=PER_POSTING)
-def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float],
+def _in_posting(description: str, today: date | None, place: str, _places: FileStamp,
                 yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
     by_day: bool | None = None
     earlier: date | None = None  # The first floor, which a later firm date beats.

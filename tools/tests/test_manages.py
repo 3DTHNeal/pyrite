@@ -1,7 +1,6 @@
 """Whether a posting's job manages people, manages a product or program, or is an individual contributor's, which its
 track doesn't say: a track is a subject, so one named for AI takes the engineer and the engineers' manager alike."""
 import json
-import time
 import unittest
 
 import support
@@ -58,10 +57,11 @@ class Title(unittest.TestCase):
                     self.assertEqual(manages.read(title), wanted)
 
     def test_a_title_made_long_on_purpose_takes_no_time(self):
-        started = time.monotonic()
-        for title in ("Engineer" + "-" * 40_000, "Engineer" + " " * 40_000 + "x", "senior " * 20_000 + "manager", "vice " * 20_000):
-            manages.read(title)
-        self.assertLess(time.monotonic() - started, 1)
+        for start, piece, end in (("Engineer", "-", ""), ("Engineer", " ", "x"), ("", "senior ", "manager"), ("", "vice ", "")):
+            def read(times, start=start, piece=piece, end=end):
+                manages.read(start + piece * times + end)
+            with self.subTest(piece):
+                support.assert_linear(self, read, 10_000)
 
     def test_a_missing_title_or_posting_is_no_trouble(self):
         self.assertEqual(manages.read(None, None), manages.OWN)
