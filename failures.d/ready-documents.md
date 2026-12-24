@@ -15,3 +15,9 @@
 - **Symptom:** a review found that a pass to clear warnings, once it failed, took away a `portfolio.pdf` put in the job's folder while it ran (#748).
 - **Cause:** what a run had built was told by a file's ending, so anything new that ended in `.pdf` or `.docx` was taken for the run's.
 - **Rule:** proposed, "Delete by name": code that removes files removes only those whose exact names it gave.
+
+### 2026-12-24 a marker read in one spelling, and a list read only up to the name
+
+- **Symptom:** a review found "Leave to the candidate" offered as an answer to paste, "First, I managed a team" blocked for First Solar, and "the role at Contoso I held" passing (#744).
+- **Cause:** each was tried with the words it was written for: the marker in its own capitals, a name with no ordinary word in it, and a wording with nothing after the name.
+- **Rule:** Phrase family, not phrase. Its look-alikes should name two more: another spelling of a marker of our own, and what stands on either side of an allowed wording.
