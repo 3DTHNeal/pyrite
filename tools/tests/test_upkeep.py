@@ -171,7 +171,7 @@ class PutBack(Workspace):
             self.add(conn, "2")
             conn.commit()
         with mock.patch.object(tasks, "going", side_effect=going):
-            with self.assertRaisesRegex(ValueError, "started"):
+            with self.assertRaisesRegex(ValueError, "board check"):
                 backup.restore(self.root, old["name"])
         self.assertEqual(self.ids(), ["1", "2"])
 

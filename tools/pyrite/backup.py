@@ -369,16 +369,14 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     lets go and the other takes hold moves the file's change counter, so the backup stops then, before it has changed
     anything. A write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than
     waiting for ever, as SQLite's backup otherwise would."""
-    from . import refresh, tasks  # Here, since they reach much of Pyrite and backup is reached early.
+    from . import inuse  # Here, since it reaches much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
     with closing(store.connect(database, newer_ok=True)) as conn:  # Going back is one way out of a newer one (#246).
-        running, writing = tasks.going(conn), refresh.going(conn)
+        busy = inuse.going(conn)
         wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
-    if running:
-        raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
-    if writing:
-        raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
+    if busy:
+        raise ValueError(f"{busy}, so nothing was put back. Try again once it's done.")
     saved: dict[str, Any] = {}
     started: list[bool] = []
     counted: list[int] = []
@@ -386,11 +384,9 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     def going_now() -> None:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
             conn.row_factory = sqlite3.Row
-            running, writing = tasks.going(conn), refresh.going(conn)  # Asked again, in case one started since.
-        if running:
-            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
-        if writing:
-            raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
+            busy = inuse.going(conn)  # Asked again, in case one started since.
+        if busy:
+            raise ValueError(f"{busy}, so nothing was put back. Try again once it's done.")
 
     def held(status: int, remaining: int, pages: int) -> None:
         if started:

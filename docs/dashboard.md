@@ -631,7 +631,7 @@ A dashboard started with `pyrite serve` in a terminal stops there and comes back
 check_updates = false
 ```
 
-To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once no board check, Claude run or tailoring batch is going.
+To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once nothing is going: no run, no scheduled run waiting its turn, no rewrite or other Claude work, and no web research. The button, a restart, **Put back** and **Rescore now** wait for the same things, and say which one is in the way.
 
 It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it.
 

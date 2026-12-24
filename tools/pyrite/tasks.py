@@ -260,8 +260,12 @@ def refusal(conn, kind: str) -> str | None:
     why = not_ready(kind)
     if why:
         return why
-    if kind == RESCORE and (busy := going(conn)):
-        return f"A {busy} is going, and a rescore could leave out a prospect it's working on. Rescore once it's done."
+    if kind == RESCORE:
+        from . import inuse  # Here, since it reaches the runs on one job, and through them this module.
+
+        busy = inuse.going(conn)
+        if busy:
+            return f"{busy}, and a rescore could leave out a prospect it's working on. Rescore once it's done."
     running ={name for name, run in latest(conn).items() if run["state"] == "running"}
     if kind in running or (kind == SWEEP and _scheduled_sweep_running(conn)):
         return f"A {LABELS[kind]} is already going."
@@ -494,8 +498,8 @@ def end_all(conn) -> None:
 # While an update, a restart or Put back needs the check of ready drafts (RECHECK) out of its way, it says so in `meta` under
 # this, with its process, so one that was stopped holds nothing off.
 ASIDE = "recheck_aside:"
-# How long it waits for the check to end: longer than any one draft takes. And how long it waits for the database to say so.
-ASIDE_SECONDS = 60.0
+# How long it waits for the check to end: longer than checking any one draft takes. And how long for the database to say so.
+ASIDE_SECONDS = 10.0
 ASIDE_WRITE_SECONDS = 2
 
 

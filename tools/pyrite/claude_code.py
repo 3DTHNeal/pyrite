@@ -84,7 +84,8 @@ def model_problem(name: str, conn=None) -> str | None:
     try:
         # From an empty folder, so it reads no CLAUDE.md or git history: it needs nothing but the one-word prompt.
         with tempfile.TemporaryDirectory(prefix="pyrite-model-") as nowhere:
-            out = run_process(cmd, input="Reply with the single word OK.", cwd=Path(nowhere), timeout=MODEL_CHECK_SECONDS)
+            with asking("model"):
+                out = run_process(cmd, input="Reply with the single word OK.", cwd=Path(nowhere), timeout=MODEL_CHECK_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None  # Unsure, so the save goes ahead, and a run that can't use it says so.
     message, result = _read_result(out.stdout or out.stderr or "")
@@ -500,13 +501,17 @@ def note_process(conn, job_id: int, started: str, pid: int | None = None) -> Non
     conn.commit()
 
 
-def _process_gone(conn, row) -> bool:
-    """Whether the process noted for the run a started event began is gone. A run that noted none may be going."""
+def _process_there(conn, row) -> bool | None:
+    """Whether the process noted for the run a started event began is still there, or None when none was noted, or it
+    couldn't say when it started, so its id may be another's by now."""
     try:
         note = json.loads(get_meta(conn, f"{RUN_PROCESS}{row['job_id']}:{row['kind']}") or "null")
-        return bool(note) and note["event"] == row["id"] and not drafthold._going(note)
+        if not note or note["event"] != row["id"]:
+            return None
+        there = drafthold._going(note)
+        return None if there and not note.get("pid_started") else there
     except (ValueError, TypeError, KeyError):
-        return False
+        return None
 
 
 def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -> dict[int, dict[str, Any]]:
@@ -521,9 +526,12 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     for row in rows:
         state, detail = names[row["kind"]], row["detail"]
         minutes = (datetime.now(UTC) - datetime.fromisoformat(row["ts"])).total_seconds() / 60
-        # Past this a run must have died, for instance when the PC went to sleep, whatever its process says.
-        if state == "running" and (minutes > stale_minutes or _process_gone(conn, row)):
-            state, detail = "failed", stale_detail
+        if state == "running":
+            # Its process says, so one that slept with the PC is still going when it wakes, and may yet write (#794). Only
+            # a run whose process can't be told is taken to have died once its time is up.
+            there = _process_there(conn, row)
+            if there is False or (there is None and minutes > stale_minutes):
+                state, detail = "failed", stale_detail
         found[row["job_id"]] = {"state": state, "at": row["ts"], "detail": detail}
     return found
 
@@ -555,7 +563,9 @@ def detached(argv: list[str]) -> list[str]:
 
 def spawn_worker(*argv: object, cwd: Path) -> int:
     """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through.
-    Returns the process's id."""
+    Returns the process's id. Raises OSError while an update or Put back is changing what it would read."""
+    if held_off:
+        raise OSError(held_off)
     return subprocess.Popen(
         detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"]),
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -747,6 +757,47 @@ def end_left(pid: int, started: str) -> bool:
     return False
 
 
+# The Claude runs this process has going, each with its kind, and why it may start none now, "" for no reason. An update or
+# Put back sets that while it changes what a run would read, up to the restart after it (#794).
+_calls: dict[subprocess.Popen[str], str] = {}
+_kind = threading.local()  # The kind each thread is asking for, which ask() and outlook.ask_web() name.
+held_off = ""
+
+
+def calls() -> list[str]:
+    """The kind of each Claude run this process has going."""
+    return list(_calls.values())
+
+
+def end_calls() -> None:
+    """End every Claude run this process has going, and what each started, as the dashboard stops: nobody would read the
+    answer, and it would go on alone."""
+    for process in list(_calls):
+        if process.poll() is None:  # Else its id may be another program's by now.
+            _kill_tree(process)
+
+
+@contextmanager
+def none_starts(why: str) -> Iterator[None]:
+    """Start no Claude run, and no worker that would make one, in this process while the block runs, each saying `why`."""
+    global held_off
+    before, held_off = held_off, why
+    try:
+        yield
+    finally:
+        held_off = before
+
+
+@contextmanager
+def asking(kind: str) -> Iterator[None]:
+    """Name the Claude run this thread is about to make, for calls()."""
+    _kind.now = kind
+    try:
+        yield
+    finally:
+        _kind.now = ""
+
+
 # What hears the process id of each run as it starts, such as the copy kept of the draft it's about to write (keepdraft).
 on_start: list[Callable[[int], None]] = []
 
@@ -785,7 +836,9 @@ starting = _Starting()
 def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
                 env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """subprocess.run with a time limit, except that running out of time ends the whole process tree, not just its top.
-    `env` is added to this process's environment, not put in place of it."""
+    `env` is added to this process's environment, not put in place of it. Raises OSError while none may start."""
+    if held_off:
+        raise OSError(held_off)
     starting.begin()
     try:
         process = subprocess.Popen(
@@ -797,6 +850,7 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
         starting.done()
         raise
     with process:
+        _calls[process] = getattr(_kind, "now", "")
         try:
             starting.done()
             for hears in on_start:
@@ -815,6 +869,8 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
             # has a session of its own, so it would go on alone, still writing, unless it's ended here.
             _kill_tree(process)
             raise
+        finally:
+            _calls.pop(process, None)
     return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
@@ -828,7 +884,8 @@ def ask(conn, job_id: int | None, kind: str, cmd: list[str], text: str, cwd: Pat
         raise OutOfTime("Time ran out before Claude could be asked again.")
     began = time.monotonic()
     try:
-        out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
+        with asking(kind):
+            out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
     except subprocess.TimeoutExpired as err:
         slow = f"Claude hadn't finished after {limit_minutes} minutes."
         record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)
