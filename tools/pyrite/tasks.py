@@ -19,7 +19,7 @@ from typing import Any
 
 from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, words
 from .claude_code import find_claude, sign_in_help
-from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
+from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
 LABELS = {SWEEP: "board check", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
@@ -164,10 +164,7 @@ def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], s
     said = [line for line in problem.get("confirmed") or () if isinstance(line, str)]
     if not said:
         return [], ""
-    try:
-        text = (ROOT / FACTS_FILE).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        text = ""
+    text = source_text(ROOT / FACTS_FILE)  # One that can't be read is refused, never read as confirming nothing (#838).
     held = confirmed.lines(confirmed.keys(text))  # Whatever place each was confirmed at (#433).
     marker = f"“{confirmed.TITLE}”: "
     written = {confirmed.key(detail.partition(marker)[2]) for (detail,) in conn.execute(

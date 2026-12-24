@@ -117,6 +117,8 @@ The computer must be on at the time. A run missed while it was asleep starts whe
 
 **No draft gets a PDF.** On Windows, Word may be waiting on a dialog nobody can see, such as a sign-in or a licence prompt: open Word once, deal with it, and close it. Pyrite stops a conversion that hangs. On a Mac or Linux, install LibreOffice, as [Setting up](setup.md) says. The Profile tab's **Tools** check says which one it found.
 
+**It says a document couldn't be replaced.** On Windows, a PDF or Word document you have open can't be written over. Close it, then press **Check again** on the draft. Until then the documents from before stay as they were, and the draft isn't ready.
+
 **The daily run says Claude Code isn't signed in.** Run `claude auth login` once in a terminal, as you. **Settings › Claude** says whether it's signed in now.
 
 **Reply detection stopped.** The Sources tab names **Email replies** as failing, with why. For IMAP, an app password revoked or changed is the usual cause, and [Reply detection](mail.md) has the fix for each way of reading.

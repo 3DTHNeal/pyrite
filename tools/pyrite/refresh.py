@@ -20,7 +20,7 @@ from typing import Any
 
 from . import aiusage, allowed, checks, claude_code, drafthold, myroles, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .pipeline import finish_job, write_posting
+from .pipeline import built_now, differs, finish_job, judge_put_back, keep_draft, not_put_back, polish_undone, put_back, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DRAFT, LETTER, NOTES = "resume.md", "cover-letter.md", "notes.md"
@@ -428,7 +428,11 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
         asks = [item for item in asks if item in report.get("warnings", []) and item not in theirs]
     if not asks or deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
         return
-    files, kept = _snapshot(ROOT / folder, changes(which, cfg))
+    was = get_job(conn, job_id)
+    try:
+        files, kept = keep_draft(ROOT / folder, changes(which, cfg))
+    except OSError:
+        return  # What passed can't be kept to put back, so it stays as it is, warnings and all.
     why = "wasn't kept"
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
@@ -445,14 +449,14 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
     _same_as_left(folder, left)
-    _put_back(files, kept)
+    put_back(files, kept, documents=True)
     left.update(_on_disk(ROOT / folder, left))
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
-        finish_job(conn, cfg, job_id, count_try=False)
+        back = judge_put_back(conn, cfg, job_id, was)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
-        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings {why}, so the rewrite {store.PUT_BACK}.")
+        log_event(conn, job_id, "polished", polish_undone(why, "rewrite", back))
         conn.commit()
 
 
@@ -506,32 +510,6 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
     raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries: {feedback}")
 
 
-def _built_now(folder: Path) -> list[Path]:
-    """The documents built from the drafts that are in the folder now."""
-    return [path for path in sorted(folder.iterdir()) if path.is_file() and checks._built(path)] if folder.is_dir() else []
-
-
-def _snapshot(folder: Path, names: tuple[str, ...]) -> tuple[list[Path], dict[Path, bytes]]:
-    """The files a run may change, and the bytes of those there now: the drafts it writes, and the documents built
-    from them, since a rewrite that passed the text checks was built, and a PDF of it left behind would be judged with
-    the draft put back, as a letter too long for the page (r4 adversarial 2)."""
-    files = [folder / name for name in names] + _built_now(folder)
-    return files, {path: path.read_bytes() for path in files if path.exists()}
-
-
-def _put_back(files: list[Path], kept: dict[Path, bytes]) -> None:
-    """The files as they were before, with any file the run added taken away again, documents it built included."""
-    for path in files:
-        if path in kept:
-            path.write_bytes(kept[path])
-        elif path.exists():
-            path.unlink()
-    for folder in {path.parent for path in files}:
-        for path in _built_now(folder):
-            if path not in kept:
-                path.unlink()
-
-
 def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
     """Do the rewrite the latest start asked for, holding the draft until it's judged. On any failure the earlier draft
     and its documents go back. Returns whether it worked."""
@@ -542,6 +520,11 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
         log_event(conn, job_id, FAILED, str(err))
         conn.commit()
         return False
+    except Exception as err:  # Whatever it was, the panel must stop saying the draft is being rewritten (#748).
+        conn.rollback()
+        log_event(conn, job_id, FAILED, f"The run stopped on an error: {err}. Look the draft over, then check it again."[:1500])
+        conn.commit()
+        return False
 
 
 def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
@@ -550,24 +533,23 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
     job = get_job(conn, job_id)
     write_posting(ROOT / job["app_folder"], job, overwrite=False)
     folder = job["app_folder"]
-    files, kept = _snapshot(ROOT / folder, changes(which, cfg))
+    files, kept = keep_draft(ROOT / folder, changes(which, cfg))
     left = _on_disk(ROOT / folder, changes(which, cfg))
     # The copies from before this run, kept while it runs. A run that fails puts back the copies that were there
     # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
     previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
     earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
-    for path, content in previous.items():
-        path.write_bytes(content)
     try:
+        for path, content in previous.items():
+            path.write_bytes(content)
         claude = claude or find_claude()
         if not claude:
             raise RefreshFailed("Claude Code wasn't found on this PC.")
         summary = _rewrite(conn, cfg, job_id, folder, claude, which, ask, left)
     except Exception as err:  # Anything uncaught here would leave the dashboard saying "refreshing" for 25 minutes.
-        rewritten = any(not path.exists() or path.read_bytes() != kept[path] for path in kept) or any(
-            path.exists() for path in files if path not in kept) or any(path not in kept for path in _built_now(ROOT / folder))
+        rewritten = any(differs(path, kept.get(path)) for path in [*files, *built_now(ROOT / folder)])
         conn.rollback()
-        job = get_job(conn, job_id)
+        was, job = job, get_job(conn, job_id)
         if job["applied_at"]:
             # Sent meanwhile: the folder is now the record of what went, whatever it holds, so nothing is put back.
             log_event(conn, job_id, FAILED, f"{err} You sent this application during the run, so its folder was left as it was."[:1500])
@@ -581,20 +563,24 @@ def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
             log_event(conn, job_id, FAILED, f"{said}{changed}"[:1500])
             conn.commit()
             return False
-        _put_back(files, kept)
-        for path, was in earlier.items():
-            if was is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(was)
+        refused = [name for name in put_back(files, kept, documents=True) if name in left]
         said = str(err).rstrip()
-        detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'} The earlier draft is still in place."
+        detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'}"
+        copies = [PREVIOUS_OF[name] for name in refused if name in PREVIOUS_OF]
+        if copies:
+            # The only copies of the earlier draft now, so they stay.
+            detail += f"{not_put_back(refused)} The earlier version is in {' and '.join(copies)}, in its folder."
+        else:
+            put_back(list(earlier), {path: content for path, content in earlier.items() if content is not None})
+            detail += f" The earlier draft is still in place.{not_put_back(refused)}"
         if which == LETTER_KIND:
             detail += f" {NOT_COUNTED}"
         try:
             if rewritten and job["status"] in REFRESHABLE:
                 # The draft that's back was judged before the run, so checking it again is no try at it.
-                finish_job(conn, cfg, job_id, count_try=False)
+                back = judge_put_back(conn, cfg, job_id, was)
+                if was["status"] == "ready" and not back["ok"]:
+                    detail += f" It isn't ready any more: {'; '.join(back['errors'])}"
         except Exception as rebuild:
             detail += f" Its documents couldn't be rebuilt: {rebuild}"
         log_event(conn, job_id, FAILED, detail[:1500])

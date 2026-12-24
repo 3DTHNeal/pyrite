@@ -33,8 +33,22 @@ from . import (
     whyfailed,
 )
 from .claude_code import ClaudeFailed, find_claude
-from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, read_first, ready_to_send, worth_a_look
-from .store import ROOT, get_job, log_event, now, shorten
+from .pipeline import (
+    BOARD_FIELDS,
+    apply_triage,
+    ensure_folder,
+    finish_job,
+    judge_put_back,
+    keep_draft,
+    not_put_back,
+    polish_undone,
+    put_back,
+    queue,
+    read_first,
+    ready_to_send,
+    worth_a_look,
+)
+from .store import ROOT, UnreadableFile, get_job, log_event, now, shorten
 
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
@@ -218,15 +232,6 @@ def _keep(files: list[Path]) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in files if path.exists()}
 
 
-def _put_back(files: list[Path], kept: dict[Path, bytes]) -> None:
-    """The drafts as they were before a run, with any file the run added taken away again."""
-    for path in files:
-        if path in kept:
-            path.write_bytes(kept[path])
-        elif path.exists():
-            path.unlink()
-
-
 def _undo(conn, cfg: dict[str, Any], job_id: int, files: list[Path], kept: dict[Path, bytes], judged: str | None) -> None:
     """Take back what a run wrote and nothing judged. `judged` is the job's verdict as the run last saw it: with another
     since, a draft that passed as it is now is newer than the run's copy, so it stays (#616), and any other is judged
@@ -236,11 +241,12 @@ def _undo(conn, cfg: dict[str, Any], job_id: int, files: list[Path], kept: dict[
         return
     job = get_job(conn, job_id)
     if job["check_result"] == judged:
-        return _put_back(files, kept)
+        put_back(files, kept)
+        return
     verdict = json.loads(job["check_result"] or "{}")
     if verdict.get("ok") and not checks.changed_since(files[0].parent, verdict.get("checked") or {}):
         return
-    _put_back(files, kept)
+    put_back(files, kept)
     if job["status"] in ("ready", *TAILORING) and not job["applied_at"]:
         finish_job(conn, cfg, job_id, count_try=False)
 
@@ -258,18 +264,23 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
     changed = claude_code.profile_changes(profile, now_there)
     if not changed:
         return
-    _put_back(files, kept)
+    refused = put_back(files, kept)
     loosens = [phrase for path in changed if path in LOOSENING
                for phrase in confirm.loosening(LOOSENING[path], _text(profile.get(path)), _text(now_there.get(path)))]
     # And any "Do not use" name the change as a whole stops blocking, from whichever files it touched (#272).
-    loosens += confirm.unblocked({path: _text(profile.get(path)) for path in changed},
-                                 {path: _text(now_there.get(path)) for path in changed}, loosens)
+    unread = ""
+    try:
+        loosens += confirm.unblocked({path: _text(profile.get(path)) for path in changed},
+                                     {path: _text(now_there.get(path)) for path in changed}, loosens)
+    except UnreadableFile as err:
+        unread = f" {err}"  # What it stops blocking can't be told without that file, so say so (#838).
     company = get_job(conn, job_id)["company"]
     files_said = claude_code.some(changed)
     said = (f"{files_said} changed while Claude was writing the {company} draft, so the run stopped and that draft went "
-            "back as it was.")
+            f"back as it was.{not_put_back(refused)}")
     if loosens:
         said += f" The change will {claude_code.some(loosens)}."
+    said += unread
     said += " If you made this change, say so. If you didn't, look it over before tailoring again."
     log_event(conn, job_id, claude_code.PROFILE_CHANGED,
               f"{files_said} changed while Claude was writing this draft, so the run stopped and the draft went back as it was.")
@@ -336,7 +347,8 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         report = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
-            return True
+            # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).
+            return get_job(conn, job_id)["status"] != "needs_fix"
         if checks.unfixable(report):
             return False  # Not something a rewrite can fix, such as a failed build.
         feedback = "\n".join(f"- {error}" for error in report["errors"])
@@ -357,8 +369,11 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
     asks = checks.polish_requests(report, letter=cfg["run"].get("cover_letters", True))
     if not asks or not _time_left(deadline) or (budget is not None and not budget.allows()):
         return  # A draft that passed keeps its warnings rather than spend a call past your limit clearing them.
-    files = [ROOT / path for path in tailor_files(folder, cfg)]
-    kept = _keep(files)
+    was = get_job(conn, job_id)
+    try:
+        files, kept = keep_draft(ROOT / folder, [Path(path).name for path in tailor_files(folder, cfg)])
+    except OSError:
+        return  # What passed can't be kept to put back, so it stays as it is, warnings and all.
     failure: Exception | None = None
     added: list[str] = []
     try:
@@ -377,14 +392,14 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
         failure = err
-    _put_back(files, kept)
+    put_back(files, kept, documents=True)
     if isinstance(failure, ProfileChanged):
         raise failure
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):
         say("putting the passing draft back")
-        finish_job(conn, cfg, job_id)
-        log_event(conn, job_id, "polished", "A pass to clear the assay's warnings added a title to check, so the draft that passed is "
-                  "back." if added else "A pass to clear the assay's warnings failed it instead, so the draft that passed is back.")
+        back = judge_put_back(conn, cfg, job_id, was)
+        why = "added a title to check" if added else "failed it instead"
+        log_event(conn, job_id, "polished", polish_undone(why, "draft", back))
     else:
         # A sent job's folder is a record of what went, which is the draft that passed, so nothing is rebuilt.
         log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, so the draft that passed is back as it was.")

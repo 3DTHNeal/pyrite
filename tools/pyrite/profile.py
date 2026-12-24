@@ -17,7 +17,25 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, blocked, coverage, dealbreakers, demo, doctor, factsdoc, gaps, schedule, score, settings, store, unenforced, util, worksearch, workspace
+from . import (
+    backup,
+    blocked,
+    confirm,
+    coverage,
+    dealbreakers,
+    demo,
+    doctor,
+    factsdoc,
+    gaps,
+    schedule,
+    score,
+    settings,
+    store,
+    unenforced,
+    util,
+    worksearch,
+    workspace,
+)
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -197,9 +215,8 @@ def _history_dir() -> Path:
 
 def read(key: str) -> str:
     """A profile file's text as it is on disk, its line endings included, as util.read_edited reads it, or "" if it
-    doesn't exist."""
-    path = _path(key)
-    return util.read_edited(path) if path.exists() else ""
+    doesn't exist. One that can't be read raises store.UnreadableFile, which names it."""
+    return store.edited_text(_path(key))
 
 
 def version(text: str) -> str:
@@ -724,7 +741,9 @@ def _keep(stamp: str, key: str, text: str, reason: str, step: str | None) -> Non
 
 def keep(before: dict[str, str], reason: str) -> None:
     """Keep the text files had before a save made outside the Profile tab, as the Facts and Settings tabs make, so
-    History lists that save too and can put it back. The caller holds settings._lock and writes the files itself."""
+    History lists that save too and can put it back. The caller holds settings._lock and writes the files itself.
+    Refused while an approved source can't be read, before anything is kept or written (#838)."""
+    confirm.refuse_unreadable(before)
     stamp = _stamp(list(before))
     for key, text in before.items():
         _keep(stamp, key, text, reason, None)
@@ -753,6 +772,7 @@ def write(changes: dict[str, Any], based_on: dict[str, Any], reason: str, step: 
     reason = str(reason or "").strip()[:200] or "Changed on the Profile tab"
     step = step if step in STEP_IDS else None
     texts = {key: _clean(key, text) for key, text in changes.items()}
+    confirm.refuse_unreadable(texts)
     with settings._lock:
         current = {key: read(key) for key in texts}
         refuse_stale(current, based_on)

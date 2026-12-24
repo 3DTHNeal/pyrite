@@ -216,11 +216,29 @@ def _without_mark(text: str) -> str:
 
 
 def _read(rel: str) -> str:
-    path = store.ROOT / rel
+    return _without_mark(store.source_text(store.ROOT / rel))
+
+
+def refuse_unreadable(saving: dict[str, str]) -> None:
+    """Refuse a save while an approved source, or search.toml, which names them, can't be read: what the save would
+    loosen can't be told without them (#838). `saving` holds a text for each profile file being saved, by its key. Those
+    needn't be read here, so a save can still mend one."""
+    from . import profile  # Here, since profile reaches much of Pyrite and this is reached early.
+
+    config = profile.FILES["config"]
+    saved = {_place(profile.FILES[key]) for key in saving if key in profile.FILES}
+    text = saving["config"] if "config" in saving else _read(config)
     try:
-        return _without_mark(path.read_text(encoding="utf-8")) if path.is_file() else ""
-    except (OSError, UnicodeError):
-        return ""
+        guard = _get(tomllib.loads(_without_mark(text)), ("guard",)) or {}
+    except tomllib.TOMLDecodeError as err:
+        if "config" in saving:
+            guard = {}  # Not a save that this file being broken can hide anything from: it's the one being mended.
+        else:
+            raise store.UnreadableFile(f"{config} can't be read ({err}). Fix it and try again.") from None
+    named = guard.get("approved_sources", [])
+    for rel in dict.fromkeys([*(named if isinstance(named, list) else []), guard.get("heading_source")]):
+        if isinstance(rel, str) and rel and _place(rel) not in saved:
+            _read(rel)
 
 
 def file_only(key: str, old: str, new: str) -> str | None:
@@ -306,7 +324,9 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
 def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None) -> None:
     """Let a write go ahead, or stop it. A change that loosens no check passes, and so does any change to a new
     workspace that's still being set up. One that does raises CodeNeeded with a fresh code sent, or, when a code is
-    given, passes only if it's the right code for exactly this change."""
+    given, passes only if it's the right code for exactly this change. Raises store.UnreadableFile, before any code is
+    sent, while an approved source can't be read, a new workspace's too."""
+    refuse_unreadable(changes)
     for key, text in changes.items():
         refusal = file_only(key, current.get(key, ""), text)
         if refusal:
