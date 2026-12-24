@@ -61,6 +61,7 @@ class FactsWithALimit(Warned):
         ("Skills: Kubernetes, Python.", "Kubernetes (coursework only)"),
         ("Took a gauge-reading system to production.", "Tested a gauge-reading system but never took it to production"),
         ("Certified in Zephyr.", "Zephyr course completed. Not certified in it"),
+        ("Ran the Jenkins servers.", "Used Buildkite, not Jenkins"),
     )
     TRUE = (
         # It says what the fact does.
@@ -78,6 +79,8 @@ class FactsWithALimit(Warned):
         ("Launched the Kestrel gripper.", "Launched the Kestrel gripper (the launch date isn't on record yet)"),
         ("Launched the Kestrel gripper.", "Kestrel gripper program: which plants took it aren't on record"),
         ("Shipped the Quillon viewer.", "Built the Quillon viewer, which gives read-only reports"),
+        ("Served as Staff Engineer for the robot fleet.", "Staff Engineer, not Principal Engineer"),
+        ("Ran the Buildkite servers.", "Used Buildkite, not Jenkins"),
         # One ordinary word in common is no claim of the fact.
         ("Released the drive tests on every merge.", MODULE),
     )

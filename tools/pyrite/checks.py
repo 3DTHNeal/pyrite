@@ -6406,6 +6406,10 @@ _LIMIT_WORD = re.compile(r"[A-Za-z][\w+#'’-]*")
 LIMIT_QUOTE = 200
 
 
+# "Staff Engineer, not Principal Engineer": the name after "not" is all it denies, and what's before it is said plainly.
+_NOT_THAT_NAME = re.compile(r",\s+not\s+(?:an?\s+|the\s+)?[A-Z][\w+#-]*(?:\s+(?:of\s+)?[A-Z][\w+#-]*)*\s*$")
+
+
 class _Limited(NamedTuple):
     """What one fact limits: the fact as quoted, the roots of its words, of those outside the limit itself, and of what
     each limit denies, as "owned the budget" is in "someone else owned the budget"."""
@@ -6447,10 +6451,13 @@ def _limits(sources: str) -> tuple[tuple[_Limited, ...], frozenset[str], frozens
             reach = held[-1][1]
             back = i and (aside or _POINTS_BACK.search(read, max(start, reach - 24), reach))
             begins = parts[i - 1][0] if back else start
+            shown = begins
+            if len(held) == 1 and (other := _NOT_THAT_NAME.search(row[start:end])):
+                begins = start + other.start()
             # What was done all the same: the words before a "not", and all of a clause that only says "only".
             done = " ".join([row[begins:start], *(row[a:b] if (stop := _DENIES.search(read, a, b)) is None else row[a:stop.start()]
                                                   for a, b in clauses if a < reach)])
-            said = re.sub(r"^[\s>*+.,-]*", "", row[begins:reach + (row[reach:reach + 1] == ")")]).strip().rstrip(" .")
+            said = re.sub(r"^[\s>*+.,-]*", "", row[shown:reach + (row[reach:reach + 1] == ")")]).strip().rstrip(" .")
             limited.append(_Limited(said if len(said) <= LIMIT_QUOTE else f"…{said[-LIMIT_QUOTE:]}",
                                     frozenset(_roots(row[begins:reach])), frozenset(_roots(done)),
                                     tuple(frozenset(_roots(row[stop.end():b], 4)) for a, b in held if (stop := _DENIES.search(read, a, b)))))
