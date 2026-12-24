@@ -1,6 +1,7 @@
 """The workflow both front ends drive: what a run works on next, a verdict on a posting, a job's folder, and building
 and checking its documents. The command line and the dashboard call these; neither holds any of it.
 """
+import itertools
 import json
 import re
 import subprocess
@@ -62,6 +63,8 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
+        job["your_town"] = row["location_kind"] == "unknown" and score.names_your_town(
+            row["location"] or "", cfg.get("location") or {}, row["description"] or "", row["url"] or "")
         job["judge_skip"] = judge_skip(not (row["description"] or "").strip(), unclear.get(row["id"], 0))
         return job
     return ranked
@@ -124,13 +127,16 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
     then near deadlines, then the best ones in your area, up to half the run's places, then the rest by priority. Points
     alone can't promise a local posting a place, since a fresh remote one gains more for its age (#756). Half is the
     least they get, never the most: more of them can come in by priority, and places they don't need go to the rest.
-    The kept ones come straight after the first, so a run cut short still reaches them. With `near_points` at 0, none
-    is kept."""
+    The kept ones come straight after the first, so a run cut short still reaches them. Those that local postings leave go
+    to ones naming only your town, with no state, which earn no points and would wait behind every remote one. With
+    `near_points` at 0, none is kept."""
     line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
     first = [job for job in line if _yours(job) or job["decide_soon"]]
     rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
     share = near_places(cfg, places)
     kept = [job for job in rest if job["location_kind"] == "local"][:share]
+    if len(kept) < share:
+        kept += itertools.islice((job for job in rest if job["your_town"]), share - len(kept))
     held = {job["id"] for job in kept}
     return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
 

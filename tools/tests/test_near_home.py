@@ -22,7 +22,7 @@ class NearBase(Base):
     def post(self, name, kind="local", days=1, score=80, **more):
         day = (date.today() - timedelta(days=days)).isoformat()
         return self.add(source_id=name, company=name, location_kind=kind, score=score, posted_at=day, first_posted_at=day,
-                        location="Madison, WI" if kind == "local" else "Remote - US", **more)
+                        **{"location": "Madison, WI" if kind == "local" else "Remote - US", **more})
 
     def probe(self):
         """The systems review's line: 25 fresh remote postings, and 6 local ones ten days old."""
@@ -97,6 +97,22 @@ class Line(NearBase):
         self.conn.execute("UPDATE jobs SET status = 'passed' WHERE location_kind = 'local'")
         self.assertEqual(sorted(self.judged(config(triage_per_day=20))), sorted(set(remote) & set(self.judged(config(triage_per_day=20)))))
         self.assertEqual(len(self.judged(config(triage_per_day=20))), 20)
+
+    def test_your_town_with_no_state_takes_the_kept_places_local_ones_leave(self):
+        # "Madison" alone may be another Madison, so it earns no points, but it isn't left waiting behind every remote one.
+        remote = [self.post(f"far{n}", "remote") for n in range(25)]
+        near = self.post("near", days=10)
+        towns = [self.post(f"town{n}", "unknown", days=10, score=60 - n, location=place)
+                 for n, place in enumerate(("Madison", "Madison HQ", "Greater Madison Area"))]
+        other = [self.post(f"other{n}", "unknown", days=10, score=70, location=place)
+                 for n, place in enumerate(("2 Locations", "Austin", "Austin, TX", "Madison | Austin", ""))]
+        cfg = {**config(triage_per_day=6), "location": {**CFG["location"], "places": ["Madison, WI"]}}
+        self.assertEqual(self.judged(cfg)[:3], [near, *towns[:2]])
+        self.assertTrue(set(self.judged(cfg)[3:]) <= set(remote))
+        self.assertFalse(set(self.judged({**cfg, "run": {**cfg["run"], "triage_per_day": 20}})) & set(other))
+        self.assertNotIn("In your area", " ".join(self.read(towns[0], cfg)["signal_reasons"]))
+        off = {**cfg, "freshness": config(0)["freshness"]}
+        self.assertFalse(set(self.judged(off)) & {near, *towns})
 
     def test_a_small_line_judges_what_it_can(self):
         remote, near = self.probe()

@@ -1,6 +1,6 @@
 ### Added
 
-- A job in your area gains 15 points in Priority, which its panel shows as **In your area**. Each daily run also judges the best of these early, up to half its postings, so fresh remote ones no longer push them out, and the field report says how many. When more are waiting than a run takes, **Judge** on To do says which go first. **Points for a job in your area** under Settings › Daily run changes it, and 0 turns both off (#756).
+- A job in your area gains 15 points in Priority, which its panel shows as **In your area**. Each daily run also judges the best of these early, up to half its postings, so fresh remote ones no longer push them out, and the field report says how many. Places they leave go first to jobs that name your town with no state. When more are waiting than a run takes, **Judge** on To do says which go first. **Points for a job in your area** under Settings › Daily run changes it, and 0 turns both off (#756).
 - **Your call** on To do lists each posting Claude can't judge, with what to do about it: one with no text, or one Claude answered twice without a clear verdict. **Edit** takes a board posting's text when the board sent none, and scores the posting again with it (#808).
 
 ### Fixed
