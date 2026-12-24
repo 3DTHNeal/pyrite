@@ -6,6 +6,7 @@ and hand back what they wrote in their closing message for the code to save. Tai
 Edit, with rules that let it edit only the application's own drafts and never read or change the private
 parts of the workspace.
 """
+import contextlib
 import functools
 import json
 import os
@@ -24,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import drafthold, launch, runnotes, whyfailed
+from . import drafthold, launch, runnotes, util, whyfailed
 from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -437,9 +438,9 @@ def documents(answer: str, required: str, optional: tuple[str, ...] = ()) -> tup
 
 
 def save_documents(folder: Path, found: dict[str, str]) -> None:
-    """Write what a run handed back into the job's folder."""
+    """Write what a run handed back into the job's folder, each file whole or not at all."""
     for name, text in found.items():
-        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        util.write_atomic(folder / name, text)
 
 
 def profile_section(root: Path, paths: tuple[str, ...]) -> str:
@@ -687,6 +688,27 @@ def _kill_tree(process: subprocess.Popen[str]) -> None:
     process.kill()
 
 
+def end_left(pid: int, started: str) -> bool:
+    """End a Claude run whose worker was killed outright, which leaves it going on alone. `started` is when it started
+    (launch.process_started), so another program that has its id by now is left alone. Returns whether it's gone."""
+    if launch.process_started(pid) != started:
+        return True
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=30, creationflags=NO_WINDOW)
+        else:
+            os.killpg(pid, signal.SIGKILL)  # run_process() gives each run a session of its own.
+    for _ in range(20):
+        if launch.process_started(pid) != started:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+# What hears the process id of each run as it starts, such as the copy kept of the draft it's about to write (keepdraft).
+on_start: list[Callable[[int], None]] = []
+
+
 class _Starting:
     """A stop asked for while a run is being started, held until there's a process to end. The run is going before Popen
     has handed it back, so an exception raised in between would leave it running with nobody to end it. Signals reach
@@ -735,6 +757,8 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
     with process:
         try:
             starting.done()
+            for hears in on_start:
+                hears(process.pid)
             stdout, stderr = process.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired as err:
             _kill_tree(process)

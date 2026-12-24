@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 import support
 from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun, OnThePage
 
-from pyrite import checks, claude_code, cli, daily, drafthold, drafts, refresh, server, store, tasks
+from pyrite import checks, claude_code, cli, daily, drafthold, drafts, pipeline, refresh, server, store, tasks
 
 
 class EditDraft(ClaudeRun):
@@ -117,7 +117,6 @@ class EditDraft(ClaudeRun):
 
     def test_a_blocked_edit_uses_none_of_the_daily_runs_tries(self):
         """A hand edit is no try at the draft, whether it blocks a ready draft or one already blocked (r4 QA 4)."""
-        from pyrite import pipeline
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])  # Ready by passing, as a run leaves it.
         bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
@@ -275,7 +274,7 @@ class RefreshKinds(ClaudeRun):
             return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="cover-letter.md">\n{bad}</document>\nDone.', stderr="")
         (self.folder / "cover-letter.md").write_text(LETTER + "\nSent as this.\n", encoding="utf-8")
         with mock.patch.object(claude_code, "run_process", side_effect=fake), \
-                mock.patch.object(refresh, "put_back", side_effect=AssertionError("put back after sending")):
+                mock.patch.object(pipeline, "put_back", side_effect=AssertionError("put back after sending")):
             refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
             self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
 

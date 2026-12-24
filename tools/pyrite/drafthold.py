@@ -92,8 +92,8 @@ def free(conn, refusal: Callable[[], str | None]) -> None:
 @contextmanager
 def holding(conn, job_id: int, by: str, refusal: Callable[[], str | None] = lambda: None) -> Iterator[None]:
     """Hold a job's draft while the block runs. Raises Held, having taken nothing, when another has it or `refusal`,
-    asked inside the claim, says why not. Stopped by Ctrl+C or a signal, the note stays: the process is ending, and a
-    note of one that ended says the run died."""
+    asked inside the claim, says why not. What a run that was killed left of the draft is put back first (keepdraft).
+    Stopped by Ctrl+C or a signal, the note stays: the process is ending, and a note of one that ended says the run died."""
     key = f"{KEY}{job_id}"
     pid = os.getpid()
     mine = json.dumps({"by": by, "pid": pid, "pid_started": launch.process_started(pid), "since": now(), "n": next(_count)})
@@ -109,6 +109,9 @@ def holding(conn, job_id: int, by: str, refusal: Callable[[], str | None] = lamb
         raise
     conn.commit()
     try:
+        from . import keepdraft  # Here, since it asks this module who has a draft.
+
+        keepdraft.claimed(conn, job_id)
         yield
     except Exception:
         conn.rollback()

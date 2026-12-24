@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, pipeline, runnotes, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 
@@ -136,6 +136,11 @@ def _record(folder: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def _judged(folder: Path) -> str:
+    """The last verdict in a generic resume's record, as text, which another replaces."""
+    return json.dumps((_record(folder) or {}).get("check") or {}, sort_keys=True)
 
 
 def folder_leans_to_ai(folder: Path) -> bool | None:
@@ -290,7 +295,7 @@ def write(conn, cfg: dict[str, Any], key: str | None, claude: str, deadline: flo
 
 
 def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, claude: str, deadline: float, say) -> dict[str, Any]:
-    paths = [store.ROOT / path for path in files(rel)]
+    folder, paths = store.ROOT / rel, [store.ROOT / path for path in files(rel)]
     profile = claude_code.profile_snapshot(store.ROOT)
     report: dict[str, Any] = {"ok": False, "errors": [], "warnings": []}
     feedback = ""
@@ -299,19 +304,21 @@ def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, cla
         for attempt in range(1, ATTEMPTS + 1):
             if deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
                 break
-            kept = {path: path.read_bytes() for path in paths if path.exists()}
             say(f"writing draft {attempt}")
-            pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
-            _profile_unchanged(profile, paths, kept)
-            say(f"checking draft {attempt}")
-            report = finish(cfg, rel, str(pitch).strip())
+            # The text the last verdict is of stays on disk until this try has one of its own (#779).
+            with keepdraft.writing(conn, folder, DRAFTS, verdict=lambda: _judged(folder), settles=True) as keep:
+                try:
+                    pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
+                except ClaudeFailed:
+                    keep.put_back()
+                    raise
+                keepdraft.writes(folder)
+                _profile_unchanged(profile, paths, keep.was)
+                say(f"checking draft {attempt}")
+                report = finish(cfg, rel, str(pitch).strip())
             if report["ok"] or checks.unfixable(report):
                 break
-            feedback = "\n".join(f"- {error}" for error in report["errors"])
-            unsure = checks.title_warnings(report)
-            if unsure:
-                feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                             "title the record holds:\n" + "\n".join(f"- {warning}" for warning in unsure))
+            feedback = findings.feedback(report)
     return {"folder": rel, "lean": lean, "ok": bool(report["ok"]), "errors": report.get("errors") or [],
             "warnings": report.get("warnings") or []}
 
@@ -383,6 +390,7 @@ def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     for folder in parent.iterdir():
         if not folder.is_dir():
             continue
+        keepdraft.mend_generic(folder, _judged(folder))  # A run that was killed may have left it half written.
         record = _record(folder)
         check = (record or {}).get("check") if isinstance((record or {}).get("check"), dict) else {}
         rel = folder.relative_to(store.ROOT).as_posix()

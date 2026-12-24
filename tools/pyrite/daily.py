@@ -24,6 +24,8 @@ from . import (
     dealbreakers,
     discover,
     drafthold,
+    findings,
+    keepdraft,
     myroles,
     outcomes,
     refresh,
@@ -42,7 +44,6 @@ from .pipeline import (
     ensure_folder,
     finish_job,
     judge_put_back,
-    keep_draft,
     not_put_back,
     polish_undone,
     put_back,
@@ -337,37 +338,38 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                                                    f"{ATTEMPTS}, so the next run tries this draft again.")
                 conn.commit()
             return False
-        kept = _keep(files)
         if attempt > 1:
             # Each try is a Claude call of its own, so the timeline says this one was another (#555).
             log_event(conn, job_id, RETRIED, f"Try {attempt} of {ATTEMPTS}: Claude was asked to fix what the assay blocked, "
                                              "one more Claude call.")
             conn.commit()
         say(f"writing draft {attempt}")
-        try:
-            _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback), deadline)
-        except ClaudeFailed:
-            _undo(conn, cfg, job_id, files, kept, job["check_result"])  # Half written, so a failed try loses nothing (#600).
-            raise
-        _profile_unchanged(conn, job_id, profile, files, kept)
-        if get_job(conn, job_id)["status"] not in TAILORING:
-            _undo(conn, cfg, job_id, files, kept, job["check_result"])  # You moved it on while Claude wrote.
-            return False
-        say(f"checking draft {attempt}")
-        # What you allowed on an earlier draft is no reason to write the line again.
-        report = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
+        # The draft from before this try stays on disk until the try is judged, so a stop at any point loses nothing (#779).
+        there = any(path.exists() for path in files)
+        stopped = (TAILOR_FAILED, "The run stopped before it finished writing this draft, so "
+                                  + ("the draft is back as it was." if there else "nothing it wrote was kept as the draft."))
+        with keepdraft.writing(conn, ROOT / folder, [path.name for path in files], job_id=job_id, settles=True, said=(stopped,)) as keep:
+            kept = keep.was
+            try:
+                _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback), deadline)
+            except ClaudeFailed:
+                _undo(conn, cfg, job_id, files, kept, job["check_result"])  # Half written, so a failed try loses nothing (#600).
+                raise
+            keepdraft.writes(ROOT / folder)
+            _profile_unchanged(conn, job_id, profile, files, kept)
+            if get_job(conn, job_id)["status"] not in TAILORING:
+                _undo(conn, cfg, job_id, files, kept, job["check_result"])  # You moved it on while Claude wrote.
+                return False
+            say(f"checking draft {attempt}")
+            # What you allowed on an earlier draft is no reason to write the line again.
+            report = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).
             return get_job(conn, job_id)["status"] != "needs_fix"
         if checks.unfixable(report):
             return False  # Not something a rewrite can fix, such as a failed build.
-        feedback = "\n".join(f"- {error}" for error in report["errors"])
-        # A title warning doesn't block, but a rewrite is a chance to say whose the title is (adv-warnings).
-        unsure = checks.title_warnings(report)
-        if unsure:
-            feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                         "title the record holds, or say plainly whose it is:\n" + "\n".join(f"- {warning}" for warning in unsure))
+        feedback = findings.feedback(report)
     return False
 
 
@@ -382,28 +384,37 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
         return  # A draft that passed keeps its warnings rather than spend a call past your limit clearing them.
     was = get_job(conn, job_id)
     try:
-        files, kept = keep_draft(ROOT / folder, [Path(path).name for path in tailor_files(folder, cfg)])
-    except OSError:
+        with keepdraft.writing(conn, ROOT / folder, [Path(path).name for path in tailor_files(folder, cfg)], job_id=job_id,
+                               documents=document_names(cfg, was["company"]),
+                               said=(keepdraft.stopped_clearing("draft"),)) as keep:
+            _polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, asks, was, keep, say)
+    except keepdraft.CantKeep:
         return  # What passed can't be kept to put back, so it stays as it is, warnings and all.
+
+
+def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], report: dict[str, Any], deadline: float,
+            profile: dict[str, bytes], asks: list[str], was, keep: keepdraft.Kept, say) -> None:
     failure: Exception | None = None
     added: list[str] = []
     try:
-        text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish="\n".join(f"- {ask}" for ask in asks))
+        text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish=findings.requests(asks))
         say("clearing the assay's warnings")
         _ask(conn, job_id, "tailor", cmd, text, deadline)
-        _profile_unchanged(conn, job_id, profile, files, kept)
+        keepdraft.writes(ROOT / folder)
+        _profile_unchanged(conn, job_id, profile, keep.files, keep.was)
         if get_job(conn, job_id)["status"] == "ready":
+            others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
             say("checking the cleared draft")
             checked = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
             added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
-                log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
+                log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=True))
                 conn.commit()
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
         failure = err
-    put_back(files, kept, document_names(cfg, was["company"]))
+    keep.put_back()
     if isinstance(failure, ProfileChanged):
         raise failure
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):
