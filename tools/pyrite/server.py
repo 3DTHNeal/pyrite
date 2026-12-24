@@ -2465,29 +2465,21 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
     # Answers to gaps also keep which questions were answered and flag the drafts that raised them. What's kept follows
     # what the save actually added to facts.md, so the page can't record an answer the files don't hold.
     with closing(connect()) as conn:
-        found, before = gaps.view(conn), profile.read("facts")
+        found = gaps.view(conn)
         _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "gaps")
-        gaps.record(conn, found, body.get("answers"), before, profile.read("facts"))
+        gaps.record(conn, found, body.get("answers"), profile.read("facts"))
     return _profile_page()
 
 
 def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
-    """Whitelist a gap with a reason, whitelist the rest of the open questions at once, or ask about one again. A
-    reason goes into facts.md as a note the fact check reads past, so none of them changes what it approves or blocks."""
+    """Put a gap back in triage. Its note comes out of facts.md, which the fact check reads past, so this changes nothing
+    it approves or blocks. Every other answer is an ordinary save."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
-    gap_id = str(body.get("id") or "")
-    if body.get("action") in ("dismiss", "dismiss_all"):
-        with closing(connect()) as conn:
-            if body.get("action") == "dismiss":
-                gaps.dismiss(gaps.view(conn), gap_id, body.get("reason"), conn)
-            else:
-                gaps.dismiss_all(gaps.view(conn), body.get("reason"), body.get("ids"), conn)
-    elif body.get("action") == "forget":
-        if not gaps.forget(gap_id):
-            raise ValueError("That question wasn't answered, so there's nothing to ask again.")
-    else:
-        raise ValueError("Say whether to dismiss the question or ask it again.")
+    if body.get("action") != "forget":
+        raise ValueError("The only thing to ask for here is a gap back in triage.")
+    if not gaps.forget(str(body.get("id") or "")):
+        raise ValueError("That gap wasn't answered, so it's in triage already.")
     return _profile_page()
 
 

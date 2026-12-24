@@ -564,6 +564,10 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
         sys.exit(1)
 
 
+GAP_ANSWERS = ('pyrite gaps answer <name> --yes "what you did" --section "Section", or --talk-past, --partial, --no or --na, '
+               'each with --note "what\'s missing, or why" if it helps.')
+
+
 def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, every: bool) -> None:
     from . import gaps
 
@@ -577,7 +581,7 @@ def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, 
     for group in shown:
         silent = group["kinds"].get("silent", 0)
         answer = group["answer"] or {}
-        state = {"answered": f"answered {str(answer.get('at', ''))[:10]}: {answer.get('answer')}",
+        state = {"answered": f"{gaps.LABELS.get(answer.get('answer', ''))}, {str(answer.get('at', ''))[:10]}",
                  "unsupported": "already under Unsupported", "known": "already settled in your record"}.get(group["state"], "")
         more = [util.plural(group["count"], "application")] + ([f"the record is silent in {silent}"] if silent else []) + ([state] if state else [])
         print(f"\n  {group['id']}  {group['label']}  ({', '.join(more)})")
@@ -590,7 +594,7 @@ def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, 
     if not every and len(open_) > len(shown):
         print(f"\n{util.plural(len(open_) - len(shown), 'more gap')} came up in fewer applications: `pyrite gaps --min 1` lists them.")
     if shown:
-        print('\nAnswer one: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss --reason "why".')
+        print(f"\nAnswer one: {GAP_ANSWERS}")
 
 
 @contextmanager
@@ -603,7 +607,7 @@ def cmd_gaps(args):
     from . import confirm, gaps, profile
 
     if args.action is None and args.id:
-        sys.exit('To answer a gap: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss --reason "why".')
+        sys.exit(f"To answer a gap: {GAP_ANSWERS}")
     if args.action is None:
         # Reading needs no database: the jobs in one only say which applications were sent.
         with closing(_open_db()) if store.DB_PATH.exists() else _no_db() as conn:
@@ -624,24 +628,17 @@ def cmd_gaps(args):
         try:
             match = gaps.find(found, args.id)
             if args.action == "forget":
-                print(f"“{match['label']}” will be asked again. Lines an answer added to facts.md stay until you change them."
-                      if gaps.forget(args.id) else f"“{match['label']}” wasn't answered, so it's asked already.")
+                print(f"“{match['label']}” is back in triage. Lines an answer added to facts.md stay until you change them."
+                      if gaps.forget(args.id) else f"“{match['label']}” wasn't answered, so it's in triage already.")
                 return
-            if args.dismiss:
-                if not (args.reason or "").strip():
-                    sys.exit('Say why with --reason "...": it\'s kept with the gap for reference.')
-                gaps.dismiss(found, args.id, args.reason, conn)
-                print(f"Stopped asking about “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
-                      f"`pyrite gaps forget {args.id}` asks it again.")
-                return
-            answer = "yes" if args.yes is not None else "no" if args.no is not None else None
-            if args.reason:
-                sys.exit("--reason goes with --dismiss: it's why to stop asking about the gap.")
-            if answer is None:
-                sys.exit('Answer with --yes "what you did" --section "Section", with --no, or with --dismiss.')
-            text = args.yes if answer == "yes" else (args.no or match["label"])
+            if args.size is None and args.yes is None and args.no is None:
+                sys.exit(f"Say how big the gap is: {GAP_ANSWERS}")
+            answer = args.size or ("no" if args.yes is None else "yes")
+            raw = {"id": args.id, "answer": answer, "text": (args.no if answer == "no" else args.yes) or args.fact,
+                   "section": args.section, "note": args.note}
             before = profile.read("facts")
-            after = gaps.apply(before, answer, text, args.section or "")
+            given = gaps.reply(raw, match)
+            after = gaps.apply(before, match, given)
         except ValueError as err:
             sys.exit(str(err))
         loosens = confirm.summary({"facts": after}, {"facts": before})
@@ -649,9 +646,10 @@ def cmd_gaps(args):
             sys.exit(f"That change would {confirm._purpose(loosens)}, which needs a code: "
                      "make it on the dashboard's Profile tab.")
         profile.write({"facts": after}, profile.versions(), f"Gaps to answer: {match['label']}", "gaps")
-        kept = gaps.record(conn, found, [{"id": args.id, "answer": answer, "text": text}], before, profile.read("facts"))
-        where = "under Unsupported" if answer == "no" else f"under {args.section}"
-        print(f"Added “{gaps._one_line(text, 'The answer')}” {where} in facts.md. The file as it was is in the Profile tab's History.")
+        kept = gaps.record(conn, found, [raw], profile.read("facts"))
+        where = "under Unsupported" if answer == "no" else f"under {given.section}"
+        print(f"“{match['label']}” is now “{gaps.LABELS[answer]}”." + (f" Added “{given.text}” {where} in facts.md." if given.text else "")
+              + " The file as it was is in the Profile tab's History.")
         flagged = kept[0].get("flagged", []) if kept else []
         if flagged:
             one = len(flagged) == 1
@@ -1877,7 +1875,8 @@ def build_parser() -> argparse.ArgumentParser:
                              pyrite gaps
                              pyrite gaps answer vendor-management --yes "Chose and ran 3 test-lab vendors" --section Leadership
                              pyrite gaps answer kubernetes --no
-                             pyrite gaps answer travel --dismiss --reason "A choice, not a fact"
+                             pyrite gaps answer cloud --partial --fact "Moved 3 services to AWS" --section Platforms --note "Never on call for them"
+                             pyrite gaps answer travel --na --note "A choice, not a fact"
                              pyrite gaps forget kubernetes"""))
     p.add_argument("action", nargs="?", choices=("answer", "forget"), help="answer a gap, or ask about one again")
     p.add_argument("id", nargs="?", help="the gap's name, as `pyrite gaps` lists it")
@@ -1886,10 +1885,14 @@ def build_parser() -> argparse.ArgumentParser:
     said = p.add_mutually_exclusive_group()
     said.add_argument("--yes", metavar="FACT", help="you've done it: the fact to add, in words a draft could use")
     said.add_argument("--no", nargs="?", const="", metavar="TEXT", help="you haven't: added under Unsupported, in these words or the gap's")
-    said.add_argument("--dismiss", action="store_true",
-                      help="stop asking about it, with --reason: drafts still can't claim it")
-    p.add_argument("--reason", help="with --dismiss: why, kept with it for reference")
-    p.add_argument("--section", help="with --yes: the section of facts.md it goes in, made if it isn't there")
+    said.add_argument("--talk-past", dest="size", action="store_const", const="talk_past",
+                      help="what you've done is close enough to carry it in an interview")
+    said.add_argument("--partial", dest="size", action="store_const", const="partial", help="you've done part of it")
+    said.add_argument("--na", "--dismiss", dest="size", action="store_const", const="dismissed",
+                      help="it isn't a real gap: drafts still can't claim it, and it's no longer counted")
+    p.add_argument("--fact", metavar="FACT", help="with --talk-past or --partial: what you have done, as a fact to add")
+    p.add_argument("--note", "--reason", help="what's missing, or why, kept in facts.md for the drafter")
+    p.add_argument("--section", help="the section of facts.md the fact goes in, made if it isn't there")
     _json_flag(p)
     p.set_defaults(func=cmd_gaps)
 

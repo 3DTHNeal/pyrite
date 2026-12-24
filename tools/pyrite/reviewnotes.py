@@ -18,7 +18,7 @@ _LINE_NOTE = re.compile(r"[ \t]*<!-- Reviewed \d{4}-\d{2}-\d{2}: .*-->[ \t]*")
 
 
 def _gap_note(label: str) -> re.Pattern[str]:
-    return re.compile(rf"<!-- Reviewed gap “{re.escape(_safe(label))}”, \d{{4}}-\d{{2}}-\d{{2}}: .*-->[ \t]*")
+    return re.compile(rf"<!-- Reviewed gap “{re.escape(_safe(label))}”, \d{{4}}-\d{{2}}-\d{{2}}: (?P<said>.*?) ?-->[ \t]*")
 
 
 def _safe(text: str) -> str:
@@ -81,6 +81,19 @@ def with_line_note(facts: str, line: str, reason: str, day: date | None = None) 
     # Indented past its bullet, so it reads as part of that line however deep the bullet is.
     doc.insert(item.end, [f"{'  ' * (item.level + 1)}<!-- Reviewed {(day or date.today()).isoformat()}: {_safe(reason)} -->"])
     return _checked(facts, doc.render())
+
+
+def kept(said: str) -> str:
+    """What a note keeps of these words."""
+    return _safe(said)
+
+
+def gap_note(facts: str, label: str) -> str:
+    """What the note kept for this gap says, or "" when there's none."""
+    doc = factsdoc.Doc(facts)
+    section = _unsupported(doc)
+    lines = [doc.bare(index) for index in range(section.start + 1, section.end)] if section else []
+    return next((match["said"] for line in lines if (match := _gap_note(label).fullmatch(line))), "")
 
 
 def without_gap_note(facts: str, label: str) -> str:

@@ -114,8 +114,8 @@ STEPS: tuple[dict[str, Any], ...] = (
     {"id": "gaps", "group": "About you", "label": "Gaps to answer", "required": False, "fallback": None,
      "files": ("facts",),
      "meanwhile": "In a terminal: `pyrite gaps` asks the same questions.",
-     "why": "Requirements your drafts keep calling gaps. You may have done some of them: a yes adds a fact, and a no "
-            "goes under Unsupported, so drafts stop guessing either way.",
+     "why": "Requirements your drafts keep calling gaps. Say how big each one really is, by hand or by talking it "
+            "through with your agent, so drafts stop guessing.",
      "writes": ("facts.md › a section of facts, or Unsupported", "data/gap-answers.json › which questions you've answered")},
     {"id": "coverage", "group": "About you", "label": "Coverage by role", "required": False, "fallback": None,
      "files": (),
@@ -333,10 +333,10 @@ def _companies_said(cfg: dict[str, Any]) -> str:
 def _questions(found: dict[str, Any]) -> str:
     asked = gaps.questions(found)
     if asked:
-        return f"{util.plural(len(asked), 'question')} from {util.plural(found['applications'], 'application')}"
-    whitelisted = sum(1 for g in found["groups"] if g["state"] == "answered" and g["answer"].get("answer") == "dismissed")
-    if whitelisted:
-        return f"Reviewed: {whitelisted} not asked again, nothing new"
+        return f"{len(asked)} in triage, from {util.plural(found['applications'], 'application')}"
+    standing = gaps.standing(found)
+    if standing:
+        return f"Nothing in triage: {', '.join(standing)}"
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 

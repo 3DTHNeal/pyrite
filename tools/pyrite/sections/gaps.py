@@ -4,7 +4,7 @@ from contextlib import closing
 from typing import Any
 
 from .. import gaps, store
-from ..steps import Draft, _fact_notes, _list, _one_line, drafter, view_part
+from ..steps import Draft, _fact_notes, _list, drafter, view_part
 
 
 def _gaps_view() -> dict[str, Any]:
@@ -18,33 +18,33 @@ def _gaps_view() -> dict[str, Any]:
 
 @drafter("gaps")
 def _gap_answers(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
-    """Answers to the gaps that keep coming up, as lines in facts.md: a yes as a fact under the section you chose, and
-    a no as a line under Unsupported. Leaving a question for later, or saying it doesn't apply, changes no file."""
+    """Answers to the gaps in facts.md: a fact under the section you chose, a line under Unsupported, or a note that says
+    how big the gap still is. Leaving one in triage changes nothing."""
     found = gaps.view()
     facts = texts["facts"]
     added: list[str] = []
+    notes: list[str] = []
     count = 0
     seen: set[str] = set()
     for raw in _list(edits.get("answers"), "Answers"):
         if not isinstance(raw, dict):
             raise ValueError("An answer should name its gap and say what you'd answer.")
         match = gaps.find(found, str(raw.get("id") or ""))
-        answer = raw.get("answer")
-        if answer not in ("yes", "no"):
-            raise ValueError(f"Answer “{match['label']}” with yes or no.")
         if match["id"] in seen:
             raise ValueError(f"“{match['label']}” has two answers. Keep one.")
         seen.add(match["id"])
-        text = gaps._one_line(raw.get("text"), "The answer")
-        if answer == "no" and not text:
-            text = match["label"]
-        if answer == "yes" and not text:
-            continue  # Still being written: nothing to add yet.
-        facts = gaps.apply(facts, answer, text, _one_line(raw.get("section"), "The section"))
-        if answer == "yes":
-            added.append(text)
+        given = gaps.reply(raw, match)
+        if given.waiting:
+            notes.append(f"“{match['label']}” needs the fact that closes it, so it stays as it is until you write one.")
+            continue
+        facts = gaps.apply(facts, match, given)
+        if given.answer != "no" and given.text:
+            added.append(given.text)
+        if match["state"] == "unsupported" and given.answer not in ("no", "dismissed"):
+            notes.append(f"“{match['unsupported']}” is still under Unsupported in facts.md. If that's no longer true of you, take it "
+                         "off on Off limits.")
         count += 1
-    notes = _fact_notes(texts, cfg, added)
+    notes = _fact_notes(texts, cfg, added) + notes
     if count:
         notes.append("The drafts you haven't sent that list these gaps will be flagged on the to-do list, since they "
                      "were written without your answer.")
