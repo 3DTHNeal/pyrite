@@ -1100,7 +1100,7 @@ class Autofill(ClaudeRun):
             self.assertFalse(workday.asks_to_sign_in(page))
             page.set_content("<h2>Sign In</h2><label>Password <input type='password'></label>")
             self.assertTrue(workday.asks_to_sign_in(page))
-            self.assertLess(time.monotonic() - started, 2.5)
+            self.assertLess(time.monotonic() - started, workday.PAGE_TURN_MS / 1000)
             browser.close()
 
     def test_a_miss_names_the_closest_entries_first(self):

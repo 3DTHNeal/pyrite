@@ -13,6 +13,8 @@ from typing import Any
 # How many postings a cache of what was read from each one's text keeps. More than any workspace holds: a page reads them
 # all in the same order each time, so a cache one short of them all would have dropped each just before it's asked (#791).
 PER_POSTING = 20000
+# A file as it was last seen, as a cache's key: its path, when it last changed and its size.
+FileStamp = tuple[str, float, int]
 
 
 def version(value: Any) -> str:

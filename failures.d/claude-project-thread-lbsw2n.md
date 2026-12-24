@@ -21,3 +21,9 @@
 - **Symptom:** `test_prospects_narrow` failed on one of four CI runners: a title meant to take two lines took three there.
 - **Cause:** the test counted on how wide a font draws 32 letters.
 - **Rule:** proposed: **Hold a layout test to what no font changes.** Two words can't take three lines, and a measured line count can be asserted beside what follows from it.
+
+### 2026-12-24 Main went red over tests that time the computer
+
+- **Symptom:** three of main's runs failed on one job each: `test_flags` took "1.0 not less than 1.0" seconds, `test_town_alone` 45 milliseconds against 39, and `test_areas` downloaded a list twice. Each passed by itself.
+- **Cause:** the first two held a read to seconds, or to a few milliseconds of ordinary time, on a runner doing other work. The third was in the code: a kept list was known by its time alone, and Windows gave two writes a moment apart the same one.
+- **Rule:** proposed: **Time the growth, not the seconds.** A test that something is read quickly compares the processor time of two sizes (`support.assert_linear`) and is itself tried on a quadratic function. And what a cache knows a file by includes its size.

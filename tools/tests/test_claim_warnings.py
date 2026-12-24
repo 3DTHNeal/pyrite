@@ -1,11 +1,10 @@
 """What a draft says of a true number or a real honour that its sources don't: a percentage, or a count with no noun after
 it, that measures something else (#595), and a win over an event the record gives as less than one, whatever the verb
 (#603). Each only warns, quoting the source line, so each table has lines that must warn and true ones that mustn't."""
-import time
 import unittest
 from unittest import mock
 
-from support import SOURCES
+from support import SOURCES, assert_linear
 
 import test_title_corpus as corpus
 from pyrite import checks
@@ -132,15 +131,10 @@ class MeasuredElsewhere(unittest.TestCase):
     def test_a_long_line_takes_linear_time(self):
         for piece in ("Cut test time by 40%, ", "cut test time and build time and more time ", "40% ", "a 40% cut in the time of ",
                       "test-time-", "reduced by 40 ", "Cut "):
+            def read(size, piece=piece):
+                checks.count_warnings(piece * (size // len(piece)) + "40%.", DRIVES, "Resume")
             with self.subTest(piece):
-                times = []
-                for size in (30_000, 120_000):
-                    line = piece * (size // len(piece)) + "40%."
-                    checks.count_warnings("Warm up 40%.", DRIVES, "Resume")
-                    started = time.perf_counter()
-                    checks.count_warnings(line, DRIVES, "Resume")
-                    times.append(time.perf_counter() - started)
-                self.assertLess(times[1], times[0] * 8 + 0.05)
+                assert_linear(self, read, 30_000)
 
 
 class WinsOverALesserHonour(unittest.TestCase):
@@ -330,15 +324,10 @@ class WinsOverALesserHonour(unittest.TestCase):
     def test_a_long_line_takes_linear_time(self):
         for piece in ("Took Best Paper at ICRA 2024, ", "best ", "Best Paper ", "took the ", "Engineer of the ", "first Lakeshore ",
                       "won second place in ", "won a silver medal and ", "won the second "):
+            def read(size, piece=piece):
+                self.found(piece * (size // len(piece)))
             with self.subTest(piece):
-                times = []
-                for size in (30_000, 120_000):
-                    line = piece * (size // len(piece))
-                    self.found("Took Best Paper.")
-                    started = time.perf_counter()
-                    self.found(line)
-                    times.append(time.perf_counter() - started)
-                self.assertLess(times[1], times[0] * 8 + 0.05)
+                assert_linear(self, read, 30_000)
 
 
 if __name__ == "__main__":
