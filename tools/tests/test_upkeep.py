@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -17,7 +18,7 @@ from pathlib import Path
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 from support import called_soon
 
-from pyrite import backup, cli, discover, drafthold, launch, profile, refresh, server, store, tasks
+from pyrite import backup, cli, discover, drafthold, health, launch, notices, profile, refresh, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -395,6 +396,216 @@ class PutBack(Workspace):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
                 backup.restore(self.root, "pyrite-20260101-000000-000000.db")
+
+
+class PutBackOverADamagedOne(Workspace):
+    """A damaged database is replaced in one step, and a file in use leaves everything as it was (#824)."""
+
+    def setUp(self):
+        super().setUp()
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        self.old = backup.make(self.root)
+        self.data = self.db.parent
+        with closing(store.connect()) as conn:  # A write still in the -wal file, as when the computer went off.
+            conn.execute("PRAGMA wal_autocheckpoint = 0")
+            self.add(conn, "3")
+            conn.commit()
+            left = {path.name: path.read_bytes() for path in self.data.glob("pyrite.db*")}
+        for name, held in left.items():
+            (self.data / name).write_bytes(held)
+        with open(self.db, "r+b") as file:
+            file.write(b"\xff" * 100)
+        self.was = self.files(self.data)
+        self.assertGreater(len(self.was["pyrite.db-wal"]), 0)
+
+    def files(self, folder):
+        """What each file holds, but for -shm, which SQLite writes in when it only reads."""
+        return {path.name: b"" if path.name.endswith("-shm") else path.read_bytes() for path in folder.iterdir() if path.is_file()}
+
+    def at_each_step(self, before):
+        """Each call that changes the folder, as restore() makes it, goes to `before` first, with its number."""
+        steps = []
+        real = {name: getattr(os, name) for name in ("replace", "link", "unlink")} | {"copyfile": shutil.copyfile}
+
+        def step(name):
+            def call(*args, **kwargs):
+                steps.append(name)
+                before(len(steps), name, args)
+                return real[name](*args, **kwargs)
+            return call
+        with mock.patch.multiple(os, **{name: step(name) for name in ("replace", "link", "unlink")}), \
+                mock.patch.object(shutil, "copyfile", step("copyfile")):
+            return backup.restore(self.root, self.old["name"])
+
+    def test_the_copy_takes_its_place_and_all_of_the_damaged_one_is_kept(self):
+        done = backup.restore(self.root, self.old["name"])
+        self.assertEqual(self.ids(), ["1", "2"])  # Not "3": the old -wal is never read into the copy.
+        for extra in ("", "-wal"):
+            self.assertEqual((self.data / (done["set_aside"] + extra)).read_bytes(), self.was["pyrite.db" + extra])
+        self.assertEqual([path.name for path in self.data.glob("*.partial*")], [])
+
+    def test_a_journal_left_by_a_write_that_stopped_goes_with_the_damaged_one(self):
+        # SQLite would roll it back into whatever database it finds beside it.
+        (self.data / "pyrite.db-journal").write_bytes(b"a journal of the damaged database")
+        done = backup.restore(self.root, self.old["name"])
+        self.assertFalse((self.data / "pyrite.db-journal").exists())
+        self.assertTrue((self.data / (done["set_aside"] + "-journal")).exists())
+
+    def test_stopped_at_any_step_the_old_file_or_the_copy_is_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def snapshot(number, name, args):
+                folder = Path(tmp) / f"{number:02}-{name}" / "data"
+                (folder / "backups").mkdir(parents=True)
+                for inside in ("", "backups"):
+                    for file, held in self.files(self.data / inside).items():
+                        (folder / inside / file).write_bytes(held)
+            self.at_each_step(snapshot)
+            stopped = sorted(Path(tmp).iterdir())
+            self.assertGreaterEqual(len(stopped), 3)
+            for root in stopped:
+                with self.subTest(root.name):
+                    data = root / "data"
+                    left = self.files(data)
+                    if left["pyrite.db"] == self.was["pyrite.db"]:
+                        wal = [held for name, held in left.items() if name.endswith("-wal") and held == self.was["pyrite.db-wal"]]
+                        self.assertTrue(wal, "what the damaged one had in its -wal file was lost")
+                    else:
+                        with closing(sqlite3.connect(data / "pyrite.db")) as conn:
+                            self.assertEqual(conn.execute("SELECT count(*) FROM jobs").fetchone()[0], 2)
+                    # And pressed again, it goes through.
+                    with mock.patch.object(store, "DB_PATH", data / "pyrite.db"):
+                        backup.restore(root, self.old["name"])
+                    with closing(sqlite3.connect(data / "pyrite.db")) as conn:
+                        self.assertEqual(conn.execute("SELECT count(*) FROM jobs").fetchone()[0], 2)
+
+    def test_a_file_in_use_leaves_everything_as_it_was_and_says_to_close_it(self):
+        for held in ("pyrite.db", "pyrite.db-wal", "pyrite.db-shm"):
+            def refuse(number, name, args, held=held):
+                if name == "replace" and self.data / held in map(Path, args):
+                    raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+            with self.subTest(held), mock.patch.object(backup.util.time, "sleep"):
+                with self.assertRaises(ValueError) as said:
+                    self.at_each_step(refuse)
+                self.assertEqual(str(said.exception), "data/pyrite.db is in use by another program, so nothing was put back. "
+                                                      "Close that program and try again.")
+                self.assertEqual(self.files(self.data), self.was)
+
+    def test_a_disk_with_no_room_says_so_and_leaves_everything_as_it_was(self):
+        def full(number, name, args):
+            if name in ("copyfile", "link"):
+                raise OSError(28, "No space left on device")
+        with self.assertRaisesRegex(ValueError, "No space left on device.*Nothing was changed"):
+            self.at_each_step(full)
+        self.assertEqual(self.files(self.data), self.was)
+
+    def test_a_damaged_file_that_cant_be_read_through_is_still_kept(self):
+        def bad_sector(number, name, args):
+            if name == "copyfile":
+                raise OSError(5, "Input/output error")
+        done = self.at_each_step(bad_sector)
+        self.assertEqual((self.data / done["set_aside"]).read_bytes(), self.was["pyrite.db"])
+        self.assertEqual(self.ids(), ["1", "2"])
+
+
+class ACopyMadeDuringARun(Workspace):
+    """What was going when a copy was made isn't once it's put back, and it didn't fail either (#798)."""
+
+    def going(self, conn, kind, args=None):
+        """A run of this kind as its worker claims it, whose process has ended by the time the copy is put back."""
+        run = tasks.begin(conn, kind, args)
+        conn.execute("UPDATE tasks SET pid = '999999', pid_started = 'another boot' WHERE id = ?", (run,))
+        conn.commit()
+        return run
+
+    def put_back(self, name):
+        with closing(store.connect()) as conn:  # What was going has ended since.
+            conn.execute("UPDATE tasks SET finished_at = ?, ok = 1 WHERE finished_at IS NULL", (store.now(),))
+            conn.execute("UPDATE runs SET finished_at = ? WHERE finished_at IS NULL", (store.now(),))
+            conn.commit()
+        backup.restore(self.root, name)
+
+    def assertNothingFailed(self, conn, kind):
+        run = tasks.latest(conn)[kind]
+        self.assertEqual((run["state"], run["problem"]), ("cleared", None))
+        self.assertIsNone(tasks.going(conn))
+        with mock.patch.object(health, "_own_tasks", return_value={"pan": {"time": "00:00"}, "run": {"time": "00:00"}}), \
+                mock.patch.object(health.notify, "send") as told, mock.patch.object(notices, "_send") as told_too:
+            found = {check["id"]: check["state"] for check in health.report(conn, support.CFG, root=self.root)["checks"]}
+            health.watch(conn, support.CFG, root=self.root)
+        self.assertNotIn(health.FAIL, found.values())
+        told.assert_not_called()
+        told_too.assert_not_called()
+
+    def test_a_board_check_that_rescored(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.CLAUDE)
+            conn.execute("UPDATE tasks SET finished_at = ?, ok = 1", (store.now(),))
+            conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                         ("2026-01-05T07:00:00+00:00", "2026-01-05T07:09:00+00:00", json.dumps({"partial": False, "sources": 9})))
+            self.going(conn, tasks.SWEEP)
+            conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+            conn.commit()
+            copy = discover._backup_first(conn)
+        self.put_back(copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
+            self.assertEqual(conn.execute("SELECT count(*) FROM runs WHERE finished_at IS NULL").fetchone()[0], 0)
+            # The page still goes by the last check that read every board, and the one cut short counts as today's start.
+            self.assertEqual(discover.last_full_sweep(conn)["stats"]["sources"], 9)
+            self.assertIsNone(tasks.refusal(conn, tasks.SWEEP))
+
+    def test_any_other_run(self):
+        for kind in (tasks.CLAUDE, tasks.TAILOR, tasks.CHECK, tasks.GENERIC):
+            with self.subTest(kind):
+                with closing(store.connect()) as conn:
+                    self.going(conn, kind)
+                    self.assertEqual(tasks.latest(conn)[kind]["state"], "failed")  # As the copy would say.
+                    copy = backup.make(self.root)["name"]
+                self.put_back(copy)
+                with closing(store.connect()) as conn:
+                    self.assertNothingFailed(conn, kind)
+
+    def test_one_that_did_fail_still_says_so(self):
+        with closing(store.connect()) as conn:
+            tasks._finish(conn, self.going(conn, tasks.SWEEP), False, "No board answered.")
+        copy = backup.make(self.root)["name"]
+        backup.restore(self.root, copy)
+        with closing(store.connect()) as conn:
+            run = tasks.latest(conn)[tasks.SWEEP]
+        self.assertEqual((run["state"], run["detail"]), ("failed", "No board answered."))
+
+    def test_a_copy_an_older_pyrite_made(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.SWEEP)
+        copy = backup.make(self.root)["name"]
+        with closing(sqlite3.connect(self.root / backup.FOLDER / copy)) as old:
+            for column in ("cleared_at", "problem", "pid", "pid_started", "args"):  # From before any of these.
+                old.execute(f"ALTER TABLE tasks DROP COLUMN {column}")
+            old.execute("PRAGMA user_version = 0")
+            old.commit()
+        self.put_back(copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
+
+    def test_a_copy_from_before_runs_were_kept(self):
+        copy = backup.make(self.root)["name"]
+        with closing(sqlite3.connect(self.root / backup.FOLDER / copy)) as old:
+            old.execute("DROP TABLE tasks")
+            old.execute("PRAGMA user_version = 0")
+            old.commit()
+        self.put_back(copy)
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_over_a_damaged_database_too(self):
+        with closing(store.connect()) as conn:
+            self.going(conn, tasks.SWEEP)
+        copy = backup.make(self.root)["name"]
+        damage(self.db)
+        backup.restore(self.root, copy)
+        with closing(store.connect()) as conn:
+            self.assertNothingFailed(conn, tasks.SWEEP)
 
 
 class DamagedOrUnfinished(Workspace):

@@ -122,6 +122,25 @@ class Helpers(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), "two")
             self.assertEqual([p.name for p in path.parent.iterdir()], ["f.json"])
 
+    def test_a_file_is_on_the_disk_before_it_takes_the_name(self):
+        # After a power cut, some systems keep the new name with nothing in it (#824).
+        with tempfile.TemporaryDirectory() as tmp:
+            did = []
+            fsync, replace = util.os.fsync, util.os.replace
+            with mock.patch.object(util.os, "fsync", side_effect=lambda handle: (did.append("flushed"), fsync(handle))), \
+                    mock.patch.object(util.os, "replace", side_effect=lambda *names: (did.append("moved"), replace(*names))):
+                util.write_atomic(Path(tmp) / "facts.md", "- A fact")
+            self.assertEqual(did[:2], ["flushed", "moved"])
+
+    def test_a_disk_that_wont_take_it_leaves_the_file_as_it_was(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "facts.md"
+            path.write_text("- A fact", encoding="utf-8")
+            with mock.patch.object(util.os, "fsync", side_effect=OSError(5, "Input/output error")), self.assertRaises(OSError):
+                util.write_atomic(path, "- Another")
+            self.assertEqual(path.read_text(encoding="utf-8"), "- A fact")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["facts.md"])
+
     @unittest.skipIf(sys.platform == "win32", "Windows has no permission bits beyond read-only for os.chmod to keep.")
     def test_a_rewritten_file_keeps_its_permissions_and_a_new_one_gets_the_usual(self):
         import os

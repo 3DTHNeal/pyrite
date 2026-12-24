@@ -6,13 +6,14 @@ tab's Workspace and backup section shows where it is and how it's kept, and can 
 """
 import os
 import re
+import shutil
 import sqlite3
 from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import store
+from . import store, util
 from .workspace import _git
 
 FOLDER = Path("data") / "backups"
@@ -160,7 +161,8 @@ def make(root: Path, kind: str = "", spare: str = "", updating: bool = False) ->
             for there in copies(root):
                 if _same(partial, folder / there["name"]):
                     return there
-        os.replace(partial, target)
+        util.replace(partial, target)
+        util.flush_folder(folder)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
@@ -226,14 +228,61 @@ def _is_pyrite_database(path: Path) -> bool:
         return False
 
 
-def _set_aside(database: Path) -> Path:
-    """Move a database that won't open out of the way, with its -wal and -shm files, and say where it went."""
-    aside = database.with_name(f"pyrite-broken-{datetime.now().strftime(STAMP)}.db")
-    for extra in ("", "-wal", "-shm"):
-        here = database.with_name(database.name + extra)
-        if here.exists():
-            os.replace(here, aside.with_name(aside.name + extra))
-    return aside
+# What SQLite keeps beside a database it has open. One left by another database would be read into the copy put back. The
+# first is the one Windows refuses to move while anything has the database open.
+BESIDE = ("-shm", "-wal", "-journal")
+
+
+def _swap_in(database: Path, chosen: sqlite3.Connection) -> str:
+    """Put the chosen copy where a database that won't open is, and say what that one is called now, with the files SQLite
+    kept beside it (#824).
+
+    The copy is written whole beside it first and takes its name in one step, once the damaged one is kept under a name of
+    its own, so stopped anywhere, one of the two is in place. A step that fails puts back what was moved."""
+    stamp = datetime.now().strftime(STAMP)
+    fresh, aside = database.with_name(f"pyrite-{stamp}.db.partial"), database.with_name(f"pyrite-broken-{stamp}.db")
+    moved: list[tuple[Path, Path]] = []
+    clear_unfinished(database.parent)
+    try:
+        with closing(sqlite3.connect(fresh)) as target:
+            chosen.backup(target)
+            target.execute("PRAGMA journal_mode=DELETE")  # So all of it is in the one file that's moved.
+        _keep_too(database, aside)
+        for extra in BESIDE:
+            here, there = database.with_name(database.name + extra), aside.with_name(aside.name + extra)
+            if here.exists():
+                util.replace(here, there)
+                moved.append((there, here))
+        util.replace(fresh, database)
+    except BaseException as err:
+        if fresh.exists() or not database.exists():  # Otherwise the copy is in place, and only the stop came after.
+            with suppress(OSError):
+                for there, here in reversed(moved):
+                    util.replace(there, here)
+                aside.unlink(missing_ok=True)
+        if isinstance(err, PermissionError):
+            raise ValueError("data/pyrite.db is in use by another program, so nothing was put back. Close that program and "
+                             "try again.") from err
+        raise
+    finally:
+        for extra in ("", "-journal"):
+            with suppress(OSError):
+                fresh.with_name(fresh.name + extra).unlink(missing_ok=True)
+    util.flush_folder(database.parent)
+    return aside.name
+
+
+def _keep_too(database: Path, aside: Path) -> None:
+    """The damaged database under a second name, on the disk before the first is given up. A copy, or where it can't be read
+    through or there's no room for one, a second name for the same file."""
+    try:
+        shutil.copyfile(database, aside)
+        util.flush_file(aside)
+    except PermissionError:
+        raise
+    except OSError:
+        aside.unlink(missing_ok=True)
+        os.link(database, aside)
 
 
 def restore(root: Path, name: str) -> dict[str, Any]:
@@ -246,8 +295,9 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     lock, so the dashboard and anything else with it open see it at once.
 
     A file that isn't a whole Pyrite database, because it won't open or fails SQLite's check, is what a backup is for,
-    so that one is moved aside, with its -wal and -shm files, and the copy takes its place. One that's only busy, or
-    that Pyrite can't use for another reason, such as being read-only, is left as it is, and nothing is put back."""
+    so that one is moved aside, with its -wal and -shm files, and the copy takes its place (_swap_in). One that's only
+    busy or in use, or that Pyrite can't use for another reason, such as being read-only, is left as it is, and nothing
+    is put back."""
     if root.resolve() == store.EXAMPLE_ROOT:
         raise ValueError("This is the demo, so there's nothing of yours to put back.")
     if not NAME.fullmatch(name or ""):
@@ -255,7 +305,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
-    from . import drafthold  # Here, as in _put_back.
+    from . import drafthold, tasks  # Here, as in _put_back.
 
     database = root / "data" / "pyrite.db"
     chosen = sqlite3.connect(":memory:")
@@ -269,16 +319,14 @@ def restore(root: Path, name: str) -> dict[str, Any]:
                              "put it back. Nothing was changed.")
         # A copy made while the dashboard checked a draft says it still does, for as long as the dashboard is up (#652).
         drafthold.forget(chosen, drafthold.CHECK)
+        tasks.end_all(chosen)  # So does one made while a run went, as the one before a board check's rescore is.
         if database.is_file() and not _is_pyrite_database(database):
-            aside = _set_aside(database)
-            with closing(sqlite3.connect(database)) as target:
-                chosen.backup(target)
-            return {"restored": name, "saved_first": None, "set_aside": aside.name}
+            return {"restored": name, "saved_first": None, "set_aside": _swap_in(database, chosen)}
         return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
     except store.Unusable as err:
         raise ValueError(str(err)) from err
-    except sqlite3.Error as err:
-        if _busy(err):
+    except (sqlite3.Error, OSError) as err:
+        if isinstance(err, sqlite3.Error) and _busy(err):
             raise ValueError("data/pyrite.db is busy with a write, so nothing was put back. Try again in a minute.") from err
         raise ValueError(f"{name} couldn't be put back: {err}. Nothing was changed.") from err
     finally:
