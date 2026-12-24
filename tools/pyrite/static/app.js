@@ -7296,7 +7296,7 @@ $("add-form").addEventListener("submit", async (e) => {
 // Update available: shown when GitHub's main has code this copy of Pyrite lacks. The server asks GitHub at most once
 // an hour, so asking it often costs nothing. Restart to update: shown instead when Pyrite's code folder has changed
 // since the dashboard started, such as by `git pull`, and there's no update to do from here, which would restart it
-// anyway. A running dashboard keeps the Python it started with, while its pages are read from the folder.
+// anyway. A running dashboard keeps the code and the page it started with.
 let updateInfo = null;
 const UPDATED = "pyrite-updated";  // What an update said, kept across the reload onto the new code.
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
@@ -7339,7 +7339,7 @@ function showRestart(info) {
   const { from, to, why_not: whyNot } = info.moved;
   $("update-title").textContent = "Restart Pyrite";
   $("update-summary").textContent = `Pyrite's code folder changed from ${from} to ${to} after the dashboard started, so the `
-    + `dashboard still runs ${from}, and some of its pages may not work until it restarts.`;
+    + `dashboard still runs ${from} until it restarts.`;
   fill($("update-changes"));
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.

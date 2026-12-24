@@ -243,6 +243,17 @@ def called_soon(called: mock.Mock, seconds: float = 10) -> mock.Mock:
     return called
 
 
+def page_scripts() -> dict[str, str]:
+    """Every script of the dashboard's page by its path under static/, as "views/industries.js". A test that looks for a
+    function reads them all, with page_code(), so it holds whichever file the function is in."""
+    return {path.relative_to(server.STATIC).as_posix(): path.read_text(encoding="utf-8") for path in sorted(server.STATIC.rglob("*.js"))}
+
+
+def page_code() -> str:
+    """The page's scripts as one text."""
+    return "\n".join(page_scripts().values())
+
+
 def lf(result: dict[str, Any], key: str) -> str:
     """A drafted file with Unix line endings. A checkout may have either, and a draft keeps whichever the file has."""
     return result["changes"][key].replace("\r\n", "\n")

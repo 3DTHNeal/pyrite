@@ -178,14 +178,21 @@ STATIC_FILES = {
     # Each Pipeline stage's page is a script and a stylesheet of its own, and page() loads every one of them.
     **{f"/static/stages/{path.name}": (f"stages/{path.name}", STAGE_TYPES[path.suffix])
        for path in sorted((STATIC / "stages").iterdir()) if path.suffix in STAGE_TYPES},
+    # The other views that have moved out of app.js, a script each, and page() loads every one of them (#247).
+    **{f"/static/views/{path.name}": (f"views/{path.name}", "text/javascript; charset=utf-8")
+       for path in sorted((STATIC / "views").glob("*.js"))},
     # The mark, its two animations and the stage icons, drawn by art/icons/build.py.
     **{f"/static/icons/{path.name}": (f"icons/{path.name}", "image/png") for path in sorted((STATIC / "icons").glob("*.png"))},
 }
-# The lines in index.html that page() replaces: with a script tag for each Profile section's editor, and with a script
-# tag and a stylesheet link for each stage's page.
+# Each of them as it was when the dashboard started, so a code folder that changes under it, as by a git pull, can't put
+# a newer page in front of the Python still running (#247).
+STATIC_READ = {src: (STATIC / name).read_bytes() for src, (name, _) in STATIC_FILES.items()}
+# The lines in index.html that page() replaces: with a script tag for each Profile section's editor, with a script tag
+# and a stylesheet link for each stage's page, and with a script tag for each other view.
 SECTIONS_MARK = "<!-- profile sections -->"
 STAGES_MARK = "<!-- stage pages -->"
 STAGE_STYLES_MARK = "<!-- stage styles -->"
+VIEWS_MARK = "<!-- views -->"
 
 
 def _tags(folder: str, suffix: str, tag: str) -> str:
@@ -193,12 +200,13 @@ def _tags(folder: str, suffix: str, tag: str) -> str:
 
 
 def page() -> bytes:
-    """index.html with a script tag for every file in static/profile/ and static/stages/, and a link for every stage's
-    stylesheet, each in place of its mark. No section's or stage's file uses another's, so their order doesn't matter,
-    and adding one adds no line to a list here."""
-    text = (STATIC / "index.html").read_text(encoding="utf-8")
+    """index.html with a script tag for every file in static/profile/, static/stages/ and static/views/, and a link for
+    every stage's stylesheet, each in place of its mark. No section's, stage's or view's file uses another's as it loads,
+    so their order doesn't matter, and adding one adds no line to a list here."""
+    text = STATIC_READ["/"].decode("utf-8")
     script = '<script src="{}"></script>'
-    text = text.replace(SECTIONS_MARK, _tags("profile", ".js", script), 1).replace(STAGES_MARK, _tags("stages", ".js", script), 1)
+    for mark, folder in ((SECTIONS_MARK, "profile"), (STAGES_MARK, "stages"), (VIEWS_MARK, "views")):
+        text = text.replace(mark, _tags(folder, ".js", script), 1)
     return text.replace(STAGE_STYLES_MARK, _tags("stages", ".css", '<link rel="stylesheet" href="{}">'), 1).encode()
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -1899,8 +1907,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._key_needed()
         try:
             if path in STATIC_FILES:
-                name, mime = STATIC_FILES[path]
-                return self._send(200, page() if name == "index.html" else (STATIC / name).read_bytes(), mime)
+                return self._send(200, page() if path == "/" else STATIC_READ[path], STATIC_FILES[path][1])
             if path == "/api/state":
                 # Which dashboard answered, and the code it started on, so a page can tell when it restarted under it.
                 return self._json({**STATE.get(), "server": SERVER_ID, "code": update.started()})

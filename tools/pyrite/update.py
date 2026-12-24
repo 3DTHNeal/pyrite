@@ -218,8 +218,8 @@ def started(repo: Path = CODE_ROOT) -> str | None:
 def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
     """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None.
 
-    A running dashboard keeps the Python it started with, so after a `git pull`, a scheduled update or another branch
-    checked out in the code folder, it runs the old code while its pages are read from the new files, until it restarts.
+    A running dashboard keeps the Python and the page it started with, so after a `git pull`, a scheduled update or
+    another branch checked out in the code folder, it runs the old code until it restarts.
     Only the folder is read: GitHub isn't asked."""
     started = _started.get(str(repo))
     if not started:
