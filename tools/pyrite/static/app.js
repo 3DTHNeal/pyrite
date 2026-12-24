@@ -4531,10 +4531,14 @@ function replyBlock(job) {
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
-  // The one step the text points to, beside Dismiss. The status buttons below still offer every other.
-  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) 
-    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn")]
-    : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
+  // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
+  // board check marked ghosted they only offer Reopen, so both are here (#747).
+  const ghosted = job.status === "ghosted";
+  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing", "ghosted"].includes(job.status)
+    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn"),
+      ghosted ? log("Log the reply", "reply", {}, "btn") : null]
+    : ghosted ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
+      : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),

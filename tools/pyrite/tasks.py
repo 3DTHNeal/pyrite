@@ -484,6 +484,7 @@ def start(conn, kind: str, args: str | None = None) -> None:
 
 def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     progress(conn, task_id, "Reading the job boards")
+    started = now()
     stats = discover.run(conn=conn, cfg=cfg)
     said = (f"{stats['postings']:,} postings read across {words.plural(stats['sources'], 'source')}, {stats['new']} new"
             + (f", {stats['failed']} failing" if stats["failed"] else "") + ".")
@@ -510,6 +511,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     except Exception as err:  # Trouble reading mail never fails a sweep. It shows on the Sources tab instead.
         conn.rollback()
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
+    # Last, so the mail just read is seen first, and whether or not it could be read: To do has named the day.
+    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     notices.mail_found(cfg, result)
     notices.closing(conn, cfg)
     return f"{said} {mail.summary(result)}"

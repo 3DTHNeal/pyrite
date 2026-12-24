@@ -14,7 +14,9 @@ The board check is `pyrite sweep`, started at 05:15 by default ([Scheduling and 
 4. **Read every watched board**, three at a time, saving each as it finishes.
 5. **Take in the reposts** that had to wait until every board was read (`_take_in_deferred()`).
 6. **Mark what came down**, board by board (`_close_missing()`).
-7. **Settle the consequences**: a sent application whose posting is down, with nothing heard or done for `ghost_after_down_days` (14 unless set), becomes ghosted (`settle_gone()`), and a job not yet sent whose firm deadline has passed is passed on (`settle_expired()`).
+7. **Settle what's expired**: a job not yet sent whose firm deadline has passed is passed on (`settle_expired()`).
+
+The mail check comes next, and last of all `settle_gone()`: a sent application whose posting is down, with nothing heard or done for `ghost_after_down_days` (14 unless set), becomes ghosted. It waits for the mail so an invitation is seen first, and it runs whether or not the mail could be read. `pyrite discover`, which reads no mail, ends with it too.
 
 Each board check is a row in `runs`, with its counts. Step 4 uses only three workers because, the code's comment says, heavier loads caused DNS failures across whole sources. A board not reached within `max_minutes` (45 unless the command says otherwise) fails with "Not reached before the board check's time limit." A board check that's stopped or crashes still closes its row, marked partial, and only a full board check counts as a fresh look at the boards (`last_full_sweep()`).
 

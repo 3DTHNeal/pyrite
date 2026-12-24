@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, registrable
-from .store import ROOT, now
+from .store import ROOT, local_day, now
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
 SOURCE_KEY = "inbox:gmail"
@@ -1001,6 +1001,28 @@ def check(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     if cfg.get("inbox", {}).get("source", "imap") == SOURCE:
         return run(conn, cfg)
     return inbox.run(conn, cfg)
+
+
+def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
+    """When mail was last read, for a job counted as ghosted by a check that didn't read it: one that failed, or a board
+    check that began at `since` and has read none. "" when mail was read, or isn't set up."""
+    gmail = cfg.get("inbox", {}).get("source", "imap") == SOURCE
+    row = conn.execute("SELECT last_ok, last_error FROM source_status WHERE source_key = ?",
+                       (SOURCE_KEY if gmail else inbox.SOURCE_KEY,)).fetchone()
+    if row is None and not gmail:
+        try:
+            inbox.load_credentials(inbox.CREDENTIALS_PATH)
+        except inbox.NotConfigured:
+            return ""
+        except inbox.UnsafeCredentials:
+            pass
+    last = row["last_ok"] if row else None
+    if last and not row["last_error"] and last >= (since or ""):
+        return ""
+    if not last:
+        return "Mail hasn't been read yet."
+    day = local_day(last)
+    return f"Mail was last read on {day:%b} {day.day}."
 
 
 def summary(result: dict[str, Any]) -> str:

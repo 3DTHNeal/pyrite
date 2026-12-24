@@ -939,7 +939,7 @@ class PostingGone(Base):
                 self.assertEqual(discover.settle_gone(self.conn, CFG), [job] if days >= 14 else [])
                 if days >= 14:
                     detail = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'ghosted'", (job,)).fetchone()[0]
-                    self.assertTrue(discover._ghosted_by_sweep(self.conn, job))
+                    self.assertTrue(store.ghosted_by_board_check(self.conn, job))
                     self.assertIn("nothing came back in 14 days" + (f", counted from {counted} on " if counted else ". "), detail)
                 self.conn.execute("UPDATE jobs SET status = 'withdrawn' WHERE id = ?", (job,))
 

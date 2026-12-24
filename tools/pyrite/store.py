@@ -168,6 +168,17 @@ DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
 REPLY_DETECTED = "reply_detected"
 REPLY_DISMISSED = "reply_dismissed"
+# How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
+# start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
+AUTO_GHOSTED = "The posting came down"
+AUTO_WAITING = "The posting is back up, so this is waiting to hear again"
+# The same, asked of a row of events. A status the board check set says nothing about mail, so it never settles a reply
+# (#747).
+BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothing came back in %') "
+                  f"OR (kind = 'applied' AND detail = '{AUTO_WAITING}'))")
+# How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
+# invitation waiting, it's the first button there.
+REOPENED = "Reopened"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
@@ -1628,11 +1639,13 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
     """Detected mail you haven't dealt with yet, by job, the one to show first leading: mail that reads as an answer, then
     mail that reads as nothing, each newest first, so a shop's statement never hides a rejection (#861).
 
-    A status you log settles all the mail before it. A dismissal settles the one message its line names, and one that
-    names none, as every one did before #861, all the mail before it."""
+    A status you log settles all the mail before it, and one the board check or Reopen sets none of it. A dismissal
+    settles the one message its line names, and one that names none, as every one did before #861, all the mail before
+    it."""
     rows = conn.execute(
         f"""SELECT job_id, kind, detail FROM events
             WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
+              AND NOT {BY_BOARD_CHECK} AND NOT (kind = 'applied' AND detail = '{REOPENED}')
             ORDER BY id""",
         (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
@@ -1673,6 +1686,14 @@ def dismiss_reply(conn, job_id: int, detail: str | None = None) -> None:
         raise ValueError("That mail isn't on this job.")
     if detail in waiting:
         log_event(conn, job_id, REPLY_DISMISSED, detail)
+
+
+def ghosted_by_board_check(conn, job_id: int) -> bool:
+    """Whether the status a job stands at is the board check's own call that it was ghosted, not one of yours."""
+    last = conn.execute(
+        f"""SELECT kind, {BY_BOARD_CHECK} AS automatic FROM events
+            WHERE job_id = ? AND kind IN ({', '.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1""", (job_id, *STATUSES)).fetchone()
+    return bool(last and last["kind"] == "ghosted" and last["automatic"])
 
 
 def fix_attempts(conn) -> dict[int, int]:

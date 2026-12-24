@@ -84,7 +84,12 @@ def cmd_discover(args, conn):
     # A task the schedule set up by hand may run discover as its pan, so a pause holds it too.
     if _held(args, conn, pan=True):
         return
-    stats = discover.run(conn, only=args.only, fresh=args.fresh, max_minutes=args.max_minutes)
+    from . import mail
+
+    started, cfg = store.now(), load_config()
+    stats = discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg, max_minutes=args.max_minutes)
+    # The dashboard's own board check settles these after it reads mail. This one reads none, so their line says so.
+    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     new_ids = stats.pop("new_ids")
     if _as_json(args):
         # Inside the JSON, so a script reading stdout gets one document it can parse.

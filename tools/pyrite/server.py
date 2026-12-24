@@ -497,7 +497,7 @@ def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
     when = "on the next board check" if left <= 0 else "tomorrow" if left == 1 else f"in {left} days"
     counted = f", counted from {due['counted']}," if due["counted"] else ""
     return (f"The posting came down {since} and you haven't heard. It counts as ghosted {when}{counted} "
-            "unless you log a reply or set a next step.")
+            f"unless you log a reply or set a next step. {due['unread']}").strip()
 
 
 def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
@@ -995,12 +995,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stepped = interviews.round_steps(conn)
     encouraged = companies.encouraged(conn)
     ghosted_on = ghosting(conn, cfg)
+    unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         if job["id"] in ghosted_on:
-            job["ghosting"] = ghosted_on[job["id"]]
+            job["ghosting"] = {**ghosted_on[job["id"]], "unread": unread}
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])
@@ -1653,7 +1654,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
-        set_status(conn, job_id, _reopen_target(job, cfg), "Reopened", follow_up)
+        set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":
