@@ -976,7 +976,10 @@ class RoleLines(unittest.TestCase):
         self.assertFalse([error for error in errors if "2018" in error], errors)
 
     def answer_errors(self, line):
-        return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
+        # How the lines here give a title is what's judged. That an answer may name the employer in only a few wordings,
+        # whoever's title is beside it, is a rule of its own, held by test_answer_employer.py (#744).
+        errors = checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
+        return [error for error in errors if "the employer you're applying to" not in error]
 
     def test_a_letter_names_no_title_at_an_employer_that_didnt_give_it(self):
         # The job's own title may be named anywhere in a letter, but not as held at a past employer, and no title is

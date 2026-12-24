@@ -138,6 +138,45 @@ class DraftAnswers(ClaudeRun):
         self.assertTrue(items[1]["errors"])
         self.assertNotIn(bad, (self.folder / answers.RECORD).read_text(encoding="utf-8"))
 
+    def test_a_blocked_answer_is_shown_and_sent_back_with_the_sentence_that_blocks(self):
+        # The answer itself isn't kept, so without its sentence neither you nor the next try could tell what to mend (#744).
+        bad = "I want to join Acme. I have run Acme's robots for years. I managed 7 engineers."
+        self.fake(answered(bad, "A team of 40 engineers. I like robots."), answered(bad, "A team of 7."), answered(bad, ""))
+        self.assertFalse(self.run_answers())
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual([error for error in shown[0]["errors"] if error.startswith("Blocked")],
+                         ['Blocked sentence: "I have run Acme\'s robots for years."'])
+        self.assertEqual(shown[0]["answer"], "")
+        self.assertIn("I have run Acme's robots for years.", self.prompts[1])
+        self.assertIn("'A team of 40 engineers.'", self.prompts[1])
+        self.assertNotIn("Blocked sentence: 'I like robots.'", self.prompts[1])
+        self.assertNotIn("I have run Acme", (self.folder / answers.RECORD).read_text(encoding="utf-8"))
+
+    def test_a_question_whose_honest_answer_is_a_no_is_left_to_you(self):
+        # A plain "I have not used X" blocks, so a run that obeyed the prompt once failed all three tries (#744).
+        self.fake(answered("I like robots.", answers.LEAVE))
+        self.assertIn(answers.LEAVE, answers.prompt(store.get_job(self.conn, self.job), "x", [(1, {"question": WHY})], {}, CFG))
+        self.assertTrue(self.run_answers())
+        self.assertEqual(len(self.prompts), 1)
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual((shown[1]["ok"], shown[1]["answer"], shown[1]["errors"], shown[1]["left"]),
+                         (False, "", [], answers.LEFT_TO_YOU))
+        self.assertEqual(shown[0]["left"], "")
+        state = answers.states(self.conn)[self.job]
+        self.assertEqual(state["state"], "done")
+        self.assertIn("1 left for you to write", state["detail"])
+        self.assertIn("*Left for you to write.*", (self.folder / answers.RECORD).read_text(encoding="utf-8"))
+        self.assertNotIn(answers.LEAVE, "\n".join(answers.sheet_lines(self.folder)))
+        self.assertEqual(list(answers.passing(self.folder, CFG)), ["Why do you want to work at Acme?"])
+
+    def test_a_question_left_to_you_is_asked_again_by_the_next_run(self):
+        self.fake(answered("I like robots.", answers.LEAVE), '<answer n="2">\nA team of 7.\n</answer>\nDone.')
+        self.assertTrue(self.run_answers())
+        self.assertTrue(self.run_answers())
+        items = answers.load(self.folder)["questions"]
+        self.assertEqual(items[1]["answer"], "A team of 7.")
+        self.assertNotIn("left", items[1])
+
     def test_an_answer_over_its_limit_is_sent_back_to_be_cut(self):
         long = " ".join(["robots"] * 101)
         self.fake(answered(long, "A team of 7."), answered("I like robots."))
