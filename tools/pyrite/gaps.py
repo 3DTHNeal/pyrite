@@ -6,13 +6,20 @@ list, written by the tailoring run. This reads those lists, groups the gaps that
 the groups by how many applications raised them, so the candidate can answer the ones that keep costing them.
 
 No AI decides anything here. The grouping is by words, and every group shows what it holds, so a bad merge is plain
-to see. Only the candidate's answers change the fact bank: a "yes" is a fact line they write, added the way the
-Achievements section adds one, and a "no" is a line in Unsupported, which only tightens what drafts may say. Either
-way the unsent drafts that raised the gap are flagged, since they were written without the answer.
+to see. Only the candidate's answers change the fact bank.
+
+A gap waits in triage until it's answered, and an answer says how big it still is (SIZES), or that it's no real gap
+(NOT_A_GAP). One that's closed is a fact line, added the way the Achievements section adds one, or a line already
+there. One that's complete is a line in Unsupported, which only tightens what drafts may say. In between, there may be
+a fact for what's been done, and a note under Unsupported, which the drafter reads and the fact check reads past
+(reviewnotes), says how big the gap is and what's missing. The unsent drafts that raised a gap are flagged when it's
+answered, since they were written without the answer.
 """
 import json
 import re
+import textwrap
 from collections import Counter
+from collections.abc import Container
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -60,10 +67,26 @@ CONTRACTION = re.compile(r"\b\w+n['’]t\b|['’]s\b")
 ASK_FROM = 2
 # The dashboard's to-do list names the questions once one has come up this often.
 ORDER_FROM = 3
-ANSWERS = ("yes", "no", "dismissed")
-ANSWERED, SEEN = "gap_answered", "gap_seen"
+TRIAGE = "triage"  # Where a gap is until it's answered.
+# How big a gap still is, smallest first. The page, the terminal and each note in facts.md name the sizes from here, and
+# tailor.md says what each means to a draft. "yes" and "no" are the ids they've had since they were the only answers.
+SIZES: tuple[dict[str, str], ...] = (
+    {"id": "yes", "label": "Closed", "help": "You've done it. It needs the fact that shows it."},
+    {"id": "talk_past", "label": "Can talk past", "help": "What you've done is close enough to carry it in an interview."},
+    {"id": "partial", "label": "Partial gap", "help": "You've done part of it, and part is missing."},
+    {"id": "no", "label": "Complete gap", "help": "You haven't done it. It goes under Unsupported, so drafts say so plainly."},
+)
+NOT_A_GAP = {"id": "dismissed", "label": "N/A",
+             "help": "Not a real gap. Drafts still can't claim it, and it's no longer counted or asked about."}
+LABELS = {size["id"]: size["label"] for size in (*SIZES, NOT_A_GAP)}
+ANSWERS = tuple(LABELS)
+# The answers a note in facts.md always goes with, since no line there says them.
+NOTED = ("talk_past", "partial", "dismissed")
+ANSWERED, SEEN, REOPENED = "gap_answered", "gap_seen", "gap_reopened"
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
 MAX_TEXT = 300
+MOVED = ("Your gaps changed while this page was open, as when a run writes new notes, and one you answered is listed under another "
+         "name now, so nothing was saved. Copy anything you wrote, then reload the page.")
 
 
 @dataclass
@@ -225,6 +248,16 @@ def group(gaps: list[Gap]) -> list[Group]:
         while found.id in used:
             found.id, number = f"{slug}-{number}", number + 1
         used.add(found.id)
+    # Two called "Domain" are told apart by what follows it, here and in the notes kept for them in facts.md.
+    names = Counter(found.label.lower() for found in groups)
+    for found in groups:
+        if names[found.label.lower()] > 1:
+            rest = found.gaps[0].text.removeprefix(found.gaps[0].name).strip(" .:;,")
+            found.label = f"{found.label} ({textwrap.shorten(rest, 60, placeholder='…') if rest else found.id})"
+    if len({found.label.lower() for found in groups}) < len(groups):
+        for found in groups:
+            if sum(other.label.lower() == found.label.lower() for other in groups) > 1:
+                found.label = f"{found.label} {found.id}"
     groups.sort(key=lambda g: (-len(g.folders), g.label.lower()))
     return groups
 
@@ -251,19 +284,17 @@ def _save_answers(rows: list[dict[str, Any]]) -> None:
     settings._write(path, json.dumps({"answers": rows}, indent=2, ensure_ascii=False) + "\n")
 
 
-def _keys(found: Group) -> list[list[str]]:
-    return [sorted(key) for key in dict.fromkeys(gap.tokens for gap in found.gaps) if key]
+def _about(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> bool:
+    """Whether an answer is about the group with this id and these wordings."""
+    keys = [frozenset(key) for key in row.get("keys", []) if isinstance(key, list)]
+    return row.get("id") == gap_id or any(same(key, words) for key in keys for words in wordings)
 
 
-def answer_for(found: Group, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too."""
-    for row in reversed(rows):
-        if row.get("id") == found.id:
-            return row
-        keys = [frozenset(key) for key in row.get("keys", []) if isinstance(key, list)]
-        if any(same(key, gap.tokens) for key in keys for gap in found.gaps):
-            return row
-    return None
+def answer_for(found: Group, rows: list[dict[str, Any]], others: Container[str] = ()) -> dict[str, Any] | None:
+    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too. One
+    given to another gap that's still listed, by the ids in `others`, is only ever that one's."""
+    wordings = [gap.tokens for gap in found.gaps]
+    return next((row for row in reversed(rows) if _about(row, found.id, wordings) and (row.get("id") == found.id or row.get("id") not in others)), None)
 
 
 def _unsupported(facts: str) -> list[str]:
@@ -313,10 +344,13 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     except OSError:
         facts = ""
     # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
-    unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(_fact_lines(facts)), answers()
+    have = _fact_lines(facts)
+    unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
     out = []
-    for found in group(gaps):
-        answer = answer_for(found, rows)
+    groups = group(gaps)
+    ids = {found.id for found in groups}
+    for found in groups:
+        answer = answer_for(found, rows, ids)
         listed = covered(found, unsupported)
         kinds = Counter(gap.kind for gap in found.gaps)
         state = ("answered" if answer else "unsupported" if listed else
@@ -337,17 +371,28 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
             })
         out.append({
             "id": found.id, "label": found.label, "count": len(found.folders), "state": state,
+            "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
             "kinds": dict(kinds), "answer": answer, "unsupported": listed,
             "hint": covered(found, fact_lines) if state == "open" else None,
+            # The fact its answer rests on, while facts.md still has it, so a change of size can keep it.
+            "fact": next((line for line in answer.get("lines") or [] if line in have), "") if answer and answer["answer"] != "no" else "",
             "raised_again": any(m["after_answer"] for m in members) and state == "answered",
             "members": members,
         })
-    return {"groups": out, "applications": len(folders), "gaps": len(gaps), "ask_from": ASK_FROM}
+    return {"groups": out, "applications": len(folders), "gaps": len(gaps), "ask_from": ASK_FROM,
+            "sizes": [*SIZES, NOT_A_GAP]}
 
 
 def questions(found: dict[str, Any], least: int = ASK_FROM) -> list[dict[str, Any]]:
     """The groups still to ask about, raised by at least `least` applications, most often raised first."""
     return [g for g in found["groups"] if g["state"] == "open" and g["count"] >= least]
+
+
+def standing(found: dict[str, Any]) -> list[str]:
+    """How many gaps have been given each size, smallest first, as "2 partial gaps", leaving out a size none has."""
+    given = Counter(g["size"] for g in found["groups"] if g["state"] == "answered")
+    return [f"{given[key]} {label if label.isupper() else label.lower()}{'s' if label.endswith('gap') and given[key] > 1 else ''}"
+            for key, label in LABELS.items() if given[key]]
 
 
 def find(found: dict[str, Any], gap_id: str) -> dict[str, Any]:
@@ -367,114 +412,165 @@ def _one_line(value, what: str) -> str:
     return text
 
 
-def apply(facts: str, answer: str, text: str, section: str = "") -> str:
-    """facts.md with one answer added: a "yes" as a fact under `section`, made if it isn't there, and a "no" as a line
-    in Unsupported. A dismissal changes nothing."""
-    if answer not in ANSWERS:
-        raise ValueError("An answer is yes, no or dismissed.")
-    if answer == "dismissed":
+@dataclass(frozen=True)
+class Reply:
+    """One gap's answer as a form, the chat or the terminal gives it, checked."""
+    answer: str
+    text: str = ""  # The fact to add, or for a complete gap what goes under Unsupported.
+    section: str = ""  # The section of facts.md the fact goes in.
+    note: str = ""  # What's missing, or why, for the drafter.
+    fact: str = ""  # A line already in facts.md that closes the gap, or shows the part you've done.
+
+    @property
+    def said(self) -> str:
+        """The note kept in facts.md for this answer, or "" when its line says it all."""
+        more = f"Covered by: {self.fact}" if self.fact and self.answer == "yes" else self.note
+        return ". ".join(part for part in (LABELS[self.answer], more) if part) if more or self.answer in NOTED else ""
+
+    @property
+    def waiting(self) -> bool:
+        """Whether it closes a gap with nothing yet to show for it."""
+        return self.answer == "yes" and not self.text and not self.fact
+
+
+def reply(raw: dict[str, Any], match: dict[str, Any]) -> Reply:
+    """An answer to one gap, or ValueError saying what's wrong with it."""
+    answer = raw.get("answer")
+    if not isinstance(answer, str) or answer not in ANSWERS:
+        raise ValueError(f"Answer “{match['label']}” with yes or no, or with how much of it is left.")
+    text = forms.outside_comments(_one_line(raw.get("text"), f"The answer to “{match['label']}”"), "The answer")
+    section = forms.outside_comments(_one_line(raw.get("section"), "The section").lstrip("#").strip(), "The section")
+    note = _one_line(raw.get("note"), f"The note on “{match['label']}”")
+    fact = forms.one_line(raw.get("fact"), "The fact") if answer not in ("no", "dismissed") and not text else ""
+    if answer == "no":
+        text = text or match["label"]
+    elif answer == "dismissed":
+        text = ""
+    elif text and not section:
+        raise ValueError(f"Choose the section of facts.md that “{text}” goes in.")
+    return Reply(answer, text, section, note, fact)
+
+
+def _put_away(facts: str, match: dict[str, Any], given: Reply | None) -> str:
+    """facts.md without what the answer before this one wrote that the new one replaces: its note, and the line a
+    complete gap put under Unsupported. A fact it added stays, since it's still true."""
+    before = match.get("answer") or {}
+    for label in dict.fromkeys((str(before.get("label") or ""), match["label"])):
+        facts = reviewnotes.without_gap_note(facts, label) if label else facts
+    if given is None or before.get("answer") != "no" or (given.answer == "no" and given.text in before.get("lines", [])):
         return facts
     doc = factsdoc.Doc(facts)
-    if answer == "yes":
-        text = _one_line(text, "The fact")
-        title = _one_line(section, "The section").lstrip("#").strip()
-        if not text:
-            raise ValueError("Say what you did, as a fact a draft could use: what, where, and a number if there is one.")
-        if not title:
-            raise ValueError("Choose the section of facts.md it goes in.")
-        if factsdoc.Section(title, 0, 0).kind != "facts":
-            raise ValueError(f"“{title}” would read as a section that approves nothing or holds your details. "
-                             "Choose a section of facts.")
-        # Once the bank cites facts by id, a new fact gets one, as Achievements gives one, so a draft can cite it.
-        taken = factsdoc.ids_in(facts)
-        if taken and not factsdoc.split_id(text)[1]:
-            text = f"{text} {{#{factsdoc.new_id(text, taken)}}}"
-        home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
-        if home is None:
-            doc.add_section(title, [text])
-        else:
-            doc.add_item(home, text)
-        return doc.render()
-    text = _one_line(text, "What you haven't done")
-    if not text:
-        raise ValueError("Say what you haven't done, in words a draft would use.")
-    home = next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
-    if home is None:
-        doc.add_section(UNSUPPORTED_TITLE, [text])
-        # add_section puts a new section before "Do not use". Unsupported can go last: neither approves anything.
-    else:
-        doc.add_item(home, text)
+    section = _unsupported_section(doc)
+    # Another complete gap may have been given the same words, and still needs them.
+    shared = {line for row in answers() if row.get("id") != before.get("id") and row.get("answer") == "no" for line in row.get("lines", [])}
+    gone = [item for item in doc.items(section) if item.text in before.get("lines", []) and item.text not in shared] if section else []
+    for item in reversed(gone):
+        doc.remove_item(item)
     return doc.render()
 
 
-def _added(before: str, after: str, text: str, unsupported: bool) -> bool:
-    """Whether the save really added this line where the answer says, so the record follows what was written."""
-    def where(section: factsdoc.Section) -> bool:
-        if unsupported:
-            return section.kind == "excluded" and section.title.lower().startswith("unsupported")
-        return section.kind == "facts"
+def _unsupported_section(doc: factsdoc.Doc) -> factsdoc.Section | None:
+    return next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
 
-    def count(facts: str) -> int:
-        doc = factsdoc.Doc(facts)
-        # A fact's id, given when the bank uses ids, isn't part of what was answered.
-        return sum(factsdoc.split_id(item.text.strip())[0] == text for section in doc.sections() if where(section)
-                   for item in doc.items(section))
-    return count(after) > count(before)
+
+def apply(facts: str, match: dict[str, Any], given: Reply) -> str:
+    """facts.md with one gap's answer in place of any it had: its fact under the section chosen, made if it isn't there,
+    or for a complete gap its line under Unsupported, and the note that says how big the gap is."""
+    if given.waiting:
+        raise ValueError("Say what you did, as a fact a draft could use: what, where, and a number if there is one.")
+    facts = _put_away(facts, match, given)
+    have = _fact_lines(facts)
+    if given.fact and given.fact not in have:
+        raise ValueError(f"“{given.fact}” isn't in facts.md any more, so it can't answer “{match['label']}”.")
+    doc = factsdoc.Doc(facts)
+    if given.answer == "no":
+        home = _unsupported_section(doc)
+        if home is None:
+            doc.add_section(UNSUPPORTED_TITLE, [given.text])
+        elif given.text not in _unsupported(facts):
+            doc.add_item(home, given.text)
+    elif given.text and given.text not in have:
+        _add_fact(doc, facts, given.text, given.section)
+    facts = doc.render()
+    return reviewnotes.with_gap_note(facts, match["label"], given.said) if given.said else facts
+
+
+def _add_fact(doc: factsdoc.Doc, facts: str, text: str, title: str) -> None:
+    if factsdoc.Section(title, 0, 0).kind != "facts":
+        raise ValueError(f"“{title}” would read as a section that approves nothing or holds your details. "
+                         "Choose a section of facts.")
+    # Once the bank cites facts by id, a new fact gets one, as Achievements gives one, so a draft can cite it.
+    taken = factsdoc.ids_in(facts)
+    if taken and not factsdoc.split_id(text)[1]:
+        text = f"{text} {{#{factsdoc.new_id(text, taken)}}}"
+    home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
+    if home is None:
+        doc.add_section(title, [text])
+    else:
+        doc.add_item(home, text)
+
+
+def _holds(facts: str, match: dict[str, Any], given: Reply) -> bool:
+    """Whether facts.md has everything this answer writes, so the record follows what was written."""
+    line = factsdoc.split_id(given.fact or given.text)[0]
+    lines = _unsupported(facts) if given.answer == "no" else _fact_lines(facts)
+    return (not line or line in lines) and reviewnotes.gap_note(facts, match["label"]) == reviewnotes.kept(given.said)
 
 
 def _phrase(row: dict[str, Any]) -> str:
+    line, why = (row.get("lines") or [""])[0], f": {row['reason']}" if row.get("reason") else ""
     if row["answer"] == "yes":
-        return f"you've done it, and added “{row['lines'][0]}” to your facts" if row.get("lines") else "you've done it"
+        return f"your facts cover it, with “{line}”" if row.get("covered") else f"you've done it, and added “{line}” to your facts"
     if row["answer"] == "no":
         return "you haven't done it, so it's under Unsupported now"
-    return f"you said to stop asking: {row['reason']}" if row.get("reason") else "it doesn't apply"
+    if row["answer"] == "dismissed":
+        # A line under Unsupported reviewed on Off limits (unenforced.py) is no answer of this section's, so it has no id.
+        return f"you marked it N/A{why}" if row.get("id") else f"you reviewed it{why}"
+    shown = f", with “{line}” {'from' if row.get('covered') else 'added to'} your facts" if line else ""
+    return f"it's “{LABELS[row['answer']]}” now{shown}{why}"
 
 
-def record(conn, found: dict[str, Any], wanted: object, before: str, after: str) -> list[dict[str, Any]]:
-    """Keep the answers a save made, and flag the unsent drafts that raised each gap. Only an answer whose line the
-    save actually added is kept, so what's recorded is what's in the files, whatever the page said."""
+def refuse_unkept(found: dict[str, Any], wanted: object, after: str) -> None:
+    """ValueError when a save wouldn't keep one of its answers: its gap is listed under another name since the page was
+    drawn, as when a run wrote new notes, or facts.md as it would be saved doesn't hold it. Saving the rest would leave
+    that one's words in facts.md with nothing recorded, and say it was saved."""
+    for raw in wanted if isinstance(wanted, list) else []:
+        match = next((g for g in found["groups"] if g["id"] == raw.get("id")), None) if isinstance(raw, dict) else None
+        if match is None:
+            raise ValueError(MOVED)
+        given = reply(raw, match)
+        if not given.waiting and not _holds(after, match, given):
+            raise ValueError(f"The answer to “{match['label']}” isn't in what this would save, so nothing was saved. Copy anything "
+                             "you wrote, then reload the page.")
+
+
+def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict[str, Any]]:
+    """Keep the answers a save made, and flag the unsent drafts that raised each gap. Only an answer facts.md now holds
+    is kept, so what's recorded is what's in the files, whatever the page said."""
     rows = answers()
     kept = []
     for raw in wanted if isinstance(wanted, list) else []:
-        if not isinstance(raw, dict):
+        match = next((g for g in found["groups"] if g["id"] == raw.get("id")), None) if isinstance(raw, dict) else None
+        if match is None:
             continue
-        match = next((g for g in found["groups"] if g["id"] == raw.get("id")), None)
-        answer = raw.get("answer")
-        if match is None or answer not in ("yes", "no"):
-            continue
-        default = match["label"] if answer == "no" else ""
         try:
-            text = _one_line(raw.get("text"), "The answer") or default
+            given = reply(raw, match)
         except ValueError:
             continue
-        if not _added(before, after, text, answer == "no"):
+        if given.waiting or not _holds(after, match, given):
             continue
-        kept.append(_remember(rows, match, answer, [text]))
+        row = {"id": match["id"], "label": match["label"], "answer": given.answer, "at": store.now(),
+               "lines": [line for line in (given.fact or given.text,) if line],
+               "keys": [list(key) for key in dict.fromkeys(tuple(sorted(tokens(m["name"]))) for m in match["members"]) if key]}
+        row.update({"reason": given.note} if given.note else {}, **({"covered": True} if given.fact else {}))
+        rows = [r for r in rows if r.get("id") != match["id"]] + [row]
+        kept.append((match, row))
     if not kept:
         return []
     _save_answers(rows)
-    return [{**row, "flagged": flag(conn, find(found, row["id"]), row)} for row in kept]
-
-
-def _remember(rows: list[dict[str, Any]], match: dict[str, Any], answer: str, lines: list[str],
-              reason: str = "") -> dict[str, Any]:
-    keys = [sorted(tokens(m["name"])) for m in match["members"]]
-    row = {"id": match["id"], "label": match["label"], "answer": answer, "at": store.now(), "lines": lines,
-           "keys": [list(key) for key in dict.fromkeys(tuple(key) for key in keys if key)]}
-    if reason:
-        row["reason"] = reason
-    rows[:] = [r for r in rows if r.get("id") != match["id"]] + [row]
-    return row
-
-
-def _reason(value: object) -> str:
-    """Why a gap is whitelisted, as one line. A whitelisting is kept for reference, so it has to say why."""
-    text = forms.one_line(value if isinstance(value, str) else "", "The reason")
-    if not text:
-        raise ValueError("Say why, in a few words: the reason is kept with the gap for reference.")
-    if len(text) > MAX_TEXT:
-        raise ValueError(f"The reason is over {MAX_TEXT} characters. Keep it to a line.")
-    return text
+    # One cleared away as no real gap, with no reason, tells a draft nothing it could use.
+    return [{**row, "flagged": flag(conn, match, row) if row["answer"] != "dismissed" or row.get("reason") else []}
+            for match, row in kept]
 
 
 def _write_facts(change, reason: str) -> None:
@@ -488,68 +584,44 @@ def _write_facts(change, reason: str) -> None:
         profile.write({"facts": after}, {"facts": profile.version(before)}, reason, "gaps")
 
 
-def dismiss(found: dict[str, Any], gap_id: str, reason: object = None, conn=None) -> dict[str, Any]:
-    """Whitelist a gap: stop asking about it, and keep it, with why, among the reviewed ones. It may be a decision
-    rather than a fact, such as whether to travel, or one you've thought about and are leaving as a gap. The reason is
-    evidence about you, so it goes into facts.md as a note under Unsupported that the drafter reads and the fact check
-    reads past (reviewnotes). With `conn`, the unsent drafts that list the gap are flagged for rework, since they were
-    written without it. A requirement new to the notes is still asked."""
-    return dismiss_all(found, reason, [gap_id], conn, only_asked=False)[0]
-
-
-def dismiss_all(found: dict[str, Any], reason: object, ids: object, conn=None, only_asked: bool = True) -> list[dict[str, Any]]:
-    """Whitelist the gaps named, with one reason, so a round you've been through stops asking until a gap new to the
-    notes comes up. `ids` is what the page showed: each must still be a question, so one answered since, or one the page
-    never showed, means it's out of date. A gap raised by one application isn't asked, so whitelisting every question
-    leaves those as they are."""
-    if store.IS_EXAMPLE:
-        raise ValueError("This is the demo, so its questions can't be answered.")
-    why = _reason(reason)
-    wanted = list(dict.fromkeys(str(i) for i in ids)) if isinstance(ids, list) else []
-    if not wanted:
-        raise ValueError("Choose the gaps to stop asking about.")
-    if only_asked:
-        asked = {g["id"]: g for g in questions(found)}
-        if any(gap_id not in asked for gap_id in wanted):
-            raise ValueError("The questions have changed since the page read them. Reload and try again.")
-        matches = [asked[gap_id] for gap_id in wanted]
-    else:
-        matches = [find(found, gap_id) for gap_id in wanted]
-
-    def noted(facts: str) -> str:
-        for match in matches:
-            facts = reviewnotes.with_gap_note(facts, match["label"], why)
-        return facts
-    _write_facts(noted, f"Gaps to answer: stopped asking about {matches[0]['label'] if len(matches) == 1 else f'{len(matches)} gaps'}")
-    rows = answers()
-    kept = [_remember(rows, match, "dismissed", [], why) for match in matches]
-    _save_answers(rows)
-    if conn is not None:
-        for match, row in zip(matches, kept, strict=True):
-            flag(conn, match, row)
-    return kept
-
-
-def forget(gap_id: str) -> bool:
-    """Ask about a gap again. A whitelisting's reason comes out of facts.md; a line a yes or no added stays until you
-    change it."""
+def forget(gap_id: str, conn=None) -> bool:
+    """Put a gap back in triage. The note its answer kept comes out of facts.md; a line the answer added stays until you
+    change it. An answer kept under another wording of the gap is the one that goes, since it's the one that holds. With `conn`, a draft
+    flagged for it no longer is."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     rows = answers()
-    left = [row for row in rows if row.get("id") != gap_id]
-    if len(left) == len(rows):
+    groups = view()["groups"]
+    match = next((g for g in groups if g["id"] == gap_id), None)
+    wordings = [tokens(m["name"]) for m in match["members"]] if match else []
+    others = {g["id"] for g in groups} - {gap_id}
+    gone = [row for row in rows if row.get("id") not in others and _about(row, gap_id, wordings)]
+    if not gone:
         return False
-    for row in rows:
-        if row.get("id") == gap_id and row.get("answer") == "dismissed" and row.get("reason"):
-            label = str(row.get("label") or "")
-            _write_facts(lambda facts, label=label: reviewnotes.without_gap_note(facts, label), f"Gaps to answer: asked about {label} again")
-    _save_answers(left)
+    for row in gone:
+        label = str(row.get("label") or "")
+        if label:
+            _write_facts(lambda facts, label=label: _put_away(facts, {"label": label}, None), f"Gaps to answer: put {label} back in triage")
+    _save_answers([row for row in rows if row not in gone])
+    if conn is not None:
+        for label in {str(row.get("label") or "") for row in gone}:
+            about = _flagged_for(label)
+            for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ? AND substr(detail, 1, ?) = ?",
+                                    (ANSWERED, len(about), about)).fetchall():
+                store.log_event(conn, row["job_id"], REOPENED, f"{about} before, and put it back in triage.")
+        conn.commit()
     return True
 
 
 # ---------- drafts to rework ----------
 
+ABOUT = re.compile(r"You answered “(.*?)”(?:,| before)")
 NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
+
+
+def _flagged_for(label: str) -> str:
+    """How a note on a draft opens, which says which gap it's about."""
+    return f"You answered “{label}”"
 
 
 def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
@@ -561,7 +633,7 @@ def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
         if not job_id or member.get("sent") or member.get("status") not in NOT_SENT or job_id in flagged:
             continue
         store.log_event(conn, job_id, ANSWERED,
-                        f"You answered “{match['label']}”, which this draft's notes list as a gap: {_phrase(row)}. "
+                        f"{_flagged_for(match['label'])}, which this draft's notes list as a gap: {_phrase(row)}. "
                         "It was written without that, so it may be worth reworking.")
         flagged.append(job_id)
     conn.commit()
@@ -569,16 +641,21 @@ def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
 
 
 def rework(conn, jobs: list[dict[str, Any]], root: Path | None = None) -> dict[int, str]:
-    """Unsent drafts with an answer since they were written, by job id, with what was answered. A draft stops being
-    flagged once its resume is rewritten after the answer, or you say you've seen it."""
+    """Unsent drafts with an answer since they were written, by job id, with the latest said of each gap. A draft stops being
+    flagged once its resume is rewritten after the answer, its gaps are back in triage, or you say you've seen it."""
     root = root or store.ROOT
     by_id = {job["id"]: job for job in jobs}
-    pending: dict[int, list[tuple[str, str]]] = {}
-    for row in conn.execute(f"SELECT job_id, kind, ts, detail FROM events WHERE kind IN ('{ANSWERED}', '{SEEN}') ORDER BY id"):
+    pending: dict[int, dict[str, tuple[str, str]]] = {}
+    for row in conn.execute(f"SELECT job_id, kind, ts, detail FROM events WHERE kind IN ('{ANSWERED}', '{SEEN}', '{REOPENED}') ORDER BY id"):
         if row["kind"] == SEEN:
             pending.pop(row["job_id"], None)
-        else:
-            pending.setdefault(row["job_id"], []).append((row["ts"], row["detail"]))
+            continue
+        said = ABOUT.match(row["detail"] or "")
+        about = said[1] if said else row["detail"]
+        entries = pending.setdefault(row["job_id"], {})
+        entries.pop(about, None)
+        if row["kind"] == ANSWERED:
+            entries[about] = (row["ts"], row["detail"])
     found = {}
     for job_id, entries in pending.items():
         job = by_id.get(job_id)
@@ -586,7 +663,7 @@ def rework(conn, jobs: list[dict[str, Any]], root: Path | None = None) -> dict[i
             continue
         resume = root / job["app_folder"] / "resume.md"
         written = datetime.fromtimestamp(resume.stat().st_mtime).astimezone() if resume.exists() else None
-        later = [detail for ts, detail in entries if not (written and (when := _when(ts)) and written > when)]
+        later = [detail for ts, detail in entries.values() if not (written and (when := _when(ts)) and written > when)]
         if later:
             found[job_id] = " ".join(later)
     return found

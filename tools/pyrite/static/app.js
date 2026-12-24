@@ -2428,12 +2428,12 @@ function optionsSection(section) {
   }
   return [
     h("p", { class: "muted settings-lead" }, section.intro),
-    connection,
-    section.id === "claude" ? usagePanel() : null,
-    section.id === "run" ? schedulePanel() : null,
-    section.panels.map(optionsPanel),
-    section.id === "run" ? dailyWorstPanel() : null,
-    section.id === "relocation" ? localTaxPanel() : null,
+    h("div", { class: "settings-panels" }, connection,
+      section.id === "claude" ? usagePanel() : null,
+      section.id === "run" ? schedulePanel() : null,
+      section.panels.map(optionsPanel),
+      section.id === "run" ? dailyWorstPanel() : null,
+      section.id === "relocation" ? localTaxPanel() : null),
     (section.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, withCode(note))),
   ];
 }
@@ -2889,6 +2889,8 @@ function pickSettingsSection() {
     if (button.dataset.section === shown.dataset.section) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  const box = document.querySelector("#settings-form .subnav-select");
+  if (box) box.value = shown.dataset.section;
   settingsAt = shown === sections[0] ? "" : shown.dataset.section;
   addressSettle("settings", settingsAt);
   return settingsAt;
@@ -2910,12 +2912,15 @@ function renderSettings() {
   Object.keys(settingsStatusBoxes).forEach((name) => delete settingsStatusBoxes[name]);
   const sections = [...settings.options.sections.map((section) => ({ ...section, body: optionsSection(section) })),
     { ...SETTINGS_RANKING, body: rankingSection() }, { ...SETTINGS_DEALBREAKERS, body: dealbreakersSection() }];
+  // On a narrow window the sections are one box, as Profile's and Help's are.
+  const box = h("select", { class: "subnav-select", "aria-label": "Section" }, sections.map((section) => h("option", { value: section.id }, section.label)));
+  box.addEventListener("change", () => showTab(`settings/${box.value}`));
   fill($("settings-form"),
-    h("div", { class: "subnav-row" },
+    h("div", { class: "subnav-side" }, box,
       h("nav", { class: "subnav", "aria-label": "Settings sections" }, sections.map((section) => h("button", {
         type: "button", "data-section": section.id, onclick: () => showTab(`settings/${section.id}`),
       }, section.label))),
-      h("button", { class: "btn small", type: "button", onclick: reloadSettings }, "Reload")),
+      h("button", { class: "btn small", type: "button", onclick: reloadSettings, title: "Read the settings again, as after an edit by hand" }, "Reload")),
     h("datalist", { id: "model-options" }, MODEL_ALIASES.map((name) => h("option", { value: name }))),
     sections.map((section) => h("div", { class: "settings-section", "data-section": section.id, hidden: true }, section.body)));
   pickSettingsSection();
@@ -6588,7 +6593,7 @@ async function followAddress() {
 }
 
 window.addEventListener("hashchange", followAddress);
-window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || profileTyping()) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
 ["company-search", "company-sent"].forEach((id) => $(id).addEventListener("input", companiesNarrowed));
 $("company-sort").addEventListener("input", renderCompanies);

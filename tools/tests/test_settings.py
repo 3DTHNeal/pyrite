@@ -111,6 +111,17 @@ class Settings(SettingsBase):
         self.assertEqual(store.load_config()["track"][0]["name"], "AI")
         self.assertEqual(store.load_config()["dashboard"]["allowed_hosts"], ["tower"])
 
+    def test_cities_save_with_no_industry(self):
+        """A new workspace has no industry yet, and its first save is often its first city."""
+        for text in (SETTINGS_TOML, SETTINGS_TOML[SETTINGS_TOML.index("# Roles to pursue"):]):
+            with self.subTest(promote="[promote]" in text):
+                self.path.write_text(text, encoding="utf-8", newline="\n")
+                saved = settings.save(self.body(cities=[{"name": "Shelbyville", "points": 4}], industry=[]))
+                self.assertFalse(saved["promote"].get("industry"))
+                self.assertEqual(store.load_config()["promote"]["cities"], [{"name": "Shelbyville", "points": 4}])
+                settings.save(self.body(cities=[], industry=[]))  # And the last city can go again.
+                self.assertFalse(store.load_config()["promote"].get("cities"))
+
     def test_values_read_back_exactly(self):
         promote = self.form(
             cities=[{"name": 'Quote " City', "match": r"it's\s+here"}],

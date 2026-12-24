@@ -310,18 +310,6 @@ profileStep("where", {
           toggle("accept_remote", "Remote roles count"),
           toggle("accept_relocation", "I'll relocate for an onsite role")),
         h("small", { class: "muted" }, "Remote roles open only to another state or country are dropped either way. Without relocation, an onsite role outside your places is dropped before you see it, except in your preferred cities: one there is kept when it scores well, and ranks low until it's judged a strong fit.")),
-      h("section", { class: "panel stack", "aria-label": "Test a location" },
-        h("h3", { class: "profile-sub" }, "Test a location"), location,
-        h("div", { class: "row" }, examples.map((text) => h("button", { class: "btn small", type: "button", onclick: () => {
-          location.value = text;
-          form.test = text;
-          changed(true);
-        } }, text))),
-        tested, testedUnmeasured),
-      h("section", { class: "panel stack", "aria-label": "Your prospects" },
-        h("h3", { class: "profile-sub" }, "Your prospects"),
-        h("small", { class: "muted" }, "The postings from the boards still new under Prospects, judged by place with these settings."),
-        counted, leftOut, profileRescore()),
       h("section", { class: "panel stack", "aria-label": "Area for the Industries tab" },
         h("h3", { class: "profile-sub" }, "Area for the Industries tab"),
         h("small", { class: "muted" }, "Where the Industries tab looks up official employment numbers. Use the names the BLS uses. Either can be left empty. This doesn't change which jobs are kept."),
@@ -344,12 +332,26 @@ profileStep("where", {
         h("div", { class: "stack" }, h("b", {}, "Remote open elsewhere: remote_elsewhere under [location]"), elsewhereBox,
           adder("A pattern, such as united states", "Add pattern", form.remote_elsewhere))),
       review);
+    // What the form above does is beside it, so it shows as you change it.
+    const aside = [
+      h("section", { class: "panel stack", "aria-label": "Test a location" },
+        h("h3", { class: "profile-sub" }, "Test a location"), location,
+        h("div", { class: "row" }, examples.map((text) => h("button", { class: "btn small", type: "button", onclick: () => {
+          location.value = text;
+          form.test = text;
+          changed(true);
+        } }, text))),
+        tested, testedUnmeasured),
+      h("section", { class: "panel stack", "aria-label": "Your prospects" },
+        h("h3", { class: "profile-sub" }, "Your prospects"),
+        h("small", { class: "muted" }, "The postings from the boards still new under Prospects, judged by place with these settings."),
+        counted, leftOut, profileRescore())];
     draw();
     drawTownOffer();
     showTest();
     showProspects();
     showAround();
     changed(true);
-    return { main };
+    return { main, aside };
   },
 });
