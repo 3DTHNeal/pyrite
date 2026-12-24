@@ -49,18 +49,22 @@ LEGAL_LEFT = "This is a legal statement that only you can make, so Pyrite never 
 # you, since "a security clearance tracking system you built" is about your work.
 _LEGAL = re.compile("|".join(f"(?:{row})" for row in (
     # Work authorization and sponsorship.
-    r"\b(?:authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|permitted|(?:legally|lawfully)\s+\w+)\b.{0,30}\bto\s+(?:\w+ly\s+)?(?:work|be\s+employed)\b",
+    r"\b(?:authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|permitted|(?:legally|lawfully)\s+\w+)\b.{0,30}\bto\s+(?:\w+ly\s+|\w+\s+and\s+)?(?:work|be\s+employed)\b"
+    r"|\byou\b.{0,30}\b(?:authori[sz]ed|eligible|permitted)\s+for\s+(?:\w+\s+){0,2}(?:work|employment)\b(?!\s+orders?)|\bwork[\s-]authori[sz]ed\b",
     r"\bright\s+to\s+work\b|\b(?:legally|lawfully)\s+work\b|\bwork(?:ing)?\s+rights\b|\bwork\s+(?:permit|visa|eligibility)\b"
     r"|\b(?:work|employment)\s+authori[sz]ation\b|\bemployment\s+eligibility\b",
     r"\b(?:requir\w*|need\w*|seek\w*|request\w*)\b.{0,80}\bsponsorship\b"
     r"|\bsponsor\w*\b.{0,60}\b(?:visa|immigration|authori[sz]ation|work\s+permit|h-?1b|to\s+(?:work|remain|stay))\b"
     r"|\b(?:visa|immigration)\b.{0,25}\bsponsor",
-    r"\b(?:visa|immigration)\s+(?:status|type|category|classification|support|assistance)\b|\bon\s+(?:opt|cpt)\b|\bh-?1b\b|\bgreen\s+card\b"
+    r"\bsponsorship\s+(?:\w+\s+)?(?:required|needed|necessary)\b(?=\W*$|\s+(?:to|now|in|for\s+(?:\w+\s+)?(?:work|employment))\b)|\b(?:need|require|want|we)\b.{0,30}\bsponsor\s+you\b|\byou\b.{0,30}\bto\s+be\s+sponsored\b"
+    r"|\b(?:do|will|would)\s+you\s+(?:\w+\s+)?(?:need|require)\s+a\s+sponsor\b|\bwork\b.{0,60}\bwithout\s+(?:\w+\s+){0,5}sponsorship\b",
+    r"\b(?:can\s+you|your\s+ability\s+to)\s+(?:\w+ly\s+)?work\s+in\s+(?:the\s+)?(?:u\.?s\.?a?|united\s+states|uk|united\s+kingdom|eu|canada|australia)(?=\W*$|\W+(?:without|now|today|tied|depend\w*|limited|restricted)\b)",
+    r"\b(?:visa|immigration)\s+(?:status|type|category|classification|support|assistance|case|petition)\b|\bon\s+(?:opt|cpt)\b|\bh-?1b\b|\bgreen\s+card\b"
     r"|\b(?:hold|need|require|have|on)\s+an?\s+(?:[\w-]+\s+){0,2}visa\b(?!\s+(?:\w+\s+)?(?:integration|payment|card|network|api))",
     # Citizenship.
     r"(?<!corporate )(?<!digital )(?<!global )\bcitizenship\b|\bpermanent\s+residen(?:t|cy|ce)\b|\bnationality\b|\bnational\s+origin\b",
     r"\b(?:are|were)\s+you\b.{0,60}\bcitizen\b(?!\s+(?:develop|data|scien|journal|servic|portal))"
-    r"|\b(?:u\.?\s?s\.?|united\s+states|foreign|uk|eu)\s+(?:citizen|person|national)\b",
+    r"|\b(?:u\.?\s?s\.?|united\s+states|foreign|uk|eu)\s+(?:citizen|person|national)\b|\bare\s+you\b.{0,40}\bnational\s+of\b",
     # Security clearance.
     r"\b(?:hold|held|have|had|possess\w*|obtain\w*|maintain\w*|get|active|current|your|level|type|eligible|granted|denied|revoked|what|which)\b"
     r".{0,60}\b(?:security|secret|government|dod|federal|defen[cs]e|active|sc|dv|q|l|ts\s?/\s?sci)\s+clearances?\b"
@@ -73,6 +77,8 @@ _LEGAL = re.compile("|".join(f"(?:{row})" for row in (
     r"(?<!level agreements)(?<!level agreement)",
     r"\b(?:agreements?|contracts?|covenants?|obligations?|restrictions?)\b.{0,60}\b(?:current|former|previous|prior|past|other|another|any)"
     r"\s+(?:or\s+\w+\s+)?employers?\b",
+    r"\bpost-?\s?employment\s+(?:\w+\s+)?(?:restrictions?|obligations?|covenants?|agreements?|limitations?)\b|\bgarden(?:ing)?\s+leave\b"
+    r"|\bare\s+you\b.{0,30}\b(?:subject\s+to|bound\s+by|under)\s+any\b(?!\s+(?:time|travel|budget))\b.{0,40}\brestrictions?\b",
     r"\b(?:agreements?|contracts?|contractual|covenants?|obligations?|restrictions?)\b.{0,60}\b(?:restrict|prevent|prohibit|limit|interfere|conflict|affect)"
     r"\w*\b.{0,20}\byou(?:r\s+(?:work|ability|employment|duties)|\s+from)\b",
     # Convictions.
@@ -80,24 +86,34 @@ _LEGAL = re.compile("|".join(f"(?:{row})" for row in (
     r"|\bple(?:a)?d(?:ed)?\s+(?:guilty|no\s+contest)\b|\bbeen\s+(?:arrested|incarcerated|indicted)\b|\b(?:committed|charged\s+with)\s+an?\s+(?:\w+\s+)?(?:crime|offen[cs]e)\b"
     r"|\bon\s+(?:parole|probation)\b"
     r"|\bcriminal\s+(?:record|history|offen[cs]es?|charges?|background|proceedings?)\b|\bsex\s+offender\b",
+    # What you'd consent or swear to on the form, and what else of your past a false answer to is held against you.
+    r"\byou\b.{0,40}\b(?:consent|agree|submit|undergo|pass|complete|authori[sz]e)\s+(?:\w+\s+){0,4}(?:[\w-]+\s+)?(?:background|credit|drug)[\s-]+(?:check|screen|test|investigation)",
+    r"\bi\s+(?:hereby\s+)?(?:certify|attest|affirm|declare|swear|consent|acknowledge)\b|^\W*do\s+you\s+(?:hereby\s+)?(?:certify|attest|affirm|swear|acknowledge)\b"
+    r"|\bbest\s+of\s+(?:my|your)\s+knowledge\b",
+    r"\b(?:were\s+you|you\s+(?:\w+\s+)?been)\s+(?:\w+\s+){0,2}(?:fired|terminated|discharged|dismissed|debarred)\b|\b(?:been|were\s+you)\s+(?:\w+\s+or\s+)?asked\s+to\s+resign\b",
+    r"\bare\s+you\s+(?:\w+\s+)?related\s+to\b|\bhave\s+(?:any\s+)?(?:relatives?|family(?:\s+members?)?)\b.{0,30}\b(?:work|employ)"
+    r"|^\W*(?:do|does|would|are|is|any)\b.{0,60}\bconflicts?\s+of\s+interest\b|^\W*conflicts?\s+of\s+interest\W*$",
+    r"\byou\s+(?:ever\s+)?(?:filed|declared)\s+(?:for\s+)?(?:\w+\s+)?bankruptcy\b|\byour\s+(?:\w+\s+){0,3}licen[sc]es?\b.{0,40}\b(?:suspended|revoked)\b"
+    r"|\bare\s+you\b.{0,40}\bgovernment\s+(?:employee|official)\b",
     # Disability and veteran status.
     r"\b(?:have|had|having|history\s+of|record\s+of)\s+(?:(?!with|for|users?|customers?|people|students?|patients?)\w+\s+){0,5}"
     r"(?:disabilit(?:y|ies)|impairments?|medical\s+conditions?)\b",
     r"\b(?:are|as)\s+(?:you\s+)?(?:\w+\s+){0,3}(?:disabled|handicapped|pregnant)\b|\b(?:individual|identify\s+as\s+a\s+person)\s+with\s+a\s+disability\b|\bdisability\s+status\b"
     r"|\bself[\s-]identification\b|\baccommodations?\s+(?:for|during)\s+(?:the|your|an?)\s+(?:\w+\s+)?(?:interview|application|disability)\b"
     r"|\breasonable\s+accommodations?\b|\bgenetic\s+information\b|\byour\s+(?:medical|health)\s+(?:history|conditions?)\b",
-    r"\b(?:protected|disabled)\s+veteran\b|\bveteran\s+status\b|\b(?:are\s+you|identify\s+as)\s+(?:an?\s+)?(?:\w+\s+){0,3}veteran\b"
+    r"\b(?:protected|disabled)\s+veteran\b|\bveteran\s+status\b|\b(?:are\s+you|identify\s+as)\s+(?:an?\s+)?(?:[\w.]+\s+){0,3}veteran\b"
     r"|\bmilitary\s+(?:status|service)\b|\byou\b.{0,20}\bserved?\s+in\s+the\s+(?:[\w.]+\s+){0,3}(?:military|armed\s+forces|army|navy)\b",
     # Other protected details.
     r"\b(?:your|what|which|select|indicate|disclose|specify)\b.{0,50}\b(?:gender|race|ethnic\w*|sex|sexual\s+orientation|religio\w+"
     r"|marital\s+status|pronouns|age\s+(?:group|range|bracket))\b(?!\s+(?:conditions?|cars?|days?|tracks?|bias\w*|gaps?|equality|diversity|parity|pay))",
     r"\b(?:are\s+you|identify\s+as)\s+(?:\w+\s+){0,2}(?:hispanic|latin[oax]|lgbt\w*|transgender|non-?binary|married|male|female|religious)\b|\bdate\s+of\s+birth\b"
-    r"|\bhow\s+old\s+are\s+you\b|\byour\s+(?:current\s+|exact\s+)?age\b|\blegal\s+(?:working\s+)?age\b",
+    r"|\bhow\s+old\s+are\s+you\b|\byour\s+(?:current\s+|exact\s+)?age\b|\blegal\s+(?:working\s+)?age\b"
+    r"|\bdo\s+you\s+have\s+(?:any\s+)?(?:children|dependents)\b(?!['’])",
     r"\b(?:18|eighteen|21|twenty[\s-]one)\s*(?:years?\s*)?(?:old|of\s+age|(?:or|and)\s+(?:older|over))\b"
     r"|\bare\s+you\s+(?:at\s+least|over|under|above)\s+(?:the\s+age\s+of\s+)?(?:18|eighteen|21|twenty[\s-]one)\b",
     # Any of them as a form's label, with nothing asked.
-    r"^\W*(?:(?:your|current|u\.?s\.?)\s+)*(?:visa|(?:security\s+)?clearance|citizen|gender|sex|race|ethnicity|disability|veteran|religion|pronouns|age"
-    r"|convictions?|race\s*(?:/|and|or|&)\s*ethnicity)(?:\s+(?:status|level|identity|group))*\W*(?:\([^)]*\))?\W*$",
+    r"^\W*(?:(?:your|current|u\.?s\.?)\s+)*(?:visa|sponsorship|(?:security\s+)?clearance|citizen|gender|sex|sexual\s+orientation|marital|race|ethnicity"
+    r"|disability|disabled|veteran|military|religion|pronouns|age|convictions?|hispanic(?:\s+or\s+latin[oax])?|(?:race|racial)\s*(?:/|and|or|&)\s*ethnic(?:ity)?)(?:\s+(?:status|level|identity|group))*\W*(?:\([^)]*\))?\W*$",
 )), re.I)
 # A question with nothing of its own to go by, which asks more about the one before it.
 _FOLLOWS = re.compile(r"\W*if\s+(?:yes|no|so|not|applicable|you\s+(?:answered|selected|checked|said))\b", re.I)

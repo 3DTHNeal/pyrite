@@ -854,7 +854,7 @@ async function openOrder(o, sluiceIds) {
   // One to send asks you to read its draft, so it opens on that (#711).
   if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
   // An interview with no day opens at the form that asks for it (#754).
-  if (o.focus === "round") return void await askRoundDay(o.job_id, false, sluiceIds, true);
+  if (o.focus === "round") return void await askRoundDay(o.job_id, sluiceIds, true);
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -3967,7 +3967,7 @@ function actionButtons(job, noteEl) {
 // Every status button but Pass, which has its own, offers Undo for ten seconds after, as Pass does.
 async function moveWithUndo(job, body) {
   const asks = asksRoundDay(body);
-  if (asks) askRoundNext(job.id, true);
+  if (asks) askRoundNext(job.id);
   try {
     await act(job.id, body, ["update"]);
   } catch (err) {
@@ -5919,26 +5919,25 @@ function roundMover(job, r) {
 // The job whose Add a round form is open to ask its interview's day: Interview was just logged, or To do's Set a day
 // opened it. The move is on record already, so Not yet, or closing the panel, only puts the question away (#867).
 let roundAsked = null;
-let roundOfMove = false;  // Whether Interview asked, so the day is part of that move and Undo takes back both.
 const ROUND_BOXES = ["roundDay", "roundTime", "roundKind", "roundWho"];
 const asksRoundDay = (body) => body.action === "heard_back" && body.kind === "interview";
 
 // The panel asks it the next time it draws this job, on Overview, where the form is.
-function askRoundNext(id, ofMove) {
+function askRoundNext(id) {
   roundAsked = id;
-  roundOfMove = ofMove;
   drawerTab = "overview";
   focusOnOpen = { id, selector: ".add-round input[type=date]" };
 }
 
-async function askRoundDay(id, ofMove, list, advance) {
-  askRoundNext(id, ofMove);
+async function askRoundDay(id, list, advance) {
+  askRoundNext(id);
   return openJob(id, list, advance);
 }
 
 function roundsBlock(job) {
   if (!job.applied_at) return null;
-  const asked = roundAsked === job.id;
+  // Another answer since, such as Rejected, here or in another tab, puts the question away.
+  const asked = roundAsked === job.id && job.status === "interviewing";
   const kinds = job.round_kinds || {};
   const list = (job.rounds || []).map((r) => {
     const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
@@ -5949,7 +5948,7 @@ function roundsBlock(job) {
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     const { button: move, form: mover } = roundMover(job, r);
-    return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
+    return h("li", { class: "round", "data-round": r.id, "data-undone-with-move": r.id === job.undo_takes_round ? "yes" : null, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
@@ -5995,8 +5994,8 @@ function roundsBlock(job) {
     round.scrollIntoView({ block: "nearest" });
     round.focus();
     const said = [...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ");
-    // Given in answer to Interview, it's part of that move, which Undo takes back whole.
-    if (asked && roundOfMove) toast(`${job.company}: ${said}.`, () => undoMove(job.id));
+    // Given right after Interview, it's part of that move, which Undo takes back whole, so both are named.
+    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, () => undoMove(job.id));
     announce(`Round added: ${said}.`);
   };
   const usual = "The next one becomes the next step, unless you wrote your own.";

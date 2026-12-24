@@ -134,7 +134,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     }
     if (done) toast(done, undo ? () => undoMove(job.id) : undefined);
     await refresh();
-    if (asksRoundDay(body)) return void await askRoundDay(job.id, true);
+    if (asksRoundDay(body)) return void await askRoundDay(job.id);
     if (focus) {
       if (done) announce(done);
       focusWhenDrawn(focus);

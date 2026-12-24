@@ -290,6 +290,30 @@ class AnotherNumber(unittest.TestCase):
         ("Reported to the VP of Engineering", "- One of two VPs of Engineering.", "VPs"),
         ("Worked with the TPM", "- One of two TPMs on the launch.", "TPMs"),
         ("Fitted a window sensor", "- Wrote the tools for Windows.", "Windows"),
+        # Held as a thing used: made or worked on, "-based", before a part of one, or an item under skills.
+        ("Designed, built and debugged four-layer PCBs", "- Laid out the PCB for the drive.", ""),
+        ("Wrote a Python API for 3 teams", "- Wrote APIs for three teams.", ""),
+        ("Wrote PLC ladder logic", "- Programmed PLCs for three lines.", ""),
+        ("Moved GPU-batched runs to the bench", "- Ran the bench on GPUs.", ""),
+        ("Skills: C++, PLC, HMI", "- Programmed PLCs for three lines.", ""),
+        ("**Controls and tools:** motor control, PLC (ladder logic), HMI", "- Wired HMIs for three lines.", ""),
+        # Named, but not as a thing used, so only in the number on record, as before #860.
+        ("Moved the line off its PLC", "- Programmed PLCs for three lines.", "PLCs"),
+        ("Never programmed a PLC", "- Programmed PLCs for three lines.", "PLCs"),
+    )
+    # A person, a title or a licence, whatever its letters: a list of them is never whole.
+    PEOPLE = (
+        ("Reported to the PE", "PEs"), ("Worked with a PMP and a CPA", "PMPs"), ("Worked with a PMP and a CPA", "CPAs"),
+        ("Rode with an EMT", "EMTs"), ("Worked beside the LPN on nights", "LPNs"), ("Holds an MBA", "MBAs"),
+        ("Asked the DBA for a copy", "DBAs"), ("Wrote the guide with an SME", "SMEs"), ("Took notes for the CSM", "CSMs"),
+        ("Supported the AE on 9 accounts", "AEs"), ("Handed leads to an SDR", "SDRs"), ("Passed on calls to a BDR", "BDRs"),
+        ("Shadowed the CNA on the ward", "CNAs"), ("Certified CISSP", "CISSPs"), ("PE license, Wisconsin", "PEs"),
+        ("Trained 4 CNAs", "CNA"), ("Led and hired SDRs", "SDR"), ("Built tools the QAE used", "QAEs"),
+        ("Wrote CISSP exam questions", "CISSPs"), ("Built the BDR team", "BDRs"), ("Built reports for the BDR", "BDRs"),
+        ("Wired the bench and the CPE signed it", "CPEs"), ("Wired the PLC and the CPE signed it", "CPEs"),
+        ("Wrote notes CPE reviewers used", "CPEs"), ("Designed drives with the CPE", "CPEs"),
+        ("Certifications: CISSP, CCNA", "CISSPs"), ("Skills: PMP, PLC", "PMPs"), ("Skills: licensed CPE", "CPEs"),
+        ("Assembled 3 CPEs for the review", "CPE"),
     )
 
     def blocked(self, line, sources, cfg=CFG):
@@ -300,6 +324,23 @@ class AnotherNumber(unittest.TestCase):
         for fact, line, term in self.CASES:
             with self.subTest(line, fact=fact):
                 self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_a_person_a_title_or_a_licence_never_passes_in_another_number(self):
+        for fact, term in self.PEOPLE:
+            line = f"- One of two {term} on the conveyor project." if term.endswith("s") else f"- The {term} on the conveyor project."
+            with self.subTest(fact, line=line):
+                self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_a_skills_section_holds_things_used(self):
+        sources = f"{SOURCES}\n## Skills\nPLC, HMI\n- CNC mills\n\n## Education\nCISSP, CCNA\n"
+        for line, term in (("- Programmed PLCs for three lines.", ""), ("- One of two CISSPs on the project.", "CISSPs")):
+            with self.subTest(line):
+                self.assertEqual(self.blocked(line, sources), term)
+
+    def test_reading_what_is_used_takes_time_in_step_with_the_text(self):
+        for part in ("Built PLC, wrote and designed a big ", "wired PLC, ", "Skills: PLC, "):
+            with self.subTest(part):
+                assert_linear(self, lambda n, part=part: checks._things_used.__wrapped__("- " + part * n), 2000)
 
     def test_what_asks_for_approval_agrees(self):
         # Blocked words leaves out a term that would pass now.

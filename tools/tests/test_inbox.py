@@ -891,7 +891,7 @@ class GhostedByTheBoardCheck(InboxBase):
 
     def put_away(self, job):
         """Out of the way of the next case, which adds the same job again."""
-        self.conn.execute("UPDATE jobs SET status = 'withdrawn', source_id = 'old-' || id WHERE id = ?", (job,))
+        self.conn.execute("UPDATE jobs SET status = 'withdrawn', source_id = 'old-' || id, company = 'Fabrikam ' || id WHERE id = ?", (job,))
 
     def ghosted_line(self, job):
         return self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'ghosted' ORDER BY id DESC", (job,)).fetchone()[0]
@@ -928,6 +928,62 @@ class GhostedByTheBoardCheck(InboxBase):
                 self.assertEqual(self.shown(job), "response")
                 self.assertEqual(len(self.replies(job)), 1)
                 self.put_away(job)
+
+    def test_mail_that_names_no_title_goes_on_the_live_application_not_the_ghosted_one(self):
+        # An application marked ghosted months ago, and one sent since to the same employer (#747, #845).
+        no_title = ("dana@contoso.com", "An update on your application")
+        for name, subject, body, on in (
+                ("names neither", no_title[1], "We'd love to schedule an interview with you.", ["live"]),
+                ("names the ghosted one", "Your interview for Staff Engineer", "What times work?", ["old"]),
+                ("names the ghosted one in its text", no_title[1], "We'd love to schedule an interview for Staff Engineer.", ["old", "live"]),
+                ("names the live one", "Your interview for Firmware Lead", "What times work?", ["live"])):
+            with self.subTest(name):
+                old = self.gone(applied=130, down=60, title="Staff Engineer")
+                self.assertEqual(self.board_check()["ghosted"], 1)
+                live = self.gone(applied=5, down=0, title="Firmware Lead")
+                self.conn.execute("UPDATE jobs SET posting_closed_at = NULL, company = 'Contoso, Inc.' WHERE id = ?", (live,))
+                note = mail(no_title[0], subject, date=format_datetime(self.ago(0, 5)), body=body)
+                self.board_check(note)
+                self.assertEqual([which for which, job in (("old", old), ("live", live)) if self.replies(job)], on)
+                self.put_away(old)
+                self.put_away(live)
+
+    def test_mail_the_live_application_had_stays_off_the_ghosted_one_once_its_answered(self):
+        # The next check reads the same mail again, with only the ghosted one left to match.
+        for name, settle, status in (("logged", {"action": "heard_back", "kind": "rejected"}, "rejected"),
+                                     ("dismissed, then ghosted too", {"action": "dismiss_reply"}, "ghosted")):
+            with self.subTest(name):
+                old = self.gone(applied=130, down=60)
+                self.board_check()
+                live = self.gone(applied=30, down=20)
+                note = self.invited(17)
+                self.board_check(note)
+                server.apply_action(self.conn, live, {**settle, "reply": self.replies(live)[0]}, CFG)
+                self.board_check(note)
+                self.assertEqual(self.status(live), status)
+                self.board_check(note)
+                self.assertEqual((len(self.replies(live)), self.replies(old)), (1, []))
+                self.put_away(old)
+                self.put_away(live)
+
+    def test_with_every_application_there_ghosted_each_shows_it(self):
+        jobs = [self.gone(applied=130, down=60), self.gone(applied=90, down=50)]
+        self.assertEqual(self.board_check()["ghosted"], 2)
+        for _check in range(2):
+            self.board_check(self.invited(0, 1))
+            self.assertEqual([len(self.replies(job)) for job in jobs], [1, 1])
+
+    def test_a_live_application_elsewhere_takes_nothing_from_a_ghosted_one(self):
+        # One recruiter's address is on both, at two employers, so there's no telling which it's about.
+        old = self.gone()
+        self.board_check()
+        live = self.gone(applied=5, down=0)
+        self.conn.execute("UPDATE jobs SET posting_closed_at = NULL, company = 'Fabrikam' WHERE id = ?", (live,))
+        for job in (old, live):
+            server.apply_action(self.conn, job, {"action": "add_person", "fields": {"name": "Dana Reyes", "email": "dana@reyes-search.example"}}, CFG)
+        self.conn.commit()
+        self.board_check(mail("dana@reyes-search.example", "Next steps", date=format_datetime(self.ago(0, 5)), body=self.INVITED[2]))
+        self.assertEqual((len(self.replies(old)), len(self.replies(live))), (1, 1))
 
     def test_reopen_keeps_the_mail_it_was_pressed_over(self):
         # Reopen is the first button on a ghosted job, and it says nothing about what the mail said.

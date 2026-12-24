@@ -304,7 +304,7 @@ def _kept(job) -> dict[str, Any] | None:
 
 
 def _moved_since(job, kept: dict[str, Any]) -> bool:
-    return any(job[key] != value for key, value in (kept.get("after") or {"status": kept.get("to")}).items())
+    return bool(kept.get("over")) or any(job[key] != value for key, value in (kept.get("after") or {"status": kept.get("to")}).items())
 
 
 def _too_long_ago(kept: dict[str, Any]) -> bool:
@@ -314,19 +314,31 @@ def _too_long_ago(kept: dict[str, Any]) -> bool:
 
 def add_round(conn, job_id: int, fields: dict[str, Any]) -> None:
     """Add an interview round. The day given right after Interview is part of that move, so its Undo takes back both
-    (#867)."""
+    (#867). One more ends that Undo, since the message offering it names the first alone."""
     job = get_job(conn, job_id)
     kept = _kept(job)
     if not kept or kept.get("to") != "interviewing" or _moved_since(job, kept) or _too_long_ago(kept):
         interviews.add_round(conn, job_id, fields)
         return
-    kept.setdefault("round_step", store.get_meta(conn, f"round_step:{job_id}"))
+    if kept.get("rounds"):
+        interviews.add_round(conn, job_id, fields)
+        conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**kept, "over": True}), job_id))
+        return
+    kept["round_step"] = store.get_meta(conn, f"round_step:{job_id}")
     number = interviews.add_round(conn, job_id, fields)
     job = get_job(conn, job_id)
     row = conn.execute("SELECT * FROM rounds WHERE id = ?", (number,)).fetchone()
-    kept["rounds"] = [*kept.get("rounds", []), dict(row)]
+    kept["rounds"] = [dict(row)]
     kept["after"] = {key: job[key] for key in UNDO_FIELDS}
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps(kept), job_id))
+
+
+def undo_takes_round(job) -> int | None:
+    """The round Undo would take off with the job's last move, or None, so the page offers and names only what it does."""
+    kept = _kept(job)
+    if not kept or not kept.get("rounds") or _moved_since(job, kept) or _too_long_ago(kept):
+        return None
+    return int(kept["rounds"][-1]["id"])
 
 
 def _drop_rounds(conn, job_id: int, kept: dict[str, Any]) -> None:

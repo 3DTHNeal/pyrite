@@ -349,6 +349,41 @@ class MoveAndItsDay(Dated):
             self.act(action="undo")
         self.assertEqual(len(interviews.rounds(self.conn, self.job)), 2)
 
+    def test_a_second_round_ends_the_moves_undo(self):
+        # The message offering Undo named the first alone, so Undo mustn't take both.
+        self.act(action="add_round", fields={"at": SOON, "kind": "phone_screen"})
+        self.act(action="add_round", fields={"at": LATER, "kind": "onsite"})
+        self.assertIsNone(self.undone_with_move())
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.act(action="undo")
+        self.assertEqual([r["kind"] for r in interviews.rounds(self.conn, self.job)], ["phone_screen", "onsite"])
+
+    def undone_with_move(self):
+        return server.job_detail(self.conn, self.job, CFG)["undo_takes_round"]
+
+    def test_the_panel_knows_which_round_undo_takes_back(self):
+        # Nothing after another move, or too long after this one, when Undo would be refused.
+        self.assertIsNone(self.undone_with_move())
+        self.act(action="add_round", fields={"at": SOON})
+        (made,) = interviews.rounds(self.conn, self.job)
+        self.assertEqual(self.undone_with_move(), made["id"])
+        for change in ("late", "rejected"):
+            with self.subTest(change):
+                self.act(action="undo")
+                self.act(action="heard_back", kind="interview")
+                if change == "late":
+                    kept = json.loads(store.get_job(self.conn, self.job)["undo"])
+                    kept["at"] = (datetime.now(UTC) - timedelta(minutes=tracking.UNDO_MINUTES + 1)).isoformat()
+                    self.conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps(kept), self.job))
+                else:
+                    self.act(action="heard_back", kind="rejected")
+                self.act(action="add_round", fields={"at": SOON})
+                self.assertIsNone(self.undone_with_move())
+                self.conn.execute("DELETE FROM rounds")
+                self.conn.execute("UPDATE jobs SET status = 'applied', undo = NULL")
+                self.act(action="heard_back", kind="interview")
+                self.act(action="add_round", fields={"at": SOON})
+
     def test_a_round_added_after_another_move_isnt_part_of_it(self):
         self.act(action="heard_back", kind="offer")
         self.act(action="add_round", fields={"at": SOON})
@@ -411,7 +446,8 @@ class AskedForItsDay(OnThePage, ClaudeRun):
                     page.click("#drawer .add-round button:text-is('Add round')")
                     page.wait_for_selector("#drawer li.round")
                     rounds = interviews.rounds(self.conn, self.job)
-                    page.wait_for_function("() => document.querySelector('#toast').textContent.includes('Interview,')")
+                    # It names both things Undo takes back.
+                    page.wait_for_function("() => document.querySelector('#toast').textContent.includes('moved to Interviewing and added Interview,')")
                     page.click("#toast button:text-is('Undo')")
                     page.wait_for_selector("#drawer li.round", state="detached")
                     return [r["at"] for r in rounds], page.locator("#drawer .add-round[open]").count(), dialogs
@@ -435,6 +471,30 @@ class AskedForItsDay(OnThePage, ClaudeRun):
                     return focus, page.locator("#drawer .add-round[open]").count(), page.locator("#drawer button:text-is('Not yet'):visible").count()
                 self.assertEqual(self.on_page(look, address), ("Add a round", 0, 0))
                 self.assertEqual(store.get_job(self.conn, self.job)["status"], "interviewing")
+
+    def test_another_answer_puts_the_question_away_and_its_undo_takes_back_only_that(self):
+        # Interview was a slip: the day given next isn't part of the rejection, which Undo took back with no word of it.
+        for answer, status in (("Rejected", "rejected"), ("Offer", "offer"), ("Withdraw", "withdrawn")):
+            with self.subTest(answer):
+                self.conn.execute("DELETE FROM rounds")
+                self.conn.execute("UPDATE jobs SET status = 'applied', undo = NULL, next_action = '', next_action_date = NULL WHERE id = ?", (self.job,))
+
+                def look(page, dialogs, answer=answer):
+                    self.press(page, "panel")
+                    self.asked(page)
+                    if page.locator(f".job-actions button:text-is('{answer}'):visible").count() == 0:
+                        page.click(".job-actions details.more > summary")
+                    page.click(f".job-actions button:text-is('{answer}')")
+                    page.wait_for_selector("#drawer .add-round button:text-is('Not yet')", state="detached")
+                    still_open = page.locator("#drawer .add-round[open]").count()
+                    page.click("#drawer .add-round > summary")
+                    page.fill("#drawer .add-round input[type=date]", (date.today() + timedelta(days=3)).isoformat())
+                    page.click("#drawer .add-round button:text-is('Add round')")
+                    page.wait_for_selector("#drawer li.round")
+                    page.wait_for_function("() => document.querySelector('#said').textContent.includes('Round added')")
+                    return still_open, "added" in page.locator("#toast").text_content()
+                self.assertEqual(self.on_page(look, f"#job-{self.job}"), (0, False))
+                self.assertEqual(store.get_job(self.conn, self.job)["status"], status)
 
     def test_from_documents_it_opens_overview_where_the_form_is(self):
         def look(page, dialogs):

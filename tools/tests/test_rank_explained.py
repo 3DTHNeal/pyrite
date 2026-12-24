@@ -21,9 +21,10 @@ def draft(name, fit, rank, score=None, soon=False, days=None, reasons=(), seen="
             "decide_soon": soon, "days_to_deadline": days, "freshness_reasons": list(reasons), "first_seen": seen}
 
 
-def doubted(name, fit, rank, ghost="", unseen=False):
-    """A draft whose posting may not be open, by the marks Pyrite works out itself (score.freshness)."""
-    return {**draft(name, fit, rank), "ghost_risk": bool(ghost), "ghost_reason": ghost, "unconfirmed": unseen}
+def doubted(name, fit, rank, ghost="", unseen=False, read=True):
+    """A draft whose posting may not be open, by the marks Pyrite works out itself (score.freshness, signals.read).
+    `read` is whether the check that didn't see it could read its board."""
+    return {**draft(name, fit, rank), "ghost_risk": bool(ghost), "ghost_reason": ghost, "unconfirmed": unseen, "off_its_board": unseen and read}
 
 
 class SendReasons(unittest.TestCase):
@@ -75,7 +76,11 @@ class SendReasons(unittest.TestCase):
          "the last board check didn't see Brightwater."),
         ("both marks, said once", draft("Quill", "good", 58), doubted("Brightwater", "strong", 90, ghost="listed for 90 days", unseen=True),
          "Brightwater may be a ghost (listed for 90 days)."),
-        ("two in doubt go by fit", doubted("Brightwater", "strong", 60, ghost="listed for 90 days"), doubted("Quill", "good", 90, unseen=True),
+        ("two possible ghosts go by fit", doubted("Brightwater", "strong", 60, ghost="listed for 90 days"),
+         doubted("Quill", "good", 90, ghost="listed for 80 days"), "Brightwater is a strong fit, Quill is a good fit."),
+        ("not seen is less doubt than a possible ghost", doubted("Quill", "good", 60, unseen=True),
+         doubted("Brightwater", "strong", 90, ghost="listed for 90 days"), "Brightwater may be a ghost (listed for 90 days)."),
+        ("not seen, as its board couldn't be read", doubted("Brightwater", "strong", 60, unseen=True, read=False), draft("Quill", "good", 90),
          "Brightwater is a strong fit, Quill is a good fit."),
         ("a deadline leads a live posting", dict(doubted("Fenwick", "good", 60, ghost="listed for 90 days"), decide_soon=True, days_to_deadline=2),
          draft("Quill", "strong", 90), "Fenwick closes in 2 days."),
@@ -236,6 +241,8 @@ class OnThePage(Base):
         live = self.ready("Quill Robotics", "", 58, priority=1, last_seen=seen, posted_at=(today - timedelta(days=4)).isoformat(),
                           notes="May be closed. Check before sending.", check_result='{"ok": true, "errors": [], "warnings": ["Read this"]}')
         unseen = self.ready("Kestrel Controls", "strong", 95, last_seen="2019-12-01T00:00:00+00:00", posted_at=(today - timedelta(days=4)).isoformat())
+        self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_count) SELECT source_key, company, ?, ?, 3 FROM jobs WHERE id = ?",
+                          ("2020-01-01T00:05:00+00:00", "2020-01-01T00:05:00+00:00", unseen))
         state = server.build_state(self.conn, CFG)
         jobs = {j["id"]: j for j in state["jobs"]}
         self.assertGreater(jobs[ghost]["rank"], jobs[live]["rank"])
@@ -252,6 +259,43 @@ class OnThePage(Base):
         self.conn.execute("DELETE FROM jobs WHERE id = ?", (unseen,))
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
         self.assertEqual(jobs[live]["send_why"], "Ahead of Brightwater Motion: Brightwater Motion may be a ghost (listed for 90 days).")
+
+    def test_a_board_that_couldnt_be_read_says_nothing_about_its_postings(self):
+        # One check made offline marks every board posting Not rechecked. A draft added by hand has no board to miss.
+        today = date.today()
+        read, swept = "2026-01-02T06:00:00+00:00", "2026-01-03T06:00:00+00:00"
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                          (swept, "2026-01-03T06:10:00+00:00", '{"partial": false, "sources": 1, "failed": 1, "postings": 0, "new": 0}'))
+        old, new = ((today - timedelta(days=days)).isoformat() for days in (200, 3))
+        bright = self.ready("Brightwater Motion", "strong", 90, last_seen=read, posted_at=new)
+        halcyon = self.ready("Halcyon Instruments", "strong", 80, last_seen=read, posted_at=new)
+        quill = self.ready("Quill Robotics", "strong", 95, last_seen=read, posted_at=old)
+        kestrel = self.ready("Kestrel Controls", "stretch", 50, last_seen=read, posted_at=new, source_key="manual")
+        board = store.get_job(self.conn, bright)["source_key"]
+
+        def order():
+            state = server.build_state(self.conn, CFG)
+            self.assertTrue(all(j["unconfirmed"] for j in state["jobs"] if j["id"] != kestrel))  # The tag stays.
+            sends = [o["job_id"] for o in state["orders"] if o["kind"] == "Send"]
+            self.assertEqual([j["id"] for j in pipeline.ready_to_send(self.conn, CFG)], sends)
+            return sends, next(j["send_why"] for j in state["jobs"] if j["id"] == sends[0])
+        live, why = [bright, halcyon, kestrel, quill], "Ahead of Halcyon Instruments: Brightwater Motion has the higher priority"
+        for name, last_ok, count in (("off the watch list, or never read", None, 0), ("failed", read, 0), ("failed after a check that couldn't tell", read, 40),
+                                     ("answered with nothing at all, as an outage does", "2026-01-03T06:05:00+00:00", 0)):
+            with self.subTest(name):
+                self.conn.execute("DELETE FROM source_status")
+                if last_ok:
+                    self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, 'x', ?, ?, '', ?)",
+                                      (board, swept, last_ok, count))
+                sends, said = order()
+                self.assertEqual(sends, live)
+                self.assertTrue(said.startswith(why), said)
+        with self.subTest("read, and they weren't on it"):
+            # That's doubt, though less than a possible ghost's.
+            self.conn.execute("UPDATE source_status SET last_ok = '2026-01-03T06:05:00+00:00', last_count = 40")
+            sends, said = order()
+            self.assertEqual(sends, [kestrel, bright, halcyon, quill])
+            self.assertEqual(said, "Ahead of Brightwater Motion: the last board check didn't see Brightwater Motion.")
 
     def test_a_draft_that_cant_go_has_no_place_to_explain(self):
         self.ready("Gone", "strong", 99, posting_closed_at="2026-01-01T00:00:00+00:00")

@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 
 from . import hosts, interviews, mailtext
 from .hosts import within as _within
+from .outcomes import company_key
 from .sources import strip_invisible
 from .store import ACTIVE, BY_BOARD_CHECK, REPLY_DETECTED, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
 
@@ -586,7 +587,23 @@ def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite
     named = [job for job in matched if _names_title(message.subject, job["title"])]
     if matched and not named and _names_another_job(conn, matched, message.subject):
         return []
-    return named or matched
+    return named or _live_first(conn, matched, message)
+
+
+def _live_first(conn, matched: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+    """Mail that names no title is about the application still going at that employer, not one the board check marked
+    ghosted, maybe months ago (#747). A ghosted one gets it when its text names that title, or when no other there has
+    it: once the live one is answered, a check that reads the mail again finds only the ghosted one left."""
+    ghosted = [job for job in matched if job["status"] == "ghosted" and not _names_title(message.text, job["title"])]
+    if not ghosted:
+        return matched
+    ids = {job["id"] for job in ghosted}
+    others = [(job["id"], job["company"]) for job in matched if job["id"] not in ids]
+    others += conn.execute("SELECT jobs.id, company FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
+                           (REPLY_DETECTED, message.detail())).fetchall()
+    has_it = {job_id for job_id, _company in others}
+    taken = {company_key(company) for _job_id, company in others}
+    return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
 def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
@@ -603,7 +620,8 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
 
     Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
     several applications at one company and its subject names some of their titles, only those get it. A subject that
-    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's about, so they all do.
+    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's
+    about, so they all do, but for one marked ghosted beside one still going (_live_first).
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone.
