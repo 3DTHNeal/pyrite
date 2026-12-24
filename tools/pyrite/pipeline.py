@@ -411,7 +411,7 @@ def build_failed(job) -> bool:
 def build_trouble(job) -> str | None:
     """Why a draft's documents couldn't be built, when they couldn't: "converter", LibreOffice or Word failed or hung,
     or a document there is open and couldn't be replaced, which nothing in the draft fixes; or "document", the PDF was made but
-    didn't read back as it should."""
+    didn't read back as it should, or the draft changed while it was made."""
     errors = _build_errors(job)
     if not errors:
         return None
@@ -648,11 +648,22 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                 log_event(conn, job_id, "superseded", f"Built under the new name, so the documents under the old one went into "
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
-            report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                              job["source_key"], job["source_id"], sent=False)
+            report = edited_since(report, checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
+                                                                   job["source_key"], job["source_id"], sent=False))
     if not _keep_verdict(conn, job_id, folder, report, count_try):
         return _frozen(get_job(conn, job_id))
     return report
+
+
+def edited_since(before: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """`report`, the check after a build, held to the text that was built: `before` is the check that passed that text. A
+    draft saved outside Pyrite in between passes as it is now, beside documents that say what it said then (#745)."""
+    changed = [name for name in checks.DRAFT_LABELS if report["ok"] and report["checked"].get(name) != before["checked"].get(name)]
+    if not changed:
+        return report
+    return {**{key: value for key, value in report.items() if key not in ("checked", "checked_sources")}, "ok": False, "errors": [
+        f"Build failed: {' and '.join(changed)} changed while the documents were being built, so they may not say what it "
+        "says now. Check again to build them from it."]}
 
 
 def _frozen(job) -> dict[str, Any]:

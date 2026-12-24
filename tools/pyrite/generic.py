@@ -271,7 +271,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
             report = {**report, "ok": False, "errors": [*report["errors"], "Build failed: making the documents took over "
                                                         f"{pipeline.BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped."]}
         else:
-            report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
+            report = pipeline.edited_since(report, checks.check_application(folder, cfg, "", "", names=False, ai=ai))
     record_check(rel, report, pitch)
     return report
 

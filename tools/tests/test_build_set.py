@@ -16,7 +16,7 @@ from pathlib import Path
 
 from support import CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, ClaudeRun
 
-from pyrite import checks, claude_code, daily, drafts, pipeline, refresh, store, util
+from pyrite import checks, claude_code, daily, drafts, generic, pipeline, refresh, store, util
 
 LONG = "\n- Kept the lab running, day after day.\n"  # What makes the stand-in builder's resume three pages.
 DASHED = "\n- Cut the build — and the wait.\n"  # Passes with a warning that a polish pass can clear.
@@ -157,6 +157,69 @@ class ALongTryThenAShortOne(Built):
         self.resume.write_text(self.draft, encoding="utf-8")
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         self.assertReady(self.draft)
+
+
+class EditedDuringItsBuild(Built):
+    """A draft saved outside Pyrite while its documents are built isn't ready on the documents of the text before."""
+
+    def edited(self, change):
+        """The verdict, with `change` made just after the documents were built from the draft there."""
+        def make(*args, **kw):
+            self.make(*args, **kw)
+            change()
+            return ""
+        with mock.patch.object(pipeline, "_build", side_effect=make):
+            return pipeline.finish_job(self.conn, CFG, self.job)
+
+    def test_the_draft_or_its_letter_changed_added_or_gone(self):
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        self.conn.commit()
+        changes = {
+            "resume.md": (True, lambda: self.resume.write_text(self.draft + "\n- Fixed.\n", encoding="utf-8")),
+            "cover-letter.md": (True, lambda: self.letter.write_text(LETTER + "\n", encoding="utf-8")),
+            "cover-letter.md, added": (False, lambda: self.letter.write_text(LETTER, encoding="utf-8")),
+        }
+        for name, (letter, change) in changes.items():
+            with self.subTest(name):
+                self.resume.write_text(self.draft, encoding="utf-8")
+                self.letter.unlink(missing_ok=True)
+                for path in pipeline.built_now(self.folder):
+                    path.unlink()
+                if letter:
+                    self.letter.write_text(LETTER, encoding="utf-8")
+                self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+                report = self.edited(change)
+                said = " ".join(report["errors"])
+                self.assertFalse(report["ok"])
+                self.assertIn(f"{name.split(',')[0]} changed while", said)
+                self.assertIn("Check again", said)
+                self.assertEqual(self.row()["status"], "needs_fix")
+                self.assertTrue(checks.unfixable(report))  # Nothing for Claude to rewrite.
+                self.assertEqual(pipeline.build_trouble(store.job_dict(self.row())), "document")
+                self.assertEqual(drafts.blocked_fix(store.job_dict(self.row())), "recheck")
+                self.assertTrue(checks.not_covered(self.folder, CFG, report))
+                self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+                self.assertEqual(self.row()["status"], "ready")
+
+    def test_a_save_that_changes_nothing_is_no_edit(self):
+        self.assertTrue(self.edited(lambda: self.resume.write_text(self.draft, encoding="utf-8"))["ok"])
+        self.assertReady(self.draft)
+
+    def test_a_generic_resume_too(self):
+        rel = generic.new_folder(None)
+        folder = store.ROOT / rel
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (folder / "resume.md").write_text(self.draft, encoding="utf-8")
+
+        def make(resume, name, *args, **kw):
+            (folder / f"{name}.pdf").write_text("1 pages", encoding="utf-8")
+            resume.write_text(self.draft + "\n- Fixed.\n", encoding="utf-8")
+            return ""
+        with mock.patch.object(pipeline, "_build", side_effect=make):
+            report = generic.finish(CFG, rel)
+            self.assertFalse(report["ok"])
+            self.assertIn("resume.md changed while", " ".join(report["errors"]))
+            self.assertTrue(generic.finish(CFG, rel)["ok"])
 
 
 class StillTooLong(Built):
