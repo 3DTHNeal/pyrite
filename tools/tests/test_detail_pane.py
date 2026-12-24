@@ -248,7 +248,7 @@ class AppliedWithoutADraftInThePanel(Browsing):
 class PuttingItRight(Browsing):
     def open(self, page, base, job):
         page.goto(f"{base}/#job-{job}")
-        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+        page.wait_for_selector(f"#drawer:not([hidden]) .job-number:text-is('Job {job}')")
 
     def more(self, page, label):
         page.click("#drawer .job-actions summary:text-is('More')")

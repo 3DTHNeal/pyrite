@@ -648,7 +648,7 @@ def cmd_gaps(args):
                    "section": args.section, "note": args.note}
             before = profile.read("facts")
             given = gaps.reply(raw, match)
-            after = gaps.apply(before, match, given)
+            after = gaps.apply(before, found, match, given)
         except ValueError as err:
             sys.exit(str(err))
         loosens = confirm.summary({"facts": after}, {"facts": before})
