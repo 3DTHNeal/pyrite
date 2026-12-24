@@ -514,6 +514,23 @@ class Record(Base):
         self.assertEqual(rows[2][9], "Pyrite, from the job")
         self.assertEqual(len(rows), 3)
 
+    def test_the_record_has_every_week_whatever_the_page_shows(self):
+        for back, employer in ((10, "Ten"), (100, "Hundred"), (200, "Two hundred")):
+            worksearch.add(self.conn, {"day": (THURSDAY - timedelta(days=back)).isoformat(), "kind": "contact", "employer": employer}, today=THURSDAY)
+        self.add(company="Three years", source_id="a", status="applied", applied_at=local_noon("2023-11-06"))
+        self.add(company="Not yet", source_id="b", status="applied", applied_at=local_noon("2026-12-20"))
+        every = ["Three years", "Two hundred", "Hundred", "Ten"]
+        claims = {"none": None, "a new claim": 30, "midweek, after the last": 9, "a long one": 250, "still to come": -30}
+        for name, back in claims.items():
+            with self.subTest(claim=name):
+                start = None if back is None else (THURSDAY - timedelta(days=back)).isoformat()
+                rows = list(csv.DictReader(io.StringIO(worksearch.csv_text(self.conn, config(claim_start=start), THURSDAY))))
+                self.assertEqual([row["Employer or event"] for row in rows], every)
+                self.assertEqual(rows[0]["Week"], "2023-11-05 to 2023-11-11")
+        # The page keeps to the claim, or the last few weeks.
+        self.assertEqual(len(worksearch.weeks(self.conn, config(claim_start=None), THURSDAY)), worksearch.RECENT_WEEKS)
+        self.assertEqual(worksearch.view(self.conn, config(claim_start="2026-10-20"), THURSDAY)["totals"]["activities"], 1)
+
     def test_the_page_has_the_weeks_and_totals(self):
         worksearch.add(self.conn, {"day": "2026-11-03", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
         found = worksearch.view(self.conn, config(), THURSDAY)
@@ -689,6 +706,17 @@ class Lookup(unittest.TestCase):
         found = worksearch.vet(json.dumps({"rule": {"per_week": 3, "sources": [1]}, "sections": [],
                                            "sources": [{"id": 1, "title": "Work search", "url": PAGE}]}), {PAGE})
         self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"], found["sources"][0]["url"]), (3, [1], PAGE))
+
+    def test_a_rule_whose_source_isnt_shown_is_dropped(self):
+        pages = [f"https://dwd.example.gov/{number}" for number in range(outlook.MAX_SOURCES + 1)]
+        said = {"rule": {"per_week": 3, "sources": [outlook.MAX_SOURCES]},
+                "sections": [{"heading": "The weekly rule", "points": [{"text": "Three a week.", "sources": list(range(outlook.MAX_SOURCES))}]}],
+                "sources": [{"id": at, "url": url} for at, url in enumerate(pages)]}
+        found = worksearch.vet(json.dumps(said), set(pages))
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"], found["dropped"]["rule"]), (None, [], True))
+        said["rule"]["sources"].append(0)
+        found = worksearch.vet(json.dumps(said), set(pages))
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"]), (3, [1]))
 
     def test_the_prompt_carries_the_state_as_data(self):
         text = worksearch.prompt("Wisconsin", "2026-12-02")

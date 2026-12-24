@@ -1157,6 +1157,7 @@ def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
 def cmd_worksearch(args, conn):
     """Work search for unemployment benefits: each week against your state's rule, logging what Pyrite can't see,
     saving the record, and looking the rule up."""
+    from . import export
     from .claude_code import ClaudeFailed
 
     cfg = load_config()
@@ -1184,8 +1185,11 @@ def cmd_worksearch(args, conn):
     if args.action == "export":
         text = worksearch.csv_text(conn, cfg)
         if args.item:
-            Path(args.item).write_text(text, encoding="utf-8-sig", newline="")
-            print(f"Saved the record to {args.item}.")
+            try:
+                path = export.save(args.item, text)
+            except ValueError as err:
+                sys.exit(str(err))
+            print(f"Saved the record to {path}.")
         else:
             sys.stdout.write(text)
         return
@@ -1360,32 +1364,12 @@ def cmd_backup(args):
 def cmd_export(args, conn):
     """Save your applications as a spreadsheet, in a new file: one that's there may have your own notes in it."""
     from . import export
-    from .secondcopy import _holds
 
-    path = Path(args.file).expanduser()
-    if store.CODE_ROOT in path.resolve().parents:
-        sys.exit(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
-    inside = next((name for name in ("profile", "data", "applications") if _holds(store.ROOT / name, path)), "")
-    if inside:
-        sys.exit(f"{path} is in your workspace's {inside} folder, which Pyrite reads. Give a path outside it.")
-    if path.is_dir():
-        sys.exit(f"{path} is a folder. Give another name, for a new file.")
     try:
         found = export.rows(conn, *export.days(args.first, args.last))
+        path = export.save(args.file, export.as_csv(found))
     except ValueError as err:
         sys.exit(str(err))
-    text, begun = export.as_csv(found), False
-    try:
-        with path.open("x", encoding="utf-8-sig", newline="") as file:
-            begun = True
-            file.write(text)
-    except FileExistsError:
-        sys.exit(f"{path} is there already, and Pyrite won't write over it. Give another name.")
-    except OSError as err:
-        if begun:  # Half a file, which would refuse the next try.
-            with suppress(OSError):
-                path.unlink()
-        sys.exit(f"{path} couldn't be written: {err.strerror or err}.")
     print(f"Saved {util.plural(len(found), 'application')} to {path}.")
 
 
@@ -2080,7 +2064,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", nargs="?", choices=("log", "remove", "undo", "export", "rules"),
                    help="log an activity, take one off or put it back, save the record as a spreadsheet, or look up the rule")
     p.add_argument("item", nargs="?", help="remove and undo: the number of an activity you logged, or the name of one Pyrite "
-                                           "counted, such as applied-12, as the list shows it. export: the file. rules: the state")
+                                           "counted, such as applied-12, as the list shows it. export: the new file, never one that's "
+                                           "there. rules: the state")
     p.add_argument("--kind", choices=tuple(worksearch.KINDS), default="contact",
                    help="log: what you did (contact)")
     p.add_argument("--day", help="log: when, as YYYY-MM-DD (today)")
