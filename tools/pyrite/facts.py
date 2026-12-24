@@ -25,8 +25,7 @@ def _path(key: str):
 
 
 def _read(key: str) -> str:
-    path = _path(key)
-    return util.read_edited(path) if path.exists() else ""
+    return store.edited_text(_path(key))
 
 
 def _version(text: str) -> str:

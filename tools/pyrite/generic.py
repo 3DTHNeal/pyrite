@@ -209,18 +209,6 @@ def _ask(conn, cmd: list[str], text: str, deadline: float) -> str:
         raise
 
 
-def _keep(paths: list[Path]) -> dict[Path, bytes]:
-    return {path: path.read_bytes() for path in paths if path.exists()}
-
-
-def _put_back(paths: list[Path], kept: dict[Path, bytes]) -> None:
-    for path in paths:
-        if path in kept:
-            path.write_bytes(kept[path])
-        elif path.exists():
-            path.unlink()
-
-
 def _text(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
 
@@ -232,15 +220,20 @@ def _profile_unchanged(before: dict[str, bytes], paths: list[Path], kept: dict[P
     changed = claude_code.profile_changes(before, now_there)
     if not changed:
         return
-    _put_back(paths, kept)
+    refused = pipeline.put_back(paths, kept)
     loosens = [phrase for path in changed if path in LOOSENING
                for phrase in confirm.loosening(LOOSENING[path], _text(before.get(path)), _text(now_there.get(path)))]
-    loosens += confirm.unblocked({path: _text(before.get(path)) for path in changed},
-                                 {path: _text(now_there.get(path)) for path in changed}, loosens)
+    unread = ""
+    try:
+        loosens += confirm.unblocked({path: _text(before.get(path)) for path in changed},
+                                     {path: _text(now_there.get(path)) for path in changed}, loosens)
+    except store.UnreadableFile as err:
+        unread = f" {err}"  # What it stops blocking can't be told without that file, so say so (#838).
     said = (f"{claude_code.some(changed)} changed while Claude was writing a generic resume, so the run stopped and its "
-            "draft was taken back.")
+            f"draft was taken back.{pipeline.not_put_back(refused)}")
     if loosens:
         said += f" The change will {claude_code.some(loosens)}."
+    said += unread
     said += " If you made this change, say so. If you didn't, look it over before writing another."
     facts = "profile/facts.md"
     added = confirm.added_lines(_text(before.get(facts)), _text(now_there.get(facts))) if facts in changed else []
@@ -278,7 +271,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
             report = {**report, "ok": False, "errors": [*report["errors"], "Build failed: making the documents took over "
                                                         f"{pipeline.BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped."]}
         else:
-            report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
+            report = pipeline.edited_since(report, checks.check_application(folder, cfg, "", "", names=False, ai=ai))
     record_check(rel, report, pitch)
     return report
 
@@ -306,7 +299,7 @@ def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, cla
         for attempt in range(1, ATTEMPTS + 1):
             if deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
                 break
-            kept = _keep(paths)
+            kept = {path: path.read_bytes() for path in paths if path.exists()}
             say(f"writing draft {attempt}")
             pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
             _profile_unchanged(profile, paths, kept)

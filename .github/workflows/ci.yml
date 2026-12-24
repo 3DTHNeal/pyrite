@@ -60,15 +60,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A key for what the tests can read: every tracked file except the Markdown outside tools/ and example/, which
-      # leaves out the changelog notes and the docs. CHANGELOG.md stays in, since a test reads it.
+      # A key for what the tests can read: every tracked file except the notes in changelog.d/ and failures.d/. The guide
+      # is in, since tests hold its pages to the code (#834), and a test holds this key to every page they read.
       - id: code
         shell: bash
         run: |
-          key=$({ git ls-files -s -- . ':(exclude)*.md'; git ls-files -s -- 'tools/*.md' 'example/*.md' CHANGELOG.md; } | git hash-object --stdin)
+          key=$({ git ls-files -s -- . ':(exclude)changelog.d' ':(exclude)failures.d'; git ls-files -s -- changelog.d/README.md failures.d/README.md; } | git hash-object --stdin)
           echo "key=$key" >> "$GITHUB_OUTPUT"
       # When the same code already passed in this cell, on this pull request or on main, the rest is skipped. A push
-      # that only adds a changelog note or edits the docs passes in seconds. One that brings in new code from main runs
+      # that only adds a changelog note or logs a failure passes in seconds. One that brings in new code from main runs
       # everything, since that combination hasn't been tested.
       - id: passed
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

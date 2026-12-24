@@ -16,6 +16,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import util
+
 CODE_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_ROOT = (CODE_ROOT / "example").resolve()
 # A one-line, git-ignored file holding the path to your private workspace.
@@ -525,6 +527,71 @@ def _relative(path: Path) -> str:
         return path.relative_to(ROOT).as_posix()
     except ValueError:
         return str(path)
+
+
+class UnreadableFile(ConfigError):
+    """A profile file or an approved source is there and can't be read. Nothing is judged or saved as though it were
+    empty: what it holds, such as the names under "Do not use", would be let through unseen (#838)."""
+
+
+def unreadable(path: Path, err: Exception) -> UnreadableFile:
+    """The one error for a file that can't be read, which names it and says what to do."""
+    if isinstance(err, UnicodeError):
+        return UnreadableFile(f"{_relative(path)} can't be read, since it isn't saved as UTF-8 text. Save it as UTF-8 and "
+                              "try again.")
+    return UnreadableFile(f"{_relative(path)} can't be read ({getattr(err, 'strerror', None) or err}). Close anything that "
+                          "has it open, check that you may read it, and try again.")
+
+
+def _refuse_link_away(path: Path) -> None:
+    """Raise UnreadableFile for a file that's missing only because it, or a folder it's in, is a link to somewhere that
+    isn't there now, such as a drive that's unplugged."""
+    if any(os.path.lexists(at) and not os.path.exists(at) for at in (path, *path.parents)):
+        raise UnreadableFile(f"{_relative(path)} can't be read, since it's a link to somewhere that isn't there now, such "
+                             "as a drive that isn't connected. Connect it, or put the file itself there, and try again.")
+
+
+def refuse_nuls(path: Path, text: str) -> str:
+    """The text of a file you write, unless NUL characters stand in it, which UTF-8 allows and no editor types: a power cut
+    can leave them in place of the text, and UTF-16 has one beside each letter."""
+    if "\0" in text:
+        raise UnreadableFile(f"{_relative(path)} can't be read, since some of its text is NUL characters, as a power cut or "
+                             "a save in another encoding than UTF-8 can leave. Put back an earlier copy, or save it as "
+                             "UTF-8, and try again.")
+    return text
+
+
+def source_bytes(path: Path) -> bytes | None:
+    """What an approved source holds, or None when there's no such file. Raises UnreadableFile for one that's there and
+    can't be read."""
+    try:
+        return path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        _refuse_link_away(path)
+        return None
+    except OSError as err:
+        raise unreadable(path, err) from None
+
+
+def source_text(path: Path) -> str:
+    """An approved source's text, its line endings made \\n, or "" when there's no such file. Raises UnreadableFile for one
+    that's there and can't be read as UTF-8."""
+    try:
+        return refuse_nuls(path, (source_bytes(path) or b"").decode("utf-8")).replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as err:
+        raise unreadable(path, err) from None
+
+
+def edited_text(path: Path) -> str:
+    """A profile file's text as util.read_edited reads it, or "" when there's no such file. Raises UnreadableFile for one
+    that's there and can't be read."""
+    try:
+        return refuse_nuls(path, util.read_edited(path))
+    except (FileNotFoundError, NotADirectoryError):
+        _refuse_link_away(path)
+        return ""
+    except (OSError, UnicodeDecodeError) as err:
+        raise unreadable(path, err) from None
 
 
 def read_config(path: Path) -> dict[str, Any]:

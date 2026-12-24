@@ -6,14 +6,14 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from assay import seal
 
-from . import blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store
+from . import blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -42,6 +42,11 @@ def file_token(company: str) -> str:
 
 def file_prefix(cfg: dict[str, Any]) -> str:
     return "_".join(re.findall(r"[^\W_]+", cfg["candidate"]["name"])) or "Candidate"
+
+
+def document_names(cfg: dict[str, Any], company: str) -> tuple[str, str]:
+    """What finish names a job's resume and its cover letter, without an ending."""
+    return f"{file_prefix(cfg)}_Resume_{file_token(company)}", f"{file_prefix(cfg)}_Cover_Letter_{file_token(company)}"
 
 
 def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
@@ -370,7 +375,8 @@ def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
 # A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that. Also one recorded
 # before the file's name was kept, cut somewhere in it, such as "...md: " (#428).
 DRAFT_LINE = re.compile(r"Build failed: (?:(?:resume|cover-letter)\.md|\.\.\.(?:[\w-]*\.)?md): ")
-# A build the PDF converter failed, LibreOffice or Word, as the builder and finish_job say it: not the draft's doing.
+# A build the PDF converter failed, LibreOffice or Word, or whose documents couldn't replace the ones there, as the
+# builder and finish_job say it: not the draft's doing.
 CONVERTER = re.compile(r"Build failed: (?:Making the PDF|making the documents took)")
 # Where the builder's own message starts in what it printed: a line of a draft, the converter, or a PDF that won't read.
 BUILDER_SAYS = re.compile(r"(?m)^(?:(?:resume|cover-letter)\.md: |Making the PDF |[^\n]*?\.pdf would not parse)")
@@ -404,7 +410,8 @@ def build_failed(job) -> bool:
 
 def build_trouble(job) -> str | None:
     """Why a draft's documents couldn't be built, when they couldn't: "converter", LibreOffice or Word failed or hung,
-    which nothing in the draft fixes; or "document", the PDF was made but didn't read back as it should."""
+    or a document there is open and couldn't be replaced, which nothing in the draft fixes; or "document", the PDF was made but
+    didn't read back as it should, or the draft changed while it was made."""
     errors = _build_errors(job)
     if not errors:
         return None
@@ -515,6 +522,82 @@ def _same_file(one: Path, other: Path) -> bool:
         return False
 
 
+def built_now(folder: Path) -> list[Path]:
+    """The documents built from the drafts that are in the folder now."""
+    return [path for path in sorted(folder.iterdir()) if path.is_file() and checks._built(path)] if folder.is_dir() else []
+
+
+def keep_draft(folder: Path, names: Iterable[str]) -> tuple[list[Path], dict[Path, bytes]]:
+    """The files a run may change, and the bytes of those there now: the drafts it writes, by name, and the documents
+    built from them. A rewrite that passed the text checks was built, so its PDF, one too long for the page say, would
+    otherwise be left behind and judged with the draft put back. A file under a name finish never gives is yours, and no
+    run changes it."""
+    files = [folder / name for name in names] + [path for path in built_now(folder) if store.SENT_BUILD.search(path.stem)]
+    return files, {path: path.read_bytes() for path in files if path.exists()}
+
+
+def differs(path: Path, was: bytes | None) -> bool:
+    """Whether a file isn't as it was, or, held open by another program, can't be told to be."""
+    try:
+        return (path.read_bytes() if path.exists() else None) != was
+    except OSError:
+        return True
+
+
+def _restore(path: Path, was: bytes | None) -> None:
+    if was is None:
+        path.unlink(missing_ok=True)
+    else:
+        util.write_bytes_atomic(path, was)  # Cut short by a full disk, it would be the only copy lost (#748).
+
+
+def put_back(files: list[Path], kept: dict[Path, bytes], documents: tuple[str, ...] = ()) -> list[str]:
+    """The files as they were before a run, with any the run added taken away again, and any it built since under the
+    names in `documents`, which document_names() gives. Any other document there is one you added, so it stays. Only a
+    file that differs is written: on Windows a PDF you have open can't be, and mostly it's the same one (#748). One that
+    can't be written stays whole and doesn't keep the rest from going back. Returns the names of those."""
+    added = [path for folder in {path.parent for path in files} for path in built_now(folder) if path.stem in documents]
+    refused = []
+    for path in dict.fromkeys([*files, *added]):
+        if differs(path, kept.get(path)):
+            try:
+                _restore(path, kept.get(path))
+            except OSError:
+                refused.append(path.name)
+    return refused
+
+
+def not_put_back(refused: list[str]) -> str:
+    """What to say of the files put_back() couldn't, as a sentence after the others, or "" when all went back."""
+    names = " and ".join(refused)
+    return f" {names} couldn't be put back, though, so look the draft over: another program may have it open." if refused else ""
+
+
+# What a verdict was given on besides the files, the sources and the checker, which not_covered() compares.
+JUDGED_BY = ("company", "title", "description", "source_key", "source_id", "app_folder")
+
+
+def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any]:
+    """The verdict on a draft just put back. `was` is the job's row from before the run. When it had passed, and every
+    file, source and rule is as that pass covered it, the pass is still the verdict, so it comes back as it was and
+    nothing is built again (#748). Anything else is checked and built like any draft, though not as a try at it."""
+    job = get_job(conn, job_id)
+    folder = store.ROOT / job["app_folder"]
+    report = json.loads(was["check_result"] or "{}")
+    if (not job["applied_at"] and report.get("checked_sources") and all(job[key] == was[key] for key in JUDGED_BY)
+            and not checks.not_covered(folder, cfg, report) and not checks.old_names(folder, cfg, job["company"])):
+        return report if _keep_verdict(conn, job_id, folder, report) else _frozen(get_job(conn, job_id))
+    return finish_job(conn, cfg, job_id, count_try=False)
+
+
+def polish_undone(why: str, what: str, back: dict[str, Any]) -> str:
+    """What the timeline says of a pass to clear warnings that wasn't kept, for `why`, with `back`, the verdict on the
+    draft or rewrite that passed before it, now it's been put back."""
+    said = (f"so the {what} {store.PUT_BACK}." if back["ok"]
+            else f"and the {what} that passed can't be made ready again yet: {'; '.join(back['errors'])}")
+    return f"A pass to clear the assay's warnings {why}, {said}"[:store.FINDINGS_KEPT]
+
+
 def collect_files(folder: Path) -> list[str]:
     wanted = [p for p in sorted(folder.iterdir()) if p.suffix in (".pdf", ".docx", ".txt", ".md")]
     # Forward slashes on every system, since the dashboard builds its document links from these.
@@ -538,16 +621,14 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                       job["source_key"], job["source_id"], rebuilding=True, sent=False)
     if report["ok"]:
-        token = file_token(job["company"])
-        prefix, author = file_prefix(cfg), cfg["candidate"]["name"]
+        names, author = document_names(cfg, job["company"]), cfg["candidate"]["name"]
         paper = cfg.get("documents", {}).get("paper", "letter")
         letter = folder / "cover-letter.md"
         if say_building:
             # Word's first PDF export in a process takes most of a minute, which looks like a hang with nothing said.
             print("Building the documents. With Word, the first PDF takes most of a minute.", file=sys.stderr, flush=True)
         try:
-            built = _build(folder / "resume.md", f"{prefix}_Resume_{token}", author, paper,
-                           (letter, f"{prefix}_Cover_Letter_{token}") if letter.exists() else None)
+            built = _build(folder / "resume.md", names[0], author, paper, (letter, names[1]) if letter.exists() else None)
             if built:
                 # The files it made, beside the note above. Stdout is left to the verdict, which `finish --json` prints alone.
                 print(built, file=sys.stderr)
@@ -562,16 +643,27 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             report.pop("superseded", None)
             report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
         else:
-            moved = _put_aside(folder, report.get("superseded") or [], (f"{prefix}_Resume_{token}", f"{prefix}_Cover_Letter_{token}"))
+            moved = _put_aside(folder, report.get("superseded") or [], names)
             if moved:
                 log_event(conn, job_id, "superseded", f"Built under the new name, so the documents under the old one went into "
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
-            report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                              job["source_key"], job["source_id"], sent=False)
+            report = edited_since(report, checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
+                                                                   job["source_key"], job["source_id"], sent=False))
     if not _keep_verdict(conn, job_id, folder, report, count_try):
         return _frozen(get_job(conn, job_id))
     return report
+
+
+def edited_since(before: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """`report`, the check after a build, held to the text that was built: `before` is the check that passed that text. A
+    draft saved outside Pyrite in between passes as it is now, beside documents that say what it said then (#745)."""
+    changed = [name for name in checks.DRAFT_LABELS if report["ok"] and report["checked"].get(name) != before["checked"].get(name)]
+    if not changed:
+        return report
+    return {**{key: value for key, value in report.items() if key not in ("checked", "checked_sources")}, "ok": False, "errors": [
+        f"Build failed: {' and '.join(changed)} changed while the documents were being built, so they may not say what it "
+        "says now. Check again to build them from it."]}
 
 
 def _frozen(job) -> dict[str, Any]:
@@ -596,8 +688,8 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
         return False
     status = job["status"]
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
-    # every verdict when it was made.
-    report["checked_at"] = store.now()
+    # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
+    report["checked_at"] = report.get("checked_at") or store.now()
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(collect_files(folder)), job_id),

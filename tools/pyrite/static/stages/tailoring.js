@@ -352,8 +352,8 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     .map((name) => h("a", { href: fileHref(`${job.app_folder}/${name}`), target: "_blank", rel: "noopener" }, name)) : [];
   // A converter that failed or hung is no fault of the draft, so editing it is no fix.
   const byHand = job.build_trouble === "converter"
-    ? h("p", { class: "tailoring-hand" }, "The PDF converter, LibreOffice or Word, failed rather than the draft, so editing the draft won't fix it. "
-      + "Close any LibreOffice or Word window that's open, make sure it starts on its own, then Check again.")
+    ? h("p", { class: "tailoring-hand" }, "The documents couldn't be made, which isn't the draft's fault, so editing the draft won't fix it. "
+      + "Close this job's documents and any LibreOffice or Word window that's open, make sure it starts on its own, then Check again.")
     : files.length && detail && !detail.can_edit && !tailoringRefreshing(job) && !rewriteWaits(job) ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
       files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
 

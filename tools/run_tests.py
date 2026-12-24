@@ -11,7 +11,9 @@ standard library only, as the suite is.
 First a process of its own asks discover for every test's id. Then each module runs in a process of its own, and the
 few long ones in several, each taking its share of the tests. A worker writes down every test it ran, and the run fails
 unless that's exactly discover's list. It also fails for a failed test, a worker that crashed, was stopped or ended with
-an error after its tests, and a module with no tests. A failed worker's whole output is printed.
+an error after its tests, and a module with no tests. A failed worker's whole output is printed. Last, each failed test
+runs once more by itself, and the run says which failed again. That never makes a failed run pass: one that passes the
+second time may be a real fault that only shows on a busy computer.
 """
 from __future__ import annotations
 
@@ -36,6 +38,8 @@ SPLIT = {"test_assay_gaps": 8, "test_title_corpus": 4, "test_autofill": 4, "test
          "test_announce": 2}
 # support.py stops a test that hangs. This is for a process that hangs outside one, and is under CI's limit for the job.
 WORKER_LIMIT_SECONDS = 20 * 60
+# For every second try together, so a run with many failures still ends inside that limit.
+AGAIN_LIMIT_SECONDS = 3 * 60
 
 
 def flat(suite: unittest.TestSuite) -> Iterator[Any]:
@@ -95,9 +99,9 @@ class Recorder(unittest.TextTestResult):
         super().addSkip(test, reason)
 
 
-def work(folder: str, module: str, part: int, parts: int, out: Path) -> int:
-    """Runs one module's tests, or one part's share of them, as `python -m unittest` would."""
-    tests = found(folder, f"{module}.py")[part - 1::parts]
+def work(folder: str, module: str, part: int, parts: int, out: Path, only: list[str] | None = None) -> int:
+    """Runs one module's tests, or one part's share of them, or `only` those, as `python -m unittest` would."""
+    tests = [test for test in found(folder, f"{module}.py")[part - 1::parts] if only is None or test.id() in only]
     kept: list[Recorder] = []
 
     def recorder(*args: Any, **kwargs: Any) -> Recorder:
@@ -119,7 +123,7 @@ class Worker:
 
     def __init__(self, module: str, part: int, parts: int, ids: list[str], scratch: Path, coverage: bool):
         self.label = module if parts == 1 else f"{module} {part}/{parts}"
-        self.ids = ids
+        self.module, self.ids = module, ids
         self.log, self.out = scratch / f"{module}.{part}.log", scratch / f"{module}.{part}.json"
         # Kept apart from any data already in the folder, and combined at the end.
         measured = ["-m", "coverage", "run", "--parallel-mode", f"--data-file={scratch / 'coverage'}"] if coverage else []
@@ -162,6 +166,50 @@ class Worker:
         if not self.ids:
             return "has no tests"
         return unlike(self.ids, self.ran, "It was given", "It ran")
+
+
+def behind(failed: str, ids: list[str]) -> tuple[str, list[str]]:
+    """What to call a failure, and the tests to run for it. A subtest's is its whole test, and a set-up's all it's for."""
+    whole = re.fullmatch(r"(?:setUp|tearDown)(?:Class|Module) \((.+)\)", failed)
+    if whole:
+        return failed, [test for test in ids if test.startswith(f"{whole[1]}.")]
+    tests = [test for test in ids if failed == test or failed.startswith(f"{test} ")]
+    return (tests[0] if tests else failed), tests
+
+
+def by_itself(module: str, ids: list[str], scratch: Path, seconds: float) -> str:
+    """How these tests end in a process of their own with nothing else running, in a few words."""
+    asked, out = scratch / "again-ids.json", scratch / "again.json"
+    asked.write_text(json.dumps(ids), encoding="utf-8")
+    out.unlink(missing_ok=True)
+    command = [sys.executable, str(Path(__file__).resolve()), "--worker", str(TESTS), module, "1", "1", str(out), "--again", str(asked)]
+    try:
+        code = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=seconds).returncode
+    except subprocess.TimeoutExpired:
+        return "stopped when the time for this ran out"
+    if code or not out.exists():
+        return "failed again"
+    said = json.loads(out.read_text(encoding="utf-8"))
+    if Counter(said["ran"]) != Counter(ids):
+        return "failed again"
+    return "was skipped" if said["skipped"] else "passed"
+
+
+def try_again(bad: list[Worker], scratch: Path) -> None:
+    """Says of each failed test whether it fails by itself too. Only says it: the run has failed already."""
+    tries: dict[tuple[str, str], list[str]] = {}
+    for worker in bad:
+        for failed in worker.failed:
+            name, ids = behind(failed, worker.ids)
+            tries.setdefault((worker.module, name), []).extend(test for test in ids if test not in tries.get((worker.module, name), []))
+    if not tries:
+        return
+    say("\nEach failed test again, by itself. One that passes now may still be a real fault that only shows on a busy computer.")
+    until = time.monotonic() + AGAIN_LIMIT_SECONDS
+    for (module, name), ids in tries.items():
+        left = until - time.monotonic()
+        say(f"  by itself: {by_itself(module, ids, scratch, left) if ids and left > 0 else 'not tried'}, {name}")
 
 
 def unlike(wanted: list[str], got: list[str], these: str, those: str) -> str:
@@ -269,6 +317,7 @@ def run(chosen: list[str], jobs: int, coverage: bool, scratch: Path, started: fl
         say(f"FAILED {worker.label}: {problem}")
         for test in worker.failed:
             say(f"  {test}")
+    try_again([worker for worker, _problem in bad], scratch)
     if bad or apart:
         say(apart or f"FAILED: {len(bad)} of {len(done)} processes. The output of each is above.")
     combined = 0
@@ -283,6 +332,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--list"]:
         write_list(sys.argv[2], Path(sys.argv[3]))
     elif sys.argv[1:2] == ["--worker"]:
-        sys.exit(work(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), Path(sys.argv[6])))
+        again = json.loads(Path(sys.argv[8]).read_text(encoding="utf-8")) if sys.argv[7:8] == ["--again"] else None
+        sys.exit(work(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), Path(sys.argv[6]), again))
     else:
         sys.exit(main())
