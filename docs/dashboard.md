@@ -369,7 +369,7 @@ A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
-Every status button offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
+Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
 
 Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
 

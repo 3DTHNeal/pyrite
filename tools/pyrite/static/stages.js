@@ -117,12 +117,14 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 // A button that sends one action for a job, as the panel's buttons do, without opening it. `done` is what the toast
 // says afterwards, and `ask` a question to confirm first. While the request is out, the button is disabled.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
-// said to a screen reader as well as shown. Interview goes on to ask its day, in the job's panel.
-function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", undo = false, askNote = "" } = {}) {
+// said to a screen reader as well as shown. One that moves the job offers Undo, as the panel's do (#877). Interview goes
+// on to ask its day, in the job's panel.
+function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", askNote = "" } = {}) {
   const button = h("button", { class: cls, type: "button", title, onclick: async () => {
     if (ask && !window.confirm(ask)) return;
     const note = askNote ? window.prompt(askNote, "") : "";
     if (note === null) return;
+    const moves = movesTo(job, body);
     button.disabled = true;
     try {
       await jobAction(job.id, askNote ? { ...body, note: note.trim() } : body);
@@ -132,7 +134,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       if (err.status === 409) await refresh();
       return;
     }
-    if (done) toast(done, undo ? () => undoMove(job.id) : undefined);
+    if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
     await refresh();
     if (asksRoundDay(body)) return void await askRoundDay(job.id);
     if (focus) {
@@ -143,9 +145,16 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
   return button;
 }
 
+// An application as a message names it: its employer, and its title too where you've sent more than one there (#877).
+function stageNamed(job) {
+  const at = (name) => name.trim().toLowerCase();
+  const others = state.jobs.some((j) => j.id !== job.id && j.applied_at && at(j.company) === at(job.company));
+  return others ? `${job.company} (${job.title})` : job.company;
+}
+
 // I applied, which freezes the folder as the record of what was sent, so it asks first, in the panel's own words.
 function stageApplied(job, cls = "btn primary") {
-  return stageAct(job, "I applied", appliedAction(job, ""), { cls, ask: appliedQuestion(job), done: `Applied to ${job.company}. The follow-up reminder is set.` });
+  return stageAct(job, "I applied", appliedAction(job, ""), { cls, ask: appliedQuestion(job), done: `Applied to ${stageNamed(job)}. The follow-up reminder is set.` });
 }
 
 // Tailor this one first, or Pass, with the toast and its Undo, as Prospects has them.

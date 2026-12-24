@@ -28,13 +28,13 @@ const WAITING_KINDS = {
 
 // What each status button sends, and what the toast says once it has gone through.
 const WAITING_OUTCOMES = {
-  reply: { label: "Got a reply", body: { action: "heard_back", kind: "reply" }, done: (job) => `Logged a reply from ${job.company}. It's under Replied now.` },
-  interview: { label: "Interview", body: { action: "heard_back", kind: "interview" }, done: (job) => `${job.company} is under Interviewing now.` },
-  rejected: { label: "Rejected", body: { action: "heard_back", kind: "rejected" }, done: (job) => `Logged the rejection from ${job.company}. It's under Closed now.` },
+  reply: { label: "Got a reply", body: { action: "heard_back", kind: "reply" }, done: (job) => `Logged a reply from ${stageNamed(job)}. It's under Replied now.` },
+  interview: { label: "Interview", body: { action: "heard_back", kind: "interview" }, done: (job) => `${stageNamed(job)} is under Interviewing now.` },
+  rejected: { label: "Rejected", body: { action: "heard_back", kind: "rejected" }, done: (job) => `Logged the rejection from ${stageNamed(job)}. It's under Closed now.` },
   encouraged: { label: ENCOURAGED_LABEL, title: ENCOURAGED_MEANS, body: { action: "heard_back", kind: "rejected", encouraged: true },
-    done: (job) => `Logged the rejection. ${job.company} is under Interested in you on Companies.` },
-  ghosted: { label: "Ghosted", body: { action: "status", status: "ghosted" }, done: (job) => `Marked ${job.company} ghosted. Reopen it from Closed if they get in touch.` },
-  withdrawn: { label: "Withdraw", body: { action: "status", status: "withdrawn" }, done: (job) => `Withdrew from ${job.company}. It's under Closed now.` },
+    done: (job) => `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` },
+  ghosted: { label: "Ghosted", body: { action: "status", status: "ghosted" }, done: (job) => `Marked ${stageNamed(job)} ghosted. Reopen it from Closed if they get in touch.` },
+  withdrawn: { label: "Withdraw", body: { action: "status", status: "withdrawn" }, done: (job) => `Withdrew from ${stageNamed(job)}. It's under Closed now.` },
 };
 
 // The shortest and longest the bars' scale goes, in days. Two weeks fits a first week's follow-up with room to see it
@@ -235,7 +235,7 @@ function waitingToggle(ctx, job, name, label, part, cls = "btn small") {
 }
 
 const waitingOutcome = (job, key, cls = "btn small") => stageAct(job, WAITING_OUTCOMES[key].label, WAITING_OUTCOMES[key].body,
-  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null, undo: ["interview", "encouraged"].includes(key),
+  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null,
     askNote: key === "encouraged" ? encouragedAsk(job) : "" });
 
 // Logs a note sent today, as Reached out in the job's panel does, but in one click. While the reminder is the automatic

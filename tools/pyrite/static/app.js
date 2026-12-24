@@ -386,6 +386,7 @@ function movesTo(job, body) {
   if (body.action === "status") return body.status;
   if (body.action === "heard_back") return HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
+  if (body.action === "reopen" && job.status === "accepted") return "offer";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
 }
@@ -458,6 +459,7 @@ function moveNow(id, status) {
   Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
     step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
+  else if (state.taken === id) state.taken = null;
   state.orders = state.orders.filter((item) => item.job_id !== id);
   for (const stage of state.funnel) {
     const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;

@@ -329,12 +329,12 @@ function repliedPrep(ctx, job, detail) {
 // ---- What happened, and reaching out ----
 
 const repliedEncouraged = (job, cls) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" }, {
-  cls, undo: true, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
-  done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` });
+  cls, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
+  done: `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` });
 
 const repliedRejected = (job, label, cls) => stageAct(job, label, { action: "heard_back", kind: "rejected", note: "" }, {
   cls, ask: `Log that ${job.company} turned you down?\n\nIt moves to Closed, and still counts as hearing back.`,
-  done: `${job.company} moved to Closed as rejected.` });
+  done: `${stageNamed(job)} moved to Closed as rejected.` });
 
 function repliedFoot(ctx, job) {
   const heard = (kind) => ({ action: "heard_back", kind, note: "" });
@@ -343,13 +343,13 @@ function repliedFoot(ctx, job) {
     h("div", { class: "row replied-moves", role: "group", "aria-label": `What happened with ${job.company}` },
       h("span", { class: "replied-label", "aria-hidden": "true" }, "What happened"),
       stageAct(job, "Interview", heard("interview"), { cls: "btn primary", title: "An interview is set. Moves it to Interviewing, next step and all.",
-        undo: true, done: `${job.company} moved to Interviewing.` }),
-      stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${job.company} moved to Offer.` }),
+        done: `${stageNamed(job)} moved to Interviewing.` }),
+      stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${stageNamed(job)} moved to Offer.` }),
       repliedRejected(job, "Rejected", "btn"),
       repliedEncouraged(job, "btn"),
       stageAct(job, "Withdraw", { action: "status", status: "withdrawn", note: "" }, {
         ask: `Withdraw from ${job.company}: ${job.title}?\n\nIt moves to Closed. Pyrite doesn't write to anyone, so tell them yourself.`,
-        done: `${job.company} moved to Closed as withdrawn.` })),
+        done: `${stageNamed(job)} moved to Closed as withdrawn.` })),
     // The form takes this button's place while it's open, and Cancel brings it back.
     writing ? null : h("button", { class: "btn small replied-write", type: "button",
       title: "Note a message you sent them, such as your answer to this reply",

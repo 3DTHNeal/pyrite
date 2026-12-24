@@ -499,7 +499,7 @@ function offerAccept(job, ctx) {
       return;
     }
     forgetDraft(job.id, ["acceptNote"]);
-    toast(`Took the offer from ${job.company}. This page now lists what's left to wrap up.`);
+    toast(`Took the offer from ${stageNamed(job)}. This page now lists what's left to wrap up.`, () => undoMove(job.id));
     await refresh();
   } }, "Accept");
   const fold = h("details", { class: "offer-decline offer-accept", open: open[job.id] || offerDrafted(job, "acceptNote") },
@@ -528,7 +528,7 @@ function offerDecline(job, ctx) {
       return;
     }
     forgetDraft(job.id, ["update"]);
-    toast(`Declined the offer from ${job.company}. It's under Closed now.`);
+    toast(`Declined the offer from ${stageNamed(job)}. It's under Closed now.`, () => undoMove(job.id));
     await refresh();
   } }, "Decline");
   const fold = h("details", { class: "offer-decline", open: open[job.id] || offerDrafted(job, "update") },
@@ -616,7 +616,7 @@ const offerAnswers = () => stageSection("When you answer", null, h("ul", { class
 function offerTakenCard(job, ctx) {
   const reopen = stageAct(job, "Reopen as an offer", { action: "reopen", note: "" }, { cls: "btn small",
     ask: `Put the offer from ${job.company} back to Offer?\n\nAnything you withdrew from or passed on since stays closed: reopen each from its panel.`,
-    done: `${job.company} is back at Offer.` });
+    done: `${stageNamed(job)} is back at Offer.` });
   return h("article", { class: "panel offer-card solo offer-taken", "data-offer": String(job.id) },
     offerHead(job, "h3"),
     offerPart("Terms", "terms", offerTerms(job, ctx)),
@@ -631,7 +631,7 @@ function offerWrapRow(job, note) {
   const offer = job.status === "offer";
   const close = stageAct(job, offer ? "Decline" : "Withdraw", { action: "status", status: "withdrawn", note }, { cls: "btn small",
     ask: `Record that you ${offer ? "declined the offer from" : "withdrew from"} ${job.company}?\n\nPyrite tells them nothing, so tell them yourself first. Reopen it from Closed if you change your mind.`,
-    done: `${job.company} is under Closed now, as withdrawn.` });
+    done: `${stageNamed(job)} is under Closed now, as withdrawn.` });
   return h("li", { class: "offer-play-row" },
     stageIcon(STAGE_ICONS[job.status], 24),
     h("div", { class: "offer-play-main" },
