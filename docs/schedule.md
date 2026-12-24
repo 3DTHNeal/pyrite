@@ -77,6 +77,8 @@ Your own picks come first, then postings you added, then those whose deadline is
 
 A failed run's field report opens with one marked line, such as "The run failed at 7:00 AM: Claude was overloaded. Nothing was lost.", and a next step that fits the cause: run it again later when Claude was overloaded, sign in when Claude Code isn't signed in, or wait until your plan's limit lifts, with when if Claude said. What the run did, and what Claude said, is folded under it. **Judge** on To do and the status line give the cause and the step only. A draft Claude had begun to change when it failed goes back as it was. A run that finds Claude Code signed out stops there, and its report counts what it did before.
 
+**When time runs out.** A run takes two hours at most. Its field report then opens with how many postings and drafts wait for the next run, and a draft blocked on one try has the rest of its tries then.
+
 **Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A board check stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run started with `nohup` still goes on after its terminal closes. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, even if another program has since been given the same process number, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
 
 ## Locking down the daily run
