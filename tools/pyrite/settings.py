@@ -342,7 +342,8 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
         updated = _replace_section(text, render(promote))
         parsed = tomllib.loads(updated)
         without = lambda config: {k: v for k, v in config.items() if k != "promote"}
-        if parsed.get("promote") != promote or without(parsed) != without(current):
+        # With no industry the section has no [[promote.industry]] at all, and it reads back without the key.
+        if {"industry": [], **(parsed.get("promote") or {})} != promote or without(parsed) != without(current):
             raise ValueError("Saving would have changed something else in search.toml, so nothing was saved.")
         if updated != text:
             # The file as it was goes into History on the Profile tab, where it can be put back. Imported here, since
