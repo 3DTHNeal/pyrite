@@ -275,7 +275,7 @@ class RefreshKinds(ClaudeRun):
             return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="cover-letter.md">\n{bad}</document>\nDone.', stderr="")
         (self.folder / "cover-letter.md").write_text(LETTER + "\nSent as this.\n", encoding="utf-8")
         with mock.patch.object(claude_code, "run_process", side_effect=fake), \
-                mock.patch.object(refresh, "_put_back", side_effect=AssertionError("put back after sending")):
+                mock.patch.object(refresh, "put_back", side_effect=AssertionError("put back after sending")):
             refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
             self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
 

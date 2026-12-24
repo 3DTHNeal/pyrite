@@ -8915,8 +8915,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
     document under any other name is one left from before a change. It isn't for a folder named by path, or a job
     you've applied to, whose documents are the record of what went. `rebuilding` is finish's check before it builds:
-    a document under an older name doesn't block it then, since finish puts it aside once the new one is built, and the
-    report lists it under `superseded` for that. Otherwise it blocks, listed under `old_names`.
+    the PDFs there are an earlier version's, so their pages aren't counted until this one's are built (#748). A
+    document under an older name doesn't block it then either, since finish puts it aside once the new one is built, and
+    the report lists it under `superseded` for that. Otherwise it blocks, listed under `old_names`.
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
@@ -9006,7 +9007,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
                 documents["cover-letter.md"]["errors"].append(errors[-1])
 
     guard = cfg["guard"]
-    for pdf in sorted(folder.glob("*.pdf")):
+    for pdf in [] if rebuilding else sorted(folder.glob("*.pdf")):
         if pdf in stale:
             continue
         pages = _pages(pdf)

@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -515,6 +515,80 @@ def _same_file(one: Path, other: Path) -> bool:
         return False
 
 
+def built_now(folder: Path) -> list[Path]:
+    """The documents built from the drafts that are in the folder now."""
+    return [path for path in sorted(folder.iterdir()) if path.is_file() and checks._built(path)] if folder.is_dir() else []
+
+
+def keep_draft(folder: Path, names: Iterable[str]) -> tuple[list[Path], dict[Path, bytes]]:
+    """The files a run may change, and the bytes of those there now: the drafts it writes, by name, and the documents
+    built from them. A rewrite that passed the text checks was built, so its PDF, one too long for the page say, would
+    otherwise be left behind and judged with the draft put back."""
+    files = [folder / name for name in names] + built_now(folder)
+    return files, {path: path.read_bytes() for path in files if path.exists()}
+
+
+def differs(path: Path, was: bytes | None) -> bool:
+    """Whether a file isn't as it was, or, held open by another program, can't be told to be."""
+    try:
+        return (path.read_bytes() if path.exists() else None) != was
+    except OSError:
+        return True
+
+
+def _restore(path: Path, was: bytes | None) -> None:
+    if was is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(was)
+
+
+def put_back(files: list[Path], kept: dict[Path, bytes], documents: bool = False) -> list[str]:
+    """The files as they were before a run, with any the run added taken away again, and with `documents`, any it built
+    since. Only a file that differs is written: on Windows a PDF you have open can't be, and mostly it's the same one
+    (#748). One that can't be written doesn't keep the rest from going back. Returns the names of those."""
+    added = [path for folder in {path.parent for path in files} for path in built_now(folder)] if documents else []
+    refused = []
+    for path in dict.fromkeys([*files, *added]):
+        if differs(path, kept.get(path)):
+            try:
+                _restore(path, kept.get(path))
+            except OSError:
+                refused.append(path.name)
+    return refused
+
+
+def not_put_back(refused: list[str]) -> str:
+    """What to say of the files put_back() couldn't, as a sentence after the others, or "" when all went back."""
+    names = " and ".join(refused)
+    return f" {names} couldn't be put back, though, so look the draft over: another program may have it open." if refused else ""
+
+
+# What a verdict was given on besides the files, the sources and the checker, which not_covered() compares.
+JUDGED_BY = ("company", "title", "description", "source_key", "source_id", "app_folder")
+
+
+def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any]:
+    """The verdict on a draft just put back. `was` is the job's row from before the run. When it had passed, and every
+    file, source and rule is as that pass covered it, the pass is still the verdict, so it comes back as it was and
+    nothing is built again (#748). Anything else is checked and built like any draft, though not as a try at it."""
+    job = get_job(conn, job_id)
+    folder = store.ROOT / job["app_folder"]
+    report = json.loads(was["check_result"] or "{}")
+    if (not job["applied_at"] and report.get("checked_sources") and all(job[key] == was[key] for key in JUDGED_BY)
+            and not checks.not_covered(folder, cfg, report) and not checks.old_names(folder, cfg, job["company"])):
+        return report if _keep_verdict(conn, job_id, folder, report) else _frozen(get_job(conn, job_id))
+    return finish_job(conn, cfg, job_id, count_try=False)
+
+
+def polish_undone(why: str, what: str, back: dict[str, Any]) -> str:
+    """What the timeline says of a pass to clear warnings that wasn't kept, for `why`, with `back`, the verdict on the
+    draft or rewrite that passed before it, now it's been put back."""
+    said = (f"so the {what} {store.PUT_BACK}." if back["ok"]
+            else f"and the {what} that passed can't be made ready again yet: {'; '.join(back['errors'])}")
+    return f"A pass to clear the assay's warnings {why}, {said}"[:store.FINDINGS_KEPT]
+
+
 def collect_files(folder: Path) -> list[str]:
     wanted = [p for p in sorted(folder.iterdir()) if p.suffix in (".pdf", ".docx", ".txt", ".md")]
     # Forward slashes on every system, since the dashboard builds its document links from these.
@@ -596,8 +670,8 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
         return False
     status = job["status"]
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
-    # every verdict when it was made.
-    report["checked_at"] = store.now()
+    # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
+    report["checked_at"] = report.get("checked_at") or store.now()
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(collect_files(folder)), job_id),
