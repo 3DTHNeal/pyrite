@@ -1,0 +1,7 @@
+The shared domain language, mirrored from .claude/skills/domain/SKILL.md in headframe, the shared template, at commit
+fff9880a984f5174bec1107d0bcf008dcd22fecb.
+Never edit it here: change it in headframe, then copy the file from its main branch over this one and write its commit
+and its new hash here, each time a failure review changes a rule. tools/tests/test_domain.py fails on any other edit, but
+can't tell when the template has moved on.
+
+ba67dfb8aae1345eb6e14516550573759bb4b84224977aac514d59805b06cffc  SKILL.md
