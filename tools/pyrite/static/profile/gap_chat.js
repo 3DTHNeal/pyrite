@@ -106,7 +106,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         : h("p", { class: "muted" }, "There are no gaps to work on yet."),
       h("div", { class: "row" }, go, said),
       off ? h("p", { class: "muted" }, "The demo doesn't run Claude. In your own workspace, this works through your gaps with you.") : cost(),
-      h("p", { class: "error", role: "alert" }, gapChat.error));
+      h("p", { class: "error", role: "alert", tabindex: "-1" }, gapChat.error));
     count();
   };
 
@@ -135,13 +135,19 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     const group = byId.get(p.gap);
     const box = h("section", { class: "gap-proposal", "aria-label": `Proposed for ${group ? group.label : p.gap}` });
     let was = "";
+    let looks = "";
     const draw = (land) => {
       const state = group ? gapProposalState(p, form, group) : "old";
-      // An answer coming in doesn't take the box you're typing in from under you.
+      // An answer coming in doesn't take the box you're typing in from under you, and a card it leaves as it was isn't
+      // drawn again, which a screen reader would read out.
       if (!land && state === "kept" && was === state && box.contains(document.activeElement)) return;
+      const looking = JSON.stringify([state, p.editing, form.answers[p.gap] && gapSent(ctx, p.gap, form.answers[p.gap])]);
+      if (!land && looks === looking) return;
       was = state;
+      looks = looking;
       if (state === "waiting") p.state = "waiting";
-      const button = (label, act, cls = "btn small") => h("button", { class: cls, type: "button", "aria-label": `${label}: ${group.label}`, onclick: act }, label);
+      const button = (label, act, cls = "btn small") => h("button", { class: cls, type: "button", "aria-label": `${label}: ${group.label}`,
+        onclick: (e) => { if (e.detail < 2) act(); } }, label); // A double click's second press would land on what the first one drew.
       const decide = (act) => () => { act(); changed(true); drawProposals(); draw("button, select"); };
       const a = form.answers[p.gap];
       // Once taken, it reads as what a save would write, with any edit of yours in it.
@@ -163,7 +169,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         state === "dropped" && group ? h("div", {}, button("Undo", decide(() => { p.state = "waiting"; }))) : null,
         state === "kept" && !p.editing ? h("div", { class: "row" }, button("Edit", () => { p.editing = true; draw("select"); }), button("Undo", decide(() => untake(p)))) : null,
         state === "kept" && p.editing ? gapEditor(ctx, group, a, { changed, redraw: () => draw("select"),
-          clear: decide(() => untake(p)) }) : null);
+          clear: decide(() => untake(p)), done: () => { p.editing = false; draw("button"); } }) : null);
       const next = land && box.querySelector(land);
       if (next) next.focus({ preventScroll: true });
     };
@@ -203,11 +209,15 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     const log = h("div", { class: "gap-log", role: "log", "aria-label": "The chat with your agent" });
     const status = h("p", { class: "muted", role: "status" });
     const failed = h("p", { class: "error", role: "alert" });
-    const box = h("textarea", { rows: 3, maxlength: GAP_CHAT_LONGEST, "aria-label": "Your message", placeholder: "What you've done, in your own words. One message can cover several gaps." });
+    const box = h("textarea", { rows: 3, "aria-label": "Your message", placeholder: "What you've done, in your own words. One message can cover several gaps." });
     box.value = gapChat.typed;
     const submit = () => {
       const said = box.value.trim();
       if (!said || gapChat.asking) return;
+      if (said.length > GAP_CHAT_LONGEST) {
+        failed.textContent = `A message can be up to ${GAP_CHAT_LONGEST.toLocaleString()} characters, and this is ${said.length.toLocaleString()}. Send it in parts.`;
+        return;
+      }
       gapChat.typed = box.value = "";
       gapChatTurn(said);
     };
@@ -241,7 +251,8 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     if (!gapChat.started) {
       parts = null;
       chooser();
-      return root.isConnected;
+      if (answered && gapChat.error) root.querySelector(".error").focus();
+      return root.isConnected && !$("view-profile").hidden;
     }
     if (!parts) chatting();
     [...drawn].forEach(([m, el]) => { if (!gapChat.messages.includes(m)) { el.remove(); drawn.delete(m); } });
@@ -257,7 +268,11 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     parts.failed.textContent = gapChat.error;
     if (parts.box.value !== gapChat.typed) parts.box.value = gapChat.typed;
     parts.go.disabled = gapChat.asking || !parts.box.value.trim();
-    if (last && root.isConnected) last.scrollIntoView({ block: "nearest" });
+    if (last && root.isConnected) {
+      // Your box and what's new above it, or the start of what's new where both don't fit.
+      parts.box.scrollIntoView({ block: "nearest" });
+      if (last.getBoundingClientRect().top < 72) last.scrollIntoView({ block: "start" });
+    }
     return root.isConnected && !$("view-profile").hidden;
   };
   gapChat.draw = draw;

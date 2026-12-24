@@ -589,6 +589,12 @@ def _events(output: str) -> tuple[list[dict[str, Any]], str]:
     return events, "\n".join(plain).strip()
 
 
+def _why_empty(data: dict[str, Any]) -> str:
+    """What a result with no words says of itself, such as "error_max_turns". One that went well just said nothing."""
+    kind = str(data.get("subtype") or "")
+    return "" if kind == "success" else kind
+
+
 def _read_result(output: str) -> tuple[str, dict[str, Any]]:
     """Claude Code's closing message and its JSON result, from `json` output or the last event of `stream-json`.
     Plain text, from a failure that printed no JSON, has no result."""
@@ -598,7 +604,7 @@ def _read_result(output: str) -> tuple[str, dict[str, Any]]:
     except ValueError:
         whole = None
     if isinstance(whole, dict) and whole.get("type") == "result":
-        return str(whole.get("result") or whole.get("subtype") or "").strip(), whole
+        return str(whole.get("result") or _why_empty(whole)).strip(), whole
     events, plain = _events(text)
     results = [event for event in events if event.get("type") == "result"]
     if not results:
@@ -607,7 +613,7 @@ def _read_result(output: str) -> tuple[str, dict[str, Any]]:
         streamed = any(event.get("type") in STREAM_EVENTS for event in events)
         return (plain if streamed else text), {}
     data = results[-1]
-    return str(data.get("result") or data.get("subtype") or "").strip(), data
+    return str(data.get("result") or _why_empty(data)).strip(), data
 
 
 def startup(output: str) -> dict[str, Any] | None:

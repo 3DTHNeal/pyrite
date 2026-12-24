@@ -630,7 +630,7 @@ def cmd_gaps(args):
         try:
             match = gaps.find(found, args.id)
             if args.action == "forget":
-                forgot = gaps.forget(args.id)
+                forgot = gaps.forget(args.id, conn)
                 now = next((g["size"] for g in gaps.view(conn)["groups"] if g["id"] == match["id"]), gaps.TRIAGE)
                 if now != gaps.TRIAGE:
                     print(f"“{match['label']}” is still “{gaps.LABELS.get(now, now)}”, since facts.md has a line for it under Unsupported. "

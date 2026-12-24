@@ -2509,8 +2509,9 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("This is the demo, so its questions can't be answered.")
     if body.get("action") != "forget":
         raise ValueError("The only thing to ask for here is a gap back in triage.")
-    if not gaps.forget(str(body.get("id") or "")):
-        raise ValueError("That gap wasn't answered, so it's in triage already.")
+    with closing(connect()) as conn:
+        if not gaps.forget(str(body.get("id") or ""), conn):
+            raise ValueError("That gap wasn't answered, so it's in triage already.")
     return _profile_page()
 
 

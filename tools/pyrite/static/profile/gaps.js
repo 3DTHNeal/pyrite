@@ -44,15 +44,15 @@ function gapSent(ctx, id, a) {
 // The boxes for one answer: its size, and what that size needs. `changed(now)` is told of each edit, `redraw` when the
 // size changes what else is on show, and `clear` takes the answer back. Opened on an answer to change, it's no edit
 // until something in it changes: `same` says so.
-function gapEditor(ctx, group, a, { changed: tell, redraw, clear }) {
+function gapEditor(ctx, group, a, { changed: tell, redraw, clear, done }) {
   const changed = (now) => { a.same = false; tell(now); };
   const found = ctx.data.gaps;
   const off = !ctx.editable;
   const about = (what) => `${what}: ${group.label}`;
   // h() wires only onclick, and the page's content security policy refuses inline handlers, so the rest are added here.
   const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
-  const typed = (key, attrs) => on(h("input", { type: "text", value: a[key], disabled: off, maxlength: 300, ...attrs }), "input", (e) => {
-    a[key] = e.target.value;
+  const typed = (key, attrs) => lineBox(a[key], { disabled: off, ...attrs }, (text) => {
+    a[key] = text;
     changed();
   });
   const picked = (options, now, label, take) => on(h("select", { disabled: off, "aria-label": label },
@@ -60,6 +60,8 @@ function gapEditor(ctx, group, a, { changed: tell, redraw, clear }) {
 
   const size = found.sizes.find((s) => s.id === a.answer);
   const parts = [profileField("How big the gap is", picked(found.sizes.map((s) => [s.id, s.label]), a.answer, about("How big the gap is"), (value) => {
+    // What's missing isn't why it's no gap, so each keeps its own words.
+    if ((value === "dismissed") !== (a.answer === "dismissed")) [a.note, a.other] = [a.other || "", a.note];
     a.answer = value;
     if (a.from) a.from.saved = value; // The proposal it came from is saved once this is.
     if (value === "yes" && a.how === "none") a.how = "new";
@@ -82,7 +84,7 @@ function gapEditor(ctx, group, a, { changed: tell, redraw, clear }) {
       })));
     if (a.how === "new") {
       const custom = typed("newSection", { placeholder: "New section's title", hidden: a.section !== GAP_NEW_SECTION, "aria-label": about("New section's title") });
-      parts.push(profileField("The fact, as a draft could use it", typed("text", { placeholder: "What you did, where, and a number if there is one", maxlength: null,
+      parts.push(profileField("The fact, as a draft could use it", typed("text", { placeholder: "What you did, where, and a number if there is one",
         "aria-label": about("What you did") }), "Only what you could back up in an interview. It's added to facts.md as you write it."),
       profileField("Section of facts.md", picked([...gapFactSections(ctx).map((title) => [title, title]), [GAP_NEW_SECTION, "A new section…"]], a.section,
         about("Section of facts.md"), (value) => {
@@ -99,7 +101,8 @@ function gapEditor(ctx, group, a, { changed: tell, redraw, clear }) {
     "Optional. Kept in facts.md as a note the drafter reads, which approves nothing."));
   }
   return h("div", { class: "stack gap-editor" }, parts,
-    h("div", {}, h("button", { class: "btn small", type: "button", onclick: clear }, "Leave it as it was")));
+    h("div", { class: "row" }, done ? h("button", { class: "btn small", type: "button", onclick: done }, "Done") : null,
+      h("button", { class: "btn small", type: "button", onclick: clear }, done ? "Undo" : "Leave it as it was")));
 }
 
 profileStep("gaps", {
@@ -116,7 +119,12 @@ profileStep("gaps", {
     const wanted = () => Object.entries(form.answers).filter(([, a]) => !a.same).map(([id, a]) => gapSent(ctx, id, a));
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
-      if (result) ctx.change(result.changes, result.count, { answers: wanted() });
+      if (!result) return;
+      ctx.change(result.changes, result.count, { answers: wanted() });
+      // With nothing to save yet, such as a gap closed with no fact, what it waits for is still said.
+      if (!result.count && result.notes.length) {
+        fill(review, h("div", { class: "callout info" }, h("b", {}, "Nothing to save yet"), h("ul", {}, result.notes.map((note) => h("li", {}, withCode(note))))));
+      }
     });
     const changed = (now) => send({ answers: wanted() }, now);
 
@@ -173,6 +181,12 @@ profileStep("gaps", {
         unsaved.hidden = !a || a.same;
         const silent = group.kinds.silent || 0;
         const triage = group.size === "triage";
+        const clear = () => {
+          delete form.answers[group.id];
+          changed(true);
+          draw("select, button");
+        };
+        const folded = Boolean(a && a.folded);
         const open = () => {
           form.answers[group.id] = gapAnswer(ctx, group, group.size, { same: true });
           draw("select");
@@ -195,11 +209,10 @@ profileStep("gaps", {
           triage ? null : h("p", { class: "muted gap-kept" }, kept(group)),
           triage && silent ? h("small", { class: "muted" }, `In ${silent} of them the notes say the record is only silent, so you may have done it.`) : null,
           triage && group.hint ? h("small", {}, h("b", {}, "Your facts may already cover this: "), group.hint) : null,
-          a ? gapEditor(ctx, group, a, { changed: (now) => { unsaved.hidden = false; changed(now); }, redraw: () => draw("select"), clear: () => {
-            delete form.answers[group.id];
-            changed(true);
-            draw("select, button");
-          } }) : null,
+          folded ? h("div", { class: "row" }, h("span", {}, "To ", h("b", {}, gapLabel(found, a.answer)), a.note ? `: ${a.note}` : ""),
+            h("button", { class: "btn small", type: "button", "aria-label": `Edit ${group.label}`, onclick: () => { a.folded = false; draw("select"); } }, "Edit"),
+            h("button", { class: "btn small", type: "button", "aria-label": `Leave ${group.label} as it was`, onclick: clear }, "Undo")) : null,
+          a && !folded ? gapEditor(ctx, group, a, { changed: (now) => { unsaved.hidden = false; changed(now); }, redraw: () => draw("select"), clear }) : null,
           triage || a ? members(group) : null);
         const next = land && box.querySelector(land);
         if (next) next.focus({ preventScroll: true });
@@ -251,7 +264,8 @@ profileStep("gaps", {
           const had = form.answers[g.id];
           if (had && had.from) had.from.saved = gapLook.size;
           const note = gapLook.note.trim() ? { note: gapLook.note.trim() } : {};
-          form.answers[g.id] = had ? { ...had, same: false, answer: gapLook.size, ...note } : gapAnswer(ctx, g, gapLook.size, note);
+          form.answers[g.id] = had ? { ...had, same: false, folded: true, answer: gapLook.size, ...note }
+            : gapAnswer(ctx, g, gapLook.size, { folded: true, ...note });
         });
         gapLook.picked.clear();
         gapLook.size = gapLook.note = "";
@@ -262,7 +276,10 @@ profileStep("gaps", {
       fill(bulk, h("label", { class: "row" }, all, chosen.length ? `${chosen.length} selected` : `Select all ${rows.length}`),
         chosen.length ? [size, note, go, h("button", { class: "btn small", type: "button", onclick: () => {
           if (gapChat.started) toast("Here's the chat you have going. Start a new one to work on the gaps you selected.");
-          else gapChat.gaps = [];
+          else {
+            gapChat.gaps = [];
+            if (chosen.length > GAP_CHAT_MOST) toast(`One chat takes up to ${GAP_CHAT_MOST} gaps, so it has the first ${GAP_CHAT_MOST} of the ${chosen.length} you selected.`);
+          }
           gapLook.mode = "agent";
           renderMode();
         } }, "Work on these with my agent")] : null);

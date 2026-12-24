@@ -62,7 +62,8 @@ class Page(support.OnThePage, Workspace):
 
     @staticmethod
     def save_it(page):
-        page.locator(".profile-foot .btn.primary").click()
+        with page.expect_response(lambda response: response.url.endswith("/api/profile") and response.request.method == "POST"):
+            page.locator(".profile-foot .btn.primary").click()
         page.wait_for_selector(".profile-dirty:has-text('No changes')")
 
     def saved(self):
@@ -115,10 +116,12 @@ class ByHand(Page):
             page.get_by_label("Set the selected gaps to").select_option("dismissed")
             page.get_by_label("A note to keep with each").fill("Not skills")
             page.click(".gap-bulk button:text-is('Set')")
+            editors = page.locator(".gap-editor").count()
             self.save_it(page)
             empty = page.inner_text(".gap-list")
             chips = self.chips(page)
             page.click(".chip[data-size=dismissed]")
+            self.assertEqual(editors, 0, "a row set with others stays one line until you open it")
             return empty, chips, len(self.rows(page))
 
         empty, chips, shown = self.look(act)
@@ -192,9 +195,10 @@ class ByHand(Page):
         def act(page, dialogs):
             self.row(page, self.label("rust")).locator("select").select_option("yes")
             page.wait_for_timeout(600)
-            return page.inner_text(".profile-dirty"), page.inner_text(".gap-editor")
+            return page.inner_text(".profile-dirty"), page.inner_text(".gap-editor"), page.inner_text(".profile-review")
 
-        dirty, editor = self.look(act)
+        dirty, editor, review = self.look(act)
+        self.assertIn("needs the fact that closes it", review)
         self.assertEqual(dirty, "No changes")
         self.assertIn("It needs the fact that shows it", editor)
 
@@ -258,6 +262,7 @@ class WithTheAgent(Page):
             self.start(page)
             self.tell(page)
             cards = page.locator(".gap-proposal")
+            shown = []
             cards.nth(1).get_by_role("button", name="Turn down").click()
             cards.nth(0).get_by_role("button", name="Accept").click()
             cards.nth(0).get_by_role("button", name="Edit").click()
@@ -265,7 +270,9 @@ class WithTheAgent(Page):
             page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
             self.tell(page, "What next?")
             kept = cards.nth(0).get_by_label("What you did").input_value()
-            cards.nth(0).get_by_role("button", name="Leave it as it was").click()
+            cards.nth(0).get_by_role("button", name="Done").click()
+            shown.append(cards.nth(0).inner_text())
+            cards.nth(0).get_by_role("button", name="Undo").click()
             page.wait_for_selector(".profile-dirty:has-text('No changes')")
             again = cards.nth(0).get_by_role("button", name="Accept").count()
             cards.nth(0).get_by_role("button", name="Accept").click()
@@ -273,9 +280,11 @@ class WithTheAgent(Page):
             cards.nth(0).get_by_label("What you did").fill("Wrote a CAN driver in Rust")
             page.wait_for_timeout(400)
             self.save_it(page)
-            return kept, again, cards.nth(1).inner_text()
+            return kept, again, cards.nth(1).inner_text(), shown[0]
 
-        kept, again, down = self.look(act)
+        kept, again, down, done = self.look(act)
+        self.assertIn("Wrote a CAN driver in Rust\n", done)
+        self.assertIn("not saved yet", done)
         self.assertEqual((kept, again), ("Wrote a CAN driver in Rust", 1))
         self.assertIn("turned down", down)
         self.assertIn("They turned down", self.prompts[2])
@@ -318,6 +327,51 @@ class WithTheAgent(Page):
         pills, buttons = self.look(act)
         self.assertIn("saved", pills)
         self.assertEqual(buttons, 0)
+
+    def test_a_long_message_is_kept_whole_and_said_to_be_too_long(self):
+        self.answers = [reply()]
+
+        def act(page, dialogs):
+            self.start(page)
+            page.get_by_label("Your message").fill("x" * 4500)
+            page.click("button:text-is('Send')")
+            page.wait_for_selector(".gap-chat .error:has-text('4,500')")
+            return len(page.get_by_label("Your message").input_value()), page.locator(".gap-said.you").count()
+
+        self.assertEqual(self.look(act), (4500, 0))
+
+    def test_an_answer_reads_out_only_itself_and_leaves_its_start_and_your_box_in_view(self):
+        self.answers = [reply(), reply(FACT), reply(message="And the other?")]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            page.locator(".gap-proposal").get_by_role("button", name="Turn down").dblclick()
+            down = page.inner_text(".gap-proposal")
+            page.evaluate("""() => { window.added = 0; new MutationObserver((all) => all.forEach((one) => { window.added += one.addedNodes.length; }))
+                .observe(document.querySelector('.gap-log'), { childList: true, subtree: true }); }""")
+            self.tell(page, "What next?")
+            page.wait_for_timeout(200)
+            return down, page.evaluate("""() => {
+              const [last] = [...document.querySelectorAll('.gap-said')].slice(-1);
+              const box = document.querySelector('.gap-chat textarea').getBoundingClientRect();
+              return [window.added, last.getBoundingClientRect().top > 60, box.bottom <= document.querySelector('.profile-foot').getBoundingClientRect().top];
+            }""")
+
+        down, seen = self.look(act)
+        self.assertIn("turned down", down)
+        self.assertEqual(seen, [2, True, True])  # Your message and the answer.
+
+    def test_a_chat_that_couldnt_start_says_why_where_you_are(self):
+        self.answers = [claude_code.ClaudeFailed("Claude Code stopped.")]
+
+        def act(page, dialogs):
+            page.click(".chip[data-mode=agent]")
+            page.click("button:text-is('Start')")
+            page.wait_for_selector(".gap-chat .error:has-text('stopped')")
+            return page.evaluate("() => document.activeElement.textContent")
+
+        self.assertIn("stopped", self.look(act))
 
     def test_a_turn_that_fails_gives_your_message_back(self):
         self.answers = [reply(), claude_code.ClaudeFailed("Claude Code stopped."), reply(message="Got it.")]

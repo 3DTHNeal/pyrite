@@ -7,7 +7,7 @@ from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import cli, factsuggest, forms, gaps, profile, server
+from pyrite import claude_code, cli, factsuggest, forms, gaps, profile, server
 from test_gap_chat import FACT, SAID, Chat, reply
 from test_gap_sizes import SECTION, Sized
 
@@ -83,6 +83,41 @@ class Kept(Sized):
         self.assertRegex(text, r"\*Closed\*: .*only while it's still a fact")
 
 
+class Rework(Sized):
+    def said(self):
+        jobs = [dict(row) for row in self.conn.execute("SELECT * FROM jobs")]
+        return gaps.rework(self.conn, jobs, self.root).get(self.globex, "")
+
+    def test_only_what_you_answer_last_about_a_gap_is_said(self):
+        self.save({"id": "rust", "answer": "partial"}, {"id": "travel", "answer": "dismissed", "note": "A choice"})
+        self.save({"id": "rust", "answer": "talk_past"})
+        said = self.said()
+        self.assertEqual(said.count("“Rust”"), 1)
+        self.assertIn("“Can talk past” now", said)
+        self.assertIn("you marked it N/A: A choice", said)
+
+    def test_a_gap_back_in_triage_is_no_reason_to_rework(self):
+        self.save({"id": "rust", "answer": "partial"}, {"id": "team-size", "answer": "partial"})
+        gaps.forget("rust", self.conn)
+        self.assertNotIn("Rust", self.said())
+        self.assertIn("Team size", self.said())
+        server._gap_question({"action": "forget", "id": "team-size"})
+        self.assertEqual(self.said(), "")
+        self.save({"id": "rust", "answer": "no"})
+        self.assertIn("Rust", self.said())
+
+    def test_a_save_that_flags_no_draft_doesnt_say_it_will(self):
+        flagged = "flagged on the to-do list"
+        self.assertNotIn(flagged, " ".join(self.draft({"id": "travel", "answer": "dismissed"})["notes"]))
+        for answer in ({"id": "travel", "answer": "dismissed", "note": "A choice"}, {"id": "travel", "answer": "partial"}):
+            self.assertIn(flagged, " ".join(self.draft(answer)["notes"]))
+
+    def test_words_that_are_too_long_say_which_gap(self):
+        for part in ("text", "note"):
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, "“Rust”.*over 300"):
+                self.draft({"id": "rust", "answer": "partial", "section": SECTION, part: "x" * 301})
+
+
 class Rails(Chat):
     def one(self, proposal, *said):
         found = self.say(reply(proposal), *said)
@@ -139,6 +174,11 @@ class Rails(Chat):
     def test_an_answer_nested_too_deep_is_refused(self):
         with self.assertRaisesRegex(ValueError, "couldn't be read"):
             self.say('{"message": ' + "[" * 200_000, SAID)
+
+    def test_an_empty_answer_isnt_read_as_something_said(self):
+        empty = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+        self.assertEqual(claude_code._read_result(empty)[0], "")
+        self.assertEqual(claude_code._read_result(empty.replace('"success"', '"error_max_turns"'))[0], "error_max_turns")
 
     def test_a_gap_that_went_away_meanwhile_doesnt_stop_the_chat(self):
         self.assertEqual(len(self.say(reply(FACT), SAID, ids=("rust", "gone"))["proposals"]), 1)

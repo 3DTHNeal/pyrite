@@ -25,6 +25,7 @@ def _gap_answers(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, An
     added: list[str] = []
     notes: list[str] = []
     count = 0
+    flags = False
     seen: set[str] = set()
     for raw in _list(edits.get("answers"), "Answers"):
         if not isinstance(raw, dict):
@@ -47,8 +48,9 @@ def _gap_answers(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, An
             notes.append(f"“{match['unsupported']}” is still under Unsupported in facts.md. If that's no longer true of you, take it "
                          "off on Off limits.")
         count += 1
+        flags = flags or given.answer != "dismissed" or bool(given.note)
     notes = _fact_notes(texts, cfg, added) + notes
-    if count:
+    if flags:  # As gaps.record() flags them.
         notes.append("The drafts you haven't sent that list these gaps will be flagged on the to-do list, since they "
                      "were written without your answer.")
     return Draft({**texts, "facts": facts}, count, notes, {})

@@ -82,7 +82,7 @@ LABELS = {size["id"]: size["label"] for size in (*SIZES, NOT_A_GAP)}
 ANSWERS = tuple(LABELS)
 # The answers a note in facts.md always goes with, since no line there says them.
 NOTED = ("talk_past", "partial", "dismissed")
-ANSWERED, SEEN = "gap_answered", "gap_seen"
+ANSWERED, SEEN, REOPENED = "gap_answered", "gap_seen", "gap_reopened"
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
 MAX_TEXT = 300
 MOVED = ("Your gaps changed while this page was open, as when a run writes new notes, and one you answered is listed under another "
@@ -438,9 +438,9 @@ def reply(raw: dict[str, Any], match: dict[str, Any]) -> Reply:
     answer = raw.get("answer")
     if not isinstance(answer, str) or answer not in ANSWERS:
         raise ValueError(f"Answer “{match['label']}” with yes or no, or with how much of it is left.")
-    text = forms.outside_comments(_one_line(raw.get("text"), "The answer"), "The answer")
+    text = forms.outside_comments(_one_line(raw.get("text"), f"The answer to “{match['label']}”"), "The answer")
     section = forms.outside_comments(_one_line(raw.get("section"), "The section").lstrip("#").strip(), "The section")
-    note = _one_line(raw.get("note"), "The note")
+    note = _one_line(raw.get("note"), f"The note on “{match['label']}”")
     fact = forms.one_line(raw.get("fact"), "The fact") if answer not in ("no", "dismissed") and not text else ""
     if answer == "no":
         text = text or match["label"]
@@ -524,7 +524,8 @@ def _phrase(row: dict[str, Any]) -> str:
     if row["answer"] == "no":
         return "you haven't done it, so it's under Unsupported now"
     if row["answer"] == "dismissed":
-        return f"you reviewed it{why}"
+        # A line under Unsupported reviewed on Off limits (unenforced.py) is no answer of this section's, so it has no id.
+        return f"you marked it N/A{why}" if row.get("id") else f"you reviewed it{why}"
     shown = f", with “{line}” {'from' if row.get('covered') else 'added to'} your facts" if line else ""
     return f"it's “{LABELS[row['answer']]}” now{shown}{why}"
 
@@ -583,9 +584,10 @@ def _write_facts(change, reason: str) -> None:
         profile.write({"facts": after}, {"facts": profile.version(before)}, reason, "gaps")
 
 
-def forget(gap_id: str) -> bool:
+def forget(gap_id: str, conn=None) -> bool:
     """Put a gap back in triage. The note its answer kept comes out of facts.md; a line the answer added stays until you
-    change it. An answer kept under another wording of the gap is the one that goes, since it's the one that holds."""
+    change it. An answer kept under another wording of the gap is the one that goes, since it's the one that holds. With `conn`, a draft
+    flagged for it no longer is."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     rows = answers()
@@ -601,12 +603,25 @@ def forget(gap_id: str) -> bool:
         if label:
             _write_facts(lambda facts, label=label: _put_away(facts, {"label": label}, None), f"Gaps to answer: put {label} back in triage")
     _save_answers([row for row in rows if row not in gone])
+    if conn is not None:
+        for label in {str(row.get("label") or "") for row in gone}:
+            about = _flagged_for(label)
+            for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ? AND substr(detail, 1, ?) = ?",
+                                    (ANSWERED, len(about), about)).fetchall():
+                store.log_event(conn, row["job_id"], REOPENED, f"{about} before, and put it back in triage.")
+        conn.commit()
     return True
 
 
 # ---------- drafts to rework ----------
 
+ABOUT = re.compile(r"You answered “(.*?)”(?:,| before)")
 NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
+
+
+def _flagged_for(label: str) -> str:
+    """How a note on a draft opens, which says which gap it's about."""
+    return f"You answered “{label}”"
 
 
 def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
@@ -618,7 +633,7 @@ def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
         if not job_id or member.get("sent") or member.get("status") not in NOT_SENT or job_id in flagged:
             continue
         store.log_event(conn, job_id, ANSWERED,
-                        f"You answered “{match['label']}”, which this draft's notes list as a gap: {_phrase(row)}. "
+                        f"{_flagged_for(match['label'])}, which this draft's notes list as a gap: {_phrase(row)}. "
                         "It was written without that, so it may be worth reworking.")
         flagged.append(job_id)
     conn.commit()
@@ -626,16 +641,21 @@ def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
 
 
 def rework(conn, jobs: list[dict[str, Any]], root: Path | None = None) -> dict[int, str]:
-    """Unsent drafts with an answer since they were written, by job id, with what was answered. A draft stops being
-    flagged once its resume is rewritten after the answer, or you say you've seen it."""
+    """Unsent drafts with an answer since they were written, by job id, with the latest said of each gap. A draft stops being
+    flagged once its resume is rewritten after the answer, its gaps are back in triage, or you say you've seen it."""
     root = root or store.ROOT
     by_id = {job["id"]: job for job in jobs}
-    pending: dict[int, list[tuple[str, str]]] = {}
-    for row in conn.execute(f"SELECT job_id, kind, ts, detail FROM events WHERE kind IN ('{ANSWERED}', '{SEEN}') ORDER BY id"):
+    pending: dict[int, dict[str, tuple[str, str]]] = {}
+    for row in conn.execute(f"SELECT job_id, kind, ts, detail FROM events WHERE kind IN ('{ANSWERED}', '{SEEN}', '{REOPENED}') ORDER BY id"):
         if row["kind"] == SEEN:
             pending.pop(row["job_id"], None)
-        else:
-            pending.setdefault(row["job_id"], []).append((row["ts"], row["detail"]))
+            continue
+        said = ABOUT.match(row["detail"] or "")
+        about = said[1] if said else row["detail"]
+        entries = pending.setdefault(row["job_id"], {})
+        entries.pop(about, None)
+        if row["kind"] == ANSWERED:
+            entries[about] = (row["ts"], row["detail"])
     found = {}
     for job_id, entries in pending.items():
         job = by_id.get(job_id)
@@ -643,7 +663,7 @@ def rework(conn, jobs: list[dict[str, Any]], root: Path | None = None) -> dict[i
             continue
         resume = root / job["app_folder"] / "resume.md"
         written = datetime.fromtimestamp(resume.stat().st_mtime).astimezone() if resume.exists() else None
-        later = [detail for ts, detail in entries if not (written and (when := _when(ts)) and written > when)]
+        later = [detail for ts, detail in entries.values() if not (written and (when := _when(ts)) and written > when)]
         if later:
             found[job_id] = " ".join(later)
     return found
