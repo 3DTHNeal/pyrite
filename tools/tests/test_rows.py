@@ -1,9 +1,11 @@
-"""What one row says on a list of jobs: a single preferred city, so a screen holds more than one posting (#864)."""
+"""What one row says on a list of jobs: a single preferred city, so a screen holds more than one posting (#864); red only
+for what Pyrite works out itself, not for whatever a draft's notes ask you to check (#868)."""
 import copy
 
 import support
 
 import test_announce
+from pyrite import store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -20,7 +22,7 @@ class NearHome(test_announce.InTheBrowser):
         for n, title in enumerate(("Senior Firmware Engineer", "Staff Embedded Engineer", "Senior Controls Engineer", "Principal Test Engineer",
                                    "Senior Robotics Engineer") * 2):
             self.add(source_id=f"p{n}", company=f"Alder Motion {n}", title=title, comp="$140,000 - $175,000", location="Madison, WI",
-                     score=80 - n, posted_at=support.store.now(), location_kind="local")
+                     score=80 - n, posted_at=store.now(), location_kind="local")
         self.conn.commit()
 
 
@@ -39,3 +41,45 @@ class OneCity(NearHome):
             page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
             return page.evaluate("(names) => names.map(onRadar)", list(self.CITIES))
         self.assertEqual(self.browse(look, "#radar"), [10] * 5)
+
+
+class RedMeansSomething(test_announce.InTheBrowser):
+    NOTES = "## Before you apply\n\n- **Referral.** Ask Dana for a referral before you send it.\n"
+
+    def ready(self, name, **kw):
+        folder = self.folder / name
+        folder.mkdir()
+        (folder / "notes.md").write_text(self.NOTES, encoding="utf-8")
+        return self.add(source_id=name, company=name, title="Firmware Engineer", status="ready", fit="strong", score=70,
+                        app_folder=folder.relative_to(support.WORKSPACE).as_posix(), **kw)
+
+    def setUp(self):
+        super().setUp()
+        self.calm = self.ready("Halcyon")
+        soon = support.date.today() + support.timedelta(days=1)
+        self.closing = self.ready("Kestrel", description=f"Applications accepted until {soon:%B} {soon.day}, {soon.year}.")
+        self.conn.commit()
+
+    def test_a_drafts_notes_alone_make_no_red_on_its_card_or_its_row(self):
+        for where, row in (("#pipeline", "#board .card[data-id='{}']"), ("#pipeline/ready", "#stage-page .ready-list li:has([data-job='{}'])")):
+            with self.subTest(where=where):
+                def look(page, row=row):
+                    page.wait_for_selector(row.format(self.calm))
+                    red = [page.locator(f"{row.format(job)} .pill.bad").all_inner_texts() for job in (self.calm, self.closing)]
+                    return red, page.locator("main").inner_text()
+                (calm, closing), text = self.browse(look, where)
+                self.assertEqual(calm, [])
+                self.assertEqual(len(closing), 1, closing)
+                self.assertIn("tomorrow", closing[0].lower())
+                self.assertEqual("Check first" in text, False)
+
+    def test_what_to_check_is_still_said_on_the_desk_in_the_panel_and_on_to_do(self):
+        def look(page):
+            page.wait_for_selector("#stage-page .ready-list li")
+            desk = page.locator("#stage-page").inner_text()
+            page.evaluate("(id) => openJob(id)", self.calm)
+            return desk, page.locator("#job-panel-overview").inner_text(), page.evaluate("() => state.orders.filter((o) => o.kind === 'Send').map((o) => o.detail)")
+        desk, panel, sends = self.browse(look, "#pipeline/ready")
+        self.assertIn("Ask Dana for a referral", desk)
+        self.assertIn("Ask Dana for a referral", panel)
+        self.assertTrue(sends and all("Check first: Referral." in said for said in sends), sends)

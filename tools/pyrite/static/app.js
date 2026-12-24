@@ -1241,8 +1241,6 @@ function historyPills(job) {
 
 // A thing to settle before applying, as its short label. The job's panel has the whole reason.
 const blockerLabel = (job, blocker) => (job.blocker_labels || {})[blocker] || blocker;
-const blockerPill = (job) => ((job.blockers || []).length
-  ? pill("bad", "Check first", `From the notes, before you apply:\n- ${job.blockers.map((b) => blockerLabel(job, b)).join("\n- ")}`) : null);
 
 // Where your dealbreakers are set, as a link for a sentence.
 const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
@@ -1277,7 +1275,9 @@ function dealbreakerPill(job) {
     : pill("bad", "Dealbreaker", `Your dealbreakers keep the daily run from judging or tailoring it:\n${lines}\n\n${dealbreakerOverride(job)} overrides them.`);
 }
 
-const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
+// Red is for what Pyrite works out itself. What a draft's notes say to settle first is under Before you apply, not a tag
+// here: nearly every draft has something, and which of it is serious is yours to say (#868).
+const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), ...historyPills(job)].filter(Boolean);
 
 // What each number measures, said once for the card, its title and the job panel (#554).
 const SCORE_MEANS = "Score: how well the posting matches what you asked for in Roles you want, out of 100.";
