@@ -445,7 +445,8 @@ class RolesForm(support.ProfileSection):
         tried = self.draft("roles", {**form, "test": "Data Engineer"})["preview"]["test"]
         self.assertIsNone(tried["track"])
         self.assertEqual(tried["tracks"], [{"name": "Data platform", "plain": "data engineer", "pattern": None,
-                                            "why": "it has no senior word, which this role type needs"}])
+                                            "why": "it has no senior word, which this role type needs outside your area"}])
+        self.assertEqual(tried["near"], "Data platform")
         tried = self.draft("roles", {**form, "test": "Senior Sales Engineer"})["preview"]["test"]
         self.assertEqual((tried["track"], tried["excluded"], tried["level"]), (None, "sales", "mid"))
 
@@ -689,6 +690,39 @@ class ScoreLimits(support.ProfileSection):
         self.assertEqual(result["changes"], {})
         with self.assertRaises(ValueError):
             self.draft("roles", {**self.roles_form(), "min_score": 41.5})
+
+    def test_the_limit_for_a_job_you_d_move_for_can_be_set_and_put_back(self):
+        self.assertIsNone(self.view["roles"]["relocate_min_score"])
+        self.assertEqual(self.draft("roles", {**self.roles_form(), "relocate_min_score": None})["changes"], {})
+        result = self.draft("roles", {**self.roles_form(), "relocate_min_score": 70})
+        self.assertEqual((tomllib.loads(lf(result, "config"))["run"]["relocate_min_score"], result["count"]), (70, 1))
+        self.save(result)
+        self.assertEqual(self.view["roles"]["relocate_min_score"], 70)
+        result = self.draft("roles", {**self.roles_form(), "relocate_min_score": None})
+        self.assertNotIn("relocate_min_score", tomllib.loads(lf(result, "config"))["run"])
+        with self.assertRaises(ValueError):
+            self.draft("roles", {**self.roles_form(), "relocate_min_score": 101})
+
+    def test_a_role_type_can_be_for_your_area_only(self):
+        form = self.roles_form()
+        self.assertFalse(any(track["local_only"] for track in form["tracks"]))
+        form["tracks"].append({"index": None, "name": "Data near home", "titles": ["data engineer"], "patterns": [],
+                               "needs_level": False, "local_only": True, "emphasis": ""})
+        result = self.draft("roles", {**form, "test": "Data Engineer"})
+        tracks = tomllib.loads(lf(result, "config"))["track"]
+        self.assertIs(tracks[-1]["local_only"], True)
+        self.assertFalse(any("local_only" in track for track in tracks[:-1]))
+        tried = result["preview"]["test"]
+        self.assertEqual((tried["track"], tried["near"]), (None, "Data near home"))
+        self.assertEqual(tried["tracks"][0]["why"], "only for postings in your area")
+        self.save(result)
+        form = self.roles_form()
+        self.assertTrue(form["tracks"][-1]["local_only"])
+        # A form that doesn't send it leaves it as it is, and taking it off takes the line out.
+        kept = [{key: value for key, value in track.items() if key != "local_only"} for track in form["tracks"]]
+        self.assertEqual(self.draft("roles", {**form, "tracks": kept})["changes"], {})
+        form["tracks"][-1]["local_only"] = False
+        self.assertNotIn("local_only", tomllib.loads(lf(self.draft("roles", form), "config"))["track"][-1])
 
     def test_a_draft_limit_under_the_keep_limit_is_pointed_out(self):
         notes = self.draft("roles", {**self.roles_form(), "min_score": 50, "tailor_min_score": 45})["notes"]

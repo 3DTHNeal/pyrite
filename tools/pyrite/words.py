@@ -51,6 +51,13 @@ def _ago(hours: float) -> str:
     return f"{plural(round(hours / 24), 'day')} ago"
 
 
+def near_unread(companies: list[str]) -> str:
+    """The Workday sites whose jobs near you weren't all read (sources.workday_near)."""
+    named = [plain(name) for name in sorted(companies)[:3]] + ([f"{len(companies) - 3:,} more"] if len(companies) > 3 else [])
+    who = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return f"Not every job near you at {who} could be read. What was read is in, and the next check tries again."
+
+
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
@@ -82,6 +89,8 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         count = stats["read_untitled"]
         lines.append(f"{plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read again, "
                      f"so today's filters judged {'it' if count == 1 else 'them'}.")
+    if stats.get("near_unread"):
+        lines.append(near_unread(stats["near_unread"]))
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))

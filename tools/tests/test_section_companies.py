@@ -477,7 +477,7 @@ class Companies(support.ProfileSection):
         self.assertIn("'robotics'", result["changes"]["config"])
         boards = self.form()["boards"] + [{"was": None, "kind": "workday", "key": "umbrella", "wd": "wd1", "site": "Ext", "name": "Umbrella"}]
         result = self.draft("companies", self.form(boards=boards, queries=[]))
-        self.assertTrue(any("finds nothing on them" in note for note in result["notes"]), result["notes"])
+        self.assertTrue(any("only their jobs in your area" in note for note in result["notes"]), result["notes"])
 
     def test_what_cant_be_written_is_refused(self):
         boards = self.form()["boards"]
@@ -489,7 +489,7 @@ class Companies(support.ProfileSection):
             ({"kind": "workday", "key": "acme", "wd": "wd1.evil.test", "site": "Ext", "name": "Acme"}, "isn't a Workday server"),
             ({"kind": "workday", "key": "acme", "wd": "wd1", "site": "Ext?x=1", "name": "Acme"}, "isn't a Workday site"),
             ({"kind": "greenhouse", "key": "acme", "name": ""}, "Name the company"),
-            ({"kind": "indeed", "key": "acme", "name": "Acme"}, "Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable or Workday"),
+            ({"kind": "indeed", "key": "acme", "name": "Acme"}, "Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable, Oracle or Workday"),
             ({"kind": "greenhouse", "key": "sunnydale", "name": "Again"}, "listed twice"),
             ({"kind": "greenhouse", "key": "acme", "name": "Acme\nInc"}, "line break"),
             ({"was": "greenhouse:gone", "kind": "greenhouse", "key": "gone", "name": "Gone"}, "since the page read it"),

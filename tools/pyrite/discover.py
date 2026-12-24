@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -129,7 +130,8 @@ def watch_problem(kind: str, ident: str, spec) -> str:
             return ""
         return (f'[watch.lever] {ident} in profile/search.toml should be the company\'s name, written as {ident} = "Company", '
                 f'or {ident} = {{ name = "Company", eu = true }} for a board on Lever\'s EU site, jobs.eu.lever.co.')
-    return f'[watch.{kind}] {ident} in profile/search.toml should be the company\'s name, written as {ident} = "Company".'
+    written = f'"{ident}"' if kind == "oracle" else ident  # Its dots and slash need quotes in a key.
+    return f'[watch.{kind}] {ident} in profile/search.toml should be the company\'s name, written as {written} = "Company".'
 
 
 def lever_eu(spec) -> bool:
@@ -139,9 +141,12 @@ def lever_eu(spec) -> bool:
 
 def _read_feed(kind: str, ident: str, spec, company: str) -> list[sources.Posting]:
     """One board's listing, other than Workday's, from the feed its entry names."""
+    read = cast(Callable[..., list[sources.Posting]], sources.FEEDS[kind])
     if kind == "lever" and lever_eu(spec):
-        return sources.FEEDS[kind](ident, company, eu=True)  # type: ignore[call-arg]
-    return sources.FEEDS[kind](ident, company)
+        return read(ident, company, eu=True)
+    return read(ident, company)
+
+
 
 
 def watch_problems(cfg: dict[str, Any]) -> list[str]:
@@ -153,17 +158,17 @@ def watch_problems(cfg: dict[str, Any]) -> list[str]:
 # listing look new, so a pan checks it for re-dates (Workday's comes from its search). Lever and Personio report the day
 # a listing was created, which never moves, and Greenhouse falls back to the day it was last edited, which moves with
 # every edit.
-REDATED_BOARDS = ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable")
+REDATED_BOARDS = ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable", "oracle")
 
 # The boards Pyrite reads, as the Profile tab names them.
 BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters",
                "recruitee": "Recruitee", "personio": "Personio", "teamtailor": "Teamtailor", "workable": "Workable",
-               "workday": "Workday"}
+               "oracle": "Oracle", "workday": "Workday"}
 # The boards whose key is the first label of their careers site's host, as acme in acme.recruitee.com. Their feed is on
 # that host too, so the key is a host label and no more: no dot, so it can't name some other host.
 # The boards added in December 2026, whose keys are checked at every run as the Profile tab checks them. The older
 # boards' keys were never checked there, and a watchlist that works shouldn't start failing.
-NEW_KINDS = ("smartrecruiters", "recruitee", "personio", "teamtailor", "workable")
+NEW_KINDS = ("smartrecruiters", "recruitee", "personio", "teamtailor", "workable", "oracle")
 SUBDOMAIN_KINDS = {"recruitee": "recruitee.com", "personio": "jobs.personio.de", "teamtailor": "teamtailor.com"}
 # What a board's key may be. Each one is put into the address of its board's own feed, so nothing in it may change
 # which site that address names: no slash, colon, at sign, question mark or anything else that ends a path segment.
@@ -188,6 +193,12 @@ WORKDAY_HOST = re.compile(r"([a-z0-9-]+)\.(wd\d{1,3})\.myworkdayjobs\.com")
 # Workday's other careers host, <tenant>.<wdN>.myworkdaysite.com/recruiting/<tenant>/<site>, often without the tenant
 # in front. It names the same tenant, server and site, so the board is read from its myworkdayjobs.com feed as any other.
 WORKDAY_SITE_HOST = re.compile(r"(?:([a-z0-9-]+)\.)?(wd\d{1,3})\.myworkdaysite\.com")
+# An Oracle Recruiting board's host is <company>.fa.<data centre>.oraclecloud.com, and a company can have more than one
+# careers site there, each the part of its address after /sites/. So a board's key is both, as "acme.fa.us2/CX_1": two
+# sites are two boards, and changing the site is another board, which closes nothing found on the first.
+_ORACLE = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.fa\.[a-z0-9]{2,12}"
+ORACLE_KEY = re.compile(rf"{_ORACLE}/{WORKDAY_SITE.pattern}")
+ORACLE_HOST = re.compile(rf"({_ORACLE})\.oraclecloud\.com")
 # Each board's careers page and feed hosts, and how many path parts come before the board's key on each.
 BOARD_HOSTS = {
     "boards.greenhouse.io": ("greenhouse", 0), "job-boards.greenhouse.io": ("greenhouse", 0),
@@ -234,6 +245,11 @@ def board_problem(kind: str, key: str, wd: str = "", site: str = "") -> str:
             return (f"“{site}” isn't a Workday site. It's the part after the address's last slash, as External in "
                     "acme.wd1.myworkdayjobs.com/External.")
         return ""
+    if kind == "oracle":
+        if not ORACLE_KEY.fullmatch(key):
+            return (f"“{key}” isn't an Oracle careers site. It's its address up to .oraclecloud.com, a slash, and the part after "
+                    f"/sites/, as acme.fa.us2/CX_1 for {_example_address(kind)}.")
+        return ""
     if kind in SUBDOMAIN_KINDS:
         if not WORKDAY_TENANT.fullmatch(key):
             return (f"“{key}” isn't a {BOARD_KINDS[kind]} board. It's the first part of the careers page address, as acme "
@@ -249,6 +265,7 @@ def _example_address(kind: str) -> str:
     return {"greenhouse": "boards.greenhouse.io/acme", "lever": "jobs.lever.co/acme", "ashby": "jobs.ashbyhq.com/acme",
             "smartrecruiters": "careers.smartrecruiters.com/acme", "recruitee": "acme.recruitee.com",
             "personio": "acme.jobs.personio.de", "teamtailor": "acme.teamtailor.com", "workable": "apply.workable.com/acme",
+            "oracle": "acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
             "workday": "acme.wd1.myworkdayjobs.com/External"}[kind]
 
 
@@ -417,6 +434,12 @@ def board_from_url(text: str) -> dict[str, Any]:
             raise ValueError(f"That address has no Workday site after the slash. Open a job on it and paste that, or add the "
                              f"site's name, as {host}/External.")
         found = {"kind": "workday", "key": tenant, "wd": wd, "site": site}
+    elif oracle := ORACLE_HOST.fullmatch(host):
+        at = next((i for i, part in enumerate(parts) if part == "sites"), len(parts))
+        if at + 1 >= len(parts):
+            raise ValueError(f"That address has no Oracle careers site in it. It looks like {_example_address('oracle')}: open a job "
+                             "on it and paste that.")
+        found = {"kind": "oracle", "key": f"{oracle.group(1)}/{parts[at + 1]}"}
     elif host in BOARD_PATHS and parts[:len(BOARD_PATHS[host][1])] == BOARD_PATHS[host][1]:
         kind, _, skip = BOARD_PATHS[host]
         key = parts[skip] if len(parts) > skip else ""
@@ -448,7 +471,7 @@ def board_from_url(text: str) -> dict[str, Any]:
     problem = board_problem(found["kind"], found["key"], found.get("wd", ""), found.get("site", ""))
     if problem:
         raise ValueError(problem)
-    return {**found, "name": _name_from(found["key"])}
+    return {**found, "name": _name_from(found["key"].split(".")[0] if found["kind"] == "oracle" else found["key"])}
 
 
 def check_source(kind: str, ident: str, spec) -> dict[str, Any]:
@@ -485,16 +508,30 @@ def check_patterns(cfg: dict[str, Any]) -> None:
 
 def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "") -> bool:
     """Worth the slower call for a full description? A track limited to industries counts here, since the industry
-    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere, and
-    one whose place the description's pay could put in your area."""
-    if not scoring.match_track(title, cfg, {"company": company}, industry_unknown=True):
+    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere or in
+    a preferred city, and one whose place the description's pay could put in your area."""
+    def takes(place: str) -> bool:
+        return scoring.match_track(title, cfg, {"company": company}, industry_unknown=True, place=place) is not None
+
+    if not takes(scoring.ANY):
         return False
     if scoring.MULTI_LOCATION.match(location):
         return True
     # A code a US state shares with a country that only the posting's pay could settle, as in "Kassel, DE", is judged
     # both ways here, since the pay isn't in until the fetch. The full reading after it decides.
-    return any(scoring.classify_location(place, workplace, cfg) != "out" or bool(scoring.kept_anywhere(company, title, place, cfg))
-               for place in dict.fromkeys((location, deadline.as_country(location))))
+    for place in dict.fromkeys((location, deadline.as_country(location))):
+        kind = scoring.classify_location(place, workplace, cfg)
+        cities = scoring.kept_for_city(place, cfg, workplace=workplace) if kind in ("out", "unknown") else []
+        if kind == "out" and not cities and not scoring.kept_anywhere(company, title, place, cfg):
+            continue
+        if takes(scoring.whereabouts(kind, place, cfg, cities)):
+            return True
+    return False
+
+
+def _near(place: str, cfg: dict[str, Any]) -> bool:
+    """Whether a place is in your area, or in a preferred city's, or may be, as your town's name with no state is."""
+    return bool(scoring.whereabouts(scoring.classify_location(place, "", cfg), place, cfg, scoring.kept_for_city(place, cfg)))
 
 
 def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:
@@ -523,7 +560,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
     source_key = f"{kind}:{ident}"
     company = _company(ident, spec)
     result: dict[str, Any] = {"source_key": source_key, "company": company, "postings": [], "seen": [], "dates": {}, "error": "",
-                              "complete": True, "closed": [], "live": []}
+                              "complete": True, "closed": [], "live": [], "near_whole": True}
     # One entry written the wrong way fails only its own source, saying how to write it.
     result["error"] = watch_problem(kind, ident, spec)
     if result["error"]:
@@ -539,6 +576,10 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
             searches = cfg.get("workday") or {}
             hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
+            # The searches read only their first pages, so the jobs near you are read by place too, whatever their titles.
+            if scoring.has_area(cfg):
+                near, result["near_whole"] = sources.workday_near(spec, lambda place: _near(place, cfg), deadline=deadline)
+                hits = {**near, **hits}
             result["seen"] = list(hits)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
@@ -569,7 +610,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 continue
             # A board with no description to fetch apart from its listing sent all it has, so a candidate with none
             # is judged on its title and place.
-            if posting.description or kind not in sources.DETAILS or not _is_candidate(posting.title, posting.location, cfg, company=company):
+            if (posting.description or kind not in sources.DETAILS
+                    or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
                 result["postings"].append(posting)
             elif time.monotonic() < deadline:
                 try:
@@ -922,6 +964,8 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
                last_ok = excluded.last_ok, last_error = '', last_count = excluded.last_count""",
         (key, result["company"], ts, ts, count),
     )
+    if not result.get("near_whole", True):
+        stats.setdefault("near_unread", []).append(result["company"])
     for source_id in result["seen"]:
         _mark_seen(conn, key, source_id, ts, cfg, stats)
     # A posting Workday confirmed is up counts as seen, though its search didn't return it. Otherwise
@@ -1348,12 +1392,15 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     return verdict, quality.rejection(row["title"], row["description"] or "") if verdict.keep else verdict.reason
 
 
-def _unmeasured_place(reason: str, location: str, cfg: dict[str, Any]) -> bool:
+def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
     """Whether a prospect fails only for a town and state that can't be measured yet, since the Census list that
     measures miles from home is missing. A rescore leaves it as it was: judged by name alone, a town a few miles away
-    would be dropped. A place that names no town, such as "Remote - US", is judged as ever."""
-    return (reason == "location" and bool(nearby.towns_and_states(location or ""))
-            and nearby.unmeasured(cfg.get("location") or {}))
+    would be dropped, for its place or for a title taken only near home. A place that names no town, such as "Remote -
+    US", is judged as ever."""
+    if reason not in ("location", "title") or not nearby.towns_and_states(row["location"] or "") or not nearby.waiting(cfg):
+        return False
+    job = {"company": row["company"], "description": row["description"] or ""}
+    return reason == "location" or scoring.match_track(row["title"], cfg, job, place=scoring.ANY) is not None
 
 
 def rescore(conn, cfg=None) -> dict[str, Any]:
@@ -1376,12 +1423,19 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
         for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall():
             if scoring.names_your_town(row["location"] or "", cfg.get("location") or {}):
                 conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
+    if scoring_version(conn) < scoring.AREA_VERSION:
+        judged = _gate_cfg(cfg)
+        gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
+            "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
+            "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
+            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
+        conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     rows = conn.execute(
         "SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')"
     ).fetchall()
     for row in rows:
         verdict, reason = judge(row, cfg)
-        if _unmeasured_place(reason, row["location"], cfg):
+        if _unmeasured_place(reason, row, cfg):
             kept += 1
         elif not reason:
             conn.execute(
@@ -1430,7 +1484,7 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall():
         found["total"] += 1
         verdict, reason = judge(row, cfg)
-        if _unmeasured_place(reason, row["location"], cfg):
+        if _unmeasured_place(reason, row, cfg):
             continue
         if reason:
             found["held" if acted_on(conn, row) else "dropped"] += 1

@@ -599,6 +599,8 @@ function renderSweep() {
     parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
+    // A Workday site whose jobs near you were read only in part: its searches still ran.
+    if ((run.stats.near_unread || []).length) parts.push(`Not every job near you at ${run.stats.near_unread.join(", ")} could be read. The next check tries again.`);
     // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
     // A check from before the reason was made a sentence may have kept it without its full stop.
     if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
@@ -1996,6 +1998,12 @@ function numberInput(value, placeholder) {
   return h("input", { type: "number", min: "0", max: "50", step: "1", value: value ?? "", placeholder });
 }
 
+// Marks Settings in the rail while any of its panels has edits you haven't saved, since they stay when you go to another
+// view, where nothing else would say so.
+function markUnsaved() {
+  $("count-settings").textContent = dirtyParts.size ? "Unsaved" : "";
+}
+
 // One panel that saves by itself: its Save button, its status, and whether it has unsaved edits.
 // `request` returns where to send the panel's part and what to send, and throws to say why it can't be sent.
 function settingsPart(root, request, afterSave) {
@@ -2003,14 +2011,19 @@ function settingsPart(root, request, afterSave) {
   const status = h("span", { class: "muted part-status", role: "status" });
   const error = h("p", { class: "error", role: "alert" });
   const part = { save, status, error };
+  // Counts the edits, so one made while a save is out isn't taken for saved when it answers.
+  let edits = 0;
   part.touch = () => {
+    edits += 1;
     dirtyParts.add(part);
+    markUnsaved();
     save.disabled = false;
     status.textContent = "Unsaved changes";
     error.textContent = "";
   };
   part.clean = (text = "") => {
     dirtyParts.delete(part);
+    markUnsaved();
     // A disabled button can't keep focus, so focus that's on Save moves to what it says, rather than to nowhere (r4 QA 3).
     const focused = document.activeElement === save;
     save.disabled = true;
@@ -2023,6 +2036,7 @@ function settingsPart(root, request, afterSave) {
   part.send = async (how = request) => {
     status.textContent = "Saving…";
     error.textContent = "";
+    const sent = edits;
     try {
       const [path, body] = how();
       settings = await api(path, body);
@@ -2031,7 +2045,8 @@ function settingsPart(root, request, afterSave) {
       error.textContent = err.message;
       return false;
     }
-    part.clean("Saved");
+    if (edits === sent) part.clean("Saved");
+    else status.textContent = "Saved, but not what you changed since";
     await refresh();
     if (afterSave) afterSave();
     settingsRedraw.forEach((redraw) => redraw());
@@ -2476,10 +2491,24 @@ function pointsPanel() {
 // ---- City lookup ----
 // The places your own postings name, so a city is typed the way the job boards write it.
 
-const cityOf = (place) => {
-  const pieces = place.split(",").map((piece) => piece.trim()).filter(Boolean);
-  return /^(us|usa|united states)$/i.test(pieces[0] || "") && pieces.length > 1 ? pieces[pieces.length - 1] : pieces[0] || "";
-};
+// A place as its city and its state's code, or "" for the state when it names none: "Madison, Wisconsin", "US-WI-Madison".
+function cityParts(place) {
+  const coded = /^(?:us|usa)\s*-\s*([a-z]{2})\s*-\s*(.+)$/i.exec(place);
+  if (coded && settings.states[coded[1].toUpperCase()]) return { city: coded[2].trim(), state: coded[1].toUpperCase() };
+  const pieces = place.replace(/\s*\([^)]*\)\s*$/, "").split(",").map((piece) => piece.replace(/\s+\d{5}(-\d{4})?$/, "").trim())
+    .filter((piece, at, all) => piece && !(all.length > 1 && /^(us|usa|united states)$/i.test(piece)));
+  const stateOf = (piece) => (settings.states[piece.toUpperCase()] ? piece.toUpperCase()
+    : Object.keys(settings.states).find((code) => settings.states[code].toLowerCase() === piece.toLowerCase()) || "");
+  // "US, WI, Madison" puts the state first. In "New York, NY" the first is a state's name too, and the city's.
+  if (pieces.length > 1 && stateOf(pieces[0]) && !stateOf(pieces[1])) return { city: pieces[1], state: stateOf(pieces[0]) };
+  const code = pieces.slice(1).map(stateOf).find(Boolean) || "";
+  return { city: pieces[0] || "", state: code };
+}
+
+function cityNamed(place) {
+  const { city, state: code } = cityParts(place);
+  return code ? `${city}, ${code}` : city;
+}
 
 function knownPlaces() {
   const counts = new Map();
@@ -2496,7 +2525,7 @@ function knownPlaces() {
 function placeOptions() {
   const byCity = new Map();
   for (const [place, count] of knownPlaces()) {
-    const city = cityOf(place);
+    const city = cityNamed(place);
     if (!city) continue;
     const entry = byCity.get(city) || { count: 0, places: [] };
     entry.count += count;
@@ -2507,21 +2536,25 @@ function placeOptions() {
     .map(([city, entry]) => h("option", { value: city, label: `${entry.places[0]} · ${plural(entry.count, "posting")}` }));
 }
 
-// What a city name would match right now, by the same whole-word rule the ranking uses, and the points it adds.
+// What a city name would match right now, by the same whole-word rule the ranking uses, and the points it adds. One with
+// its state matches however a board writes the two, and its area counts too, which only the server can measure.
 function cityFeedback(name, pattern, points) {
   if (!name) return "";
   if (pattern) return `Adds ${points} to ${plural(onRadar(name), "prospect")} with your pattern, as last saved`;
+  const { city, state: code } = cityParts(name);
   let whole;
   try {
-    whole = new RegExp(`(?<!\\w)${escapeRegExp(name)}(?!\\w)`, "i");
+    whole = new RegExp(`(?<!\\w)${escapeRegExp(city)}(?!\\w)`, "i");
   } catch (err) {
     return "";
   }
-  const prospects = state ? state.jobs.filter((j) => j.status === "new" && whole.test(j.location || "")).length : 0;
-  const places = knownPlaces().filter(([place]) => whole.test(place)).map(([place]) => place);
-  if (!places.length) return "No posting names this place yet";
+  const named = (place) => whole.test(place) && (!code || cityParts(place).state === code);
+  const prospects = state ? state.jobs.filter((j) => j.status === "new" && (j.location || "").split(/\s*[|;]\s*/).some(named)).length : 0;
+  const places = knownPlaces().map(([place]) => place).filter(named);
+  const area = code ? " The towns around it count too." : " Add its state, as in Madison, WI, to count its suburbs and keep its onsite jobs.";
+  if (!places.length) return `No posting names this place yet.${area}`;
   const seen = places.length > 1 ? ` Seen as ${places.slice(0, 3).join(" · ")}${places.length > 3 ? " and more" : ""}.` : "";
-  return `Adds ${points} to ${plural(prospects, "prospect")}.${seen}`;
+  return `Adds ${points} to ${plural(prospects, "prospect")}.${seen}${area}`;
 }
 
 function citiesPanel() {
@@ -2529,7 +2562,13 @@ function citiesPanel() {
   const body = h("tbody", {});
   const root = h("div", { class: "panel" });
   const part = promotePart(root, (p) => {
-    p.cities =[...rows].map((row) => row.collect()).filter((city) => city.name.trim() || city.match.trim());
+    // An empty row is left out. One with points and no name is sent, for the server to say it needs one.
+    p.cities = [...rows].map((row) => row.collect()).filter((city) => city.name.trim() || city.match.trim() || city.points !== null);
+  });
+  root.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT" || part.save.disabled) return;
+    e.preventDefault();
+    part.send();
   });
   const addRow = (city) => {
     const name = h("input", { value: city.name || "", list: "place-options", placeholder: "Start typing a city", "aria-label": "City name", autocomplete: "off" });
@@ -2540,7 +2579,10 @@ function citiesPanel() {
     const row = { collect: () => ({ name: name.value, points: settingsNumber(points), match: match.value }) };
     row.show = () => {
       points.placeholder = `${defaultPoints("city_points")} (default)`;
-      seen.textContent = cityFeedback(name.value.trim(), match.value.trim(), effectivePoints(points, "city_points"));
+      const typed = { name: name.value.trim(), match: match.value.trim(), points: settingsNumber(points) };
+      const said = cityFeedback(typed.name, typed.match, effectivePoints(points, "city_points"));
+      const saved = savedPromote().cities.some((c) => c.name === typed.name && (c.match || "") === typed.match && (c.points ?? null) === typed.points);
+      seen.textContent = said && !saved ? `Not saved yet. Once it is: ${said}` : said;
     };
     const line = h("tr", {}, h("td", {}, name), h("td", {}, points), h("td", {}, match), seen,
       h("td", {}, h("button", { class: "btn danger", type: "button", "aria-label": "Remove this city", onclick: () => {
@@ -2556,7 +2598,7 @@ function citiesPanel() {
   };
   settingsRedraw.push(() => rows.forEach((row) => row.show()));
   root.append(h("h2", {}, "Cities"),
-    h("p", { class: "muted hint" }, "Postings in these cities rank higher. Type a few letters to pick from the places your postings name."),
+    h("p", { class: "muted hint" }, "Postings in these cities and the towns around them rank higher. An onsite job in one outside your area is kept as one you'd move for, when it scores well. Write each with its state, as Madison, WI, or type a few letters to pick from the places your postings name."),
     h("datalist", { id: "place-options" }, placeOptions()),
     h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {}, ["City", "Points", "Pattern", "Matches now", ""].map((c) => h("th", {}, c)))), body)),
@@ -2627,6 +2669,7 @@ function industryCard(industry, index, cards) {
   const remove = h("button", { class: "btn danger", type: "button", onclick: async () => {
     if (card.index === null) {
       dirtyParts.delete(part);
+      markUnsaved();
       cards.delete(card);
       root.remove();
       return;
@@ -2661,9 +2704,9 @@ function rankingSection() {
   const addIndustry = (industry, index) => industries.append(industryCard(industry, index, cards));
   savedPromote().industry.forEach((industry, index) => addIndustry(industry, index));
   return [
-    h("p", { class: "muted settings-lead" }, "Preferred cities and industries move postings up your prospects. They don't change what's kept or tailored."),
+    h("p", { class: "muted settings-lead" }, "Preferred cities and industries move postings up your prospects. A city written with its state also keeps the onsite jobs there that are outside your area."),
     h("details", { class: "more" }, h("summary", {}, "How this works"),
-      h("p", { class: "muted" }, "A match adds points to a posting's priority, which only changes the order you and the daily run see things in. It can't bring back a posting the filters dropped: to accept a new city at all, add it under [location] in profile/search.toml too. An industry counts when the employer is listed, a word is in the employer's name or the title, or the words appear often enough in the description. Filters and everything else stay in profile/search.toml. Saving here writes the [promote] section of that file out again in its usual layout, so comments of your own in that section are replaced. A setting there that this section doesn't show stops the save instead of being lost.")),
+      h("p", { class: "muted" }, "A match adds points to a posting's priority, which only changes the order you and the daily run see things in. It brings back a posting the filters dropped only in a preferred city written with its state, or in an industry you keep anywhere, and marks it Outside your area. To count a city as local, add it under Where you'll work on the Profile tab. An industry counts when the employer is listed, a word is in the employer's name or the title, or the words appear often enough in the description. Filters and everything else stay in profile/search.toml. Saving here writes the [promote] section of that file out again in its usual layout, so comments of your own in that section are replaced. A setting there that this section doesn't show stops the save instead of being lost.")),
     pointsPanel(),
     citiesPanel(),
     h("div", { class: "settings-heading-row" }, h("h2", { class: "settings-heading" }, "Industries"),
@@ -2833,6 +2876,7 @@ function settingsShow(at) {
 
 function renderSettings() {
   dirtyParts.clear();
+  markUnsaved();
   settingsRedraw.length = 0;
   Object.keys(settingsStatusBoxes).forEach((name) => delete settingsStatusBoxes[name]);
   const sections = [...settings.options.sections.map((section) => ({ ...section, body: optionsSection(section) })),
@@ -2869,10 +2913,14 @@ function settingsJump() {
   heading.focus({ preventScroll: true });
 }
 
-async function loadSettings() {
+// Reads Settings again and draws it, unless you began an edit while it was read, which drawing would lose. `discard` is
+// Reload's, once you've said to.
+async function loadSettings(discard = false) {
   settingsLoading = true;
   try {
-    settings = await api("/api/settings");
+    const found = await api("/api/settings");
+    if (settings && dirtyParts.size && !discard) return;
+    settings = found;
     renderSettings();
     $("settings-error").textContent = "";
   } catch (err) {
@@ -2885,7 +2933,7 @@ async function loadSettings() {
 
 function reloadSettings() {
   if (dirtyParts.size && !window.confirm("Discard the changes you haven't saved?")) return;
-  loadSettings();
+  loadSettings(true);
 }
 
 // ---- Runs you start yourself ----

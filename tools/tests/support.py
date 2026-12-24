@@ -102,6 +102,7 @@ WI\tStoughton city\t42.9217\t-89.2179
 WI\tJanesville city\t42.6855\t-89.0185
 WI\tMilwaukee city\t43.0642\t-87.9673
 IL\tRockford city\t42.2597\t-89.0641
+IL\tLoves Park city\t42.3385\t-88.9976
 IL\tChicago city\t41.8376\t-87.6818
 IL\tSpringfield city\t39.7911\t-89.6446
 DE\tWilmington city\t39.7415\t-75.5413
@@ -277,7 +278,7 @@ class ProfileSection(unittest.TestCase):
     def roles_form(self) -> dict[str, Any]:
         """Roles you want's form as the page first fills it in: everything as it is."""
         roles = self.view["roles"]
-        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "emphasis")}
+        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "local_only", "emphasis")}
                            for track in roles["tracks"]],
                 **{key: list(roles[key]) for key in ("level_top", "level_mid", "exclude_titles")},
                 "keywords": [list(row) for row in roles["keywords"]], "flags": [list(row) for row in roles["flags"]]}

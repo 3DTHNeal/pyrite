@@ -393,7 +393,7 @@ def _companies(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
                          "company as a table of its own, so nothing was changed. Change it in the file itself.")
     if config != texts["config"] and any(kind == "workday" for kind, _ in watched) and not queries:
         notes.append("Workday sites are searched for each of the Workday searches, so with none, Pyrite finds "
-                     "nothing on them.")
+                     "only their jobs in your area and your preferred cities.")
     out["config"] = config
     preview: dict[str, Any] = {"watched": len(watched)}
     paste = edits.get("paste")

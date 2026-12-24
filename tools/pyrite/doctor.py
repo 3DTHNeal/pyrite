@@ -392,6 +392,16 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "
                                 "and once it's here, the postings left out meanwhile are read again. If it keeps failing, "
                                 "check this computer can reach www2.census.gov."})
+    elif nearby.waiting(cfg):
+        todos.append({"what": "profile/search.toml names a city with its state, but the Census Bureau's list of places that says "
+                              "which towns are around it isn't downloaded yet.",
+                      "fix": "Each board check tries to download it again. Until then only the city itself counts. If it keeps "
+                             "failing, check this computer can reach www2.census.gov.",
+                      "tab": "profile/where",
+                      "title": "The towns around the cities you name can't be measured yet, so only the cities themselves count.",
+                      "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "
+                                "and once it's here, the postings left out meanwhile are read again. If it keeps failing, "
+                                "check this computer can reach www2.census.gov."})
     for problem in discover.watch_problems(cfg):
         todos.append({"what": problem, "fix": 'Until then a board check skips that company and lists it as failing. See "Adding companies" '
                                               "in docs/prospects.md.", "step": "companies",

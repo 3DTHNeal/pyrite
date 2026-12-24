@@ -151,7 +151,7 @@ profileStep("companies", {
           ? [input(b.key, "Workday tenant", (v) => { b.key = v; }, { placeholder: "tenant", disabled: off || b.going }),
             input(b.wd, "Workday server, such as wd1", (v) => { b.wd = v; }, { placeholder: "wd1", class: "short", disabled: off || b.going }),
             input(b.site, "Workday site", (v) => { b.site = v; }, { placeholder: "site", disabled: off || b.going })]
-          : [input(b.key, `${kinds[b.kind]} board`, (v) => { b.key = v; }, { placeholder: "board", disabled: off || b.going })];
+          : [input(b.key, `${kinds[b.kind]} board`, (v) => { b.key = v; }, { placeholder: b.kind === "oracle" ? "acme.fa.us2/CX_1" : "board", disabled: off || b.going })];
         if (b.kind === "lever") {
           // A board on Lever's EU site, jobs.eu.lever.co, is read from Lever's EU feed.
           const eu = h("input", { type: "checkbox", checked: Boolean(b.eu), disabled: off || b.going });
@@ -203,7 +203,7 @@ profileStep("companies", {
           form.queries = form.queries.filter((q) => q !== query);
           drawQueries();
           changed(true);
-        } }, "✕"))) : h("span", { class: "muted" }, "No searches, so Workday sites find nothing."));
+        } }, "✕"))) : h("span", { class: "muted" }, "No searches, so Workday sites give only the jobs near you."));
       drawPagesCost();
     }
     const queryField = h("input", { type: "text", placeholder: "A search, such as firmware engineer", "aria-label": "A Workday search", disabled: off });
@@ -249,7 +249,7 @@ profileStep("companies", {
           pasteField, pasted),
         h("section", { class: "panel stack", "aria-label": "Watched boards" },
           heading,
-          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site."),
+          h("small", { class: "muted" }, "Read at each board check. A Workday site is its tenant, server and site, from its address: tenant.wd1.myworkdayjobs.com/site. An Oracle one is its address up to .oraclecloud.com, a slash, and the part after /sites/: acme.fa.us2/CX_1."),
           list),
         h("section", { class: "panel stack", "aria-label": "Check by hand" },
           h("h3", { class: "profile-sub" }, "Check by hand"),
@@ -262,7 +262,7 @@ profileStep("companies", {
           } }, "+ Add one"))),
         h("section", { class: "panel stack", "aria-label": "Workday searches" },
           h("h3", { class: "profile-sub" }, "Workday searches"),
-          h("small", { class: "muted" }, "A Workday site has no full list to read, so Pyrite searches each one for these. What they find still goes through the filters in Roles you want."),
+          h("small", { class: "muted" }, "Pyrite reads every job a Workday site lists in your area and your preferred cities. For the rest it searches each site for these, since there's no full list to read. What they find still goes through the filters in Roles you want."),
           chips,
           h("div", { class: "profile-add" }, queryField, h("button", { class: "btn", type: "button", disabled: off, onclick: addQuery }, "Add")),
           profileField("Pages per search", pagesField),
@@ -272,6 +272,7 @@ profileStep("companies", {
         h("p", {}, `Pyrite reads ${Object.keys(kinds).length} kinds of job board. Their addresses look like these:`),
         h("ul", { class: "profile-hosts" }, ["boards.greenhouse.io/acme", "jobs.lever.co/acme, or jobs.eu.lever.co/acme", "jobs.ashbyhq.com/acme",
           "careers.smartrecruiters.com/acme", "acme.recruitee.com", "acme.jobs.personio.de", "acme.teamtailor.com", "apply.workable.com/acme",
+          "acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
           "acme.wd1.myworkdayjobs.com/External", "wd1.myworkdaysite.com/recruiting/acme/External"]
           .map((host) => h("li", {}, host))),
         h("p", {}, "A company's own careers page often hands its jobs to one of these. Open a job there and paste where its Apply button goes."),

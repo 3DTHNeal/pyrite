@@ -451,7 +451,8 @@ def parse_address(value: str) -> dict[str, str]:
 
 
 # The kinds of board Pyrite reads, each an employer's own listing.
-BOARDS = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "personio", "teamtailor", "workable")
+BOARDS = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "personio", "teamtailor", "workable",
+          "oracle")
 
 
 def posting_source(source_key: str, url: str) -> str:
