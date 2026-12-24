@@ -394,6 +394,7 @@ class NeverOverSomethingNewer(Stopping):
                 (place / keepdraft.RECORD).write_text(text, encoding="utf-8")
                 self.open()
                 self.assertReady(self.draft)
+                self.assertTrue(pipeline.check_ready_again(self.conn, CFG, self.row())["ok"])
                 self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
 
     def test_a_draft_that_cant_be_kept_isnt_written(self):
@@ -434,6 +435,50 @@ class ACopyOfTheDatabasePutBack(Stopping):
                 self.assertEqual(self.aside(), {"resume.previous.md": HALF})
                 self.assertEqual(len(self.lines()), 1, self.said())
                 self.assertSettled()
+
+
+class CheckedAgainAfterAKill(Stopping):
+    """A ready draft whose pass to clear warnings was killed before Claude changed anything, then checked by itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.facts = checks.ROOT / checks.FACTS_FILE
+        self.addCleanup(self.facts.write_bytes, self.facts.read_bytes())
+        self.text = self.draft + DASHED + "- Kept the kestrel running.\n"
+        self.resume.write_text(self.text, encoding="utf-8")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.conn.commit()
+        self.does = lambda: daily.polish(self.conn, CFG, self.job, "applications/acme", ["claude"], report, time.monotonic() + 3600,
+                                         claude_code.profile_snapshot(self.root))
+        self.runs("claude", 1, killed=True)
+        self.assertReady(self.text)
+        self.assertTrue((self.folder / keepdraft.KEPT).exists())
+
+    def again(self):
+        return pipeline.check_ready_again(self.conn, CFG, self.row())
+
+    def test_a_block_stands_when_the_job_is_opened(self):
+        text = self.facts.read_text(encoding="utf-8")
+        self.facts.write_text(text.replace("## Do not use\n", "## Do not use\n- Codename Kestrel\n", 1), encoding="utf-8")
+        self.assertFalse(self.again()["ok"])
+        blocked = self.verdict()
+        self.open()
+        self.assertEqual((self.row()["status"], self.verdict()), ("needs_fix", blocked))
+        self.assertSettled()
+
+    def test_one_that_still_passes_is_ready(self):
+        self.assertTrue(self.again()["ok"])
+        self.assertReady(self.text)
+        self.assertSettled()
+
+    def test_one_that_cant_be_put_back_yet_isnt_judged(self):
+        self.resume.write_text(HALF, encoding="utf-8")
+        was = self.verdict()
+        with mock.patch.object(pipeline, "_restore", side_effect=util.Busy(13, "Permission denied")):
+            self.assertIsNone(self.again())
+        self.assertEqual((self.row()["status"], self.verdict()), ("ready", was))
+        self.open()
+        self.assertReady(self.text)
 
 
 class WhatReadsTheFolder(Stopping):

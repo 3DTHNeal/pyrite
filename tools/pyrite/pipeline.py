@@ -819,7 +819,13 @@ def added_only(before: bytes | None, after: bytes | None) -> bool:
 def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
     """Judge a ready draft again with the full assay, as `row` read it from `jobs`, and keep the new verdict: it stays ready
     only by passing. Nothing is built, since none of its own files changed. Returns the report, or None when the job isn't
-    as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own."""
+    as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own. What a run that was killed
+    left of the draft goes back first, since it would take its earlier verdict with it later, and a draft it can't go back
+    to yet isn't judged."""
+    from . import keepdraft  # Here, since it's built on this module.
+
+    if not keepdraft.mend(conn, row["id"]):
+        return None
     folder = store.ROOT / row["app_folder"]
     report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
                                       row["source_key"], row["source_id"], sent=False)

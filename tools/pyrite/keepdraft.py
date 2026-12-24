@@ -275,7 +275,7 @@ def _left_in(conn, job_id: int) -> Path | None:
     if not row or not row["app_folder"] or row["applied_at"]:
         return None
     folder = store.ROOT / row["app_folder"]
-    return folder if (folder / KEPT / RECORD).exists() else None
+    return folder if _read(folder) else None
 
 
 def claimed(conn, job_id: int) -> None:
@@ -291,14 +291,17 @@ def claimed(conn, job_id: int) -> None:
                              "Close any program that has it open, then try again.") from err
 
 
-def mend(conn, job_id: int) -> None:
+def mend(conn, job_id: int) -> bool:
     """Put back what a run that was killed left of this draft, as its panel opens. Nothing for one that's being written,
-    and what can't be done now is done the next time."""
-    if _left_in(conn, job_id) is None or drafthold.holder(conn, job_id):
-        return
+    and what can't be done now is done the next time. Returns whether nothing is left to put back."""
+    if _left_in(conn, job_id) is None:
+        return True
+    if drafthold.holder(conn, job_id):
+        return False
     # The claim is what puts it back.
     with contextlib.suppress(drafthold.Held, sqlite3.OperationalError), drafthold.holding(conn, job_id, drafthold.CHECK):
         pass
+    return _left_in(conn, job_id) is None
 
 
 def mend_generic(folder: Path, verdict: str) -> None:
