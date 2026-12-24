@@ -13,6 +13,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
+from mail_wordings import REJECTIONS
 from pyrite import claude_code, cli, inbox, mailtext, server, store
 from pyrite import mail as mailcheck
 
@@ -281,6 +282,30 @@ class ReplyMatching(InboxBase):
                        body="Unfortunately we have decided to move forward with other candidates."))
         self.assertEqual(len(self.replies(job)), 1)
 
+    def test_no_rejection_is_dropped_or_called_a_response(self):
+        # #752: 14 of these were dropped as receipts, and 9 shown as responses.
+        for number, (subject, text, kind) in enumerate(REJECTIONS):
+            with self.subTest(text=text):
+                job = self.applied(f"Employer{number}")
+                result = self.scan(mail(f"hr@employer{number}.com", subject, body=text, extra="Content-Type: text/plain; charset=utf-8\r\n"))
+                self.assertEqual([(hit["job_id"], hit["kind"]) for hit in result["found"]], [(job, kind)])
+
+    def test_a_receipt_long_after_you_applied_is_shown_with_no_label(self):
+        job = self.applied()
+        received = "We have received your application."
+        self.scan(mail("sam@contoso.com", "Your application", body=received),
+                  mail("sam@contoso.com", "Your verification code", date="Mon, 16 Nov 2026 16:30:00 +0000"))
+        self.assertEqual(self.replies(job), [])
+        found = self.scan(mail("sam@contoso.com", "Your application", date="Mon, 16 Nov 2026 16:30:00 +0000", body=received))["found"]
+        self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "")])
+
+    def test_a_second_applications_receipt_isnt_put_on_the_first(self):
+        first = self.applied()
+        # It came a minute before the second application was logged, so it's older than that one's last update.
+        second = self.applied(applied_at="2026-12-01T12:00:00+00:00", status_changed_at="2026-12-01T12:00:00+00:00")
+        self.scan(mail("sam@contoso.com", "Thank you for applying to Contoso", date="Tue, 01 Dec 2026 11:59:00 +0000"))
+        self.assertEqual((self.replies(first), self.replies(second)), ([], []))
+
     def test_a_plain_subject_over_a_receipts_text_is_a_receipt(self):
         job = self.applied()
         self.scan(mail("sam@contoso.com", "Your application to Contoso",
@@ -333,7 +358,7 @@ class ReplyMailboxAccess(InboxBase):
         self.conn.execute("UPDATE reply_mail SET ts = ?", (old,))
         self.scan(mail("sam@contoso.com", "Unrelated", date="Sat, 07 Nov 2026 16:30:00 +0000", body="Second"))
         rows = [tuple(row) for row in self.conn.execute("SELECT kind, excerpt FROM reply_mail ORDER BY ts")]
-        self.assertEqual(rows, [("response", ""), ("response", "Second")])
+        self.assertEqual(rows, [("response", ""), ("", "Second")])
         self.assertEqual(len(self.replies(job)), 2)
 
     def test_writing_to_the_mailbox_is_refused_by_the_fake(self):

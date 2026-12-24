@@ -20,7 +20,7 @@ import re
 import sqlite3
 import ssl
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
@@ -86,6 +86,9 @@ HIRING_SUBJECT = re.compile(
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
+# A receipt comes by itself, moments after an application goes in. This much room allows for an application logged here
+# a day before or after it was sent. Later mail in a receipt's words may be a rejection in words the rules don't know.
+RECEIPT_WINDOW = timedelta(days=2)
 # An employer that also sells to the public sends its shop's mail from the same domain. An order is never a reply.
 SHOP_SUBJECT = re.compile(
     r"\b(your ([\w.&'-]+ )?(order|package|delivery|shipment|purchase|receipt|invoice|subscription|return)|order (confirmation|confirmed|"
@@ -451,14 +454,18 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
             pass
 
 
-def is_receipt(message: Message) -> bool:
+def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
     """Automatic mail an application sets off, which isn't the company answering. When the message's own text is at
     hand, a receipt-like subject over a rejection or an interview invitation still counts, and a plain subject over
-    "we've received your application" doesn't. Mail from the employer's shop, such as an order or a delivery, is left
-    out with them."""
+    "we've received your application" doesn't. `applied` is when you applied to each job it could be about: mail that
+    reads as a receipt is taken for one only near one of those, but for a password reset or a sign-in code, which come
+    at any time. Mail from the employer's shop, such as an order or a delivery, is left out with them."""
     if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
         return True
-    return message.kind() == mailtext.RECEIPT
+    if message.kind() != mailtext.RECEIPT:
+        return False
+    return (mailtext.ACCOUNT_SUBJECT.search(message.subject) is not None
+            or any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied))
 
 
 def _words(text: str) -> str:
@@ -482,9 +489,9 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
                    contacts: dict[str, set[str]] | None = None) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
-    Receipts are left out. When a message matches several applications at one company and its subject names some of
-    their titles, only those get it. A subject that names another job at that company, such as one already closed,
-    goes to none of them. Otherwise there's no telling which it's about, so they all do.
+    Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
+    several applications at one company and its subject names some of their titles, only those get it. A subject that
+    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's about, so they all do.
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone."""
@@ -496,14 +503,16 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         "SELECT detail FROM events WHERE job_id = ? AND kind = ?", (job["id"], REPLY_DETECTED),
     )} for job in jobs}
     for message in messages:
-        if is_receipt(message):
+        about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
+        matched = [job for job in about if message.date >= cutoffs[job["id"]]]
+        # Every application there counts, since a receipt a minute older than the one it's for isn't mail about another.
+        if not matched or is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
             continue
-        matched = [job for job in jobs if message.date >= cutoffs[job["id"]] and is_match(job, message, domains[job["id"]])]
         named = [job for job in matched if _names_title(message.subject, job["title"])]
-        if matched and not named and _names_another_job(conn, matched, message.subject):
+        if not named and _names_another_job(conn, matched, message.subject):
             continue
         detail = message.detail()
-        kind = message.kind()
+        kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
         for job in named or matched:
             if detail in seen[job["id"]]:
                 continue

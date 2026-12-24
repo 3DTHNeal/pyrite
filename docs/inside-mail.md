@@ -42,7 +42,7 @@ Claude reads a message's text only in the two cases the prompt names: hiring mai
 | Table | What | For which mail | How long |
 |---|---|---|---|
 | `events` (timeline) | `From <sender> \| Subject: <subject> \| Date: <date>`, from `Message.detail()` | Each match | With the job |
-| `reply_mail` | The kind (rejection or response; blank when there's too little to tell) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
+| `reply_mail` | The kind (rejection or response; blank when the words don't settle it) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
 | `mail_alerts` | Sender, subject, date, reasons, start of the text | Each scam warning | Text cleared after 30 days, or on dismissal |
 | `source_status` | When it ran, whether it worked, the error, the count | Each check | Until the next |
 
@@ -75,12 +75,14 @@ The jobs checked are those you applied to that are still active (`tracked_jobs()
 
 Around that, `record_matches()` adds rules that came from real mistakes. PR #24 fixed a check where every flagged message was a receipt; #121 found order confirmations from an employer that also sells to the public, and one update flagged on every application at a company.
 
-- **Receipts are skipped.** `is_receipt()` drops orders, deliveries and returns (`SHOP_SUBJECT`) unless the subject is about hiring, and whatever [`mailtext.py`](../tools/pyrite/mailtext.py) `reply_kind()` calls a receipt.
+- **Receipts are skipped.** `is_receipt()` drops orders, deliveries and returns (`SHOP_SUBJECT`) unless the subject is about hiring, password resets and sign-in codes, and what [`mailtext.py`](../tools/pyrite/mailtext.py) `reply_kind()` calls a receipt if it came within `RECEIPT_WINDOW` (two days) of when you applied to a job there. A receipt comes by itself, moments after you apply, so later mail in the same words is shown with no label.
 - **Only mail since your last update on that job counts.**
 - **Two roles at one company:** a subject naming one title goes to that one; naming another job there, such as a closed one, to none; otherwise to all, since there's no telling.
 - **Once only:** a job never gets the same line twice.
 
-`reply_kind()` is plain rules, not a model. A rejection's words win over everything, since rejections often thank you for applying. A response's words (interview, phone screen, next steps) beat a receipt's, so mail that's both is shown rather than dropped. A sentence hanging on "if" or "once we" doesn't count, so "if you're selected, we'll schedule an interview" stays a receipt. "Thank you for your interest" is a receipt only when the text is at hand and says neither.
+`reply_kind()` is plain rules, not a model. A rejection's words win over everything, since rejections often thank you for applying. A response's words (interview, phone screen, next steps) beat a receipt's, so mail that's both is shown rather than dropped. A sentence hanging on "if" or "once we" doesn't count, so "if you're selected, we'll schedule an interview" stays a receipt, but "we won't be moving forward, though do apply again if…" still turns you down. Nor does a sentence about every applicant, such as "we regret that we can't reply to each candidate". "Unfortunately" beside a response's words may be a call that has to move, so that mail gets no label. A receipt is a claim that needs its own words: "thank you for applying" isn't one, since most rejections open with it. Whatever is left gets no label.
+
+These rules are held to a table of made-up mails, [`mail_wordings.py`](../tools/tests/mail_wordings.py), with rejections, receipts and responses side by side (#752). Add a wording there, and one it mustn't catch, before changing a rule.
 
 ## What a match does, and why so little
 

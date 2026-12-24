@@ -14,11 +14,12 @@ There are two ways to read the mailbox. IMAP with an app password is the plain o
 
 A match's text is read too, so you can work through the list without opening your mailbox for each one. In the to-do list, **Read its text** opens the start of the email under the line; the job's panel shows it under **Possible reply**. Each one is marked with what it looks like:
 
-- **Looks like a rejection**: it says so in the usual words, such as "unfortunately", "we've decided to move forward with other candidates" or "the position has been filled". The panel offers **Log the rejection**.
-- **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer, or wrote something that's none of these. The panel offers **Log the reply** for a job still marked applied.
-- **Receipts** never reach the list: "thanks for applying", "we've received your application", password resets and sign-in codes. A receipt that promises an interview "if your experience matches" is still a receipt. Words of a rejection or a response win over a receipt's, so mail that's both is shown rather than left out.
+- **Looks like a rejection**: it says so in the usual words, such as "unfortunately", "we've decided to move forward with other candidates" "we won't be moving forward" or "the position has been filled". The panel offers **Log the rejection**.
+- **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer. The panel offers **Log the reply** for a job still marked applied.
+- **No mark**: its words don't settle it, so read it. That includes mail in a language other than English, a receipt that comes more than two days from when you applied, and mail that only thanks you for applying, as most rejections do first.
+- **Receipts** from around the day you applied never reach the list: "we've received your application", "your application is under review". Nor do password resets and sign-in codes, whenever they come. A receipt that promises an interview "if your experience matches" is still a receipt. Words of a rejection or a response win over a receipt's, so mail that's both is shown rather than left out.
 
-The mark comes from plain rules on the subject and text, not from a model, so read the text before you log anything. With only the subject to go on, as with "Thank you for your interest" when the text couldn't be read, there's no mark at all.
+The mark comes from plain rules on the subject and text, not from a model, so read the text before you log anything. It leaves the mark off when it can't tell, since a rejection left out or called a response is worse than a receipt you have to dismiss.
 
 Whoever sent an email wrote every word of it, so its text is treated as hostile:
 
