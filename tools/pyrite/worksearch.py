@@ -235,17 +235,17 @@ def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
     """An interview for each day an employer had rounds, on that day, once it has come: a round with a time today only
     once that time has come, since one later today may yet be called off. A job moved to Interviewing with no round has
     no day on record, so it adds none: `undated()` names it so its round can be added. Rounds at one employer on one
-    day are one interview, as a state counts a contact, whichever of its jobs they're for; a round dated after its job
-    closed never happened. Each lists its rounds, under `rounds`, and goes by the name of the first."""
+    day are one interview, as a state counts a contact, whichever of its jobs they're for; one called off when its job
+    closed never happened (interviews.round_state). Each lists its rounds, under `rounds`, and goes by the name of the
+    first."""
     by_day: dict[tuple[str, date], list[Any]] = {}
-    for row in conn.execute("SELECT r.id, r.at, r.kind, r.with_whom, j.id AS job_id, j.company, j.title, j.status, "
-                            "j.closed_out_at FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"):
-        at = str(row["at"])
-        day = _day(at[:10])
-        closed = _local_day(row["closed_out_at"])
-        if day is None or day > today or (closed is not None and day > closed):
+    for row in conn.execute(interviews.WITH_JOBS):
+        day = _day(str(row["at"])[:10])
+        if day is None or day > today:
             continue
-        if day == today and "T" in at and datetime.fromisoformat(at) > now:
+        state = interviews.round_state(row, now)
+        # One today with no time counts, since it may have been at any time today.
+        if state == interviews.CALLED_OFF or (state == interviews.AHEAD and "T" in row["at"]):
             continue
         by_day.setdefault((_employer(row["company"]), day), []).append(row)
     found = []
@@ -324,6 +324,20 @@ def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
             continue
         if moved and (since is None or moved >= since):
             found.append({"job_id": job["id"], "employer": job["company"], "position": job["title"], "moved": moved.isoformat()})
+    return found
+
+
+def called_off(conn, since: date | None = None, today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The rounds whose day has come, on or after `since`, that aren't counted since their job had closed by then, unless
+    that day at that employer is on record some other way. Only you know whether one was held after all."""
+    today, now = _clock(today, now)
+    counted = {(_employer(item["employer"]), item["day"]) for item in activities(conn, today, now) if item["kind"] in ("interview", "assessment")}
+    found = []
+    for row in conn.execute(interviews.WITH_JOBS):
+        day = _day(str(row["at"])[:10])
+        if (day and (since or day) <= day <= today and interviews.round_state(row, now) == interviews.CALLED_OFF
+                and (_employer(row["company"]), day) not in counted):
+            found.append({"job_id": row["job_id"], "employer": row["company"], "position": row["title"], "day": day.isoformat()})
     return found
 
 
@@ -683,7 +697,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
-        "research": status(), "undated": undated(conn, first),
+        "research": status(), "undated": undated(conn, first), "called_off": called_off(conn, first, today),
         "twice": [[{**item, "day": item["day"].isoformat()} for item in items] for items in twice(conn, today)],
     }
 

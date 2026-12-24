@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import score, store, util, words
+from . import interviews, score, store, util, words
 from .secondcopy import _holds
 
 COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "Reply recorded", "First interview", "Offer", "Closed", "Link")
@@ -63,6 +63,8 @@ def rows(conn, start: date | None = None, end: date | None = None) -> list[dict[
         if applied is None or (start and applied < start) or (end and applied > end):
             continue
         reply, interview, offer, closed = (str(score.parse_date(job[key]) or "") for key in DATES)
+        if not interviews.closing_known(job):
+            closed = ""
         values = (job["company"], job["title"], job["location"], applied.isoformat(), words.status_name(job["status"]),
                   outcome(job), reply, interview, offer, closed, job["url"])
         found.append({name: " ".join(str(value or "").split()) for name, value in zip(COLUMNS, values, strict=True)})

@@ -1835,6 +1835,10 @@ const CLOSED_LABELS = { accepted: "Accepted", rejected: "Rejected", ghosted: "Gh
 // Why a job closed, as noted when it did. A pass with no note of its own falls back to the fit reason, which is often why.
 const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.fit_reason || "" : "");
 
+// The day a job closed. An earlier application added with its outcome has only the day it was sent on record, and its
+// closing is stamped with that, so then it isn't known (interviews.closing_known).
+const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(job.closed_out_at || job.status_changed_at));
+
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
@@ -1852,7 +1856,7 @@ function renderArchive() {
         h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
         h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
-        h("td", { class: "nowrap" }, shortDate(j.closed_out_at || j.status_changed_at)),
+        h("td", { class: "nowrap" }, closedOn(j) || "Not known"),
         h("td", { title: note.length > TABLE_REASON ? note : null }, clip(note, TABLE_REASON)));
     })
       : h("tr", {}, emptyState("tarnished", all.length ? "None match." : "Nothing closed yet.", "td", { colspan: 6 }))));
