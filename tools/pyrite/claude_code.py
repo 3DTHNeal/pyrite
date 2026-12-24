@@ -19,13 +19,13 @@ import tempfile
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import drafthold, launch, runnotes, util, whyfailed
+from . import drafthold, launch, runnotes, store, util, whyfailed
 from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -359,18 +359,48 @@ def own_folder_only(root: Path, folder: str) -> Iterator[Path]:
         yield path
 
 
-def profile_snapshot(root: Path) -> dict[str, bytes]:
-    """Every file under profile/, by its path in the workspace, so a writing run that changed the fact bank is caught
-    before its draft is checked against it, and can say which files changed and what the change lets drafts say."""
-    folder = root / "profile"
-    if not folder.is_dir():
+SEARCH = "profile/search.toml"
+AI_REVIEW_FILES = tuple(f"profile/ai-usage/{name}" for name in ("evidence.md", "review.md", "seal.json", "hidden.json"))
+
+
+def profile_snapshot(root: Path, ai: bool = False, like: Iterable[str] = ()) -> dict[str, bytes | None]:
+    """What a draft is judged by and written from, by path in the workspace, None for a file that isn't there, so a fact
+    bank that changed while Claude wrote is caught before the draft is checked against it, and the change can be told.
+
+    That's each source a verdict's seal records (checks.source_fingerprints), search.toml for its rules, and what every
+    prompt carries of the profile. `ai` adds the AI usage review, for a draft it's a source for. Any other file there,
+    such as an editor's swap file, says nothing of a draft (#778). `like` is an earlier snapshot, for the same files
+    again. Raises store.UnreadableFile for one that's there and can't be read."""
+    paths = list(like)
+    if not paths:
+        guard = _rules(store.source_bytes(root / SEARCH)).get("guard") or {}
+        sources = [*(guard.get("approved_sources") or ()), guard.get("heading_source")]
+        paths = [SEARCH, *PROFILE_FILES, *(str(path) for path in sources if path), *(AI_REVIEW_FILES if ai else ())]
+    return {path: store.source_bytes(root / path) for path in dict.fromkeys(paths)}
+
+
+def _rules(data: bytes | None) -> dict[str, Any]:
+    """search.toml as it's read, or {} for one that can't be."""
+    try:
+        return store.parse_config((data or b"").decode("utf-8"), SEARCH)
+    except ValueError:  # Not UTF-8, or not TOML: store.ConfigError is one too.
         return {}
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
-def profile_changes(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
-    """The files under profile/ added, removed or changed between two snapshots."""
-    return sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+def _depended_on(path: str, data: bytes | None) -> Any:
+    """What a draft takes from one of a snapshot's files: from search.toml the [guard] rules and your name, from the run
+    notes all but My roles, which only says what to lead with, and the whole of any other."""
+    if path == SEARCH and (cfg := _rules(data)):
+        return cfg.get("guard"), (cfg.get("candidate") or {}).get("name")
+    if path == RUN_NOTES and data is not None:
+        return [line for line in runnotes.for_prompt(data.decode("utf-8", errors="replace")).splitlines() if line.strip()]
+    return data
+
+
+def profile_changes(before: dict[str, bytes | None], after: dict[str, bytes | None]) -> list[str]:
+    """The files of two snapshots in which something a draft depends on changed."""
+    return sorted(path for path in before.keys() | after.keys()
+                  if before.get(path) != after.get(path) and _depended_on(path, before.get(path)) != _depended_on(path, after.get(path)))
 
 
 PROFILE_CHANGED = "profile_changed"  # a writing run's problem when profile/ changed under it

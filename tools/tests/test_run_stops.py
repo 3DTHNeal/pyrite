@@ -1,15 +1,18 @@
-"""What a run that ends early says it left: never that nothing was waiting (#780)."""
+"""What stops a writing run before it's done, and what its report says it left (#778, #780): a change to what a draft is
+judged by stops it, no other file or setting does, and a run that ends early never says nothing was waiting."""
 import json
+import shutil
 import subprocess
 import time
 import unittest.mock as mock
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support
 from support import CFG, CONFIDENTIAL, ClaudeRun
 
-from pyrite import claude_code, daily, store
+from pyrite import checks, claude_code, daily, generic, notices, store, tasks
 
 STRONG = '{"fit": "strong", "reason": "Firmware is the core of it."}'
+MY_ROLES = "\n## My roles\n\n### Firmware lead\n\n- **Lead:** Test rigs\n"
 
 
 class Runs(ClaudeRun):
@@ -52,6 +55,169 @@ class Runs(ClaudeRun):
     def report(self):
         row = self.conn.execute("SELECT body, named FROM briefings ORDER BY id DESC").fetchone()
         return (row["body"], json.loads(row["named"])) if row else (None, None)
+
+    def edit(self, name, change):
+        path = self.root / "profile" / name
+        path.write_text(change(path.read_text(encoding="utf-8") if path.exists() else ""), encoding="utf-8")
+
+
+# Files and settings no draft is judged by, each as (what it is, the file under profile/, what the save does to it).
+HARMLESS = (
+    ("a notification setting", "search.toml", lambda text: text + "\n[notifications]\nready = false\n"),
+    ("how many postings are judged a day", "search.toml", lambda text: text.replace("triage_per_day = ", "triage_per_day = 1")),
+    ("a comment and the order of a line", "search.toml", lambda text: "# My search\n" + text),
+    ("a Mac's folder settings", ".DS_Store", lambda _: "Bud1"),
+    ("a vim swap file", ".facts.md.swp", lambda _: "b0VIM"),
+    ("a Word lock file", "~$facts.md", lambda _: "owner"),
+    ("the copy from before a save", "facts.previous.md", lambda _: "old"),
+    ("a note of yours", "ideas.md", lambda _: "Ask about the lab."),
+    ("the Workday sheet", "workday-paste.md", lambda text: text + "\nPhone\n"),
+    ("a role's picks on My roles", "run-notes.md", lambda text: text + MY_ROLES),
+    ("the AI usage review, for a job that asks for no AI", "ai-usage/review.md", lambda text: text + "\n"),
+)
+# What a draft is judged by, or written from.
+HARMFUL = (
+    ("a fact", "facts.md", lambda text: text + "\n- Shipped a fleet dashboard.\n"),
+    ("an approved term", "approved-terms.txt", lambda text: text + "\nZanzibarScript\n"),
+    ("the resume headings are matched to", "resume.md", lambda text: text + "\n- One more.\n"),
+    ("the run notes", "run-notes.md", lambda text: "Lead with the firmware.\n" + text),
+    ("a pattern under [guard]", "search.toml", lambda text: text.replace("forbidden = [", "forbidden = ['Quillfish', ")),
+    ("the name a resume opens with", "search.toml", lambda text: text.replace(f"name = \"{CFG['candidate']['name']}\"", 'name = "Sam Ito"')
+     .replace(f"name = '{CFG['candidate']['name']}'", "name = 'Sam Ito'")),
+    ("a search.toml that can't be read any more", "search.toml", lambda text: text + "\n[[[\n"),
+)
+
+
+class WhatStopsARun(Runs):
+    def test_a_file_or_setting_no_draft_is_judged_by_doesnt_stop_it(self):
+        for what, name, change in HARMLESS:
+            with self.subTest(what):
+                before = claude_code.profile_snapshot(self.root)
+                kept = {path: path.read_bytes() for path in (self.root / "profile").rglob("*") if path.is_file()}
+                self.edit(name, change)
+                self.assertNotEqual({path: path.read_bytes() for path in (self.root / "profile").rglob("*") if path.is_file()}, kept)
+                self.assertEqual(claude_code.profile_changes(before, claude_code.profile_snapshot(self.root, like=before)), [])
+
+    def test_what_a_draft_is_judged_by_does(self):
+        for what, name, change in HARMFUL:
+            with self.subTest(what):
+                path = self.root / "profile" / name
+                was = path.read_bytes()
+                before = claude_code.profile_snapshot(self.root)
+                self.edit(name, change)
+                self.assertNotEqual(path.read_bytes(), was)
+                self.assertEqual(claude_code.profile_changes(before, claude_code.profile_snapshot(self.root, like=before)), [f"profile/{name}"])
+                path.unlink()
+                self.assertEqual(claude_code.profile_changes(before, claude_code.profile_snapshot(self.root, like=before)), [f"profile/{name}"])
+                path.write_bytes(was)
+
+    def test_every_source_a_verdict_seals_is_one_that_stops_a_run(self):
+        # The seal's list and this one mustn't part: what outdates a finished draft is what stops one being written.
+        (self.root / "extra.md").write_text("- Ran the lab.\n", encoding="utf-8")
+        self.edit("search.toml", lambda text: text.replace("approved_sources = [", "approved_sources = [\n  'extra.md',\n  'profile/gone.md',"))
+        cfg = store.read_config(self.root / "profile" / "search.toml")
+        with checks.judged_in(self.root):
+            sealed = set(checks.source_fingerprints(cfg)) - {checks.GUARD_KEY, checks.CHECKER_KEY}
+        self.assertLess({"extra.md", "profile/gone.md"}, sealed)
+        before = claude_code.profile_snapshot(self.root)
+        self.assertLessEqual(sealed, set(before))
+        (self.root / "extra.md").write_text("- Ran the lab for ten years.\n", encoding="utf-8")
+        (self.root / "profile" / "gone.md").write_text("- Back.\n", encoding="utf-8")
+        self.assertEqual(claude_code.profile_changes(before, claude_code.profile_snapshot(self.root, like=before)), ["extra.md", "profile/gone.md"])
+
+    def test_the_ai_usage_review_stops_only_a_draft_it_is_a_source_for(self):
+        before = claude_code.profile_snapshot(self.root, ai=True)
+        (self.root / "profile" / "ai-usage" / "hidden.json").write_text('{"hidden": ["a"]}', encoding="utf-8")
+        self.assertEqual(claude_code.profile_changes(before, claude_code.profile_snapshot(self.root, like=before)),
+                         ["profile/ai-usage/hidden.json"])
+
+        def hide(kind, n):
+            if kind == "tailor":
+                (self.root / "profile" / "ai-usage" / "hidden.json").write_text(f'{{"hidden": ["b{n}"]}}', encoding="utf-8")
+        self.claude_says(hide)
+        self.run_it()
+        self.assertEqual(self.statuses(), ["ready"] * 3)
+        self.postings = [self.add(source_id="ai", company="Quill", title="AI Engineer", score=90, description="You will build with LLMs daily.")]
+        self.conn.commit()
+        with self.assertRaises(daily.ProfileChanged):
+            self.run_it()
+
+    def test_a_run_goes_on_through_a_setting_a_swap_file_and_a_folder_opened(self):
+        def busy(kind, n):
+            if kind == "tailor":
+                for name, change in ((".DS_Store", lambda _: str(n)), (".facts.md.swp", lambda _: str(n)),
+                                     ("search.toml", lambda text: text + f"\n[notifications{n}]\nready = false\n")):
+                    self.edit(name, change)
+        self.claude_says(busy)
+        said = self.run_it()
+        self.assertEqual(self.statuses(), ["ready"] * 3)
+        self.assertIn("3 resumes are ready", said)
+
+    def test_a_generic_resume_goes_on_too_and_still_stops_for_a_fact(self):
+        self.claude_says(lambda kind, n: self.edit(".DS_Store", lambda _: "Bud1"))
+        self.assertTrue(generic.write(self.conn, self.cfg, None, "claude", time.monotonic() + 3600)["ok"])
+        self.claude_says(lambda kind, n: self.edit("facts.md", lambda text: text + "\n- Led 40 people.\n"))
+        with self.assertRaises(daily.ProfileChanged):
+            generic.write(self.conn, self.cfg, None, "claude", time.monotonic() + 3600)
+
+    def test_a_changed_fact_stops_the_run_and_its_report_says_what_it_did(self):
+        def second(kind, n):
+            if (kind, n) == ("tailor", 2):
+                self.edit("facts.md", lambda text: text + "\n- Shipped a fleet dashboard.\n")
+        self.claude_says(second)
+        task = tasks.begin(self.conn, tasks.CLAUDE)
+        with mock.patch.object(daily, "find_claude", return_value="claude"), mock.patch.object(notices, "after_task"):
+            self.assertFalse(tasks.run(self.conn, self.cfg, task))
+        # The status line still offers to say the change was yours.
+        self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["problem"]["kind"], claude_code.PROFILE_CHANGED)
+        self.assertEqual(self.statuses(), ["ready", "shortlisted", "shortlisted"])
+        body, named = self.report()
+        self.assertTrue(body.startswith("profile/facts.md changed while Claude was writing the Firm1 draft, so the run stopped and that "
+                                        "draft went back as it was; 2 drafts wait for the next run."), body)
+        self.assertIn("Judged 3 new postings: 3 strong", body)
+        self.assertIn("1 resume is ready: Firm0 (Principal Firmware Engineer).", body)
+        self.assertNotIn("Nothing was waiting", body)
+        self.assertEqual(named["jobs"], {str(self.postings[0]): "ready"})
+        self.assertIn("1 draft ready", named["said"])
+
+    def test_a_draft_that_had_passed_when_a_fact_changed_is_reported_ready(self):
+        # The change comes while Claude clears the passing draft's warnings, so that draft goes back and stands.
+        dashed = self.draft + "\n- Cut the build \u2014 and the wait.\n"
+        self.claude_says(lambda kind, n: self.edit("facts.md", lambda text: text + "\n- Led 40 people.\n") if (kind, n) == ("tailor", 2) else None,
+                         drafts=[dashed, self.draft])
+        with self.assertRaises(daily.ProfileChanged):
+            self.run_it()
+        self.assertEqual(self.statuses(), ["ready", "shortlisted", "shortlisted"])
+        body, named = self.report()
+        self.assertIn("1 resume is ready: Firm0", body)
+        self.assertIn("; 2 drafts wait for the next run.", body)
+        self.assertEqual(list(named["jobs"]), [str(self.postings[0])])
+
+    def test_a_fact_bank_that_cant_be_read_any_more_leaves_a_report_too(self):
+        def saved_as_utf16(kind, n):
+            if (kind, n) == ("tailor", 2):
+                path = self.root / "profile" / "facts.md"
+                path.write_bytes(path.read_text(encoding="utf-8").encode("utf-16"))
+        self.claude_says(saved_as_utf16)
+        with self.assertRaises((daily.ProfileChanged, store.UnreadableFile)):
+            self.run_it()
+        self.assertIn("1 resume is ready: Firm0", self.report()[0])
+        shutil.copy(support.WORKSPACE / "profile" / "facts.md", self.root / "profile" / "facts.md")
+
+        real = store.source_bytes
+
+        def locked(path):
+            if path.name == "facts.md" and self.asked.count("tailor") >= 4:
+                raise store.unreadable(path, PermissionError(13, "in use"))
+            return real(path)
+        self.claude_says()
+        with mock.patch.object(store, "source_bytes", side_effect=locked), mock.patch.object(checks, "source_bytes", side_effect=locked), \
+                self.assertRaises(store.UnreadableFile):
+            self.run_it()
+        body, _ = self.report()
+        self.assertIn("facts.md can't be read", body)
+        self.assertIn("1 resume is ready: Firm1", body)
+        self.assertIn("1 draft waits for the next run", body)
 
 
 class OutOfTime(Runs):
