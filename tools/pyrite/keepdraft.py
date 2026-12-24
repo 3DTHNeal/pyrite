@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -105,8 +106,9 @@ class Kept:
     """The files a run may change, as they were before it: the text, on disk too, and the documents built from it."""
 
     def __init__(self, folder: Path, names: tuple[str, ...], documents: tuple[str, ...], files: list[Path],
-                 was: dict[Path, bytes]) -> None:
+                 was: dict[Path, bytes], key: str) -> None:
         self.folder, self.names, self.documents, self.files, self.was = folder, names, documents, files, was
+        self.key = key  # The record's own, which says whether the one on disk is still this one's.
         self.refused: list[str] = []
 
     def put_back(self) -> list[str]:
@@ -185,9 +187,9 @@ def _keep(conn, folder: Path, names: tuple[str, ...], verdict: str, job_id: int 
         if path.name in names:
             util.write_bytes_atomic(_copy(folder, digests[path.name]), data)
     job = store.get_job(conn, job_id) if job_id is not None else None
-    pid = os.getpid()
+    pid, key = os.getpid(), uuid.uuid4().hex
     _write(folder, {
-        "pid": pid, "pid_started": launch.process_started(pid), "since": store.now(), "claude": None,
+        "key": key, "pid": pid, "pid_started": launch.process_started(pid), "since": store.now(), "claude": None,
         "names": list(names), "files": digests,
         # What the run knows it wrote. None while Claude, with tools of its own, may have written anything.
         "wrote": None if tools else {}, "until": (datetime.now(UTC) + CALL_ENDS).isoformat(),
@@ -200,7 +202,7 @@ def _keep(conn, folder: Path, names: tuple[str, ...], verdict: str, job_id: int 
         for path in (folder / KEPT).iterdir():
             if path.name not in keep:
                 path.unlink(missing_ok=True)
-    return Kept(folder, names, documents, files, was)
+    return Kept(folder, names, documents, files, was, key)
 
 
 @contextmanager
@@ -386,7 +388,8 @@ def _mend(conn, folder: Path, job_id: int | None, verdict: Callable[[], str], ke
         if data is not None:
             _aside(folder, name, data)
         pipeline._restore(folder / name, copies.get(name))
-    if kept is not None:
+    # The record on disk may be of a pass inside this block, stopped as it began: what stands then is what it copied, not this.
+    if kept is not None and kept.key == record.get("key"):
         kept.put_back()
     if judged and job:
         _verdict_back(conn, job, folder, record)

@@ -437,6 +437,27 @@ class ACopyOfTheDatabasePutBack(Stopping):
                 self.assertSettled()
 
 
+class StoppedAsAClearingPassBegins(Stopping):
+    def test_the_rewrite_that_passed_stays_with_its_verdict(self):
+        # The clearing pass's record is the one on disk, and the rewrite's block is the one that hears the stop.
+        self.pass_it()
+        rewrite, real, records = self.draft + DASHED, keepdraft._keep, []
+        refresh.begin(self.conn, self.job)
+        self.claude(rewrite)
+
+        def keep(*args):
+            kept = real(*args)
+            records.append(kept)
+            if len(records) == 2:
+                raise SystemExit(143)
+            return kept
+        with mock.patch.object(keepdraft, "_keep", keep), self.assertRaises(SystemExit):
+            refresh.run(self.conn, CFG, self.job, claude="claude")
+        self.assertReady(rewrite)
+        self.assertEqual(self.said()[-1], (refresh.DONE, "Rewrote the resume."))
+        self.assertSettled()
+
+
 class CheckedAgainAfterAKill(Stopping):
     """A ready draft whose pass to clear warnings was killed before Claude changed anything, then checked by itself."""
 
