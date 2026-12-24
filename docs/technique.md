@@ -53,6 +53,8 @@ The rules behind that, in the order a draft meets them:
 | Named skills | On a resume, a capitalized term or acronym that no source uses. | `Kubernetes` |
 | Links, blanks | Any address the sources don't write, and any unfilled placeholder. | `bit.ly/...`, `[x%]` |
 
+A true line credited to the wrong employer is only warned about. The record gives each bullet and number the employer it stands under, and a draft that puts one under another, or names another in its sentence, gets a warning that names both. It catches a line the record holds nearly word for word, or a number the record gives one employer alone. It doesn't catch a line reworded past recognition, a fact the record puts under no employer, or a line moved between two roles at one employer, so read those yourself.
+
 Two choices do most of the work. The text is read the way a person would see it before anything is matched, so a name can't hide behind formatting or a borrowed alphabet. And a gap may be named only to deny it: "I have not worked under that standard" passes, and "led it with no delays" does not. That lets a letter be honest about what the candidate hasn't done without opening a door.
 
 ## Measure the gate

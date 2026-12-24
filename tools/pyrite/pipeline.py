@@ -685,7 +685,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                      job["source_key"], job["source_id"], rebuilding=True, sent=False)
+                                      job["source_key"], job["source_id"], rebuilding=True, sent=False, location=job["location"] or "")
     if report["ok"]:
         names, author = document_names(cfg, job["company"]), cfg["candidate"]["name"]
         paper = cfg.get("documents", {}).get("paper", "letter")
@@ -715,7 +715,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
             report = edited_since(report, checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                                                   job["source_key"], job["source_id"], sent=False))
+                                                                   job["source_key"], job["source_id"], sent=False, location=job["location"] or ""))
     if not _keep_verdict(conn, job_id, folder, report, count_try):
         return _frozen(get_job(conn, job_id))
     return report
@@ -829,7 +829,7 @@ def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
         return None
     folder = store.ROOT / row["app_folder"]
     report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
-                                      row["source_key"], row["source_id"], sent=False)
+                                      row["source_key"], row["source_id"], sent=False, location=row["location"] or "")
 
     def as_read(now) -> bool:
         return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])

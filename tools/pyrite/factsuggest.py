@@ -135,34 +135,13 @@ DENIERS = [r"\b(?:not|never|no|without|cannot|yet\s+to)\b", r"n['’]t\b"]
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n(?!\s*[a-z])")
 SENTENCE_REACH = 600
 WORD = re.compile(r"[A-Za-z][\w'’-]*")
-# Verbs a fact often opens with whose past isn't the verb with an ending.
-PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "ran": "run", "made": "make", "taught": "teach",
-        "brought": "bring", "took": "take", "taken": "take", "gave": "give", "given": "give", "held": "hold", "grew": "grow",
-        "grown": "grow", "drove": "drive", "driven": "drive", "chose": "choose", "chosen": "choose", "sold": "sell", "won": "win",
-        "found": "find", "oversaw": "oversee", "overseen": "oversee", "began": "begin", "kept": "keep", "spoke": "speak",
-        "did": "do", "done": "do", "got": "get", "bought": "buy", "sped": "speed"}
+_root = checks._root
 # What may stand between two figures that one line goes from and to: "9 days to 4", "4 days from 9", "9 days down to under 4".
 TO = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?\s+(?:down\s+|up\s+)?to(?:\s+(?:about|around|under|over|just))?\s+[$£€]?|\s*(?:→|->)\s*[$£€]?", re.I)
 FROM = re.compile(r"(?:\s+[a-z%][\w%-]*){0,3}?,?\s+(?:down\s+|up\s+)?from(?:\s+(?:about|around|under|over|just))?\s+[$£€]?", re.I)
 DENIED = "Check this one: your words may say you didn't do it."
 NOT_YOURS = "Check this one: your words may say someone else did it."
 SWAPPED = "Check this one: its two numbers may be the wrong way round."
-
-
-def _root(word: str) -> str:
-    """A word without its ending, so "built", "building" and "build" are one, and "managed" and "managing"."""
-    word = word.lower().replace("’", "'")
-    word = PAST.get(word, word)
-    if len(word) > 4 and word.endswith("ing"):
-        word = word[:-3]
-    elif len(word) > 3 and word.endswith("ed"):
-        word = word[:-2]
-    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-        word = word[:-1]
-    if len(word) > 3 and word[-1] == word[-2]:
-        word = word[:-1]
-    word = word[:-1] if len(word) > 3 and word.endswith("e") else word
-    return word[:-1] + "i" if word.endswith("y") else word
 
 
 def _changes(text: str) -> set[tuple[str, str]]:
