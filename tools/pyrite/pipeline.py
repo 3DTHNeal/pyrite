@@ -124,13 +124,13 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
     then near deadlines, then the best ones near home, up to half the run's places, then the rest by priority. Points
     alone can't promise a local posting a place, since a fresh remote one gains more for its age (#756). Half is the
     least they get, never the most: more of them can come in by priority, and places they don't need go to the rest.
-    The kept ones come straight after the first, so a run cut short still reaches them. Each has `kept_near`, for the
-    field report to count. With `near_points` at 0, none is kept."""
+    The kept ones come straight after the first, so a run cut short still reaches them. With `near_points` at 0, none
+    is kept."""
     line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
     first = [job for job in line if _yours(job) or job["decide_soon"]]
     rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
     share = near_places(cfg, places)
-    kept = [{**job, "kept_near": True} for job in rest if job["location_kind"] == "local"][:share]
+    kept = [job for job in rest if job["location_kind"] == "local"][:share]
     held = {job["id"] for job in kept}
     return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
 

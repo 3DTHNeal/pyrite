@@ -111,20 +111,31 @@ class Report(NearBase):
     def answer(self, cmd, input=None, **kw):
         return subprocess.CompletedProcess(cmd, 0, stdout=self.reply, stderr="")
 
-    def test_the_field_report_says_how_many_were_near_home(self):
+    def test_the_field_report_says_how_many_were_in_your_area(self):
         self.probe()
         cfg = config(triage_per_day=20)
-        self.assertIn("Of those, 6 were near home, in the places kept for jobs there.", daily.run(self.conn, cfg, claude="claude"))
-        self.assertNotIn("near home", daily.run(self.conn, cfg, claude="claude"))  # None are left.
+        self.assertIn("Of those, 6 were in your area.", daily.run(self.conn, cfg, claude="claude"))
+        self.assertNotIn("in your area", daily.run(self.conn, cfg, claude="claude"))  # None are left.
+
+    def test_it_counts_every_one_judged_whatever_gave_it_its_place(self):
+        # Eight local ones and eight places: four kept, the rest in by Priority, a pick or a deadline. It said four.
+        soon = f"Applications close {(date.today() + timedelta(days=2)).isoformat()}. Firmware."
+        for n in range(6):
+            self.post(f"near{n}")
+        self.post("picked", priority=1)
+        self.post("closing", description=soon)
+        self.assertIn("Of those, 8 were in your area.", daily.run(self.conn, config(triage_per_day=8), claude="claude"))
+        self.post("last")
+        self.assertIn("Of those, 1 was in your area.", daily.run(self.conn, config(triage_per_day=8), claude="claude"))
 
     def test_it_says_nothing_with_the_setting_at_0(self):
         self.probe()
-        self.assertNotIn("near home", daily.run(self.conn, config(0, triage_per_day=20), claude="claude"))
+        self.assertNotIn("in your area", daily.run(self.conn, config(0, triage_per_day=50), claude="claude"))
 
     def test_it_counts_only_the_ones_a_cut_run_reached(self):
         self.probe()
         said = daily.run(self.conn, config(triage_per_day=20, max_calls=4), claude="claude")
-        self.assertIn("Of those, 4 were near home, in the places kept for jobs there.", said)
+        self.assertIn("Of those, 4 were in your area.", said)
 
 
 class Setting(SettingsBase):

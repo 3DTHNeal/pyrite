@@ -483,14 +483,15 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
     as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
     run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
-    it judged in the places kept for jobs near home (#756)."""
+    of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
+    there adds (#756)."""
     parts = []
     total = sum(judged.values())
     if total:
         parts.append(f"Judged {_count(total, 'new posting')}: {judged['strong']} strong, {judged['good']} good, "
                      f"{judged['stretch']} a stretch and {judged['skip']} skipped.")
         if near:
-            parts.append(f"Of those, {near} {'was' if near == 1 else 'were'} near home, in the places kept for jobs there.")
+            parts.append(f"Of those, {near} {'was' if near == 1 else 'were'} in your area.")
     elif not unjudged and not held_back:
         parts.append("No new postings to judge.")
     if unjudged:
@@ -649,7 +650,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             worked += 1
         if fit:
             judged[fit] += 1
-            near += bool(job.get("kept_near"))
+            near += job["location_kind"] == "local" and signals.near_points(cfg) > 0
         else:
             unjudged += 1
 
