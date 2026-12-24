@@ -2,7 +2,7 @@
 import re
 from typing import Any
 
-from .. import factsdoc, nearfact
+from .. import factsdoc, nearfact, runnotes
 from ..steps import Draft, Plan, _fact_notes, _list, _one_line, _section_end, drafter, view_part
 
 WORDING = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+\*\*Wording:?\*\*:?")
@@ -42,7 +42,7 @@ def _add_wording(text: str, rules: list[str]) -> str:
                 end += 1
             doc.insert(end, [f"{match['indent']}  - {rule}" for rule in rules])
             return doc.render()
-    doc.insert(len(doc.lines), ["- **Wording:**", *(f"  - {rule}" for rule in rules)])
+    runnotes.append(doc, ["- **Wording:**", *(f"  - {rule}" for rule in rules)])
     return doc.render()
 
 

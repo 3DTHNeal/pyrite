@@ -265,7 +265,7 @@ class FirstRun(unittest.TestCase):
 
         self.browse(look)
 
-    UNTOUCHED = {"import_facts", "interview", "offlimits", "skills", "blocked", "gaps", "coverage", "generic", "ai_usage"}
+    UNTOUCHED = {"import_facts", "interview", "offlimits", "skills", "blocked", "gaps", "coverage", "my_roles", "generic", "ai_usage"}
 
     def test_nothing_optional_is_set_until_its_been_used(self):
         # #537: green means done, so an untouched section that says "set" is one people skip.

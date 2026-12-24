@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, myroles, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -359,6 +359,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", unusable: boo
         text += claude_code.files_section(ROOT, folder, given)
         today = date.today()
         text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
+    text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
     posting = job["description"] or checks.saved_posting(ROOT / folder)
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)

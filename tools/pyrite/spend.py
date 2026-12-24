@@ -58,6 +58,7 @@ ACTIONS: dict[str, Action] = {
     "worksearch": Action((worksearch.KIND,), 1, _WEB),
     "fact_import": Action(("fact_import",), 1, "one, with no tools"),
     "fact_interview": Action(("fact_interview",), 1, "one, with no tools"),
+    "role_picks": Action(("role_picks",), 1, "one, with no tools"),
 }
 
 
