@@ -257,7 +257,7 @@ function companyParts(c) {
   return parts;
 }
 
-const jobOutcome = (job) => (job.encouraged && job.status === "rejected" ? "Rejected, but encouraged" : CLOSED_LABELS[job.status]);
+const jobOutcome = (job) => (job.encouraged && job.status === "rejected" ? "Rejected, but encouraged" : job.left_out ? "Left out" : CLOSED_LABELS[job.status]);
 
 function companyJob(job, ids, bits) {
   return h("li", { class: `company-job${job.status === "new" && !job.seen && !job.posting_closed_at ? " unseen" : ""}`, "data-id": job.id },
@@ -292,10 +292,10 @@ function renderCompany(c) {
   if (!c) return void fill(root);
   const parts = companyParts(c);
   const goneKey = `${c.key}|gone`;
-  const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed or taken down (${parts.gone.length})`));
+  const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed${parts.gone.some((job) => job.left_out) ? ", left out" : ""} or taken down (${parts.gone.length})`));
   const drawGone = () => { if (gone.open && gone.children.length === 1) gone.append(goneList()); };
   const goneList = () => h("ul", { class: "company-jobs" }, parts.gone.map((job) => companyJob(job, parts.gone.map((j) => j.id),
-    [job.status === "new" ? "Posting came down" : CLOSED_LABELS[job.status], shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
+    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
   gone.addEventListener("toggle", () => {
     if (gone.open) companyOpened.add(goneKey);
     else companyOpened.delete(goneKey);

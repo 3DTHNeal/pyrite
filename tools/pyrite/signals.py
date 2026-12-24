@@ -78,7 +78,7 @@ def _recent(first_seen: str | None, today: date) -> bool:
 
 def context(conn, cfg: dict[str, Any], today: date) -> Context:
     rows = [{**dict(row), "comp": comp_for(dict(row)), "level": pay.level(row["title"], cfg)}
-            for row in conn.execute("SELECT title, track, location_kind, first_seen, comp, description FROM jobs")]
+            for row in conn.execute("SELECT title, track, location_kind, first_seen, comp, description FROM jobs WHERE left_out IS NULL")]
     local = Counter(row["track"] for row in rows if row["location_kind"] == "local" and row["track"] and _recent(row["first_seen"], today))
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None

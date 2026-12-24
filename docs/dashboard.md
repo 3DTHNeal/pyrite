@@ -62,7 +62,7 @@ The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md)
 | Ready to send | Nuggets | Drafts that passed the assay and are ready to send |
 | Prospects | | New postings you haven't judged yet |
 | Companies | | The employers interested in you and the ones you're interested in, with what's new and what's been done at each ([Companies](#companies)) |
-| Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
+| Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down, and prospects [your filters left out](profile.md#rescore-now), which **Left out by your filters** shows apart. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
 | Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
 | Fact check | Assay | The checker that decides whether a draft is ready |
@@ -327,7 +327,7 @@ Once you've accepted one, the page shows the offer you took, with its terms and 
 
 The list starts with the companies you've applied to most. Search it by name, keep only those you've sent a number of applications to, or sort by what's new, by last contact or by name. Beside **Companies** in the rail is how many postings you haven't looked at yet at companies one of you is interested in.
 
-Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
+Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
 
 ### When a company is interested in you
 

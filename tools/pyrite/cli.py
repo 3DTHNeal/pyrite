@@ -84,10 +84,15 @@ def cmd_discover(args, conn):
     # A task the schedule set up by hand may run discover as its pan, so a pause holds it too.
     if _held(args, conn, pan=True):
         return
-    from . import mail
+    from . import mail, tasks
 
     started, cfg = store.now(), load_config()
-    stats = discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg, max_minutes=args.max_minutes)
+    try:
+        with stop_on_signals():
+            stats = tasks.discover_now(conn, cfg, lambda: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
+                                                                       max_minutes=args.max_minutes))
+    except tasks.Refused as err:
+        sys.exit(str(err))
     # The dashboard's own board check settles these after it reads mail. This one reads none, so their line says so.
     stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     new_ids = stats.pop("new_ids")
@@ -102,11 +107,19 @@ def cmd_discover(args, conn):
 
 @_with_db
 def cmd_rescore(args, conn):
-    result = discover.rescore(conn)
+    from . import backup, tasks
+
+    try:
+        with stop_on_signals():
+            result = tasks.rescore(conn, load_config())
+    except tasks.Refused as err:
+        sys.exit(str(err))
     if _as_json(args):
         _print_json(result)
     else:
         print(words.rescore(result))
+        if result["backup"]:
+            print(f"The database from before is in {backup.FOLDER.as_posix()}/{result['backup']['name']}.")
 
 
 @_with_db
@@ -1096,7 +1109,7 @@ def cmd_status(args, conn):
         if len(taking) > 1:
             sys.exit("You can take only one offer. Give the number of the one you took.")
     # One already there is said and left alone, so a second run doesn't log the move again or move its dates.
-    there = {job_id for job_id, job in before.items() if job["status"] == args.status}
+    there = {job_id for job_id, job in before.items() if job["status"] == args.status and not job["left_out"]}
     for job_id in dict.fromkeys(args.id):
         if job_id not in there:
             try:
@@ -1319,6 +1332,8 @@ def cmd_add(args, conn):
             description = found["description"]
             args.location = args.location or found["location"]
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+    tracked = tracked_by_url(conn, args.url) if args.url else None
+    was_out = bool(tracked and get_job(conn, tracked["id"])["left_out"])
     try:
         job_id = add_manual_job(conn, load_config(), args.company, args.title, args.url, args.location, description,
                                 anyway=args.anyway)
@@ -1329,7 +1344,8 @@ def cmd_add(args, conn):
     conn.commit()
     if job_id <= newest:  # It was tracked already, so it came back as it was.
         job = get_job(conn, job_id)
-        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {words.status_name(job['status'])}. Nothing was changed.")
+        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {words.status_name(job['status'])}. "
+              + ("Your filters had left it out, so it's back." if was_out else "Nothing was changed."))
         return
     print(f"Job {job_id}: {args.company.strip()}, {args.title.strip()}. `pyrite folder {job_id}` makes its application folder.")
 

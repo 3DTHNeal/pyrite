@@ -273,6 +273,8 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     folder = ROOT / job["app_folder"] if job["app_folder"] else None
     drafted = bool(folder and (folder / DRAFT).exists())
     if not job["applied_at"]:  # Nothing was sent, so the reason is where the job is, and what to press (#500).
+        if job["left_out"]:
+            return "Your filters left this job out. Use Undo pass first."
         if job["status"] == "passed":
             return "You passed on this job. Use Undo pass or Reopen first."
         if job["status"] not in store.ACTIVE:

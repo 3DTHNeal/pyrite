@@ -92,13 +92,12 @@ class RescoreNow(unittest.TestCase):
             status, done = self.post()
         self.assertEqual(status, 200, done)
         # The counts it reports are what `rescore` did, and what the database now holds.
-        self.assertEqual({key: done[key] for key in ("kept", "dropped", "held", "removed")}, returned[0])
-        self.assertEqual(returned[0], {"kept": 1, "dropped": 1, "held": 1, "removed": ["Acme: Principal Firmware Engineer (location)"]})
-        self.assertEqual(self.jobs(), ["1", "3"])  # The untouched remote one went; the one with a note stayed.
-        with closing(sqlite3.connect(self.db)) as conn:
-            self.assertEqual(conn.execute("SELECT source_id, reason FROM rejected").fetchall(), [("2", "location")])
-        self.assertIn("dropped 1 that no longer pass", done["said"])
-        # The copy was made before anything was dropped, so it still has all three.
+        self.assertEqual({key: done[key] for key in returned[0]}, returned[0])
+        self.assertEqual(returned[0], {"kept": 1, "dropped": 1, "held": 1, "back": 0, "removed": ["Acme: Principal Firmware Engineer (location)"]})
+        with closing(sqlite3.connect(self.db)) as conn:  # The untouched remote one is left out; the one with a note stayed.
+            self.assertEqual(conn.execute("SELECT source_id, status, left_out FROM jobs ORDER BY source_id").fetchall(),
+                             [("1", "new", None), ("2", "passed", "location"), ("3", "new", None)])
+        self.assertIn("left out 1 that no longer pass", done["said"])
         copies = self.copies()
         self.assertEqual(len(copies), 1)
         self.assertEqual(done["backup"]["name"], copies[0]["name"])
@@ -109,7 +108,7 @@ class RescoreNow(unittest.TestCase):
         with closing(store.connect()) as conn:
             self.assertIsNone(discover.rescore_if_outdated(conn, NO_REMOTE))
 
-    def test_a_pans_own_rescore_backs_up_first_when_it_drops_anything(self):
+    def test_a_pans_own_rescore_backs_up_first(self):
         with closing(store.connect()) as conn:
             done = discover.rescore_if_outdated(conn, NO_REMOTE)
         assert done is not None
@@ -117,13 +116,6 @@ class RescoreNow(unittest.TestCase):
         self.assertEqual((done["dropped"], done["backup"]), (1, copies[0]["name"]))
         self.assertEqual(self.jobs(self.root / "data" / "backups" / copies[0]["name"]), ["1", "2", "3"])
         self.assertIn(f"data/backups/{copies[0]['name']}", discover.rescore_summary(done))
-
-    def test_a_pans_own_rescore_that_drops_nothing_makes_no_copy(self):
-        loose = {**CFG, "run": {**CFG.get("run", {}), "min_score": -999}}
-        with closing(store.connect()) as conn:
-            done = discover.rescore_if_outdated(conn, loose)
-        assert done is not None
-        self.assertEqual((done["dropped"], done["backup"], self.copies()), (0, None, []))
 
     def test_a_pan_puts_off_its_rescore_when_no_copy_can_be_made(self):
         with closing(store.connect()) as conn, \

@@ -333,10 +333,10 @@ class ReadAgain(WithPlaces):
         store.set_meta(self.conn, store.SCORING_VERSION, str(score.AREA_VERSION - 1))
         store.set_meta(self.conn, discover.LEFT_OUT_SETTINGS, score.settings_used(cfg))
         self.left_out(*self.ROWS)
-        discover.rescore(self.conn, cfg)
+        discover._read_newer_scoring(self.conn, cfg)
         self.assertEqual(self.still_out(), {"Accountant Madison, WI", "Senior AI Engineer Austin, TX"})
         self.left_out(self.ROWS[0])
-        discover.rescore(self.conn, cfg)
+        discover._read_newer_scoring(self.conn, cfg)
         self.assertIn("AI Engineer Middleton, WI", self.still_out())
 
     def test_naming_a_city_reads_its_postings_again(self):

@@ -620,9 +620,9 @@ function renderSweep() {
     // A save that widened a filter brings back what it now lets in, which this check read again.
     if (run.stats.read_untitled) parts.push(`${plural(run.stats.read_untitled, "posting")} left out before Pyrite kept titles ${run.stats.read_untitled === 1 ? "was" : "were"} read again, so today's filters judged ${run.stats.read_untitled === 1 ? "it" : "them"}.`);
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
-    // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
+    // A sweep after an update that changed scoring rescores prospects first. What that left out is named, and is under Closed.
     const r = run.stats.rescored;
-    if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} dropped: ${r.removed.join("; ")}` : ""}.`);
+    if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""}.`);
   } else {
     parts.push("The boards haven't been checked yet.");
   }
@@ -1863,7 +1863,8 @@ function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
-  const rows = all.filter((j) => (!outcome || j.status === outcome)
+  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815).
+  const rows = all.filter((j) => (!outcome || (j.left_out ? "left_out" : j.status) === outcome)
     && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
@@ -5796,7 +5797,7 @@ async function openJob(id, list, advance = false, still = () => true) {
   const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
-  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : statusName(job.status);
+  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : jobStatus(job);
   const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
@@ -6267,6 +6268,8 @@ const statusName = (status) => {
   if (column) return column.title;
   return status === "new" ? "Prospect" : capitalized(String(status || "").replaceAll("_", " "));
 };
+const LEFT_OUT = "Left out by your filters";
+const jobStatus = (job) => (job.left_out ? LEFT_OUT : statusName(job.status));
 
 // What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
 // When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
@@ -6302,7 +6305,7 @@ function paletteEntries() {
   (state.companies || []).forEach((c) => entries.push({ kind: "Company", label: c.name, where: `Companies, ${plural(c.jobs, "job")}`, go: () => companyGo(c.key) }));
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
-    kind: "Job", label: `${job.company}: ${job.title}`, where: statusName(job.status), also: `${job.status} ${job.location || ""}`,
+    kind: "Job", label: `${job.company}: ${job.title}`, where: jobStatus(job), also: `${job.status} ${job.location || ""}`,
     job: job.id, go: () => openJob(job.id) }));
   return entries;
 }

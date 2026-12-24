@@ -983,13 +983,30 @@ def _add_companies(conn) -> None:
         conn.execute(statement)
 
 
+def _add_left_out(conn) -> None:
+    """Why your filters leave a prospect out, while they do: "title", "location" and so on, as discover.judge gives it. Its
+    status is then "passed", and nothing calls it one you passed on (#815). And what a job's own board listings each
+    said, so the job can be worked out from the ones still up (#749): the listing's link, its workplace, when it came
+    down, and when its text was last asked for, for one stored with none (#750). The listing a job follows has its link
+    and workplace from the job. The rest fill in as the boards are read."""
+    for table, column in (("jobs", "left_out"), ("listings", "url"), ("listings", "workplace"), ("listings", "closed_at"),
+                          ("listings", "read_at")):
+        if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    # A subquery each, since a join in an UPDATE needs a newer SQLite than some Pythons come with.
+    follows = "FROM jobs WHERE id = listings.job_id AND source_key = listings.source_key AND source_id = listings.source_id"
+    conn.execute(f"UPDATE listings SET url = (SELECT url {follows}), workplace = (SELECT workplace {follows}), "
+                 f"closed_at = (SELECT posting_closed_at {follows}) WHERE EXISTS (SELECT 1 {follows})")
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
-MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions), (2, _add_companies))
+MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 2
+DB_VERSION = 3
 
 
 def version(conn) -> int:
@@ -1622,7 +1639,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
     ts = kept.astimezone(UTC).isoformat(timespec="seconds") if kept else now()
-    fields: dict[str, Any] = {"status": status, "status_changed_at": ts}
+    # Whatever sets a status, it's no longer one only your filters left out (#815).
+    fields: dict[str, Any] = {"status": status, "status_changed_at": ts, "left_out": None}
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts

@@ -239,8 +239,8 @@ class WordsOrJson(Base):
         self.assertEqual(self.command("usage", terminal=True), "Pyrite hasn't made any Claude calls yet.\n")
         self.assertIn("week", json.loads(self.command("usage")))
         self.assertEqual(self.command("rescore", terminal=True),
-                         "Applied your filters again to 0 prospects. Kept 0 with new scores, dropped 0 that no longer pass.\n")
-        self.assertEqual(json.loads(self.command("rescore")), {"kept": 0, "dropped": 0, "held": 0, "removed": []})
+                         "Applied your filters again to 0 prospects. Kept 0 with new scores, left out 0 that no longer pass.\n")
+        self.assertEqual(json.loads(self.command("rescore")), {"kept": 0, "dropped": 0, "held": 0, "back": 0, "removed": [], "backup": None})
 
 
 class Words(unittest.TestCase):
@@ -281,14 +281,14 @@ class Words(unittest.TestCase):
         self.assertIn("3 postings left out before were read again, as your filters changed.",
                       words.discover({**stats, "read_again": 3}, []).splitlines())
 
-    def test_rescore_names_what_it_dropped_and_counts_what_it_held(self):
+    def test_rescore_names_what_it_left_out_and_counts_what_it_held(self):
         removed = ["Acme: Lead\x1b[2J (scam)"] + [f"Acme: Role {n} (title)" for n in range(1, 12)]
         said = words.rescore({"kept": 40, "dropped": 12, "held": 2, "removed": removed}).splitlines()
-        self.assertEqual(said[0], "Applied your filters again to 54 prospects. Kept 40 with new scores, dropped 12 that no longer pass, "
+        self.assertEqual(said[0], "Applied your filters again to 54 prospects. Kept 40 with new scores, left out 12 that no longer pass, "
                                   "and kept 2 you've acted on that no longer pass.")
-        self.assertEqual(said[1], "Dropped: Acme: Lead[2J (scam)")
-        self.assertEqual(len([line for line in said if line.startswith("Dropped:")]), words.NAMED)
-        self.assertEqual(said[-1], "And 2 more.")
+        self.assertEqual(said[1], "Left out: Acme: Lead[2J (scam)")
+        self.assertEqual(len([line for line in said if line.startswith("Left out:")]), words.NAMED)
+        self.assertEqual(said[-1], "And 2 more, all under Closed.")
 
     def test_usage_totals_each_kind(self):
         totals = {"runs": 3, "failed": 1, "minutes": 12.5, "input_tokens": 120000, "output_tokens": 5000, "cost_usd": 0.42}
