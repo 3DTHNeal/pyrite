@@ -3,13 +3,13 @@
 People say what they wish for, plan, doubt or never did in more ways than any list of patterns holds. So a sentence isn't
 taken as a claim for want of a word that turns it round. It has to say so: "I" or "we" and a verb of what was done, or that
 verb opening a sentence of its own, with nothing beside it that could turn it round. Anything else is marked for you to
-read, which costs one more press, and Accept all leaves it out. factsuggest reads the clear wishes, plans and denials,
+read, which costs one more press, and Accept all never takes a new fact, marked or not. factsuggest reads the clear wishes, plans and denials,
 which are never proposed at all.
 """
 import re
 from collections.abc import Iterator
 
-from .factsuggest import AND_ME, FRAMED, OF_ITS_OWN, SAID_OF_YOU, SAME_IN_PAST, SENTENCE_END, WORD, _best, _root, is_past
+from .factsuggest import AND_ME, FIGURE, FRAMED, IT, OF_ITS_OWN, SAID_OF_YOU, SAME_IN_PAST, SENTENCE_END, WORD, _best, _root, is_past
 
 UNSURE = "Check this one: your words may not plainly say you did it."
 
@@ -60,11 +60,19 @@ TAKEN_BACK = re.compile(
     r"|a\s+lie)|(?:in|on)\s+(?:my|a)\s+dreams?"
     r"|none\s+of\s+(?:these|those|them|that)|neither|not\W*$|in\s+another\s+life|i\s+(?:lied|made\s+that\s+up|didn['’]?t|haven['’]?t|never\s+(?:did"
     r"|have)))", re.I)
+# How a sentence opens that may put right what came before it: "Well, I worked there.", "That was my mum.", "Ignore that."
+PUTS_RIGHT = re.compile(r"^\W*(?:well|oops|whoops|actually|hang\s+on|really|(?:un)?officially|in\s+(?:reality|truth|practice|fact)|ignore|forget"
+                        r"|strike|scratch|delete|remove"
+                        r"|leave\s+(?:it|that)\s+out|don['’]?t\s+(?:put|add|use)|that\s+was|that['’]s)\b", re.I)
 # The next message, when it takes back all of the one before. A plain "no" there may only answer what the agent asked.
 RETRACTED = re.compile(
-    r"^\W*(?:no\W+)?(?:wait|sorry|scratch\s+that|correction|i\s+(?:lied|made\s+(?:that|it)\s+up)|actually\W+(?:no|i\s+(?:didn|never|haven)))\b", re.I)
+    r"^\W*(?:no\W+)?(?:wait|sorry|scratch\s+that|correction|oops|jk\b|(?:just\s+)?kidding|(?:ignore|forget|strike|delete|remove|leave)\b.*\b(?:that"
+    r"|it|one|last|out)|(?:that|it)\s+was\s+(?!in\b|at\b|for\b|a\b|an\b|\d)|i\s+(?:lied|made\s+(?:that|it)\s+up)|actually\W+(?:no|i\s+(?:didn|never"
+    r"|haven)))\b", re.I)
 # What makes all that follows it untrue, across a comma: "I'd love to say yes, I led one", "I wish I had led one; managed one".
 UNTRUE = re.compile(r"\b(?:wish\w*|(?:love|like)\s+to\s+say|missing)\b[^.!?]*$|['’]d\s+(?:start|begin)\b", re.I)
+I_DIDNT = re.compile(r"^\W*(?:no\W+|actually\W+|wait\W+)*(?:I\s+(?:didn['’]?t|haven['’]?t|never\s+(?:did|have))\b(?=\W*(?:$|,|[a-z]+\s+did\b))"
+                     r"|I\s+lied|I\s+made\s+(?:that|it)\s+up)", re.I)
 YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|I\s+(?:did|have))\b(?!\s*n['’o]t|['’])", re.I)
 TO_DO_LIST = re.compile(r"\bto[\s-]?dos?\b|\b(?:goals?|plans?|ambitions?|targets?)\W*$", re.I)
 ITEM = re.compile(r"\s*(?:[-*•–+]|\d+[.)])\s*")
@@ -80,6 +88,9 @@ NOW = re.compile(
     r"|also\s+|still\s+)?$", re.I)
 
 
+NOT_YOURS_TO_SAY = "?"  # Beside a sentence, that it may not be about you.
+
+
 def sentences(message: str) -> Iterator[tuple[str, str]]:
     """Each sentence of a message with what's said beside it that may turn it round: the line ending in a colon that heads
     its list, and the sentence after it where that one only takes it back."""
@@ -90,20 +101,24 @@ def sentences(message: str) -> Iterator[tuple[str, str]]:
         after = parts[n + 1] if n + 1 < len(parts) else ""
         # "Not me. Led the team, that was my manager": one with no "I" of its own may go with the one before it.
         before = parts[n - 1] if n and not SAID_OF_YOU.search(part) and TURNS.search(parts[n - 1]) else ""
-        beside = [heading, before, ends if part is not ends else "", after if TAKEN_BACK.match(after) else ""]
+        # Taken back at once, or a few sentences on: "I managed a budget. It was 5k. No I didn't, Ken did."
+        back = next((later for later in parts[n + 1:n + 4] if I_DIDNT.match(later)), after if TAKEN_BACK.match(after) or PUTS_RIGHT.match(after) else "")
+        beside = [heading, before, ends if part is not ends else "", back]
         # "Did I lead a team? Yes, 3 interns."
         if part.rstrip().endswith("?") and YES.match(after):
             part = f"{part.rstrip().rstrip('?')}, {after}"
         yield part, "\n".join(row for row in beside if row)
         if part.rstrip().endswith((":", ":-")) or (TURNS.search(part) and after and ITEM.match(after) and not ITEM.match(part)):
             heading = part
+        elif ITEM.match(after) and not ITEM.match(part) and not SAID_OF_YOU.search(part):
+            heading = f"{part}\n{NOT_YOURS_TO_SAY}"  # "What the job asks for", with your list or theirs under it.
         elif not ITEM.match(part) and not (heading and after):
             heading = ""
 
 
 def _turned_beside(beside: str) -> bool:
     """Whether what's said beside a sentence turns it round: "To do:", "Things I've never done:", "Just kidding."."""
-    return any(TURNS.search(row) or TO_DO_LIST.search(row) or TAKEN_BACK.search(row) or RETRACTED.search(row) for row in beside.split("\n"))
+    return any(pattern.search(row) for row in beside.split("\n") for pattern in (TURNS, TO_DO_LIST, TAKEN_BACK, RETRACTED, PUTS_RIGHT, I_DIDNT))
 
 
 def did(verb: str, sentence: str, beside: str = "") -> bool:
@@ -111,6 +126,12 @@ def did(verb: str, sentence: str, beside: str = "") -> bool:
     if _turned_beside(beside):
         return False
     return any(_claims(sentence, m, frozenset()) for m in WORD.finditer(sentence) if _root(m.group(0)) == verb)
+
+
+# "You wrote that I led it", "the day I led it".
+SAID_WITHIN = re.compile(r"\b(?:that|where|how|day|time|bit|part)\s+(?:I|we)(?:['’]?ve|\s+have|\s+had)?\s+(?:\w+ly\s+)?$", re.I)
+# "Led a team is on my list": what opens the sentence is what it's about, not what it says.
+SAID_OF_IT = re.compile(r"[^.;:!?,]*?(?:\b(?:is|was)\s+(?:on|what|just|only|the|my|part)\b|,?\s?\b(?:that|this|which)(?:['’]s|\s+(?:is|was))\b)", re.I)
 
 
 def _claims(sentence: str, at: re.Match[str], may_say: frozenset[str]) -> bool:
@@ -125,10 +146,20 @@ def _claims(sentence: str, at: re.Match[str], may_say: frozenset[str]) -> bool:
     yours = YOURS.search(before) and (past or HAVE.search(before) or NOW.search(own))
     # "Led a team", or "I hired two and led them". Not "Led: a team", which may be a heading.
     follows = past and ((listed and is_past(listed["verb"])) or (OPENS.match(own) and not re.match(r"[^,;]*:", after)))
-    if not (yours or follows or CAME_TO.search(before)):
+    # "I was leading" is what you did, and "I was led" isn't.
+    if not (yours or follows or (not is_past(at.group(0)) and CAME_TO.search(before))):
+        return False
+    if (yours and SAID_WITHIN.search(before)) or (OPENS.match(own) and SAID_OF_IT.match(after)):
         return False
     turned = {m.group(0).lower() for part in (lead, CLAUSE_END.split(after)[0]) for m in TURNS.finditer(part)}
     return not turned - may_say and not TAKES_BACK.search(after)
+
+
+# Where a sentence turns to what someone or something else did: "and my wife managed it", "We had 40", "but the server never came".
+THEIRS = re.compile(
+    r"\bbut\b|(?:^|,|;|\s[-–]\s|—|\b(?:and|so|while|when|because|since|though|although|where|which|who|that)\b)\s*(?:(?:my|our|the|his|her|their|a"
+    r"|an)\s+(?:\w+\s+){1,2}?|he\s+|she\s+|they\s+|it\s+|there\s+|we\s+(?=had|have)"
+    r"|(?-i:[A-Z][a-z]+)\s+)(?:\w+ed|is|was|are|were|had|has|have|did|does|led|ran|runs|got|held|set|owns?|built|made)\b", re.I)
 
 
 def said_plainly(text: str, sentence: str, beside: str = "") -> bool:
@@ -140,7 +171,20 @@ def said_plainly(text: str, sentence: str, beside: str = "") -> bool:
     # What the line itself says, it may say: "Never missed a release" from "I never missed a release".
     if _root(best.group(0)) != verb or not _claims(whole, best, frozenset(m.group(0).lower() for m in TURNS.finditer(text))):
         return False
-    # A thing named only after "but" isn't what the verb was done to: "set up the lab, but the server never came".
-    first, *rest = re.split(r"\bbut\b", whole[best.end():], maxsplit=1, flags=re.I)
-    named = {_root(word) for word in WORD.findall(text)}
-    return not rest or not (named & {_root(word) for word in WORD.findall(rest[0])}) - {_root(word) for word in WORD.findall(whole[:best.end()] + first)}
+    # Each verb of a line that has two: "Ran the kitchen and managed the budget", where someone else managed it.
+    for word in WORD.finditer(text):
+        root = _root(word.group(0))
+        said = [m for m in WORD.finditer(whole) if _root(m.group(0)) == root] if is_past(word.group(0)) and root != verb else []
+        if said and not any(_claims(whole, m, frozenset(m.group(0).lower() for m in TURNS.finditer(text))) for m in said if is_past(m.group(0))):
+            return False
+    # What the line says has to be in the verb's own part of the sentence, unless that points back: "We had 40 robots and I tested 3".
+    if IT.match(whole, best.end()):
+        return True
+    end = next((m.start() for m in THEIRS.finditer(whole, best.end())), len(whole))
+    theirs = max((m.start() for m in THEIRS.finditer(whole, 0, best.start())), default=None)
+    again = OF_ITS_OWN.search(whole, theirs, best.start()) if theirs is not None else None
+    return not (_said(text) & _said(whole)) - _said(whole[again.start() if again else 0:end])
+
+
+def _said(text: str) -> set[str]:
+    return {_root(word) for word in WORD.findall(text)} | {figure.rstrip(".,") for figure in FIGURE.findall(text)}

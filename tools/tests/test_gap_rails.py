@@ -53,7 +53,7 @@ class Kept(Sized):
                 ([renamed, budget, own], ("team-budget",), own),
                 ([before, budget], ("team-budget",), before), ([before, renamed], (), before)):
             with self.subTest(rows=[r["id"] for r in rows], listed=listed):
-                self.assertEqual(gaps.answer_for(found, rows, {"team-size", *listed}), wanted)
+                self.assertEqual(gaps.answer_for(found, rows, [r for r in rows if r["id"] in ("team-size", *listed)]), wanted)
 
     def test_a_changed_mind_outlives_a_gaps_change_of_name(self):
         line = gaps._fact_lines(self.facts())[0]
@@ -75,6 +75,33 @@ class Kept(Sized):
         for folder in "ef":
             self.notes_file(f"2026-12-{folder}", ("Kotlin Compose", "x"))
         self.assertEqual(self.sizes()["kotlin-compose"], "partial")
+
+    def test_answering_two_gaps_that_became_one_leaves_nothing_of_the_other(self):
+        self.notes_file("2026-12-b", ("Kotlin", "x"))
+        self.notes_file("2026-12-c", ("Compose", "x"))
+        self.save({"id": "kotlin", "answer": "partial", "note": "At home"}, {"id": "compose", "answer": "no", "text": "Compose layouts"})
+        self.assertIn("Compose layouts", self.facts())
+        for folder in "ade":
+            self.notes_file(f"2026-12-{folder}", ("Kotlin Compose", "x"))
+        found = gaps.view()
+        match = gaps.find(found, "kotlin-compose")
+        after = gaps.apply(self.facts(), found, match, gaps.reply({"id": "kotlin-compose", "answer": "dismissed"}, match))
+        self.assertNotIn("Reviewed gap “Kotlin”", after)
+        self.assertNotIn("Reviewed gap “Compose”", after)
+        self.assertNotIn("Compose layouts", after)
+
+    def test_an_answer_stays_with_its_gap_when_gaps_of_one_name_are_numbered_again(self):
+        self.notes_file("2026-12-b", ("Domain", "Data center power."))
+        self.notes_file("2026-12-c", ("Domain", "Consumer wearables."))
+        self.save({"id": "domain", "answer": "partial", "note": "One"}, {"id": "domain-2", "answer": "dismissed", "note": "Two"})
+        self.notes_file("2026-12-a", ("Domain", "Retail banking ledgers."))
+
+        def sizes():
+            return {word: g["size"] for g in gaps.view()["groups"] for word in ("power", "wearables", "banking") if word in g["members"][0]["text"]}
+
+        self.assertEqual(sizes(), {"power": "partial", "wearables": "dismissed", "banking": "triage"})
+        self.save({"id": "domain", "answer": "talk_past", "note": "Three"})
+        self.assertEqual(sizes(), {"power": "partial", "wearables": "dismissed", "banking": "talk_past"})
 
     def test_two_gaps_with_one_name_are_told_apart_and_both_kept(self):
         self.notes_file("2026-12-a", ("Domain", "Data center power infrastructure."))

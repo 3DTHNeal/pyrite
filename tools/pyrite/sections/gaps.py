@@ -41,7 +41,7 @@ def _gap_answers(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, An
         if given.waiting:
             notes.append(f"“{match['label']}” needs the fact that closes it, so it stays as it is until you write one.")
             continue
-        facts = gaps.apply(facts, match, given)
+        facts = gaps.apply(facts, found, match, given)
         if given.answer != "no" and given.text:
             added.append(given.text)
         if match["state"] == "unsupported" and given.answer not in ("no", "dismissed"):

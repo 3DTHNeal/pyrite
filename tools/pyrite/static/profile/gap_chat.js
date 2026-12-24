@@ -190,10 +190,15 @@ function gapChatPanel(ctx, { form, groups, changed }) {
   const cards = [];
   const drawProposals = () => { cards.forEach((card) => card.draw()); drawEveryone(); };
   const everyone = h("div", { class: "gap-every" });
-  const open = () => gapChat.messages.flatMap((m) => m.proposals || []).filter((p) => p.state === "waiting" && !p.warning && byId.has(p.gap) && !form.answers[p.gap]);
+  const waiting = () => gapChat.messages.flatMap((m) => m.proposals || []).filter((p) => p.state === "waiting" && byId.has(p.gap) && !form.answers[p.gap]);
+  // A new fact is a claim drafts can make of you, and no check reads every wish or denial, so each is taken by itself.
+  const claims = (p) => Boolean(p.text) && p.size !== "no";
+  const open = () => waiting().filter((p) => !p.warning && !claims(p));
   const drawEveryone = () => {
     const those = open();
-    fill(everyone, those.length > 1 ? h("button", { class: "btn small", type: "button", onclick: () => {
+    const facts = waiting().filter(claims).length;
+    fill(everyone, facts > 1 || (facts && those.length) ? h("p", { class: "muted" }, "Accept each new fact by itself, once you've read it against your words: drafts can claim it.") : null,
+      those.length > 1 ? h("button", { class: "btn small", type: "button", onclick: () => {
       open().forEach(take);
       changed(true);
       drawProposals();

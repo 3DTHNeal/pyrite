@@ -291,23 +291,33 @@ class WithTheAgent(Page):
         self.assertEqual(list(self.saved()), ["rust"])
         self.assertIn("- Wrote a CAN driver in Rust\n", self.facts().replace("\r\n", "\n"))
 
-    def test_accept_all_leaves_one_with_a_warning_for_you(self):
-        said = "I led a team of 10 for a year. I wrote a CAN driver in Rust for our test bench. Travel is fine."
+    def test_accept_all_leaves_new_facts_and_warnings_for_you(self):
+        said = "I led a team of 10 for a year. Travel is fine, and I've never touched Kotlin."
+        for folder in ("2026-12-one", "2026-12-two"):  # Raised by two, so the chat starts with them.
+            (self.root / "applications" / folder).mkdir()
+            (self.root / "applications" / folder / "notes.md").write_text(
+                "# Hooli: Lead\n\n## Gaps to prepare for\n\n1. **Kotlin.** x\n2. **Travel.** x\n", encoding="utf-8")
         self.answers = [reply(), reply(
-            {**FACT, "quotes": ["I wrote a CAN driver in Rust for our test bench"]},
             {"gap": "team-size", "size": "yes", "text": "Led a team of 10 for a year", "section": "Leadership", "quotes": ["I led a team of 10 for a year"]},
-            {"gap": "rust", "size": "partial", "text": "Wrote a CAN driver in Rust", "note": "Bench only", "quotes": ["I wrote a CAN driver in Rust"]})]
+            {"gap": "travel", "size": "dismissed", "quotes": ["Travel is fine"]},
+            {"gap": "kotlin", "size": "no", "text": "Kotlin", "quotes": ["I've never touched Kotlin"]})]
 
         def act(page, dialogs):
             self.start(page)
             self.tell(page, said)
-            page.click("button:text-is('Accept all 2')")
+            told = page.locator(".gap-every").inner_text()
+            page.click(".gap-every button")
             page.wait_for_selector(".profile-dirty:has-text('2 unsaved changes')")
+            left = page.locator(".gap-proposal").filter(has=page.get_by_role("button", name="Accept")).all_inner_texts()
             self.save_it(page)
-            return page.locator(".gap-every button").count()
+            return told, left, page.locator(".gap-every button").count()
 
-        self.assertEqual(self.look(act), 0)
-        self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"rust": "partial", "team-size": "yes"})
+        told, left, again = self.look(act)
+        self.assertIn("Accept each new fact by itself", told)
+        self.assertIn("Accept all 2", told)
+        self.assertEqual((len(left), again), (1, 0))
+        self.assertIn("Led a team of 10 for a year", left[0])
+        self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"travel": "dismissed", "kotlin": "no"})
 
     def test_taken_then_resized_together_is_saved_and_not_offered_again(self):
         self.answers = [reply(), reply(FACT)]
