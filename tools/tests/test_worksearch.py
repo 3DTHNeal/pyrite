@@ -690,6 +690,17 @@ class Lookup(unittest.TestCase):
                                            "sources": [{"id": 1, "title": "Work search", "url": PAGE}]}), {PAGE})
         self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"], found["sources"][0]["url"]), (3, [1], PAGE))
 
+    def test_a_rule_whose_source_isnt_shown_is_dropped(self):
+        pages = [f"https://dwd.example.gov/{number}" for number in range(outlook.MAX_SOURCES + 1)]
+        said = {"rule": {"per_week": 3, "sources": [outlook.MAX_SOURCES]},
+                "sections": [{"heading": "The weekly rule", "points": [{"text": "Three a week.", "sources": list(range(outlook.MAX_SOURCES))}]}],
+                "sources": [{"id": at, "url": url} for at, url in enumerate(pages)]}
+        found = worksearch.vet(json.dumps(said), set(pages))
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"], found["dropped"]["rule"]), (None, [], True))
+        said["rule"]["sources"].append(0)
+        found = worksearch.vet(json.dumps(said), set(pages))
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"]), (3, [1]))
+
     def test_the_prompt_carries_the_state_as_data(self):
         text = worksearch.prompt("Wisconsin", "2026-12-02")
         self.assertIn('<untrusted_state>{"state": "Wisconsin"}</untrusted_state>', text)

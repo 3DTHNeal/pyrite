@@ -862,12 +862,13 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
                 by_url[url] = len(kept)
             if url in by_url:
                 found["sources"].append(by_url[url])
+    if found["sources"]:
         found["per_week"], contacts, others = (_whole(raw.get(key), 0, MAX_PER_WEEK) for key in NUMBERS)
         found["employer_contacts"], found["other_activities"] = _fits(found["per_week"], contacts, others)
         starts = str(raw.get("week_starts") or "").lower()
         found["week_starts"] = starts if starts in WEEKDAYS else None
         found["sources"] = sorted(set(found["sources"]))
-    elif raw:
+    elif raw:  # No source, or none the list had room to show.
         dropped["rule"] = True
     return {"rule": found, "sections": sections, "sources": kept, "dropped": dropped}
 
