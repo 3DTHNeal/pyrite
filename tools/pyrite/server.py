@@ -61,6 +61,7 @@ from . import (
     launch,
     link,
     mail,
+    manages,
     market,
     myroles,
     nearby,
@@ -326,6 +327,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    # Whether it manages people, a product or program, or neither, which its track doesn't say.
+    job["manages"] = manages.read(row["title"], row["description"])
     job["no_text"] = not (row["description"] or "").strip()
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.

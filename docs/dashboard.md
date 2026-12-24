@@ -392,7 +392,7 @@ In the order you'd apply:
 - The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.
 - **The offer**, for an offer or the one you took.
-- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
+- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, whether it's an individual contributor's or a manager's, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
 - **What this stretch is missing**, for a stretch: what the posting asks for that your fact bank doesn't hold, any line of your **Unsupported** list it touches, up to three lines of your fact bank to lead with, word for word, and, until it's sent, whether it's worth the try, from the run that judged it.
 
 A quoted line shows only while it's in `facts.md` exactly as written, outside **Do not use**, **Unsupported** and **Confirmed lines**, and Claude's own sentences show only if they pass what a draft is held to: no term or number your fact bank doesn't hold, a term only the posting uses only where the sentence denies it, and nothing a line under **Unsupported** names unless it's denied.
