@@ -1361,6 +1361,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
+    job["also_listed"] = discover.also_listed(conn, job, cfg)
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY

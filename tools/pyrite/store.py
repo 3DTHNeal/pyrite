@@ -1496,11 +1496,13 @@ def acknowledge_sent_changes(conn, job_id: int) -> list[str]:
     return changed
 
 
-def record_listing(conn, job_id: int, source_key: str, source_id: str, location: str, posted_at: str | None, ts: str) -> None:
+def record_listing(conn, job_id: int, source_key: str, source_id: str, location: str, posted_at: str | None, ts: str,
+                   url: str | None = None, workplace: str | None = None) -> None:
+    """Keep what a board says of one listing of a job, which discover.best_listing works the job out from."""
     conn.execute(
-        """INSERT OR IGNORE INTO listings (source_key, source_id, job_id, location, first_seen, last_seen, posted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (source_key, source_id, job_id, location, ts, ts, posted_at),
+        """INSERT OR IGNORE INTO listings (source_key, source_id, job_id, location, first_seen, last_seen, posted_at, url, workplace)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (source_key, source_id, job_id, location, ts, ts, posted_at, url, workplace),
     )
 
 
