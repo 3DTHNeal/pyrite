@@ -1,14 +1,18 @@
 """The parallel test runner, tools/run_tests.py: it runs what discover would, once each, and anything else fails it.
 
 Each test here writes a small suite of its own and runs the runner on it, workers included."""
+import ast
 import contextlib
 import io
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 import unittest.mock as mock
+from collections.abc import Callable
 from pathlib import Path
 
 from support import CODE_ROOT  # Points Pyrite at a throwaway workspace before it loads.
@@ -282,11 +286,95 @@ class Coverage(Runner):
         self.assertEqual([path.name for path in self.folder.glob(".coverage*")], [".coverage"])
 
 
+def read_from(code: str, pages: set[str]) -> set[str]:
+    """Which of the repository's `pages` a module names, as a path from the repository's root or a search under one. It
+    follows names given a path or a run of names, and can't tell what a function was handed."""
+    tree = ast.parse(code)
+    given: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    given.setdefault(target.id, []).append(node.value)
+        elif isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            given.setdefault(node.target.id, []).extend(node.iter.elts)
+
+    def values(node: ast.expr, of: Callable[[ast.expr, int], set[str]], depth: int) -> set[str]:
+        """What a name was given, each read by `of`. The depth ends a name given itself."""
+        return {found for value in given.get(node.id, []) for found in of(value, depth + 1)} if isinstance(node, ast.Name) and depth < 5 else set()
+
+    def words(node: ast.expr, depth: int = 0) -> set[str]:
+        if isinstance(node, ast.Constant):
+            return {node.value} if isinstance(node.value, str) else set()
+        if isinstance(node, ast.JoinedStr):
+            return {"".join(str(part.value) if isinstance(part, ast.Constant) else "*" for part in node.values)}
+        return values(node, words, depth)
+
+    def paths(node: ast.expr, depth: int = 0) -> set[str]:
+        named = ast.unparse(node)
+        if named.split(".")[-1] == "CODE_ROOT" or named == "Path(__file__).resolve().parents[2]":
+            return {""}
+        if named in ("guide.DOCS", "guide.CHANGELOG"):
+            return {"docs" if named == "guide.DOCS" else "CHANGELOG.md"}
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return {f"{base}/{word}".lstrip("/") for base in paths(node.left, depth) for word in words(node.right, depth)}
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            return {base.rpartition("/")[0] for base in paths(node.value, depth)}
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("glob", "rglob") and node.args:
+            deep = "**/" if node.func.attr == "rglob" else ""
+            return {f"{base}/{deep}{word}".lstrip("/") for base in paths(node.func.value, depth) for word in words(node.args[0], depth)}
+        return values(node, paths, depth)
+
+    named = {path for node in ast.walk(tree) if isinstance(node, ast.expr) for path in paths(node)}
+    shapes = [re.escape(path).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*") for path in named]
+    return {page for page in pages if any(re.fullmatch(shape, page) for shape in shapes)}
+
+
 class InCI(unittest.TestCase):
     def test_ci_runs_the_suite_through_it(self):
         ci = (CODE_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"run: python -m (?:unittest|coverage run).*", ci), [])
         self.assertEqual(re.findall(r"run: python tools/(run_tests\.py.*)", ci), ["run_tests.py", "run_tests.py --coverage"])
+
+    def test_editing_a_page_the_tests_read_runs_them_again(self):
+        """#834: CI skips tests whose key already passed, so the key covers every Markdown file a test module reads."""
+        if not (CODE_ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+
+        def tracked(*specs: str) -> set[str]:
+            return set(subprocess.run(["git", "ls-files", "-z", "--", *specs], cwd=CODE_ROOT, capture_output=True, check=True,
+                                      timeout=60).stdout.decode("utf-8").split("\0")) - {""}
+
+        ci = (CODE_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        key = re.findall(r"git ls-files -s -- ([^;|}]+)", ci)
+        self.assertTrue(key)
+        keyed = {path for specs in key for path in tracked(*shlex.split(specs))}
+        notes = {path for path in keyed if path.startswith(("changelog.d/", "failures.d/"))}
+        self.assertLessEqual(notes, {"changelog.d/README.md", "failures.d/README.md"})  # A note alone still passes in seconds.
+        left_out = {path for path in tracked("*.md") if path not in keyed}
+        for module in sorted((CODE_ROOT / "tools" / "tests").glob("*.py")):
+            with self.subTest(module.name):
+                self.assertEqual(sorted(read_from(module.read_text(encoding="utf-8"), left_out)), [], "CI's key leaves these out")
+
+    def test_what_a_module_reads_from_the_repository(self):
+        pages = {"README.md", "docs/a.md", "docs/b.md", "docs/deep/c.md", "failures.d/x.md"}
+        cases = [
+            ('(CODE_ROOT / "docs" / "a.md").read_text()', {"docs/a.md"}),
+            ('(store.CODE_ROOT / "docs/a.md").read_text()', {"docs/a.md"}),
+            ('(Path(__file__).resolve().parents[2] / "README.md").read_text()', {"README.md"}),
+            ('HERE = Path(__file__).resolve().parents[2]\nPAGES = HERE / "docs"\ndef f(): (PAGES / "b.md").read_text()', {"docs/b.md"}),
+            ('GUIDE = guide.DOCS\n[GUIDE.parent / "README.md"]', {"README.md"}),
+            ('(CODE_ROOT / "docs" / f"{sends.PAGE}.md").read_text()', {"docs/a.md", "docs/b.md"}),
+            ('CODE_ROOT.glob("docs/*.md")', {"docs/a.md", "docs/b.md"}),
+            ('(CODE_ROOT / "docs").rglob("*")', {"docs/a.md", "docs/b.md", "docs/deep/c.md"}),
+            ('for folder in ("example", "docs"):\n    (CODE_ROOT / folder).rglob("*.md")', {"docs/a.md", "docs/b.md", "docs/deep/c.md"}),
+            ('(self.root / "docs" / "a.md").write_text("")', set()),
+            ('(CODE_ROOT / "docs" / name).read_text()', set()),
+            ('"See docs/a.md."', set()),
+        ]
+        for code, read in cases:
+            with self.subTest(code):
+                self.assertEqual(read_from(code, pages), read)
 
 
 if __name__ == "__main__":
