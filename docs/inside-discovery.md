@@ -90,7 +90,7 @@ A twin is either the same job listed again or a repost, and `_still_listed()` de
 
 **Re-dates**, a posted date that jumps forward by more than `redate_tolerance_days` (`_note_redates()`), are counted only on boards whose date is the day a listing was published (`REDATED_BOARDS`, and Workday). Lever and Personio give the day it was created, which never moves, and Greenhouse falls back to the day it was last edited.
 
-**Postings you add** go through [`postings.py`](../tools/pyrite/postings.py), which never adds the same link twice whatever tracking it picked up (#365). When a board lists one later, `_attach_to_existing()` links it to the board's listing in the same town (`nearby.same_town()`), so the same title elsewhere stays a job of its own.
+**Postings you add** go through [`postings.py`](../tools/pyrite/postings.py), which never adds the same link twice, whatever tracking it picked up (#365) and whether it is the posting or its apply page (#866). When a board lists one later, `_attach_to_existing()` links it to the board's listing in the same town (`nearby.same_town()`), so the same title elsewhere stays a job of its own.
 
 ## When a posting comes down
 

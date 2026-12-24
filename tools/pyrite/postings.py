@@ -34,6 +34,8 @@ SAME_HOSTS = {"job-boards.greenhouse.io": "boards.greenhouse.io"}
 _WORKDAY = re.compile(r"(?:^|\.)(?:myworkdayjobs|myworkdaysite)\.com$")
 WORKDAY_TRACKING = {"source", "src"}
 _LOCALE = re.compile(r"^/[a-z]{2}(?:[-_][a-z]{2})?(?=/)", re.I)
+# What a posting's apply page adds to its path, /<board>/<posting>, where it's a page of its own.
+APPLY_PAGES = {"jobs.lever.co": "apply", "jobs.eu.lever.co": "apply", "jobs.ashbyhq.com": "application"}
 
 
 def _tracking(name: str, host: str = "") -> bool:
@@ -42,15 +44,25 @@ def _tracking(name: str, host: str = "") -> bool:
 
 
 def _path(parts) -> str:
-    """A link's path as two copies of it share: without a trailing slash, nor a Workday locale."""
-    path = parts.path.rstrip("/")
-    return _LOCALE.sub("", path) if _WORKDAY.search(parts.hostname or "") else path
+    """A link's path as two copies of it share: without a trailing slash, a Workday locale, or what the posting's apply
+    page adds to it (#866). Workday's is /apply, then maybe how, as /apply/applyManually, after the posting's own part,
+    which ends in an underscore and its number, so a place or a title called Apply isn't one."""
+    path, host = parts.path.rstrip("/"), parts.hostname or ""
+    steps = path.split("/")
+    if _WORKDAY.search(host):
+        at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
+        return _LOCALE.sub("", "/".join(steps[:at]))
+    return "/".join(steps[:3]) if len(steps) == 4 and steps[3] == APPLY_PAGES.get(host) else path
 
 
-def _same_posting(url: str) -> str:
-    """A link in the form two copies of it share: no fragment, no trailing slash, the host in lower case, no tracking
-    parameter, with the rest in order, and no locale in a Workday path."""
-    parts = urlparse(url.strip())
+def same_posting(url: str) -> str:
+    """A link in the form every copy of it shares: no fragment, no trailing slash, the host in lower case, no tracking
+    parameter, with the rest in order, no locale in a Workday path, and the posting's page for its apply page. "" for
+    text that's no link."""
+    try:
+        parts = urlparse(url.strip())
+    except ValueError:  # Half an address, as "https://[x/".
+        return ""
     if not parts.netloc:
         return ""
     host = parts.netloc.lower()
@@ -61,14 +73,14 @@ def _same_posting(url: str) -> str:
 
 def tracked_by_url(conn, url: str):
     """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
-    wanted = _same_posting(safe_url(url))
+    wanted = same_posting(safe_url(url))
     if not wanted:
         return None
     # Only links with the same path can be the same posting, so only those are read in full.
     path = _path(urlparse(safe_url(url)))
     rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
                         "ORDER BY id", (path,)).fetchall()
-    return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
+    return next((row for row in rows if same_posting(row["url"]) == wanted), None)
 
 
 def tracked_by_role(conn, company: str, title: str):

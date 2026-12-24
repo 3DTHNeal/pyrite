@@ -1237,7 +1237,21 @@ def cmd_worksearch(args, conn):
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
+    _print_twice(found["twice"])
     _print_undated(found["undated"])
+
+
+def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
+    """Applications counted apart that went to one posting, and how to take one off the record."""
+    if not pairs:
+        return
+    print()
+    for items in pairs:
+        print("One posting, counted as separate applications. If you applied once, take one off, as "
+              f"`pyrite worksearch remove {items[-1]['id']}` does.")
+        for item in items:
+            day = date.fromisoformat(item["day"])
+            print(f"  {day:%b} {day.day}  {words.plain(item['employer'])}, {words.plain(item['position'])}  [job {item['job_id']}, {item['id']}]")
 
 
 def _print_undated(jobs: list[dict[str, Any]]) -> None:

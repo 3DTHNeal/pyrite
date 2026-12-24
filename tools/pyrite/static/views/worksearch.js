@@ -99,6 +99,29 @@ function workUndated(data) {
       ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
 }
 
+// Takes an activity off the record, with Undo at the top of the tab.
+const workTakeOff = (item, data, title) => h("button", { class: "btn small", type: "button", disabled: !data.editable, title, onclick: async () => {
+  try {
+    await api("/api/work-search/remove", { id: item.id });
+    workRemoved = item;
+    await workSearchChanged();
+  } catch (err) {
+    $("worksearch-error").textContent = err.message;
+  }
+} }, "Take off");
+
+// Applications to one posting, tracked as two jobs, so counted twice (#866). Only you know whether you applied twice.
+function workTwice(data) {
+  const pairs = data.twice || [];
+  if (!pairs.length) return null;
+  return h("div", { class: "callout", id: "work-twice" },
+    h("p", {}, `${pairs.length === 1 ? "One posting is" : `${pairs.length} postings are each`} counted as separate applications. If you applied once, take one off.`),
+    pairs.map((items) => h("ul", {}, items.map((item) => h("li", {},
+      h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`),
+      ` ${dayName(item.day)}: ${item.employer}, ${item.position} `,
+      data.editable ? workTakeOff(item, data, "Take it off the record. The job stays as it is. You can put it back") : null)))));
+}
+
 // The rule the weeks are counted against, as you can set it by hand.
 function workRulePanel(data) {
   const r = data.rule;
@@ -290,15 +313,7 @@ function workLogPanel(data) {
 function workRow(item, data) {
   const off = !data.editable;
   const small = (label, onclick, title) => h("button", { class: "btn small", type: "button", disabled: off, title, onclick }, label);
-  const takeOff = (title) => small("Take off", async () => {
-    try {
-      await api("/api/work-search/remove", { id: item.id });
-      workRemoved = item;
-      await workSearchChanged();
-    } catch (err) {
-      $("worksearch-error").textContent = err.message;
-    }
-  }, title);
+  const takeOff = (title) => workTakeOff(item, data, title);
   const job = item.source === "pyrite"
     ? h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`)
     : null;
@@ -364,6 +379,7 @@ function renderWorkSearch() {
       h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
     undo,
     workTiles(data),
+    workTwice(data),
     workUndated(data),
     workRulePanel(data),
     workLogPanel(data),

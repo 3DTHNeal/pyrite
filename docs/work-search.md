@@ -51,7 +51,7 @@ Pyrite counts these from what it already has, so you don't log them twice:
 
 Moving a job to **Interviewing** doesn't count as an interview by itself: the day you pressed the button isn't the day you interviewed. A job there with no round is listed at the top of the tab, so you can open it and add the round with its day. Until you do, it isn't counted. Logging the interview here does as well.
 
-Each shows the job it came from, and opens it. To change one, change the job: taking a round off takes its interview off the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off. Logging an interview or skills test Pyrite counted from a round, at the same employer on the same day, says so too, and yours is counted in its place, with what you wrote, rather than both. Logging a second interview at one employer on a day you've already logged one is refused: change the first instead. Taking a day's interview off keeps it off whichever of that day's rounds you later delete or move.
+Each shows the job it came from, and opens it. To change one, change the job: taking a round off takes its interview off the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Two applications to one posting, tracked as two jobs, are named at the top of the tab, since they count as two: if you applied once, take one off. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off. Logging an interview or skills test Pyrite counted from a round, at the same employer on the same day, says so too, and yours is counted in its place, with what you wrote, rather than both. Logging a second interview at one employer on a day you've already logged one is refused: change the first instead. Taking a day's interview off keeps it off whichever of that day's rounds you later delete or move.
 
 ## Logging the rest
 
@@ -82,7 +82,7 @@ Two to-do items keep a short week from slipping by:
 .venv/Scripts/python.exe tools/pyrite.py worksearch
 ```
 
-lists the rule and the last four weeks, with each activity and its number, then any job in Interviewing with no round, whose interview isn't counted until its day is. `--weeks 8` lists more.
+lists the rule and the last four weeks, with each activity and its number, then any posting counted as two applications, and any job in Interviewing with no round, whose interview isn't counted until its day is. `--weeks 8` lists more.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"

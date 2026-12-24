@@ -952,6 +952,55 @@ class Switch(Base):
         self.assertEqual((field["kind"], field["default"]), ("switch", True))
 
 
+class OnRecordTwice(Base):
+    """#866: one posting, tracked as two jobs before its apply page was known for it, counts as two applications on a
+    record you may certify. The two are named, and nothing is merged or taken off by itself."""
+    LINK = "https://brightwater.wd1.myworkdayjobs.com/careers/job/Madison-WI/Controls-Lead_R-1001"
+
+    def applied(self, number, day, url, **kw):
+        return self.add(source_id=str(number), company="Brightwater Motion", title="Controls Lead", status="applied",
+                        applied_at=local_noon(day), url=url, **kw)
+
+    def twice(self):
+        return [[item["id"] for item in pair] for pair in worksearch.view(self.conn, config(), THURSDAY)["twice"]]
+
+    def test_a_pair_is_named_until_one_is_taken_off(self):
+        first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
+        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+        found = worksearch.view(self.conn, config(), THURSDAY)
+        self.assertEqual(sum(week["count"] for week in found["weeks"]), 2)  # Still both, until you say.
+        self.assertEqual({key: found["twice"][0][1][key] for key in ("job_id", "employer", "position", "day", "label")},
+                         {"job_id": second, "employer": "Brightwater Motion", "position": "Controls Lead", "day": "2026-11-12",
+                          "label": "Applied for a job"})
+        json.dumps(found)
+        worksearch.remove(self.conn, f"applied-{second}")
+        self.assertEqual(self.twice(), [])
+        worksearch.remove(self.conn, f"applied-{second}", undo=True)
+        self.assertEqual(self.twice(), [[f"applied-{first}", f"applied-{second}"]])
+
+    def test_only_applications_on_record_to_one_posting_are_a_pair(self):
+        self.applied(1, "2026-11-10", self.LINK)
+        self.applied(2, "2026-11-10", self.LINK.replace("1001", "1002"))
+        self.applied(3, "2026-11-10", "")
+        self.applied(4, "2026-11-10", "")
+        self.applied(5, "2026-11-10", "not a link")
+        self.applied(6, "2026-11-10", "not a link")
+        self.applied(8, "2026-11-10", "https://[half-an-address/apply")  # One urllib refuses to read.
+        self.add(source_id="7", company="Brightwater Motion", title="Controls Lead", url=f"{self.LINK}/apply")  # Never sent.
+        self.assertEqual(self.twice(), [])
+
+    def test_the_command_names_them_and_how_to_take_one_off(self):
+        first, second = self.applied(1, "2026-11-10", self.LINK), self.applied(2, "2026-11-12", f"{self.LINK}/apply")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._print_twice(worksearch.view(self.conn, config(), THURSDAY)["twice"])
+        for day, job in ((10, first), (12, second)):
+            self.assertIn(f"  Nov {day}  Brightwater Motion, Controls Lead  [job {job}, applied-{job}]\n", out.getvalue())
+        self.assertIn(f"pyrite worksearch remove applied-{second}", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._print_twice([])
+        self.assertEqual(out.getvalue(), "")
+
+
 class NoClaimNoQuota(Base):
     """#553: without the first day of a claim, the weeks are counted but none is called met or short, and nothing says
     how many more a week needs, as docs/work-search.md says."""
@@ -1016,6 +1065,32 @@ class RuleFolds(Panel):
             with self.subTest(missing=missing):
                 self.assertEqual(self.tab(lambda page: (page.evaluate(self.FORM), page.locator("#work-rule-line").count(),
                                                         page.locator("#worksearch-view button:text-is('Cancel')").count()), **missing), (2, 0, 0))
+
+
+class TwiceOnThePage(Panel):
+    """The tab names one posting on record as two applications, takes the one you pick off, and offers it back (#866)."""
+
+    def test_take_off_settles_it_and_undo_brings_it_back(self):
+        link, day = OnRecordTwice.LINK, local_noon(date.today() - timedelta(days=1))
+        ids = [self.add(source_id=f"t{at}", company="Brightwater Motion", title="Controls Lead", status="applied", applied_at=day, url=url)
+               for at, url in enumerate((link, f"{link}/apply"))]
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+            page.wait_for_selector("#work-twice")
+            said = page.inner_text("#work-twice")
+            page.click("#work-twice li:nth-child(2) button:text-is('Take off')")
+            page.wait_for_selector("#work-twice", state="detached")
+            page.click("#worksearch-view button:text-is('Undo')")
+            page.wait_for_selector("#work-twice")
+            return said, page.evaluate("document.body.scrollWidth <= innerWidth")
+        with mock.patch.object(server, "load_config", return_value={**support.CFG, "work_search": {**RULE, "claiming": True, "claim_start": None}}):
+            said, fits = self.panel(look, "Overview", width=390)
+        self.assertTrue(fits)
+        self.assertIn("If you applied once, take one off.", said)
+        for job in ids:
+            self.assertIn(f"Job {job} ", said)
 
 
 class AfterAChange(unittest.TestCase):

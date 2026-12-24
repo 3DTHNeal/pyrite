@@ -327,6 +327,21 @@ def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
     return found
 
 
+def twice(conn, today: date | None = None) -> list[list[dict[str, Any]]]:
+    """The applications on record that went to one posting, tracked as two jobs, newest first: by the rule that keeps a
+    link from being added twice, which wasn't always this one (#866). Whether it was one application is yours to say."""
+    from . import postings  # Here, since it loads the board readers, which nothing else in this module needs.
+
+    sent = {item["job_id"]: item for item in activities(conn, today) if item["source"] == "pyrite" and item["kind"] == "application"}
+    by_link: dict[str, list[dict[str, Any]]] = {}
+    for job_id, url in conn.execute("SELECT id, url FROM jobs WHERE applied_at IS NOT NULL ORDER BY applied_at, id"):
+        link = postings.same_posting(url or "")
+        if link and job_id in sent:
+            by_link.setdefault(link, []).append(sent[job_id])
+    found = [items for items in by_link.values() if len(items) > 1]
+    return sorted(found, key=lambda items: items[-1]["day"], reverse=True)
+
+
 def _logged(conn) -> list[dict[str, Any]]:
     found = []
     for row in conn.execute(f"SELECT * FROM {TABLE} WHERE removed_at IS NULL"):
@@ -669,6 +684,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
         "research": status(), "undated": undated(conn, first),
+        "twice": [[{**item, "day": item["day"].isoformat()} for item in items] for items in twice(conn, today)],
     }
 
 
