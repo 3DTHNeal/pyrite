@@ -64,7 +64,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
   const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
   const root = h("div", { class: "stack gap-chat" });
   gapChat.gaps = gapChat.gaps.filter((id) => byId.has(id));
-  const cost = () => h("p", { class: "muted" }, `Each message is one Claude run on your plan. ${spendShort("gap_chat")} `, sendsLine("gap_chat"));
+  const cost = () => h("p", { class: "muted" }, `Each message uses your Claude plan. ${spendShort("gap_chat")} `, sendsLine("gap_chat"));
 
   // ---- choosing ----
   const chooser = () => {
@@ -119,6 +119,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     p.before = group.answer ? group.answer.at : "";
     p.saved = p.size;
     p.state = "kept";
+    p.editing = false;
     form.answers[p.gap] = gapAnswer(ctx, group, p.size, { from: p, note: p.note, ...(p.fact ? { how: "line", fact: p.fact }
       : p.text && p.size !== "no" ? { how: "new", text: p.text, section: home || (p.section ? GAP_NEW_SECTION : titles[0] || GAP_NEW_SECTION), newSection: home ? "" : p.section } : {}),
     ...(p.size === "no" && p.text ? { lack: p.text } : {}) });
@@ -127,6 +128,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     if (p.replaced) form.answers[p.gap] = p.replaced;
     else delete form.answers[p.gap];
     p.state = "waiting";
+    p.editing = false;
   };
 
   const proposal = (p) => {
@@ -142,14 +144,16 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       const button = (label, act, cls = "btn small") => h("button", { class: cls, type: "button", "aria-label": `${label}: ${group.label}`, onclick: act }, label);
       const decide = (act) => () => { act(); changed(true); drawProposals(); draw("button, select"); };
       const a = form.answers[p.gap];
-      const fact = p.text || p.fact;
+      // Once taken, it reads as what a save would write, with any edit of yours in it.
+      const now = state === "kept" ? { size: a.answer, ...gapSent(p.gap, a) } : p;
+      const fact = now.text || now.fact;
       fill(box,
-        h("div", { class: "row" }, h("b", {}, group ? group.label : p.gap), pill("info", gapLabel(found, p.size)),
+        h("div", { class: "row" }, h("b", {}, group ? group.label : p.gap), pill("info", gapLabel(found, now.size)),
           state === "kept" ? pill("warn", "not saved yet") : state === "saved" ? pill("good", "saved") : state === "dropped" ? pill("", "turned down")
             : state === "old" ? pill("", "replaced") : null),
-        state !== "kept" ? [
-          fact ? h("p", {}, `${p.size === "no" ? "Under Unsupported" : p.fact ? "Already in your facts" : `New fact, under ${p.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
-          p.note ? h("p", {}, "Note for the drafter: ", p.note) : null,
+        state !== "kept" || !p.editing ? [
+          fact ? h("p", {}, `${now.size === "no" ? "Under Unsupported" : now.fact ? "Already in your facts" : `New fact, under ${now.section || gapFactSections(ctx)[0] || "a new section"}`}: `, h("b", {}, fact)) : null,
+          now.note ? h("p", {}, "Note for the drafter: ", now.note) : null,
           p.quotes.length ? h("p", { class: "muted" }, "From your words: ", p.quotes.map((q) => `“${q}”`).join(" ")) : null,
           p.warning ? h("p", { class: "callout warn" }, p.warning) : null] : null,
         state === "waiting" ? h("div", { class: "row" },
@@ -157,7 +161,8 @@ function gapChatPanel(ctx, { form, groups, changed }) {
           button("Turn down", decide(() => { p.state = "dropped"; })),
           a ? h("small", { class: "muted" }, "Accepting takes the place of your unsaved answer.") : null) : null,
         state === "dropped" && group ? h("div", {}, button("Undo", decide(() => { p.state = "waiting"; }))) : null,
-        state === "kept" ? gapEditor(ctx, group, a, { changed, redraw: () => draw("select"),
+        state === "kept" && !p.editing ? h("div", { class: "row" }, button("Edit", () => { p.editing = true; draw("select"); }), button("Undo", decide(() => untake(p)))) : null,
+        state === "kept" && p.editing ? gapEditor(ctx, group, a, { changed, redraw: () => draw("select"),
           clear: decide(() => untake(p)) }) : null);
       const next = land && box.querySelector(land);
       if (next) next.focus({ preventScroll: true });

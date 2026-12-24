@@ -36,13 +36,21 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 .venv/Scripts/python.exe tools/pyrite.py gaps
 ```
 
-`gaps` lists the requirements your applications' notes keep calling gaps, raised by two applications or more and not yet answered, each with the name to answer it by. `--min 1` includes the ones raised once, and `--all` also lists the answered ones and those already under "Unsupported". It answers them as [Gaps to answer](profile.md#gaps-to-answer) on the Profile tab does, and the dashboard's History keeps `facts.md` as it was:
+`gaps` lists the requirements your applications' notes keep calling gaps, raised by two applications or more and still in triage, each with the name to answer it by. `--min 1` includes the ones raised once, and `--all` also lists the answered ones and those already under "Unsupported". It answers them as [Gaps to answer](profile.md#gaps-to-answer) on the Profile tab does, and the dashboard's History keeps `facts.md` as it was:
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py gaps answer rust --yes "Wrote a CAN driver in Rust for the test bench" --section "Robotics and firmware"
 ```
 
-`--no` adds the gap under "Unsupported" (`--no "your words"` to word it), `--dismiss` stops asking about one that isn't a fact to settle, and `gaps forget <name>` asks about one again. Drafts you haven't sent that list an answered gap are flagged for rework on the dashboard.
+| Flag | The gap is |
+|---|---|
+| `--yes "a fact"` | Closed, by that fact, with `--section` for where it goes |
+| `--talk-past` | Small enough to talk past. `--fact` and `--section` add what you have done, and `--note` says what's missing |
+| `--partial` | A partial gap, with the same three |
+| `--no` | A complete gap, added under "Unsupported" (`--no "your words"` to word it) |
+| `--na` | Not a real gap, with `--note` for why. Drafts still can't claim it |
+
+`gaps forget <name>` puts one back in triage. Drafts you haven't sent that list an answered gap are flagged for rework on the dashboard.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py status 42 rejected --note "Form email after the phone screen"

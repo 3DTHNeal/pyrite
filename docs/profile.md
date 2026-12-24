@@ -82,19 +82,43 @@ When the fact check blocks a resume for a word none of your sources has, each fi
 
 ### Gaps to answer
 
-You may have done something you never thought to put in `facts.md`, and then every draft for a job that asks for it says you haven't. Each tailored draft's `notes.md` lists its gaps, numbered, under **Gaps to prepare for**. **Gaps to answer** on the Profile tab reads those lists in every application's folder, groups the ones that name the same requirement, and asks about the ones that keep coming up, most often raised first. No AI is involved: gaps are grouped by their words, so each question shows what every application's notes said and you can see a group is one question before you answer it.
+You may have done something you never thought to put in `facts.md`, and then every draft for a job that asks for it says you haven't. Each tailored draft's `notes.md` lists its gaps, numbered, under **Gaps to prepare for**. **Gaps to answer** on the Profile tab reads those lists in every application's folder and groups the ones that name the same requirement, most often raised first. No AI is involved in that: gaps are grouped by their words, so each one shows what every application's notes said and you can see a group is one question before you answer it.
 
-![Gaps to answer, with two requirements that two applications each raised and the four answers under each](screenshots/profile-gaps.png)
+![Gaps to answer, with a chip for each size and two requirements in triage that two applications each raised](screenshots/profile-gaps.png)
 
-- **Yes, I've done this** asks for the fact in your own words and the section of `facts.md` it goes in, made if it isn't there. Write what you did, where, and a number if there is one, since a vague yes can't become a bullet. It's added as the Achievements section adds a fact, with an id when your facts already use them, and a fact that names something on Off limits is pointed out first.
-- **No, I haven't** adds a line under "Unsupported" in `facts.md`, in the gap's words or yours, so drafts stop guessing and say so plainly. That only tightens the check, so it needs no code. To have the assay block it as a claim too, add it on Off limits.
-- **Stop asking** is for a gap that's a decision rather than a fact, such as travel, or one your facts already cover. Drafts still can't claim it. Your reason goes into `facts.md` under "Unsupported", for the drafter to read. **Stop asking about the rest**, under the questions, does the same for every one still open. **Not now** leaves it.
-- Pay is never asked about: what a job pays is no gap in what you've done.
-- A gap raised by one application is listed only when you ask. One that's already under "Unsupported", or that every application's notes call settled, isn't asked. One whose words match a line in your facts says so, since drafts written before that line was added didn't have it.
-- Answers go through the usual save, with the diff first and History after, and a save that takes anything off "Do not use" or "Unsupported" still asks for a code. Which questions you've answered is kept in `data/gap-answers.json`, and only an answer whose line the save really added counts. **Answered** lists them, with **Ask again**, which leaves `facts.md` as it is.
-- Each draft you haven't sent whose notes list a gap you answer gets a **Rework** item on the to-do list, since it was written without your answer: use **Refresh resume** or **Tailor this one first**, or **Got it** to keep it as it is. The item goes once its resume is rewritten after the answer. Sent applications are records and aren't flagged. Once a gap comes up in three applications or more, the to-do list has a **Gaps to answer** item that opens this section.
+A new gap waits in **Triage** until you say how big it really is:
 
-`pyrite gaps` lists the same questions in a terminal and `pyrite gaps answer` answers one, as [Common commands](commands.md) shows.
+| Size | What it means | What it writes in `facts.md` |
+|---|---|---|
+| **Can talk past** | What you've done is close enough to carry it in an interview | A note for the drafter, and a fact if you give one |
+| **Partial gap** | You've done part of it, and part is missing | The same |
+| **Complete gap** | You haven't done it | A line under "Unsupported", in the gap's words or yours |
+| **Closed** | You've done it | The fact that shows it, or a note naming the one you already have |
+| **N/A** | It isn't a real gap, such as a choice about travel | A note. Drafts still can't claim it, and it's no longer counted or asked about |
+
+- The chips above the list choose the size on show, and count what's in it. Nothing you've sized goes away: **Edit** changes it, and **Back to triage** asks about it again.
+- To size several at once, select them, choose a size and a note to keep with each, and press **Set**. **Closed** isn't offered there, since each one needs a fact of its own.
+- A fact goes in as you write it, in the section you choose, made if it isn't there. Say what you did, where, and a number if there is one. One whose words match a line you already have offers that line, since drafts written before it was added didn't have it.
+- A note goes under "Unsupported" as a comment the drafter reads. It approves nothing: the assay reads past it. To have the assay block a complete gap as a claim too, add it on Off limits.
+- A new size takes the place of the one before, with its note and any line it put under "Unsupported". Taking that line away asks for a code. A fact it added stays, since it's still true.
+- A gap raised by one application is listed only when you ask. A line already under "Unsupported" counts as a complete gap, and one every application's notes call settled isn't listed. Pay is never asked about, since what a job pays is no gap in what you've done.
+- Answers go through the usual save, with the diff first and History after. Which gaps you've sized is kept in `data/gap-answers.json`, and only an answer the save really put in `facts.md` counts.
+- Each draft you haven't sent whose notes list a gap you size gets a **Rework** item on the to-do list, since it was written without your answer: use **Refresh resume** or **Tailor this one first**, or **Got it** to keep it as it is. One you mark **N/A** with no note flags nothing. Sent applications are records and aren't flagged. Once a gap in triage comes up in three applications or more, the to-do list has a **Gaps to answer** item that opens this section.
+
+#### Work with my agent
+
+**Work with my agent** does the same in a chat, for up to 12 gaps at a time. Your agent, which is Claude Code, asks what you've done, a gap or two at a time, and one message of yours can cover several. When your words settle a gap it proposes a size, with the fact or the note to go with it, and you **Accept**, edit or **Turn down** each one. What you accept joins your unsaved changes, and nothing is written until you save.
+
+Pyrite's own code holds the agent to this, whatever it says:
+
+- It has no tools and never sees your files. It's given the chat, the gaps you chose with what your notes said, and the lines of your fact bank about your work.
+- A new fact has to quote your messages word for word, and one with a number, name or term you didn't say is left out. One where your words may say someone else did it, or that you didn't, is marked for you to read.
+- It can't close a gap or make it smaller with nothing to show, and can't call one complete or **N/A** unless you said something it can quote.
+- What the checks leave out is listed under its message, with why.
+
+These checks can miss things, so read each fact before you accept it. Each message is a Claude run on your plan, counted on the Claude usage panel. The chat isn't saved: it's still there if you look at another tab, and gone once the page reloads.
+
+`pyrite gaps` lists the gaps in triage in a terminal and `pyrite gaps answer` sizes one, as [Common commands](commands.md) shows.
 
 ### Coverage by role
 

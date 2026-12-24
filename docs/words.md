@@ -27,7 +27,7 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Good fit** | Most of the job matches your record, with a gap you can address |
 | **Stretch fit** | A real shot with one significant gap, so its draft is written after the better fits |
 | **Skip** | The wrong level, field or place, or a requirement you can't meet, so Pyrite passes on it for you |
-| **Gap** | Something a posting asks for that your facts don't show |
+| **Gap** | Something a posting asks for that your facts don't show. A new one is in **triage** until you say how big it is on [Gaps to answer](profile.md#gaps-to-answer): one you can talk past, partial, complete or closed, or **N/A** when it isn't a real one |
 
 ## Drafts and the assay
 
