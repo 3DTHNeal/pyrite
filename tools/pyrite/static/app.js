@@ -3378,7 +3378,10 @@ const LAST_STATE = "pyrite.last-state";
 function keepState() {
   try {
     localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state }));
-  } catch (err) { /* Full or turned off: the next load waits for the server instead. */ }
+  } catch (err) {
+    // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
+    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+  }
 }
 
 function showKept() {
