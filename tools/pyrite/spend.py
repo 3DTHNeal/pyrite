@@ -59,6 +59,7 @@ ACTIONS: dict[str, Action] = {
     "fact_import": Action(("fact_import",), 1, "one, with no tools"),
     "fact_interview": Action(("fact_interview",), 1, "one, with no tools"),
     "role_picks": Action(("role_picks",), 1, "one, with no tools"),
+    "gap_chat": Action(("gap_chat",), 1, "one for each message, with no tools"),
 }
 
 

@@ -53,6 +53,7 @@ from . import (
     facts,
     factsuggest,
     fill,
+    gapchat,
     gaps,
     guide,
     health,
@@ -2530,6 +2531,16 @@ def _suggest_picks(body: dict[str, Any]) -> dict[str, Any]:
         return myroles.suggest(conn, load_config(), body, profile.read("facts"), profile.read("run_notes"), claude=claude)
 
 
+def _gap_chat(body: dict[str, Any]) -> dict[str, Any]:
+    """A turn of the chat on Gaps to answer: one Claude run with no tools, whose proposals are checked before any is shown.
+    Nothing is written: taking one is an ordinary save of that section."""
+    if store.IS_EXAMPLE:
+        raise ValueError("The demo doesn't run Claude. In your own workspace, your agent works through your gaps with you here.")
+    claude = claude_code.require_ready("there's no agent to work with")
+    with closing(connect()) as conn:
+        return gapchat.chat(conn, load_config(), body, profile.read("facts"), claude=claude)
+
+
 def _uploaded_text(name, data) -> str:
     """The text of a .docx, PDF or .txt sent base64 in the JSON, read as `pyrite import-resume` reads one. The bytes
     are written to a folder of their own under a fixed name only while they're read."""
@@ -2975,6 +2986,7 @@ PROFILE_WRITES = {
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
+    "/api/gaps/chat": _gap_chat,
     "/api/offlimits/review": _offlimits_review,
     "/api/blocked-terms": _blocked_term,
     "/api/blocked-terms/approve": _approve_term,

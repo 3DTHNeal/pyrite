@@ -258,6 +258,16 @@ def _warning(text: str, passage: str) -> str:
     return ""
 
 
+def caution(text: str, quote: str, source: str) -> tuple[str, str]:
+    """The passage to show beside a line that quotes `source`, and what to check in the line, or "": the whole sentence the
+    quote is from where there's something to check, and the quote where there isn't."""
+    for passage in _passages(quote, source):
+        warning = _warning(text, passage)
+        if warning:
+            return SPACE.sub(" ", passage).strip(), warning
+    return SPACE.sub(" ", quote).strip(), ""
+
+
 def _section(raw: str | None) -> str:
     """The suggested section's title, or "" for the person to choose, when it's unusable or approves nothing."""
     try:
@@ -287,12 +297,7 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
             dropped += 1
             continue
         have.add(_plain(text))
-        shown, warning = SPACE.sub(" ", item["quote"]).strip(), ""
-        for passage in _passages(item["quote"], source):
-            warning = _warning(text, passage)
-            if warning:
-                shown = SPACE.sub(" ", passage).strip()
-                break
+        shown, warning = caution(text, item["quote"], source)
         kept.append({"text": text, "quote": shown, "section": _section(item.get("section")), "warning": warning})
     return {"suggestions": kept, "dropped": dropped}
 

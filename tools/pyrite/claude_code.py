@@ -101,7 +101,8 @@ KIND_LABELS = {"refresh": "Refresh resume", "refresh_letter": "Refresh cover let
                "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "skills": "Skill ages",
                "localtax": "Local tax research", "worksearch": "Work search rules", "model": "Checking a model's name",
                "fact_import": "Importing facts", "fact_interview": "Interview me", "generic": "Generic resumes",
-               "ai_usage": "AI usage review", "role_picks": "Suggesting picks"}
+               "ai_usage": "AI usage review", "role_picks": "Suggesting picks",
+               "gap_chat": "Working on gaps"}
 INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 # The longest a single Claude run of a judging or writing job may take. How long a task can go quiet before it
 # counts as dead is worked out from this, so it covers one step, not a whole job.
