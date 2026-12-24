@@ -302,7 +302,29 @@ def _over(at: str, now: datetime) -> bool:
     return "T" in at and datetime.fromisoformat(at) <= now
 
 
-def _day_words(day: date, today: date) -> str:
+def _unwritten(row, now: datetime) -> bool:
+    """Whether To do asks how a round went: it's over, HOW_IT_WENT_DAYS ago or less, and has no notes."""
+    day = date.fromisoformat(row["at"][:10])
+    return _over(row["at"], now) and not row["notes"] and (now.date() - day).days <= HOW_IT_WENT_DAYS
+
+
+def standing(conn, now: datetime | None = None) -> dict[int, tuple[str, date]]:
+    """Where each job with rounds stands with them, and the day of its last: "ahead" with one still to come, "asked" while
+    To do asks how one went, "noted" once the last has its notes, or "over" with nothing written of it."""
+    now = now or datetime.now()
+    by_job: dict[int, list[Any]] = {}
+    for row in conn.execute("SELECT job_id, at, notes FROM rounds ORDER BY at, id"):
+        by_job.setdefault(row["job_id"], []).append(row)
+    found = {}
+    for job_id, rows in by_job.items():
+        last = rows[-1]
+        stands = ("ahead" if not all(_over(row["at"], now) for row in rows) else "asked" if any(_unwritten(row, now) for row in rows)
+                  else "noted" if last["notes"] else "over")
+        found[job_id] = (stands, date.fromisoformat(last["at"][:10]))
+    return found
+
+
+def day_words(day: date, today: date) -> str:
     """ "Today", "Tomorrow", "Yesterday", or the day as "Thu Dec 23". """
     named = {0: "Today", 1: "Tomorrow", -1: "Yesterday"}.get((day - today).days)
     return named or f"{day:%a %b} {day.day}"
@@ -325,9 +347,9 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
     found = []
     for row in rows:
         day = date.fromisoformat(row["at"][:10])
-        when = _day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
+        when = day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
         if _over(row["at"], now):
-            if row["notes"]:
+            if not _unwritten(row, now):
                 continue
             found.append({"rank": TODO_ROUND, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
                           "text": f"{row['company']}: {label(row)}",
@@ -382,7 +404,7 @@ def step_orders(conn, jobs: list[dict[str, Any]], said: set[int], taken: bool, t
                 rank = TODO_DUE if job["status"] == "responded" else TODO_URGENT if ahead == 1 else TODO_ROUND
                 step = job["next_action"] or "Next step"
                 found.append({**item, "rank": rank, "kind": "Upcoming",
-                              "detail": f"{_day_words(day, today)}. {step}{'' if step[-1:] in '.?!…' else '.'}"})
+                              "detail": f"{day_words(day, today)}. {step}{'' if step[-1:] in '.?!…' else '.'}"})
         elif not taken and last.get(job["id"], "") < today.isoformat():
             # An offer's answer day is one of its terms, which set the next step.
             opens = "round" if job["status"] == "interviewing" else "terms" if job["status"] == "offer" and not job["next_action"] else "step"

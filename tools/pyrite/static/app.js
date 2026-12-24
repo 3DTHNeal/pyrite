@@ -455,8 +455,8 @@ function moveNow(id, status) {
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
   if (status === "interviewing") job.interview_at = job.interview_at || now;
   if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
-  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now,
-    follow_up_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
+    step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
   state.orders = state.orders.filter((item) => item.job_id !== id);
   for (const stage of state.funnel) {
@@ -902,7 +902,7 @@ async function openOrder(o, sluiceIds) {
 }
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
-const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || "", o.alert_id || "", o.tab || ""].join("|");
+const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|");
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -1344,6 +1344,10 @@ function tailorNextCounts(jobs) {
   return counts.map(([next, count], i) => [i ? " · " : "", h("span", { class: "nowrap" }, `${next} ${count}`)]);
 }
 
+// A step whose day has come. The one an interview left behind on an application still unanswered is a follow-up again.
+const stepDuePill = (job) => (job.step_due
+  ? pill("warn", job.next_action === "Follow up" || (job.chase === "due" && job.round_step) ? "Follow up" : "Next step due", job.next_action || null) : null);
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1366,8 +1370,9 @@ function cardMeta(job) {
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", job.changed_said));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
-  if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
-  if (job.quiet) meta.push(pill("warn", "Gone quiet"));
+  const due = stepDuePill(job);
+  if (due) meta.push(due);
+  if (job.chase === "quiet") meta.push(pill("warn", "Gone quiet"));
   if (job.reached_out && sent) meta.push(pill("info", "Reached out"));
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));

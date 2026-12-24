@@ -139,7 +139,7 @@ Deadlines matter only before you send. `discover.settle_expired()` passes on an 
 
 Rounds and people go only on a sent application (`interviews._sent()`).
 
-A round has a day, an optional time, a kind from `interviews.KINDS` and who it's with. `sync_next_step()` makes the next round to come the job's next step. It replaces only the automatic **Follow up** or a step a round set (remembered in `meta` as `round_step:<id>`), never one you wrote, and clears a round's step once no round is left to come. `earlier_rounds_text()` gives your **How it went** notes from every round at that employer to the next interview prep brief there.
+A round has a day, an optional time, a kind from `interviews.KINDS` and who it's with. `sync_next_step()` makes the next round to come the job's next step. It replaces only the automatic **Follow up** or a step a round set (remembered in `meta` as `round_step:<id>`), never one you wrote, and clears a round's step when a change to the rounds leaves none to come. Nothing clears it as its day goes by, so on an application still waiting to hear it then stands for the follow-up it replaced (`server._chase()`, `store.log_outreach()`). `earlier_rounds_text()` gives your **How it went** notes from every round at that employer to the next interview prep brief there.
 
 People are the recruiter, the hiring manager and anyone else on the job. `add_person()` refuses an address at an applicant tracker or job board, since those send for many employers. `addresses()` hands the rest to reply detection over IMAP, so mail from an outside recruiter's own address counts as about this employer. The Gmail path doesn't pass them on yet ([How reply detection works](inside-mail.md#how-a-message-is-matched-to-a-job)).
 

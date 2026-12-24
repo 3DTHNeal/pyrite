@@ -286,11 +286,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
     without it, those two are left out."""
     job = job_dict(row, include_description)
-    run = cfg["run"]
     job["days_since_applied"] = quiet_days_since(job["applied_at"])
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
-    job["quiet"] = job["status"] == "applied" and (job["days_since_applied"] or 0) >= run["quiet_days"]
     job["url"] = safe_url(job["url"])
     job["changed_since_check"] = _changed_since_check(job, cfg)
     job["changed_said"] = changed_said(job["changed_since_check"])
@@ -510,6 +508,34 @@ def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
             f"unless you log a reply or set a next step. {due['unread']}").strip()
 
 
+def _chase(job: dict[str, Any], rounds: tuple[str, date] | None, quiet_days: int, reach_out: bool) -> str:
+    """Why a sent application needs a nudge now, or "" when it doesn't: its posting came "down", it's gone "quiet", its
+    follow-up is "due", or it's in its first days with no note to "reach" anyone. To do, Waiting to hear, the card and
+    the counts all read this one answer. A possible reply comes before any of them, and is read first (#536).
+
+    With a round ahead there's nothing to chase (#894, #810). Once it has passed, To do asks how it went, and then, with
+    nothing written of it, the nudges are back: the step it left behind stands for the reminder it replaced. With its
+    notes written you've heard from them, so quiet counts from that day."""
+    if waiting_on_gone(job):
+        return "down"
+    if job["status"] not in ("applied", "responded"):
+        return ""
+    waits = job["status"] == "applied"
+    stands, last = rounds or ("", None)
+    own = bool(job["next_action"]) and job["next_action"] != "Follow up" and not job["round_step"]
+    if stands == "ahead":
+        return ""
+    if stands != "asked":
+        since = (date.today() - last).days if last and stands == "noted" else job["days_since_applied"] or 0
+        if waits and since >= quiet_days:
+            return "quiet"
+    if job["follow_up_due"] and (own or (stands != "asked" and (not job["round_step"] or (waits and stands == "over")))):
+        return "due"
+    if waits and reach_out and not rounds and not job["reached_out"] and job["days_since_applied"] in REACH_OUT_DAYS:
+        return "reach"
+    return ""
+
+
 def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
     """One to-do item for every application due a note to the hiring manager, so a busy week of applying doesn't fill
     the list with them. It names the one whose window closes first and counts the rest."""
@@ -528,9 +554,9 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
             "drawer": "overview", "focus": "note"}
 
 
-def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
-            reach_out: bool = True) -> list[dict[str, Any]]:
-    """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
+def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (),
+            ghost_days: int = 0) -> list[dict[str, Any]]:
+    """Today's to-do list, most urgent first."""
     def soon(job):
         """Urgent: closing within SOON days, or a floor date already past."""
         days = job["days_to_deadline"]
@@ -560,28 +586,32 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
-        # is still ahead or over (#535), so it isn't said again here.
-        stepped = job["follow_up_due"] and not job.get("round_step")
+        # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
+        stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
         if job["status"] in ("interviewing", "offer") and stepped:
             orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
                            "detail": job["next_action"] or "Next step is due"})
         elif job["possible_reply"]:
             pass  # Mail that may be its reply is read first, not chased, nor called unheard (#536). Dismissed, they're back.
-        elif waiting_on_gone(job):
+        elif job["chase"] == "down":
             orders.append({"rank": TODO_FIX, "kind": "Posting down", "job_id": job["id"], "text": name,
                            "detail": _gone_text(job, ghost_days)})
-        elif job["quiet"]:
+        elif job["chase"] == "quiet":
             quiet = f"No reply in {job['days_since_applied']} days."
             orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet, "drawer": "overview", "focus": "note",
                            "detail": f"{quiet} Mark it ghosted, or try one last nudge."})
-        elif job["status"] in ("applied", "responded") and stepped:
+        elif job["chase"] == "due":
             when = f"Applied {_days(job['days_since_applied'])} ago." if job["days_since_applied"] is not None else ""
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            # A step of your own may be no note at all.
-                           **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" else {}),
+                           **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" or job["round_step"] else {}),
                            # The pill says Follow up already, so only a step of your own is worth adding (#716).
-                           "detail": when if when and job["next_action"] == "Follow up" else f"{when} {job['next_action']}".strip()})
-        elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
+                           "detail": when if when and (job["next_action"] == "Follow up" or job["round_step"]) else f"{when} {job['next_action']}".strip()})
+        elif job["status"] in ("applied", "responded") and stepped and job["next_action"] != "Follow up":
+            # A step of your own that's due with a round ahead is as an interview's is (#894).
+            orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
+                           "detail": job["next_action"] or "Next step is due"})
+        elif job["chase"] == "reach":
             reach.append(job)
         elif job["status"] == "needs_fix":
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
@@ -667,7 +697,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             orders.append({"rank": TODO_FIX, "kind": "Rework", "job_id": job["id"], "action": "gap_seen",
                            "text": f"{job['company']}: {job['title']}", "own": job["rework"],
                            "detail": f"{job['rework']} Refresh resume or Tailor this one first, or Got it to keep it as it is."})
-    if reach and reach_out:
+    if reach:
         orders.append(_reach_out_order(reach))
     orders += offers.orders(jobs)
     return sorted(orders, key=lambda o: o["rank"])
@@ -959,7 +989,8 @@ def _round_orders(conn, preps: dict[int, dict[str, Any]], jobs: list[dict[str, A
         folder = folders.get(order["job_id"])
         if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
             order["focus"] = "prep"
-    return found + interviews.step_orders(conn, jobs, {order["job_id"] for order in found}, bool(offers.standing(jobs)), today)
+    said = {order["job_id"] for order in found} | {job["id"] for job in jobs if offers.only_answer(job)}
+    return found + interviews.step_orders(conn, jobs, said, bool(offers.standing(jobs)), today)
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -1004,7 +1035,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     reached = store.outreach(conn)
     rework = gaps.rework(conn, jobs, ROOT)
     closing = _closing_notes(conn)
-    stepped = interviews.round_steps(conn)
+    stepped, rounds = interviews.round_steps(conn), interviews.standing(conn)
+    reach_out = bool(cfg.get("dashboard", {}).get("reach_out", True))
     encouraged = companies.encouraged(conn)
     ghosted_on = ghosting(conn, cfg)
     unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
@@ -1021,6 +1053,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["encouraged"] = job["id"] in encouraged
         job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
+        job["chase"] = _chase(job, rounds.get(job["id"]), cfg["run"]["quiet_days"], reach_out)
+        # Whether its card says a step is due. One a round set is the round's to say on an application still unanswered.
+        job["step_due"] = job["follow_up_due"] if job["status"] not in ("applied", "responded") or not job["round_step"] else job["chase"] == "due"
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
         if job["status"] == "needs_fix":
@@ -1075,9 +1110,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "ready_recheck": sum(bool(j["changed_since_check"]) for j in sendable),
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),
-        # As To do lists them under Follow up: a round's own step, and a job with mail that may be its reply, aren't.
-        "follow_ups": sum(j["status"] in ("applied", "responded") and j["follow_up_due"] and not j["round_step"]
-                          and not j["possible_reply"] for j in jobs),
+        # As To do lists them under Follow up: a job with mail that may be its reply isn't.
+        "follow_ups": sum(j["chase"] == "due" and not j["possible_reply"] for j in jobs),
         "applied": len(applied),
         "applied_week": len(this_week),
         "heard": len(heard),
@@ -1146,11 +1180,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line),
                             # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
                             batch=sum(not j["refreshing"] for j in line))
-    orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+    orders = sorted(offers.answer_orders(jobs, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
-                    + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
-                              bool(cfg.get("dashboard", {}).get("reach_out", True)))
+                    + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
                     + _round_orders(conn, preps, jobs, date.fromisoformat(today)),
                     key=lambda order: order["rank"])

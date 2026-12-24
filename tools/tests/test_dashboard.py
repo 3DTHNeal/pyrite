@@ -1127,7 +1127,7 @@ class Demo(Base):
         self.assertLessEqual({"new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer", "rejected"}, statuses)
         # Each stage's page has something to show: a gone-quiet application, and a date to go by past applying.
         jobs = state["jobs"]
-        self.assertTrue(any(j["quiet"] for j in jobs if j["status"] == "applied"))
+        self.assertTrue(any(j["chase"] == "quiet" for j in jobs if j["status"] == "applied"))
         self.assertTrue(all(j["next_action_date"] for j in jobs if j["status"] in ("responded", "interviewing", "offer")))
         self.assertTrue(state["briefing"])
         self.assertTrue(any(order["kind"] == "Possible reply" for order in state["orders"]))

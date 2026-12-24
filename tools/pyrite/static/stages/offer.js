@@ -24,12 +24,15 @@ const OFFER_TERM_DRAFTS = { base: "termBase", per: "termPer", bonus: "termBonus"
 // punctuation before digits, which would bring the jobs with no date to the top.
 const offerByDate = (a, b) => (a === b ? 0 : !a ? 1 : !b ? -1 : a < b ? -1 : 1);
 
+// The day an offer needs you next: its answer-by day or its next step, such as an interview, whichever comes first.
+const offerDay = (job) => [job.next_action_date, (job.offer_terms || {}).answer_by].filter(Boolean).sort()[0] || null;
+
 // Offers in the order they need you: the soonest date first, then the oldest offer.
-const offerSorted = (jobs) => [...jobs].sort((a, b) => offerByDate(a.next_action_date, b.next_action_date)
+const offerSorted = (jobs) => [...jobs].sort((a, b) => offerByDate(offerDay(a), offerDay(b))
   || offerByDate(a.offer_at, b.offer_at));
 
 // The first date set on any offer, which the jobs still in play are measured against.
-const offerFirstDate = (jobs) => jobs.map((j) => j.next_action_date).filter(Boolean).sort()[0] || null;
+const offerFirstDate = (jobs) => jobs.map(offerDay).filter(Boolean).sort()[0] || null;
 
 // "a", "a and b", "a, b and c".
 const offerList = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -555,7 +558,7 @@ function offerPlayRow(job, first, since, look) {
       stageOpen(job, { class: "offer-play-name" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)),
       h("p", { class: "offer-play-meta" }, h("span", {}, offerWhen(job)),
         job.next_action_date ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null,
-        job.follow_up_due ? pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", "Its date has come") : null,
+        stepDuePill(job),
         late ? pill("warn", `After ${shortDate(first)}`, `This comes after ${dayName(first)}, the first date on your offers. Ask whether they can move sooner.`) : null)),
     act ? h("div", { class: "offer-play-act" }, act) : null);
 }
