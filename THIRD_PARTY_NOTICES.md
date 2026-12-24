@@ -2,6 +2,8 @@
 
 Pyrite's own code is under the [MIT License](LICENSE). It doesn't bundle or vendor any third-party code, fonts or assets: the dashboard's HTML, CSS and JavaScript are its own, and the core runs on the Python standard library.
 
+`tools/assay` and `tools/drillcore` are copies of packages kept in [Drillcore](https://github.com/3DTHNeal/drillcore). They aren't third-party: Drillcore has the same author and the same MIT License, and they use the standard library only.
+
 The software below is installed or run separately, under its own license. It's listed here so you know what you're agreeing to when you install it.
 
 ## Python packages you install
