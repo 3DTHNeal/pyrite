@@ -16,6 +16,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import util
+
 CODE_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_ROOT = (CODE_ROOT / "example").resolve()
 # A one-line, git-ignored file holding the path to your private workspace.
@@ -525,6 +527,51 @@ def _relative(path: Path) -> str:
         return path.relative_to(ROOT).as_posix()
     except ValueError:
         return str(path)
+
+
+class UnreadableFile(ConfigError):
+    """A profile file or an approved source is there and can't be read. Nothing is judged or saved as though it were
+    empty: what it holds, such as the names under "Do not use", would be let through unseen (#838)."""
+
+
+def unreadable(path: Path, err: Exception) -> UnreadableFile:
+    """The one error for a file that can't be read, which names it and says what to do."""
+    if isinstance(err, UnicodeError):
+        return UnreadableFile(f"{_relative(path)} can't be read, since it isn't saved as UTF-8 text. Save it as UTF-8 and "
+                              "try again.")
+    return UnreadableFile(f"{_relative(path)} can't be read ({getattr(err, 'strerror', None) or err}). Close anything that "
+                          "has it open, check that you may read it, and try again.")
+
+
+def source_bytes(path: Path) -> bytes | None:
+    """What an approved source holds, or None when there's no such file. Raises UnreadableFile for one that's there and
+    can't be read."""
+    try:
+        return path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as err:
+        raise unreadable(path, err) from None
+
+
+def source_text(path: Path) -> str:
+    """An approved source's text, its line endings made \\n, or "" when there's no such file. Raises UnreadableFile for one
+    that's there and can't be read as UTF-8."""
+    try:
+        return (source_bytes(path) or b"").decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as err:
+        raise unreadable(path, err) from None
+
+
+def edited_text(path: Path) -> str:
+    """A profile file's text as util.read_edited reads it, or "" when there's no such file. Raises UnreadableFile for one
+    that's there and can't be read."""
+    try:
+        return util.read_edited(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except (OSError, UnicodeDecodeError) as err:
+        raise unreadable(path, err) from None
 
 
 def read_config(path: Path) -> dict[str, Any]:

@@ -619,7 +619,13 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     changed = []
     if recorded.get(EVIDENCE) != _digest(folder / EVIDENCE) or (evidence and "changed by hand" in evidence):
         changed.append("the evidence was gathered again or changed")
-    if recorded.get("rules") != rules_digest(cfg, root):
+    try:
+        rules = rules_digest(cfg, root)
+    except store.UnreadableFile as err:
+        # Whether the rules are the same can't be told, so the review counts for nothing until they can be read (#838).
+        found["status"], found["why"] = "stale", f"{err} Until then the review isn't used as a source."
+        return found
+    if recorded.get("rules") != rules:
         changed.append("the rules under [guard] or the names your sources forbid changed")
     if recorded.get("checker") != CHECKER_VERSION:
         changed.append("Pyrite's fact checker is a newer version")

@@ -235,12 +235,17 @@ def _profile_unchanged(before: dict[str, bytes], paths: list[Path], kept: dict[P
     _put_back(paths, kept)
     loosens = [phrase for path in changed if path in LOOSENING
                for phrase in confirm.loosening(LOOSENING[path], _text(before.get(path)), _text(now_there.get(path)))]
-    loosens += confirm.unblocked({path: _text(before.get(path)) for path in changed},
-                                 {path: _text(now_there.get(path)) for path in changed}, loosens)
+    unread = ""
+    try:
+        loosens += confirm.unblocked({path: _text(before.get(path)) for path in changed},
+                                     {path: _text(now_there.get(path)) for path in changed}, loosens)
+    except store.UnreadableFile as err:
+        unread = f" {err}"  # What it stops blocking can't be told without that file, so say so (#838).
     said = (f"{claude_code.some(changed)} changed while Claude was writing a generic resume, so the run stopped and its "
             "draft was taken back.")
     if loosens:
         said += f" The change will {claude_code.some(loosens)}."
+    said += unread
     said += " If you made this change, say so. If you didn't, look it over before writing another."
     facts = "profile/facts.md"
     added = confirm.added_lines(_text(before.get(facts)), _text(now_there.get(facts))) if facts in changed else []

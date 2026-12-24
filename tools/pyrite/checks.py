@@ -37,7 +37,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, sent_copies, source_bytes, source_text, unreadable
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -423,11 +423,8 @@ def judged_in(root: Path) -> Iterator[None]:
 
 
 def _source_text(rel: str) -> str:
-    path = ROOT / rel
-    try:
-        return path.read_text(encoding="utf-8") if path.is_file() else ""
-    except (OSError, UnicodeError):
-        return ""
+    """An approved source's text, "" when it isn't there. One that can't be read raises store.UnreadableFile."""
+    return source_text(ROOT / rel)
 
 
 def listed_terms(cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
@@ -548,13 +545,20 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
 
     `ai` says the document is one that calls for the AI usage review, as review_called_for() decides: then the visible
     fact lines of a sealed review join the sources by themselves, under AI_REVIEW_KEY in the hashes, with no entry in
-    approved_sources. A review that's broken, out of date or missing, and a line you've hid, add nothing."""
+    approved_sources. A review that's broken, out of date or missing, and a line you've hid, add nothing.
+
+    A source that's there and can't be read raises store.UnreadableFile, never counts as an empty one (#838)."""
     guard = cfg["guard"]
     raw: dict[str, bytes | None] = {}
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
-        path = ROOT / rel
-        raw[rel] = path.read_bytes() if path.exists() else None
-    parts = [source_body(rel, _decode(data)) for rel in guard["approved_sources"] if (data := raw[rel]) is not None]
+        raw[rel] = source_bytes(ROOT / rel)
+    texts: dict[str, str] = {}
+    for rel, data in raw.items():
+        try:
+            texts[rel] = _decode(data or b"")
+        except UnicodeDecodeError as err:
+            raise unreadable(ROOT / rel, err) from None
+    parts = [source_body(rel, texts[rel]) for rel in guard["approved_sources"] if raw[rel] is not None]
     heading = raw[guard["heading_source"]]
     prints = {rel: seal.digest(data) if data is not None else "missing" for rel, data in raw.items()}
     prints[GUARD_KEY] = seal.value_digest(guard)
@@ -565,9 +569,8 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
             parts.append(aiusage.source_text(items))
             prints[AI_REVIEW_KEY] = aiusage.lines_digest(items)
     if confirmed is not None:
-        facts = raw.get(FACTS_FILE)
-        confirmed.update(confirmed_lines(cfg, _decode(facts) if facts is not None else ""))
-    record = confirmations.without(_decode(heading)) if heading is not None else None
+        confirmed.update(confirmed_lines(cfg, texts.get(FACTS_FILE, "")))
+    record = confirmations.without(texts[guard["heading_source"]]) if heading is not None else None
     return "\n".join(parts), record, prints
 
 
@@ -8804,12 +8807,13 @@ SUPERSEDED_FOLDER = "superseded"
 
 def approved_contact(cfg: dict[str, Any]) -> str | None:
     """The contact line the fact check holds every draft to, as it reads it: the first "@ " line in the approved sources,
-    in the order search.toml lists them."""
+    in the order search.toml lists them. None when none has one, or when one that comes first can't be read, since the
+    line may be there."""
     for rel in cfg["guard"]["approved_sources"]:
         try:
-            text = source_body(rel, _decode((ROOT / rel).read_bytes()))
-        except (OSError, UnicodeDecodeError):
-            continue
+            text = source_body(rel, _source_text(rel))
+        except UnreadableFile:
+            return None
         line = next((row for row in text.splitlines() if row.startswith("@ ")), None)
         if line is not None:
             return matchable(line).strip()

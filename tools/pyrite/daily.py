@@ -34,7 +34,7 @@ from . import (
 )
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, read_first, ready_to_send, worth_a_look
-from .store import ROOT, get_job, log_event, now, shorten
+from .store import ROOT, UnreadableFile, get_job, log_event, now, shorten
 
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
@@ -262,14 +262,19 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
     loosens = [phrase for path in changed if path in LOOSENING
                for phrase in confirm.loosening(LOOSENING[path], _text(profile.get(path)), _text(now_there.get(path)))]
     # And any "Do not use" name the change as a whole stops blocking, from whichever files it touched (#272).
-    loosens += confirm.unblocked({path: _text(profile.get(path)) for path in changed},
-                                 {path: _text(now_there.get(path)) for path in changed}, loosens)
+    unread = ""
+    try:
+        loosens += confirm.unblocked({path: _text(profile.get(path)) for path in changed},
+                                     {path: _text(now_there.get(path)) for path in changed}, loosens)
+    except UnreadableFile as err:
+        unread = f" {err}"  # What it stops blocking can't be told without that file, so say so (#838).
     company = get_job(conn, job_id)["company"]
     files_said = claude_code.some(changed)
     said = (f"{files_said} changed while Claude was writing the {company} draft, so the run stopped and that draft went "
             "back as it was.")
     if loosens:
         said += f" The change will {claude_code.some(loosens)}."
+    said += unread
     said += " If you made this change, say so. If you didn't, look it over before tailoring again."
     log_event(conn, job_id, claude_code.PROFILE_CHANGED,
               f"{files_said} changed while Claude was writing this draft, so the run stopped and the draft went back as it was.")
