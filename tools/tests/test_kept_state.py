@@ -12,9 +12,9 @@ class KeptState(unittest.TestCase):
     def after(self, room: int, removes: bool = True) -> str | None:
         """What the browser holds once a newer state is kept, starting from an older copy, with room for so many
         characters. A browser with storage turned off refuses to remove one too."""
-        return node(["LAST_STATE", "keepState"], f"""(() => {{
+        return node(["LAST_STATE", "packJobs", "keepState"], f"""(() => {{
           const held = {{ [LAST_STATE]: {OLD!r} }};
-          globalThis.state = {{ jobs: ["from today"] }};
+          globalThis.state = {{ jobs: [{{ company: "from today" }}] }};
           globalThis.localStorage = {{
             setItem(key, text) {{ if (text.length > {room}) throw new Error("QuotaExceededError"); held[key] = text; }},
             removeItem(key) {{ if (!{str(removes).lower()}) throw new Error("SecurityError"); delete held[key]; }},

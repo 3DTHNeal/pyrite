@@ -33,6 +33,7 @@ boards you watch, so it waits until there are enough of them. A range in another
 import re
 import statistics
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from . import score
@@ -159,6 +160,8 @@ def _found(text: str) -> tuple[re.Match[str], str | None, str, str, str | None, 
     return best, None, symbol or code, low, low_scale, high, high_scale, code
 
 
+# A build of the dashboard's state reads every tracked job's pay, so what a text says is kept.
+@lru_cache(maxsize=10000)
 def parse(text: str) -> Range | None:
     """The first pay range in the text, as a year's pay, or None if there's no figure to read, or no currency
     Pyrite knows."""

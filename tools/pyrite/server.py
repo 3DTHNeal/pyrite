@@ -1030,6 +1030,25 @@ def _run_settings(cfg) -> dict[str, Any]:
     }
 
 
+# What the page shows of a closed job you never sent: on Closed, in Go to and at its company, and its place and track in the
+# lists of those. The rest of it is a request away, in its panel. `left_out` is why a board check would now leave it out.
+SHORT_ROW = ("id", "company", "title", "status", "status_changed_at", "closed_out_at", "applied_at", "ready_at", "posting_closed_at",
+             "location", "track", "source_key", "left_out")
+
+
+def _is_short(row, whole: set[int]) -> bool:
+    """Whether a job is closed and was never sent, so nothing on the page works it out again (#801). Those pile up for as
+    long as the boards are read. One that heard back all the same, or is among `whole`, has more to show."""
+    return (row["status"] in CLOSED_STATUSES and row["status"] != offers.ACCEPTED and row["id"] not in whole
+            and not any(row[at] for at in ("applied_at", "response_at", "interview_at", "offer_at")))
+
+
+def _short_row(row, closing: dict[int, str]) -> dict[str, Any]:
+    columns = row.keys()
+    said = closing.get(row["id"]) or (row["fit_reason"] if row["status"] == "passed" else "") or ""
+    return {"short": True, **{key: row[key] for key in SHORT_ROW if key in columns}, "closing_note": said}
+
+
 @nearby.one_look()
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
@@ -1037,8 +1056,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     swept_at = last_run["started_at"] if last_run else None
     context = signals.context(conn, cfg, date.fromisoformat(today))
-    jobs = [_enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
     replies, refreshes, preps, tries = possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
+    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
+    closing = _closing_notes(conn)
+    whole = {*replies, *booked}
+    jobs = [_short_row(r, closing) if _is_short(r, whole) else _enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
+    # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
+    live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
     alerts = mail.open_alerts(conn)
     scams = _scam_alerts(alerts)
@@ -1046,8 +1070,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     limit = cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY)
     seen = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (SEEN,))}
     reached = store.outreach(conn)
-    rework = gaps.rework(conn, jobs, ROOT)
-    closing = _closing_notes(conn)
+    rework = gaps.rework(conn, live, ROOT)
     stepped, rounds = interviews.round_steps(conn), interviews.standing(conn)
     reach_out = bool(cfg.get("dashboard", {}).get("reach_out", True))
     encouraged = companies.encouraged(conn)
@@ -1055,6 +1078,12 @@ def build_state(conn, cfg) -> dict[str, Any]:
     unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
     facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
+        job["encouraged"] = job["id"] in encouraged
+        job["seen"] = job["id"] in seen
+        # Claude's runs on it: one still going when you passed on its job says so when it ends.
+        if job.get("short"):
+            job.update({key: runs[job["id"]] for key, runs in (("refresh", refreshes), ("prep", preps), ("note_run", noted)) if job["id"] in runs})
+    for job in live:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         if job["id"] in ghosted_on:
@@ -1063,8 +1092,6 @@ def build_state(conn, cfg) -> dict[str, Any]:
         _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])
         _attach_history(job, history, limit, context.keen)
-        job["encouraged"] = job["id"] in encouraged
-        job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
         job["chase"] = _chase(job, rounds.get(job["id"]), cfg["run"]["quiet_days"], reach_out)
         # Whether its card says a step is due. One a round set is the round's to say on an application still unanswered.
@@ -1078,19 +1105,18 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
     # place says why: "edited", "stuck", "expired", "build" or "dealbreaker".
-    in_line = [j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
+    in_line = [j for j in live if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
     line, left = tailor_line(in_line, cfg, tries, edited=edited)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
-    for job in jobs:
+    for job in live:
         job["queue_place"] = place.get(job["id"])
         job["queue_skip"] = left.get(job["id"])
         job["queue_last"] = written_last(job, cfg["run"]) if job["queue_place"] else None
         # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
         job["build_trouble"] = build_trouble(job)
 
-    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
-    applied =[j for j in jobs if j["applied_at"]]
+    applied = [j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
     answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
@@ -1111,7 +1137,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # What put each draft that can go where it is in that order, against its neighbour, as To do's Send items, the
     # column and the Ready to send page list them: those whose pass still covers them (#548). It explains the order and
     # never changes it.
-    for job in jobs:
+    for job in live:
         job["send_why"] = ""
         # Where Score, your own asks, and Fit, Claude's read of your record, fall far apart (#554).
         job["fit_gap"] = fit_disagreement(job, cfg["run"])
@@ -1124,7 +1150,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),
         # As To do lists them under Follow up: a job with mail that may be its reply isn't.
-        "follow_ups": sum(j["chase"] == "due" and not j["possible_reply"] for j in jobs),
+        "follow_ups": sum(j["chase"] == "due" and not j["possible_reply"] for j in live),
         "applied": len(applied),
         "applied_week": len(this_week),
         "heard": len(heard),
@@ -1135,8 +1161,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
-        "interviews": sum(bool(j["interview_at"]) or j["id"] in booked for j in jobs),
-        "offers": sum(bool(j["offer_at"]) for j in jobs),
+        "interviews": sum(bool(j["interview_at"]) or j["id"] in booked for j in live),
+        "offers": sum(bool(j["offer_at"]) for j in live),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),
         "possible_ghosts": sum(j["ghost_risk"] for j in radar),
@@ -1190,15 +1216,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
-    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line),
+    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, live)), in_line=len(line),
                             # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
                             batch=sum(not j["refreshing"] for j in line))
-    orders = sorted(offers.answer_orders(jobs, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
-                    + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
+    orders = sorted(offers.answer_orders(live, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+                    + _judge_order(live, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
-                    + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
+                    + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + _round_orders(conn, preps, jobs, date.fromisoformat(today)),
+                    + _round_orders(conn, preps, live, date.fromisoformat(today)),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:

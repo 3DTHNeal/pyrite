@@ -439,12 +439,22 @@ function askWhichSent(id, files, keptOn) {
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
 const ACTIVE = ["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer"];
 
+// Each job as it was when you closed it here, by job.
+const wholeRows = new Map();
+
 // A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
 // it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
 // offer you take is the one the Offer page wraps up after. The next state brings the rest.
 function moveNow(id, status) {
   const job = state && state.jobs.find((j) => j.id === id);
   if (!job || job.status === status) return;
+  // The state has a closed job never sent as a short row, which no other view can draw (#801). Undo puts back the row it
+  // was here. One closed before the page loaded waits where it is for the next state.
+  if (job.short && ACTIVE.includes(status)) {
+    if (!wholeRows.has(id)) return;
+    delete job.short;
+    Object.assign(job, wholeRows.get(id));
+  } else if (!job.short && !ACTIVE.includes(status)) wholeRows.set(id, { ...job });
   const now = new Date().toISOString();
   const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
   const open = ACTIVE.includes(status);
@@ -3423,18 +3433,40 @@ function renderTitle() {
 // latest, which takes several seconds after a restart. Without storage the page waits for the server, as it always did.
 const LAST_STATE = "pyrite.last-state";
 
+// The jobs with each field's name written once and not again in every row, which is over half of what they take. A few
+// thousand fit in the 5 million characters a browser keeps for a page (#801). Rows are packed with those of the same fields.
+function packJobs(jobs) {
+  const shapes = new Map();
+  const rows = jobs.map((job) => {
+    const keys = Object.keys(job);
+    const name = keys.join();
+    if (!shapes.has(name)) shapes.set(name, { at: shapes.size, keys });
+    return [shapes.get(name).at, ...Object.values(job)];
+  });
+  return { shapes: [...shapes.values()].map((shape) => shape.keys), rows };
+}
+
+const unpackJobs = ({ shapes, rows }) => rows.map(([at, ...values]) => Object.fromEntries(shapes[at].map((key, i) => [key, values[i]])));
+
 function keepState() {
   try {
-    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state }));
+    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
   } catch (err) {
     // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
     try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
   }
 }
 
+function keptState() {
+  const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+  // One an older Pyrite kept has its jobs as they came.
+  if (kept && kept.state && kept.state.jobs && kept.state.jobs.rows) kept.state.jobs = unpackJobs(kept.state.jobs);
+  return kept;
+}
+
 function showKept() {
   try {
-    const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+    const kept = keptState();
     if (!kept || !kept.state || !kept.at) return;
     state = kept.state;
     keptAt = kept.at;
@@ -3506,12 +3538,14 @@ async function look() {
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
   // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
-  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
+  if (job && (panelMoved(job) || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
 }
 
 // What the open panel was drawn with, kept by openJob().
 let panelDrawn = { says: "", verdict: "" };
 const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
+// A short row says only where its job stands (#801).
+const panelMoved = (job) => (job.short ? JSON.parse(panelDrawn.says || "[]")[0] !== job.status : panelSays(job) !== panelDrawn.says);
 
 // ---- Job drawer ----
 
