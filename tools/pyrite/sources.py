@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 from typing import Any, cast
 from xml.parsers import expat
 
-from . import net, pay
+from . import net, pay, score
 
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
@@ -155,6 +155,7 @@ class Posting:
         # rule: no instruction spelled in characters the dashboard never shows.
         for name in ("company", "title", "location", "workplace", "url", "comp"):
             setattr(self, name, strip_invisible(getattr(self, name) or ""))
+        self.workplace = score.workplace_kind(self.workplace)
 
 
 class _Text(HTMLParser):

@@ -1,6 +1,7 @@
 """Drafting answers to an application's own questions (#183), each held to the assay before it's shown."""
 import contextlib
 import io
+import shutil
 import subprocess
 import threading
 import unittest
@@ -450,6 +451,20 @@ class DraftAnswers(ClaudeRun):
                 before = {path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}
                 self.assertFalse(answers.record_as_shown(store.get_job(self.conn, self.job)))
                 self.assertEqual({path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}, before)
+
+    def test_the_page_and_the_command_both_send_what_the_panel_showed(self):
+        ways = {"I applied": lambda: server._record_sent(self.conn, self.job, {"action": "status", "status": "applied"}, CFG),
+                "pyrite status": lambda: cli.main(["status", str(self.job), "applied"])}
+        for name, send in ways.items():
+            with self.subTest(name):
+                self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL WHERE id = ?", (self.job,))
+                self.conn.commit()
+                shutil.rmtree(self.folder / store.SENT_FOLDER, ignore_errors=True)
+                self.saved((self.CRIME, self.NO))
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")):
+                    send()
+                self.assertNotIn(self.NO, (self.folder / store.SENT_FOLDER / answers.RECORD).read_text(encoding="utf-8"))
 
     def test_a_record_already_made_isnt_touched(self):
         self.saved((self.CRIME, self.NO))

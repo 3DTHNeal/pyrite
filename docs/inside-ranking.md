@@ -36,13 +36,14 @@ A posting you added yourself is never dropped for its title: it scores nothing f
 
 ## The place, in brief
 
-`classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, the area of one of those places, or within `radius_miles` of home), **remote**, **unknown** (no place, or "3 locations") or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Three exceptions keep an "out" posting:
+`classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, the area of one of those places, or within `radius_miles` of home), **remote**, **unknown** (no place, or one that leaves it open, as "3 locations" does) or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Four exceptions keep an "out" posting:
 
 - **An industry kept anywhere.** `kept_anywhere()` keeps a job elsewhere in your country when an industry marked `anywhere = true` lists its employer, or a term is in the employer's name or the title. Description mentions don't count: moving is a lot to ask of a passing mention, and a listing has no description until it's judged worth fetching. A job abroad stays dropped.
 - **A preferred city.** `kept_for_city()` keeps one in a `[promote]` city's area, when the city is written with its state or a pattern, and `evaluate()` holds it to `moving_score()`: `relocate_min_score`, or `min_score` and 10 more.
+- **You'll relocate.** `accept_relocation` keeps an onsite job anywhere, with the 3 points an unknown place has.
 - **A posting you added.** It says **outside your area +0**.
 
-All three get the location kind `elsewhere`, the flag **Outside your area** and no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
+All four get the location kind `elsewhere` and the flag **Outside your area**, and all but relocation get no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
 
 ## The filter score
 
@@ -120,7 +121,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 
 - **Rare near you** (`signals.rarity()`): a local posting in a track with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
 - **In your area** (`signals.near()`): a local posting earns `near_points` (15) until it's sent. It's worth one or two of the age steps, so it leads a remote posting of the same age and score without burying a much fresher one. That is also why points alone can't promise it a judging: see [What Claude adds](#what-claude-adds).
-- **Outside your area** (`signals.elsewhere()`): a job kept for a city or industry you'd move for loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
+- **Outside your area** (`signals.elsewhere()`): a job you'd have to move for, whichever setting kept it, loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
 - **Turned down here before** ([`outcomes.py`](../tools/pyrite/outcomes.py) `employer()`): an employer that turned you down before any interview in `turned_down_days` (180) costs its other openings `turned_down_penalty` (10) per rejection, two at most, since "a third says little the second didn't". A rejection after an interview, by the stage or by a round held (`interviews.interviewed()`), means the resume worked, so it doesn't count, and nor does a ghosted application. Nor does one that a sign of the employer's interest came with or after (`companies.unanswered()`).
 - **Interest** ([`companies.py`](../tools/pyrite/companies.py)): a sign that the employer is interested in you, logged for a day in the last year (`SIGN_LASTS`), and your own tick for it, each add `interest_points` (10) to its unsent jobs. Having applied there often lists it under **You're interested in** but adds nothing, or priority would feed on itself. Only the order changes.
 

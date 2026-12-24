@@ -5,5 +5,6 @@
 
 ### Fixed
 
+- The copy kept when you press **I applied**, or run `pyrite status <job> applied`, no longer holds an answer an older version drafted to a legal question. It says the question was left to you, as the panel did.
 - Approving a term from a draft no longer waits for every ready draft to be checked: the rest follow by themselves, as after a new fact. Lines you only added to `approved-terms.txt` elsewhere check your ready drafts by themselves too.
 - A fact saved just after an update checks your ready drafts at once, rather than about a minute later.

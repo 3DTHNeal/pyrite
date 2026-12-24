@@ -353,6 +353,12 @@ class ReadAgain(WithPlaces):
         (self.folder / "places.tsv").unlink()
         self.assertEqual([discover._unmeasured_place("title", row, cfg) for row in rows], [True, False, False])
 
+    def test_a_city_given_only_as_a_pattern_adds_its_points(self):
+        # #900: it raised KeyError for the name it hasn't got.
+        points, _, reasons, _ = score.promotion({"location": "Denver, CO", "company": "Initech", "title": "Engineer"},
+                                                config(cities=[{"match": "denver"}]))
+        self.assertEqual((points, reasons), (10, ["Preferred city denver +10"]))
+
     def test_a_city_s_points_alone_rescore_nothing(self):
         cheap, dear = (config(cities=[{"name": "Chicago, IL", "points": n}]) for n in (5, 50))
         self.assertEqual(score.settings_key(cheap), score.settings_key(dear))

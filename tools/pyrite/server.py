@@ -333,7 +333,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     signals.apply(job, signals.read(dict(row), cfg, context, ROOT / job["app_folder"] if job["app_folder"] else None))
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
-    job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    job["miles"] = scoring.miles(job["location"], job["location_kind"], cfg)
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
     job["no_text"] = not (row["description"] or "").strip()
@@ -1575,6 +1575,7 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         job = get_job(conn, job_id)
         if not job["applied_at"] and job["app_folder"]:
             _as_seen(job_dict(job), body, cfg)
+            answers.record_as_shown(job)
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)

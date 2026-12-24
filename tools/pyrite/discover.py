@@ -73,6 +73,10 @@ LEFT_OUT_SETTINGS = "left_out_settings"
 LEFT_OUT, LET_IN = "left_out", "let_in"
 # The scoring version the postings left out before were last read again for (_read_newer_scoring).
 LEFT_OUT_VERSION = "left_out_version"
+# When postings left out before their places were read one by one (#763) began to be read again and the last day some were,
+# or "done". So many a day at most, since each may cost a board a request.
+PLACES_AGAIN = "places_read_again"
+PLACES_AGAIN_A_DAY = 100
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
@@ -681,6 +685,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
+        _read_places_again(conn, cfg)
         conn.commit()
 
         known_rows = conn.execute(
@@ -915,6 +920,26 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
     if changed and row:
         _judge_again(conn, row, cfg)
+
+
+def _read_places_again(conn, cfg: dict[str, Any]) -> int:
+    """Forget the newest postings left out for their title or place before each place was read alone, if they'd pass now, so
+    this pan reads them again as new ones: PLACES_AGAIN_A_DAY a day until none is left. Returns how many. One left out
+    again is dated after this began, so it's read once more and never twice."""
+    since, _, last = (get_meta(conn, PLACES_AGAIN) or now()).partition(" ")
+    today = now()[:10]
+    if since == "done" or last == today:
+        return 0
+    judged, gone = _gate_cfg(cfg), []
+    for row in conn.execute("SELECT source_key, source_id, company, title, location, workplace FROM rejected WHERE title IS NOT NULL "
+                            "AND reason IN ('title', 'location') AND ts < ? ORDER BY ts DESC, rowid DESC", (since,)):
+        if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or ""):
+            gone.append((row["source_key"], row["source_id"]))
+            if len(gone) == PLACES_AGAIN_A_DAY:
+                break
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
+    set_meta(conn, PLACES_AGAIN, f"{since} {today}" if len(gone) == PLACES_AGAIN_A_DAY else "done")
+    return len(gone)
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:
