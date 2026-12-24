@@ -111,39 +111,39 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "Words the fact check blocked in your drafts because no source has them. Approve the ones that are true "
             "of you, so later drafts may use them, and leave the rest blocked.",
      "writes": ("approved-terms.txt",)},
-    {"id": "gaps", "group": "About you", "label": "Gaps to answer", "required": False, "fallback": None,
+    {"id": "gaps", "group": "Resumes and gaps", "label": "Gaps to answer", "required": False, "fallback": None,
      "files": ("facts",),
      "meanwhile": "In a terminal: `pyrite gaps` asks the same questions.",
      "why": "Requirements your drafts keep calling gaps. You may have done some of them: a yes adds a fact, and a no "
             "goes under Unsupported, so drafts stop guessing either way.",
      "writes": ("facts.md › a section of facts, or Unsupported", "data/gap-answers.json › which questions you've answered")},
-    {"id": "coverage", "group": "About you", "label": "Coverage by role", "required": False, "fallback": None,
+    {"id": "coverage", "group": "Resumes and gaps", "label": "Coverage by role", "required": False, "fallback": None,
      "files": (),
      "meanwhile": "Compare the skill terms under [scoring] keywords in profile/search.toml with the lines of "
                   "profile/facts.md.",
      "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
             "A thin spot that's true of you is worth a fact.",
      "writes": ()},
-    {"id": "my_roles", "group": "About you", "label": "My roles", "required": False, "fallback": None,
+    {"id": "my_roles", "group": "Resumes and gaps", "label": "My roles", "required": False, "fallback": None,
      "files": ("run_notes",),
      "meanwhile": "By hand: under a My roles heading in profile/run-notes.md, a heading for each role over its Titles, Lead with "
                   "and Also use lists.",
      "why": "What to prioritize from your background for each kind of role you apply for. Drafts lead with it where the "
             "posting has a use for it.",
      "writes": ("run-notes.md › My roles",)},
-    {"id": "masters", "group": "About you", "label": "Master resume and letter", "required": True, "fallback": None,
+    {"id": "masters", "group": "Resumes and gaps", "label": "Master resume and letter", "required": True, "fallback": None,
      "files": ("resume", "letter"),
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
      "why": "Your master resume and letter. Every draft starts from these, and they must pass the fact check first.",
      "writes": ("resume.md", "cover-letter.md")},
-    {"id": "generic", "group": "About you", "label": "Generic resume", "required": False, "fallback": None,
+    {"id": "generic", "group": "Resumes and gaps", "label": "Generic resume", "required": False, "fallback": None,
      "files": (),
      "meanwhile": "In a terminal: `pyrite generic --list` names what one can lean towards, and `pyrite generic --lean KEY` "
                   "writes one.",
      "why": "A resume for no particular posting, as when a recruiter asks for one without a req. It can lean towards a "
             "strength from your own facts, and it passes the same fact check as any draft. Pyrite doesn't send it anywhere.",
      "writes": ("applications/generic/ › a folder for each one",)},
-    {"id": "ai_usage", "group": "About you", "label": "AI usage review", "required": False, "fallback": None,
+    {"id": "ai_usage", "group": "Resumes and gaps", "label": "AI usage review", "required": False, "fallback": None,
      "files": ("config",),
      "meanwhile": "By hand: transcripts, repos and authors under [ai_usage] in profile/search.toml. In a terminal: "
                   "`pyrite ai-usage gather` counts the evidence from what they name, `pyrite ai-usage review` has Claude "
@@ -625,7 +625,8 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
     steps = []
     for step in STEPS:
         is_set, summary = summaries[step["id"]]
-        attention = any(item["step"] == step["id"] for item in waiting)
+        # A note asks for nothing, so it marks no section, as it isn't counted under Needs you or on To do (#537).
+        attention = any(item["step"] == step["id"] and item["severity"] != "info" for item in waiting)
         status = "attention" if attention else "set" if is_set else "not_set"
         steps.append({**step, "status": status, "summary": summary, "changed": changed.get(step["id"])})
     setting_up = was_setting_up = workspace.setting_up()

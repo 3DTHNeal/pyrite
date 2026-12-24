@@ -221,22 +221,22 @@ profileStep("offlimits", {
       h("small", { class: "muted" }, data.setting_up
         ? "Blocking takes effect when you save. Your workspace is new, so taking something off needs no code yet. Once setup is done, it asks for one from this computer, because it lets drafts say more."
         : "Blocking takes effect when you save. Taking something off lets drafts say more, so saving that asks for a code from this computer."),
-      h("section", { class: "panel stack", "aria-label": "Test a sentence" },
-        h("h3", { class: "profile-sub" }, "Test a sentence"), sentence,
-        h("div", { class: "row" }, examples.map(([label, text]) => h("button", { class: "btn small", type: "button", onclick: () => {
-          sentence.value = text;
-          form.test = text;
-          changed(true);
-        } }, label))),
-        tested),
       h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: the patterns the fact check uses"),
         h("p", { class: "muted" }, "Blocking a term above writes a pattern that also catches plurals, hyphens and spacing. Patterns are regular expressions, matched without regard to case."),
         advancedPanel("never"), advancedPanel("nottrue")),
       review);
+    const aside = h("section", { class: "panel stack", "aria-label": "Test a sentence" },
+      h("h3", { class: "profile-sub" }, "Test a sentence"), sentence,
+      h("div", { class: "row" }, examples.map(([label, text]) => h("button", { class: "btn small", type: "button", onclick: () => {
+        sentence.value = text;
+        form.test = text;
+        changed(true);
+      } }, label))),
+      tested);
     draw();
     showByName(lists.by_name);
     showTest();
     changed(true);
-    return { main };
+    return { main, aside };
   },
 });

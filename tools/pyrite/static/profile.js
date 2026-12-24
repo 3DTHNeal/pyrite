@@ -102,7 +102,8 @@ function profileDrafter(ctx, show) {
     if (!current()) return;
     clearTimeout(timer);
     latest = edits;
-    if (profileOpening) opening = JSON.stringify(edits);
+    // A section drawn again with edits not saved opens with them, so they're still edits if its first answer refuses them.
+    if (profileOpening) opening = profilePending ? null : JSON.stringify(edits);
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
@@ -603,7 +604,39 @@ async function profileReread() {
   if (profileAt !== at) return; // Left meanwhile, and read again on the way.
   profileTake(data);
   const rail = $("profile-view").querySelector(".profile-rail");
-  if (rail && profileSection(profileAt) && !rail.contains(document.activeElement)) rail.replaceWith(profileRail(profileSection(profileAt)));
+  if (rail && profileSection(profileAt) && !rail.contains(document.activeElement)) {
+    const at = rail.scrollTop;
+    const next = profileRail(profileSection(profileAt));
+    rail.replaceWith(next);
+    profileRailKeep(next, at);
+  }
+}
+
+// A list drawn again starts at its top, which on a short window hides the last sections, the open one among them. So it
+// goes back to where it was, and then only as far as the open one needs. scrollIntoView could move the page as well.
+function profileRailKeep(rail, at) {
+  rail.scrollTop = at;
+  const open = rail.querySelector(".current");
+  if (!open || !open.offsetParent) return;
+  const list = rail.getBoundingClientRect();
+  const box = open.getBoundingClientRect();
+  // The list can run past the window's foot until the page scrolls and it sticks.
+  const foot = Math.min(list.bottom, window.innerHeight);
+  if (box.top < list.top) rail.scrollTop -= list.top - box.top + 8;
+  else if (box.bottom > foot) rail.scrollTop += box.bottom - foot + 8;
+}
+
+// Asks before the open section's edits are lost, and says whether to go on. Once left, nothing of them is kept.
+function profileLeave() {
+  if (!profilePending && !profileTyping()) return true;
+  const lost = profilePending ? `${profileCount(profilePending.count, "change")} to this section` : "What you changed in this section";
+  if (!window.confirm(`Leave without saving? ${lost} will be lost.`)) return false;
+  profilePending = null;
+  profileMemo = { step: "" };
+  profileDrafting = () => false;
+  profileHolding = () => false;
+  profileAddBoxes = [];
+  return true;
 }
 
 // Called by showTab with whatever follows "profile/" in the address. Returns the section that's open afterwards, which
@@ -611,16 +644,14 @@ async function profileReread() {
 function profileShow(at) {
   // Before the first load the section can't be looked up yet, so it's taken on trust until renderProfile draws it.
   const target = !profileData ? at : profileFind(at, false);
-  if (target !== profileAt && (profilePending || profileTyping())) {
-    const lost = profilePending ? `${profileCount(profilePending.count, "change")} to this section` : "What you changed in this section";
-    const leave = window.confirm(`Leave without saving? ${lost} will be lost.`);
-    if (!leave) return profileAt;
-    profilePending = null;
-  }
+  if (target !== profileAt && !profileLeave()) return profileAt;
   // Said once you've left, so keeping your edits isn't told it went to the overview.
   if (profileData && at && !target) addressMissed(at, "Profile's overview");
   const moved = target !== profileAt;
   profileAt = target;
+  // Back on a section with an edit whose answer isn't in yet, it's left as it stands: reading it again would drop the edit.
+  // Lines sent here from a job are for the next drawing, so those are drawn now.
+  if (!moved && profileTyping() && !profileFactsToAdd.length) return profileAt;
   if (!profilePending) loadProfile();
   else renderProfile();
   if (moved) window.scrollTo(0, 0);
@@ -667,9 +698,12 @@ function renderProfile() {
 const profileStatus = (step) => (step.status === "not_set" && !step.required ? ["", "optional"]
   : PROFILE_STATUS[step.status] || ["", step.status]);
 
+// A label only where something is out of the ordinary, so the one that needs you isn't one of twenty. The rest are said
+// to a screen reader, and an optional section not used yet is drawn fainter. While setting up, each says how it stands.
 function profileStatusPill(step) {
   const [tone, label] = profileStatus(step);
-  return pill(step.status === "not_set" && step.required ? "warn" : tone, label);
+  if (!profileGuiding() && (label === "set" || label === "optional")) return h("span", { class: "visually-hidden" }, `, ${label}`);
+  return pill(step.status === "not_set" ? "warn" : tone, label);
 }
 
 // `carded` says the resume's card is on show above, which says and does the same as its item here (#689).
@@ -687,34 +721,41 @@ function profileNeeds(carded) {
         profileOpenLabel(step)) : null);
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, items.length < profileData.needs.length ? "Nothing else needs you." : "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
-  return h("section", { class: "panel profile-needs", "aria-label": "Needs you" },
-    // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537).
-    h("h2", {}, `Needs you · ${items.filter((item) => item.severity !== "info").length}`), h("ul", {}, list),
+  // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537). A list of notes alone says so,
+  // rather than being headed as none.
+  const asks = items.filter((item) => item.severity !== "info").length;
+  const title = asks || !items.length ? `Needs you · ${asks}` : "Worth knowing";
+  return h("section", { class: "panel profile-needs", "aria-label": title.split(" · ")[0] },
+    h("h2", {}, title), h("ul", {}, list),
     h("p", { class: "muted profile-needs-note" }, "The same health check as ", h("code", {}, "pyrite doctor"),
       ", made again each time this tab opens."));
 }
 
 // A section set on the Settings tab for good says so, since its button leaves this tab.
+const profileInSettings = (step) => Boolean(step.settings && !profileSteps[step.id]);
+
 function profileOpenLabel(step) {
-  return step.settings && !profileSteps[step.id] ? `Open ${step.settings} in Settings` : `Open ${step.label}`;
+  return profileInSettings(step) ? `Open ${step.settings} in Settings` : `Open ${step.label}`;
 }
 
 // A section set on the Settings tab for good opens it there, as a link would. The rest open here.
 function profileOpen(step) {
-  if (step.settings && !profileSteps[step.id]) showTab(step.fallback);
-  else profileGo(step.id);
+  if (!profileInSettings(step)) profileGo(step.id);
+  // A save there writes the same file, which would refuse edits left open here, so it asks as any other section does.
+  // By the address, so Back returns to where you were.
+  else if (profileLeave()) location.hash = `#${step.fallback}`;
 }
 
 // Until the required sections are set, they come first, and the rest fold away until you want them (#537).
 let profileOptionalOpen = false;
 function profileCards() {
-  if (!profileGuiding()) return profileGroups(profileData.steps);
+  if (!profileGuiding()) return [profileGroups(profileData.steps)];
   const more = h("details", { class: "profile-optional", open: profileOptionalOpen }, h("summary", {}, "Optional, any time"),
-    h("div", { class: "profile-groups" }, profileGroups(profileData.steps.filter((step) => !step.required)),
+    h("div", { class: "stack" }, profileGroups(profileData.steps.filter((step) => !step.required)),
       profileData.work_search_on === false ? h("p", {}, "Claiming unemployment? ",
         inWords("Turn on Work search", () => showTab("settings/work_search"))) : null));
   more.addEventListener("toggle", () => { profileOptionalOpen = more.open; });
-  return [...profileGroups(profileData.steps.filter((step) => step.required)), more];
+  return [profileGroups(profileData.steps.filter((step) => step.required)), more];
 }
 
 function profileGroups(steps) {
@@ -724,17 +765,14 @@ function profileGroups(steps) {
     if (!group) groups.push(group = { name: step.group, steps: [] });
     group.steps.push(step);
   }
-  const foot = (step) => (step.settings ? `On the Settings tab, under ${step.settings} →`
-    : step.changed ? `Changed ${profileWhen(step.changed)}`
-      : step.required && !profileGuiding() ? "Required" : "");
-  return groups.map((group) => h("section", { class: "profile-group", "aria-label": group.name },
+  return h("div", { class: "profile-groups" }, groups.map((group) => h("section", { class: "profile-group", "aria-label": group.name },
     h("h3", {}, group.name),
     h("div", { class: "profile-cards" }, group.steps.map((step) => h("button", {
-      class: "profile-card", type: "button", onclick: () => profileOpen(step),
+      class: `profile-card ${step.status}`, type: "button", "data-section": step.id, onclick: () => profileOpen(step),
+      title: step.changed ? `Changed ${profileWhen(step.changed)}` : null,
     },
-    h("span", { class: "top" }, h("b", {}, step.label), profileStatusPill(step)),
-    h("span", { class: "sum" }, step.summary),
-    foot(step) ? h("small", {}, foot(step)) : null)))));
+    h("span", { class: "top" }, h("b", {}, step.label), profileInSettings(step) ? h("small", {}, "in Settings") : null, profileStatusPill(step)),
+    h("span", { class: "sum" }, step.summary)))))));
 }
 
 // Several files saved together share a stamp, so they show as one save.
@@ -916,7 +954,7 @@ function renderProfileHub(root) {
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     ...(profileDone ? [setup, resume] : [resume, setup]),
     profileNeeds(Boolean(resume)),
-    h("div", { class: "profile-groups" }, profileCards()),
+    ...profileCards(),
     profileHistory());
   if (profileJustDone && setup) {
     const head = setup.querySelector("h2");
@@ -931,7 +969,7 @@ function renderProfileHub(root) {
 function profileRail(current) {
   const select = h("select", { class: "profile-rail-select", "aria-label": "Section" },
     h("option", { value: "" }, "← Profile"),
-    profileData.steps.map((step) => h("option", { value: step.id, selected: step.id === current.id }, `${step.group}: ${step.label}`)));
+    profileData.steps.map((step) => h("option", { value: step.id, selected: step.id === current.id }, `${step.group}: ${step.label}${profileInSettings(step) ? " (in Settings)" : ""}`)));
   select.addEventListener("change", () => {
     profileGo(select.value);
     select.value = profileAt; // Put back if you chose to stay.
@@ -950,9 +988,11 @@ function profileRail(current) {
     groups.map((group) => h("div", { class: "profile-rail-group" },
       h("p", {}, group.name),
       h("ol", {}, group.steps.map((step) => h("li", {}, h("button", {
-        class: `profile-rail-step ${step.status}${step.id === current.id ? " current" : ""}`, type: "button",
-        "aria-current": step.id === current.id ? "step" : null, onclick: () => profileGo(step.id),
+        class: `profile-rail-step ${step.status}${step.id === current.id ? " current" : ""}`, type: "button", "data-section": step.id,
+        // One set on the Settings tab opens there, as its card on the overview does, rather than a page that only points there.
+        "aria-current": step.id === current.id ? "step" : null, onclick: () => profileOpen(step),
       }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, step.label),
+      profileInSettings(step) ? h("span", { class: "opt in-settings" }, h("span", { class: "visually-hidden" }, ", "), "in Settings") :
       guiding && !step.required ? h("span", { class: "opt" }, "optional") : null,
       guiding && profileStatus(step)[1] === "optional" ? null
         : h("span", { class: "visually-hidden" }, `, ${profileStatus(step)[1]}`))))))));
@@ -994,9 +1034,10 @@ function profileFoot(step, built) {
   const save = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
-    profileFillLive(status, count ? profileCount(count, "unsaved change") : built ? "No changes" : "Nothing to save here");
-    status.classList.toggle("dirty", Boolean(count));
+    // Typed and not worked out yet, or refused: either way it isn't saved, and isn't no changes.
     const typing = !count && profileTyping();
+    profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes" : built ? "No changes" : "Nothing to save here");
+    status.classList.toggle("dirty", Boolean(count) || typing);
     const from = profileFrom(step);
     discard.hidden = !count && !typing;
     save.textContent = from ? (count || typing ? "Save and go back to the job" : "Go back to the job")
@@ -1037,10 +1078,10 @@ function profileSetupFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
-    profileFillLive(status, count ? profileCount(count, "unsaved change")
+    profileFillLive(status, count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes"
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
-        : step.required && step.status !== "set" && !typing ? "Required: setup comes back to this until it's set." : "");
-    status.classList.toggle("dirty", Boolean(count));
+        : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "");
+    status.classList.toggle("dirty", Boolean(count) || typing);
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
       : count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
@@ -1403,6 +1444,8 @@ function renderProfileStep(root, step) {
   // A section without its own editor already says how to change it by hand, so only the others add that here.
   const byHand = def && step.meanwhile ? h("p", { class: "muted" }, withCode(step.meanwhile)) : null;
   const inBox = Boolean(document.activeElement && document.activeElement.matches(".profile-rail-select"));
+  const list = root.querySelector(".profile-rail");
+  const listAt = list ? list.scrollTop : 0;
   fill(root, h("div", { class: "profile-step" },
     profileRail(step),
     h("div", { class: "profile-stage" },
@@ -1415,6 +1458,7 @@ function renderProfileStep(root, step) {
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
       foot)));
+  profileRailKeep(root.querySelector(".profile-rail"), listAt);
   // The box of sections keeps focus as an arrow key in it changes the section, so the next one goes on from there (#683).
   if (inBox) root.querySelector(".profile-rail-select").focus({ preventScroll: true });
   // Any other way to a new section gives its heading focus, so a screen reader announces where you are.
