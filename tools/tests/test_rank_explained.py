@@ -101,7 +101,7 @@ class SendReasons(unittest.TestCase):
             ("Preferred industry Robotics, Medical devices +8", True, "Robotics and Medical devices are industries you prefer"),
             ("Posted yesterday +8", True, "Ahead was posted yesterday"),
             ("Rare near you, 1 in 90 days +10", True, "Ahead is a kind of job that's rare near you"),
-            ("Near home +15", True, "Ahead is near home"),
+            ("In your area +15", True, "Ahead is in your area"),
             ("Reposted 1, re-dated 0 -15", False, "Behind has been reposted or re-dated"),
             ("Outside your area -10", False, "Behind is outside your area"),
             ("Turned down here before, 20 days ago -10", False, "Behind turned you down before"),

@@ -18,7 +18,7 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
 - Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
   `interest_points` under [freshness], so what's new at one isn't lost among the rest.
-- Near home: a job in your area adds `near_points` under [freshness], since it asks for no move. The run also keeps up
+- In your area: a job there adds `near_points` under [freshness], since it asks for no move. The run also keeps up
   to half its judging for these (pipeline.queue), as points alone lose to fresh remote postings.
 
 Pay, rarity, place, past rejections and interest add to a job's priority, beside its age and your [promote] cities and
@@ -131,14 +131,15 @@ def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def near_points(cfg: dict[str, Any]) -> int:
-    """What being near home adds to a job's priority. 0, or anything under it, also keeps no places in a run for one."""
+    """What being in your area adds to a job's priority. 0, or anything under it, also keeps no places in a run for one."""
     return max(0, int((cfg.get("freshness") or {}).get("near_points", NEAR_POINTS)))
 
 
 def near(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    """The priority a job in your area earns, while it's not yet sent."""
+    """The priority a job in your area earns, while it's not yet sent. A place you list is your area however far it is
+    from home, so the reason doesn't call it near."""
     points = near_points(cfg) if job.get("location_kind") == "local" and not job.get("applied_at") else 0
-    return {"near_points": points, "near_reason": f"Near home {points:+d}" if points else ""}
+    return {"near_points": points, "near_reason": f"In your area {points:+d}" if points else ""}
 
 
 def interest(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:

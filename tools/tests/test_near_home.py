@@ -1,4 +1,5 @@
 """Jobs near home come first: points in Priority, and up to half of each run's judging kept for them (#756)."""
+import json
 import subprocess
 import unittest
 from datetime import date, timedelta
@@ -6,7 +7,7 @@ from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import claude_code, daily, options, pipeline, server, signals, store
+from pyrite import claude_code, daily, options, pipeline, score, server, signals, store
 from test_settings import SettingsBase
 
 GOOD = '{"fit": "skip", "reason": "Wrong field."}'
@@ -40,21 +41,30 @@ class NearBase(Base):
 class Line(NearBase):
     def test_being_near_home_earns_points_that_priority_shows(self):
         near, far = self.post("near"), self.post("far", "remote")
-        for points, said in ((None, "Near home +15"), (20, "Near home +20")):
+        for points, said in ((None, "In your area +15"), (20, "In your area +20")):
             with self.subTest(points=points):
                 cfg = config(points)
                 self.assertIn(said, self.read(near, cfg)["signal_reasons"])
                 self.assertEqual(self.read(near, cfg)["near_points"], points or signals.NEAR_POINTS)
-                self.assertFalse([reason for reason in self.read(far, cfg)["signal_reasons"] if "Near home" in reason])
+                self.assertFalse([reason for reason in self.read(far, cfg)["signal_reasons"] if "In your area" in reason])
         job = server.job_detail(self.conn, near, config())
-        self.assertIn("Near home +15", job["freshness_reasons"])
+        self.assertIn("In your area +15", job["freshness_reasons"])
+
+    def test_a_place_you_listed_far_from_home_isnt_called_near_it(self):
+        # A place under `places` is your area however far it is from home, and it earns the same.
+        cfg = {**config(), "location": {**CFG["location"], "home": "Madison, WI", "radius_miles": 25, "places": ["Madison, WI", "Indianapolis, IN"]}}
+        self.assertEqual(score.classify_location("Indianapolis, IN", "", cfg), "local")
+        job = server.job_detail(self.conn, self.add(location="Indianapolis, IN", location_kind="local"), cfg)
+        self.assertGreater(job["miles"], 200)
+        self.assertIn("In your area +15", job["freshness_reasons"])
+        self.assertNotIn("near home", json.dumps(job).lower())
 
     def test_no_points_once_its_sent_nor_with_the_setting_at_0(self):
         near, sent = self.post("near"), self.post("sent", status="applied", applied_at=store.now())
         for name, job_id, cfg in (("sent", sent, config()), ("off", near, config(0)), ("below 0", near, config(-5))):
             with self.subTest(name):
                 self.assertEqual(self.read(job_id, cfg)["near_points"], 0)
-                self.assertNotIn("Near home", " ".join(self.read(job_id, cfg)["signal_reasons"]))
+                self.assertNotIn("In your area", " ".join(self.read(job_id, cfg)["signal_reasons"]))
 
     def test_every_local_posting_in_the_probe_is_judged_in_the_first_run(self):
         _, near = self.probe()

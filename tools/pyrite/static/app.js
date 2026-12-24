@@ -1271,7 +1271,7 @@ const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPi
 const SCORE_MEANS = "Score: how well the posting matches what you asked for in Roles you want, out of 100.";
 const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
 // The order to send is a ready draft's alone (#638).
-const priorityMeans = (job) => "Priority: the Score plus or minus points for how new the posting is, being near home, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts."
+const priorityMeans = (job) => "Priority: the Score plus or minus points for how new the posting is, being in your area, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts."
   + (job.status === "ready" ? ` Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.` : "");
 
 // A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
@@ -1659,7 +1659,7 @@ function renderRadar() {
   fill($("radar"),
     h("thead", {}, h("tr", {},
       h("th", { class: "tick" }, h("label", {}, tickAll, h("span", {}, "Select all"))),
-      h("th", { class: "num", title: "Score plus points for a recent posting, for one near home, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
+      h("th", { class: "num", title: "Score plus points for a recent posting, for one in your area, for a preferred city or industry and for a company either of you is interested in, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
       h("th", { class: "col-track" }, "Track"),
