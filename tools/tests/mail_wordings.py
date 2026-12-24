@@ -97,4 +97,23 @@ NOT_REJECTIONS = (
     (YOURS, "We can't move forward with your application until you complete the coding test."),
     (YOURS, "Sam can't take calls on Monday, but is looking forward to your interview on Tuesday."),
     (YOURS, "I'm sorry for the delay. We'd like to set up a call this week."),
+    # An invitation or an offer in the same words as a rejection, said of something else.
+    (YOURS, "Hi Alex, we haven't filled this role yet and we'd love to interview you. Does Tuesday work?"),
+    (YOURS, "We have not selected a date yet. Which days suit you for the interview?"),
+    (YOURS, "We never move forward without a phone screen. Are you available for a chat on Monday?"),
+    (YOURS, "We have chosen not to run a coding test. Instead you'll interview with two engineers."),
+    (YOURS, "We'd rather not go ahead with a video call. Could we schedule you onsite?"),
+    (YOURS, "The last person we hired was not a good fit for the team. Your interview is on Monday at 10."),
+    (YOURS, "You were not selected for the Analyst job, but we would like to interview you for Process Engineer."),
+    (YOURS, "Congratulations! You were chosen over other candidates who had more experience."),
+    (YOURS, "We're moving forward with other candidates in parallel, and we'd like to invite you to the final interview."),
+)
+# The other side of those: turned down, in mail that also invites you to something, or speaks of the interview you had.
+STILL_REJECTIONS = (
+    (YOURS, "We've decided not to move forward. We'd be happy to offer feedback on your interview."),
+    (YOURS, "We won't be moving forward with your application. We'd love to stay in touch, and invite you to join our talent community."),
+    (YOURS, "You were not selected. We'd like to thank you for your availability and for the time you spent talking with us."),
+    (YOURS, "The position has been filled. If another role opens, we'd love to talk with you."),
+    (YOURS, "Following your interview on Monday, we've decided to go with another candidate. We want to wish you well."),
+    (YOURS, "Your application was not successful. We're pleased to invite you to our open day in May."),
 )

@@ -3,7 +3,7 @@ import unittest
 
 import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before anything from pyrite loads.
 
-from mail_wordings import NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES
+from mail_wordings import NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES, STILL_REJECTIONS
 from pyrite import mailtext
 from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE, excerpt, reply_kind
 
@@ -114,6 +114,9 @@ class ReplyKind(unittest.TestCase):
         for subject, text in NOT_REJECTIONS:
             with self.subTest(text=text):
                 self.assertNotIn(reply_kind(subject, text), (REJECTION, RECEIPT))
+        for subject, text in STILL_REJECTIONS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), REJECTION)
 
 
 if __name__ == "__main__":

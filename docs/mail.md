@@ -16,7 +16,7 @@ A match's text is read too, the newest 40 at each check with any others left for
 
 - **Looks like a rejection**: it says so in the usual words, such as "unfortunately", "we've decided to move forward with other candidates" "we won't be moving forward" or "the position has been filled". The panel offers **Log the rejection**.
 - **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer. The panel offers **Log the reply** for a job still marked applied.
-- **No mark**: its words don't settle it, so read it. That includes mail in a language other than English, a receipt that comes more than two days from when you applied, and mail that only thanks you for applying, as most rejections do first.
+- **No mark**: its words don't settle it, so read it. That includes mail in a language other than English, a receipt that comes more than two days from when you applied, mail that only thanks you for applying, as most rejections do first, and mail with a rejection's words that also asks you to talk.
 - **Receipts** from around the day you applied never reach the list: "we've received your application", "your application is under review". Nor do password resets and sign-in codes, whenever they come. A receipt that promises an interview "if your experience matches" is still a receipt. Words of a rejection or a response win over a receipt's, so mail that's both is shown rather than left out.
 
 The mark comes from plain rules on the subject and text, not from a model, so read the text before you log anything. It leaves the mark off when it can't tell, since a rejection left out or called a response is worse than a receipt you have to dismiss.
