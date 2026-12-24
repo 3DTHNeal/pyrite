@@ -247,15 +247,26 @@ def writing(conn, folder: Path, names: Iterable[str], *, job_id: int | None = No
         claude_code.on_start.remove(started)
 
 
+def _settled(record: dict[str, Any], verdict: str) -> bool:
+    """Whether this verdict is the run's own, on what it wrote, which settles a run that settles by one: another than the
+    draft had, and made since the copy was. An older one, or one that doesn't say when, came with a copy of the database
+    that was put back. Every time is store.now()'s, in UTC to the second, so as text they sort by when they were."""
+    if not record["settles"] or verdict == record["verdict"]:
+        return False
+    found = json.loads(verdict or "{}")
+    return (found.get("checked_at") or found.get("at") or "") >= record["since"]  # A job's, or a generic resume's.
+
+
 def waiting(job) -> bool:
     """Whether a run that stopped left this draft's text as neither the earlier draft nor one it finished."""
     folder = store.ROOT / job["app_folder"] if job["app_folder"] else None
     record = _read(folder) if folder else None
     if folder is None or not record or job["applied_at"]:
         return False
-    judged = record["settles"] and (job["check_result"] or "") != record["verdict"]
-    return not judged and any(pipeline.differs(folder / name, None) if record["files"].get(name) is None
-                              else seal.file_digest(folder / name) != record["files"][name] for name in record["names"])
+    if _settled(record, job["check_result"] or ""):
+        return False
+    return any(pipeline.differs(folder / name, None) if record["files"].get(name) is None
+               else seal.file_digest(folder / name) != record["files"][name] for name in record["names"])
 
 
 def _left_in(conn, job_id: int) -> Path | None:
@@ -343,7 +354,7 @@ def _mend(conn, folder: Path, job_id: int | None, verdict: Callable[[], str], ke
     judged = now != record["verdict"]
     edited = job and conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ? AND id > ?",
                                   (job_id, handedit.EDITED, record["event"])).fetchone()
-    if edited or (judged and (record["settles"] or _passes_now(folder, now))):
+    if edited or (judged and (_settled(record, now) or _passes_now(folder, now))):
         _settle(folder)
         return
     differ = [name for name in record["names"] if _digest(_bytes(folder / name)) != record["files"].get(name)]

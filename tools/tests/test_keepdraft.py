@@ -3,6 +3,7 @@ a warning named (#862): one table over the daily run, the rewrites and generic r
 import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -402,6 +403,37 @@ class NeverOverSomethingNewer(Stopping):
         self.assertEqual(self.prompts, [])
         self.assertIn("No space left", self.state()["detail"])
         self.assertReady(self.draft)
+
+
+class ACopyOfTheDatabasePutBack(Stopping):
+    """A verdict that came back with a copy of the database isn't the stopped run's, so it doesn't settle the draft (#779)."""
+
+    def test_the_text_last_judged_goes_back(self):
+        first = self.draft + "\n- Raised yield 99%.\n"
+        yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
+        for stamp in (yesterday, None):  # None as a verdict from before Pyrite kept when it was made.
+            with self.subTest(checked_at=stamp), contextlib.closing(sqlite3.connect(":memory:")) as copy:
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+                self.blocked_first()
+                old = {key: value for key, value in {**self.verdict(), "checked_at": stamp}.items() if value}
+                self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(old), self.job))
+                self.conn.commit()
+                self.conn.backup(copy)
+                self.does = self.tailor
+                self.runs("claude", 2, first, killed=True)  # Try 1 was judged and blocked, and try 2 is half written.
+                judged = self.verdict()
+                copy.backup(self.conn)
+                self.assertEqual(self.verdict(), old)
+                with self.assertRaisesRegex(ValueError, "half written"):
+                    server.apply_action(self.conn, self.job, {"action": "status", "status": "applied"}, CFG)
+                self.open()
+                self.assertEqual(self.resume.read_text(encoding="utf-8"), first)
+                self.assertEqual((self.row()["status"], self.verdict()), ("needs_fix", judged))
+                self.assertEqual(self.aside(), {"resume.previous.md": HALF})
+                self.assertEqual(len(self.lines()), 1, self.said())
+                self.assertSettled()
 
 
 class WhatReadsTheFolder(Stopping):
