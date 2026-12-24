@@ -23,7 +23,7 @@ import ssl
 import subprocess
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from email.headerregistry import Address
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -49,11 +49,13 @@ FALLBACK_FOLDER = "INBOX"
 # The folders the last good check read, for Settings › Mail to show.
 FOLDER_META = "inbox_folders"
 # What the last good check read: the receipts among it, which aren't on any timeline and so would be read again at
-# every check, and how many matches it left for the next one.
+# every check, and where it stopped (`Place`).
 READ_META = "inbox_read"
 TIMEOUT_SECONDS = 60
 DEFAULT_LOOKBACK_DAYS = 14
 BATCH_SIZE = 200
+# Messages whose headers are read in each folder a check reads. With more, half of these go to the newest and half to
+# the oldest, so what's between is got through check by check.
 MAX_MESSAGES = 5000
 HEADER_FETCH = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-UNSUBSCRIBE)])"
 # The start of a matched message, with PEEK so it isn't marked read. The plain text usually comes first, and this is
@@ -61,7 +63,7 @@ HEADER_FETCH = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-UNSUBSCRIBE)])"
 BODY_FETCH = "(BODY.PEEK[]<0.65536>)"
 # Matched messages whose text is read in each folder a check reads, as a UID means something only in its own folder:
 # up to twice this with the inbox and archive read in place of all mail, and more with more folders named in
-# IMAP_FOLDER. The newest are read first, and the next check reads the ones left over.
+# IMAP_FOLDER. The newest are read first, and later checks read the ones left over.
 MAX_BODIES = 40
 UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 
@@ -162,6 +164,17 @@ class Message:
         return f"From {sender} | Subject: {self.subject or '(none)'} | Date: {when}"
 
 
+@dataclass
+class Place:
+    """Where a good check stopped, for the next one to go on from."""
+    left: int = 0  # Matches whose text wasn't read.
+    unseen: int = 0  # Messages whose headers weren't.
+    # All that arrived before this day has been read. None before the first check.
+    start: date | None = None
+    # The account and folders it holds for, as a mark that names neither.
+    mailbox: str = ""
+
+
 def _privacy_fix(path: Path, info: os.stat_result) -> str:
     """The command that makes this file private, or nothing if it already is."""
     if os.name != "nt":
@@ -241,13 +254,13 @@ def parse_headers(raw: bytes) -> Message | None:
         name = addresses[0].display_name
         subject = parsed["subject"]
         date = parsedate_to_datetime(str(parsed["date"]))
+        date = date if date.tzinfo else date.replace(tzinfo=UTC)
+        date.astimezone(UTC)  # Refuses a year 9999 or 1 that UTC can't show, which would stop the check later.
         bulk = parsed["list-unsubscribe"] is not None
-    except (ValueError, TypeError, AttributeError, IndexError, LookupError):
+    except (ValueError, TypeError, AttributeError, IndexError, LookupError, OverflowError):
         return None
     if not DOMAIN_SHAPE.fullmatch(domain) or not LOCAL_PART.fullmatch(local):
         return None
-    if date.tzinfo is None:
-        date = date.replace(tzinfo=UTC)
     return Message(_clean(name, 80), local, domain, _clean(subject, 200), date, bulk)
 
 
@@ -374,11 +387,37 @@ def _choose_folders(client, creds: Credentials) -> tuple[list[str], str | None]:
     return [FALLBACK_FOLDER] + ([archive] if archive and archive != FALLBACK_FOLDER else []), None
 
 
-def read_messages(client, since: datetime, own_address: str) -> list[Message]:
-    typ, data = client.uid("SEARCH", "SINCE", since.strftime("%d-%b-%Y"))
+def _search(client, since: date, before: date | None = None) -> list[bytes]:
+    """The UIDs of what arrived from one day until another, which isn't included, oldest first. The days are the
+    server's, whatever its time zone and whatever a message's own Date line says."""
+    criteria = ["SINCE", since.strftime("%d-%b-%Y")] + (["BEFORE", before.strftime("%d-%b-%Y")] if before else [])
+    typ, data = client.uid("SEARCH", *criteria)
     if typ != "OK":
         raise imaplib.IMAP4.error("The mailbox search failed.")
-    uids = (data[0].split() if data and data[0] else [])[-MAX_MESSAGES:]
+    return sorted(data[0].split() if data and data[0] else [], key=int)
+
+
+def _to_look_at(client, since: date, today: date) -> tuple[list[bytes], date | None, int]:
+    """The UIDs of the messages to read the headers of. When there are more than MAX_MESSAGES, that's the newest and
+    the oldest, then the day the oldest reach, and how many are between."""
+    uids = _search(client, since)
+    if len(uids) <= MAX_MESSAGES:
+        return uids, None, 0
+    half, days = MAX_MESSAGES // 2, (today - since).days
+    while True:
+        days = max(days // 2, 1)
+        reach = since + timedelta(days=days)
+        oldest = _search(client, since, reach)
+        if len(oldest) <= half:
+            break
+        if days == 1:
+            oldest, reach = oldest[:half], since  # A day too full to finish, so the next check starts at it again.
+            break
+    chosen = set(oldest) | set(uids[len(oldest) - MAX_MESSAGES:])
+    return sorted(chosen, key=int), reach, len(uids) - len(chosen)
+
+
+def read_messages(client, uids: list[bytes], own_address: str) -> list[Message]:
     messages = []
     for start in range(0, len(uids), BATCH_SIZE):
         chunk = b",".join(uids[start:start + BATCH_SIZE]).decode()
@@ -431,10 +470,24 @@ def may_answer(message: Message, jobs: list[sqlite3.Row], domains: dict[int, set
     return any(is_match(job, message, domains[job["id"]]) and message.date >= _cutoff(job) for job in jobs)
 
 
+def _start(jobs: list[sqlite3.Row], cfg: dict[str, Any], today: date, last: Place, mailbox: str) -> date:
+    """The day to search from: `lookback_days` ago, or where the last check stopped if that's earlier, and never before
+    the earliest application's last update. A place kept for another mailbox, or by a clock that was ahead, says
+    nothing of what was read in this one, so then it's that update."""
+    # The server's day may be the one before ours, so each starts a day early and _cutoff decides.
+    earliest = min(_cutoff(job) for job in jobs).astimezone(UTC).date() - timedelta(days=1)
+    usual = today - timedelta(days=cfg.get("inbox", {}).get("lookback_days", DEFAULT_LOOKBACK_DAYS) + 1)
+    if last.start is None:
+        return max(usual, earliest)
+    if last.mailbox != mailbox or last.start > today:
+        return earliest
+    return max(min(usual, last.start), earliest)
+
+
 def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, Any], client_factory,
-                  wanted: Callable[[Message], bool]) -> tuple[list[Message], int, int, str]:
-    """The messages `wanted` picks, with their text, then how many headers were read, how many wanted messages were left
-    for the next check, and the folders."""
+                  wanted: Callable[[Message], bool], at: datetime, last: Place) -> tuple[list[Message], int, str, Place]:
+    """The messages `wanted` picks, with their text, then how many headers were read, the folders, and where this check
+    stopped. `last` is where the one before it did."""
     client = client_factory(creds)
     try:
         typ, _ = client.login(creds.user, creds.password)
@@ -443,26 +496,39 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
         folders, selected = _choose_folders(client, creds)
         shown = ", ".join(folders)
         messages: list[Message] = []
-        headers = left = 0
-        since = None
-        if jobs:
-            days = cfg.get("inbox", {}).get("lookback_days", DEFAULT_LOOKBACK_DAYS)
-            oldest_allowed = datetime.now(UTC) - timedelta(days=days)
-            # SINCE ignores time zones, so start a day early and let _cutoff decide.
-            since = max(oldest_allowed, min(_cutoff(job) for job in jobs)) - timedelta(days=1)
+        headers = left = unseen = 0
+        today = at.astimezone(UTC).date()
+        mailbox = hashlib.sha256(json.dumps([creds.host, creds.user.lower(), folders]).encode()).hexdigest()[:20]
+        since = _start(jobs, cfg, today, last, mailbox) if jobs else None
+        reached: list[date] = []
+        newest = datetime.combine(since or today, time.min, UTC)
         for folder in folders:
             if folder != selected and not _select(client, folder):
                 raise imaplib.IMAP4.error(f"Couldn't open the folder {folder}.")
             if since is None:
                 continue  # Still logged in and opened each folder, so setup can be tested before the first application.
             # A UID means something only in its own folder, so each folder's matches are read while it's open.
-            found = read_messages(client, since, creds.user.lower())
+            uids, reach, between = _to_look_at(client, since, today)
+            found = read_messages(client, uids, creds.user.lower())
             headers += len(found)
+            unseen += between
+            reached += [reach] if reach else []
+            newest = max([newest, *(message.date for message in found)])
             matches = [message for message in found if wanted(message)]
             unread = {message.uid for message in read_bodies(client, matches)}
             left += len(unread)
             messages += [message for message in matches if message.uid not in unread]
-        return messages, headers, left, shown
+        if since is None:
+            return messages, headers, shown, Place(start=last.start, mailbox=last.mailbox)
+        if left:
+            start = since  # Told by the search's own day: a waiting message's Date line is only what its sender wrote.
+        elif reached:
+            start = min(reached)
+        else:
+            # Everything there was is read, up to the newest message or today, since either this clock or a sender's
+            # may be ahead. A day early again, for the server's time zone.
+            start = max(since, min(newest, at).astimezone(UTC).date() - timedelta(days=1))
+        return messages, headers, shown, Place(left, unseen, start, mailbox)
     finally:
         try:
             client.logout()
@@ -578,24 +644,33 @@ def _record_status(conn, error: str = "", count: int = 0, source_key: str = SOUR
     )
 
 
-def _last_read(conn) -> tuple[set[str], int]:
-    """The marks of the receipts the last good check knew, and how many matches it left unread."""
+def _last_read(conn) -> tuple[set[str], Place]:
+    """The marks of the receipts the last good check knew, and where it stopped."""
     try:
         last = json.loads(get_meta(conn, READ_META) or "{}")
     except ValueError:
         last = {}
     last = last if isinstance(last, dict) else {}
-    receipts, left = last.get("receipts"), last.get("left")
-    return set(map(str, receipts)) if isinstance(receipts, list) else set(), left if isinstance(left, int) else 0
+    receipts = last.get("receipts")
+    left, unseen = (count if isinstance(count, int) else 0 for count in (last.get("left"), last.get("unseen")))
+    try:
+        start = date.fromisoformat(str(last.get("start")))
+    except ValueError:
+        start = None
+    return set(map(str, receipts)) if isinstance(receipts, list) else set(), Place(left, unseen, start, str(last.get("mailbox")))
 
 
 def unread_note(conn) -> str:
-    """What the Sources tab says when the last check found more matches than it reads at once, or ""."""
-    left = _last_read(conn)[1]
-    if not left:
-        return ""
-    return (f"{left} older message{'' if left == 1 else 's'} that may be {'a reply' if left == 1 else 'replies'} "
-            f"{'wasn' if left == 1 else 'weren'}'t read this time. The next check reads {'it' if left == 1 else 'them'}.")
+    """What the Sources tab says when the last check found more than it reads at once, or ""."""
+    place = _last_read(conn)[1]
+    left, unseen, said = place.left, place.unseen, []
+    if left:
+        said.append(f"{left} older message{'' if left == 1 else 's'} that may be {'a reply' if left == 1 else 'replies'} "
+                    f"{'wasn' if left == 1 else 'weren'}'t read this time. {'A later check reads it' if left == 1 else 'Later checks read them'}.")
+    if unseen:
+        said.append(f"{unseen} message{' wasn' if unseen == 1 else 's weren'}'t looked at, since there were more than one check "
+                    "takes in. Later checks go on through them.")
+    return " ".join(said)
 
 
 def _describe(err: Exception, creds: Credentials) -> str:
@@ -605,8 +680,8 @@ def _describe(err: Exception, creds: Credentials) -> str:
     return text[:300]
 
 
-def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open_client) -> dict[str, Any]:
-    """One scan. Returns {"state": "not_configured" | "error" | "ok", ...} and never raises for mail trouble."""
+def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open_client, at: datetime | None = None) -> dict[str, Any]:
+    """One scan, as of `at` or else now. Returns {"state": "not_configured" | "error" | "ok", ...} and never raises for mail trouble."""
     try:
         creds = load_credentials(path or CREDENTIALS_PATH)
     except NotConfigured as err:
@@ -622,7 +697,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen = _on_timelines(conn, jobs)
-    known, receipts = _last_read(conn)[0], set[str]()
+    (known, last), receipts = _last_read(conn), set[str]()
 
     def wanted(message: Message) -> bool:
         """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
@@ -636,7 +711,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     try:
         # Nothing is written until the network is done, so a slow mailbox never holds the database.
-        messages, headers, left, folder = _read_mailbox(creds, jobs, cfg, client_factory, wanted)
+        messages, headers, folder, place = _read_mailbox(creds, jobs, cfg, client_factory, wanted, at or datetime.now(UTC), last)
     except (imaplib.IMAP4.error, OSError, EOFError, UnicodeError) as err:
         message = _describe(err, creds)
         _record_status(conn, error=message)
@@ -645,7 +720,10 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     found = record_matches(conn, jobs, messages, cfg, contacts, domains, receipts)
     _record_status(conn, count=headers)
-    set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": left}))
+    if place.unseen:
+        receipts |= known  # One among those not looked at would be read again.
+    set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": place.left, "unseen": place.unseen,
+                                          "start": place.start and place.start.isoformat(), "mailbox": place.mailbox}))
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
-    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": left}
+    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left}
