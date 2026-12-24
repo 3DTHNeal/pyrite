@@ -1494,7 +1494,7 @@ class ScamRules(unittest.TestCase):
         self.assertTrue(any("personal gmx.com address" in reason for reason in reasons))
         # The addresses here use gmx.com, and the privacy check knows each as made up (FICTIONAL_EMAIL in check_public.py).
         # A new one is built at run time, such as "jo@" + "gmx.com", so it's never written out. Gmail is judged the same way.
-        self.assertIn("gmail.com", mailcheck.FREE_MAIL)
+        self.assertIn("gmail.com", inbox.FREE_MAIL)
 
     def test_chat_apps_money_and_id_requests_are_strong_signs(self):
         self.assertTrue(any("WhatsApp" in r for r in self.reasons(from_address="jo@talent-x.com", subject="Job interview",

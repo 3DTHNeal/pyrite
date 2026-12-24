@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 
 from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
-from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, registrable
+from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
@@ -92,14 +92,6 @@ OVERLAP_DAYS = 2
 MAX_PAGES = 15
 GAP_META = "gmail_unread"
 
-FREE_MAIL = (
-    "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
-    "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
-    "pm.me", "proton.me", "protonmail.com", "rocketmail.com", "tuta.io", "tutanota.com", "web.de", "yahoo.com", "yandex.com",
-    "ymail.com", "zoho.com", "zohomail.com",
-)
-# Providers with a domain in many countries, such as yahoo.co.uk, hotmail.fr and gmx.at, known by their own name.
-FREE_MAIL_PROVIDERS = ("aol", "gmail", "gmx", "googlemail", "hotmail", "live", "outlook", "protonmail", "yahoo", "yandex", "ymail")
 # The first word of a company's name says little on its own when it's one of these, so a domain using it isn't a look-alike.
 GENERIC_WORDS = {
     "american", "bank", "capital", "data", "digital", "east", "first", "general", "global", "group", "health", "international",
@@ -269,19 +261,6 @@ def _domain_of(address: str) -> str:
     """The domain of an address, or nothing if it doesn't look like one."""
     local, _, domain = _address(address).rpartition("@")
     return _ascii_domain(domain) if local else ""
-
-
-def _provider(domain: str) -> str:
-    """A mail domain's own name, without its country: yahoo for yahoo.com, yahoo.co.uk and yahoo.com.ar alike."""
-    labels = domain.lower().split(".")
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "ne", "net", "or", "org"):
-        labels = labels[:-1]
-    return labels[-2] if len(labels) >= 2 else ""
-
-
-def _free(domain: str) -> bool:
-    """Whether anyone can make an address at this domain for free."""
-    return registrable(domain) in FREE_MAIL or _provider(domain) in FREE_MAIL_PROVIDERS
 
 
 def _foreign_letters(domain: str) -> bool:
@@ -822,7 +801,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
             named.append(known)
     site = registrable(item.domain)
     trusted = inbox._within(item.domain, ATS_DOMAINS + JOB_BOARDS)
-    free = _free(item.domain)
+    free = free_mail(item.domain)
     if free:
         site = item.domain  # yahoo.com.ar, not com.ar
     foreign = _foreign_letters(item.domain)
@@ -855,7 +834,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
     reply_site = registrable(item.reply_domain) if item.reply_domain else ""
     if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, ATS_DOMAINS):
-        (strong if _free(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
+        (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")
     if hiring and not trusted and not free and not any(_own_domain(site, core, domains) for core, domains in companies.items()):

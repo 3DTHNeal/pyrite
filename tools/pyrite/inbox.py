@@ -106,6 +106,14 @@ RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
 # A receipt comes by itself, moments after an application goes in. This much room allows for an application logged here
 # a day before or after it was sent. Later mail in a receipt's words may be a rejection in words the rules don't know.
 RECEIPT_WINDOW = timedelta(days=2)
+FREE_MAIL = (
+    "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
+    "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
+    "pm.me", "proton.me", "protonmail.com", "rocketmail.com", "tuta.io", "tutanota.com", "web.de", "yahoo.com", "yandex.com",
+    "ymail.com", "zoho.com", "zohomail.com",
+)
+# Providers with a domain in many countries, such as yahoo.co.uk, hotmail.fr and gmx.at, known by their own name.
+FREE_MAIL_PROVIDERS = ("aol", "gmail", "gmx", "googlemail", "hotmail", "live", "outlook", "protonmail", "yahoo", "yandex", "ymail")
 # An employer that also sells to the public sends its shop's mail from the same domain. An order is never a reply.
 SHOP_SUBJECT = re.compile(
     r"\b(your ([\w.&'-]+ )?(order|package|delivery|shipment|purchase|receipt|invoice|subscription|return)|order (confirmation|confirmed|"
@@ -282,6 +290,19 @@ def registrable(host: str) -> str:
     labels = host.lower().rstrip(".").split(".")
     keep = 3 if ".".join(labels[-2:]) in TWO_PART_SUFFIXES else 2
     return ".".join(labels[-keep:])
+
+
+def _provider(domain: str) -> str:
+    """A mail domain's own name, without its country: yahoo for yahoo.com, yahoo.co.uk and yahoo.com.ar alike."""
+    labels = domain.lower().split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "ne", "net", "or", "org"):
+        labels = labels[:-1]
+    return labels[-2] if len(labels) >= 2 else ""
+
+
+def free_mail(domain: str) -> bool:
+    """Whether anyone can make an address at this domain for free."""
+    return registrable(domain) in FREE_MAIL or _provider(domain) in FREE_MAIL_PROVIDERS
 
 
 @lru_cache(maxsize=4096)
