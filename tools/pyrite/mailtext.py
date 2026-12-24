@@ -117,6 +117,18 @@ RESPONSE_TEXT = re.compile(
     r"|(?:move|moving|advance|advancing) (?:you|your (?:application|candidacy)) (?:forward|to)|a few questions for you)\b",
     re.I,
 )
+# Someone asking you to talk, or offering you the job, now. "Thank you for the interview" and "we'd be happy to give
+# feedback" aren't that, since rejections say them.
+_TALK = r"(?:schedule|set up|arrange|book|talk|speak|chat|meet|connect|call|interview you)"
+ASKS_YOU = re.compile(
+    rf"\b(?:(?:like|love|want|pleased|happy|excited|delighted) to (?:{_TALK}|offer you (?:the|this|a|an)"
+    r"|invite you to (?:(?:a|an|the|your) )?(?:\w+ )?(?:interview|call|chat|meeting|conversation))"
+    rf"|(?:can|could|may|shall|should) (?:we|you|I)\b[^.?\n]{{0,30}} {_TALK}|are you (?:\w+ )?(?:free|available|around|open)"
+    r"|(?:what|which|when)\b[^.?\n]{0,30} (?:works?|suits?)\b"
+    r"|(?:you'll|you will) (?:\w+ )?interview|(?:your|the) interview (?:is|will be)|schedule your interview"
+    r"|congratulations|offer letter)\b",
+    re.I,
+)
 # Mail about the account you made to apply, which no company writes by hand and which can come at any time.
 ACCOUNT_SUBJECT = re.compile(
     r"\b(?:reset (?:your )?password|password reset|verify your (?:email|account)|verification code|one[- ]time (?:pass)?code"
@@ -210,14 +222,16 @@ def reply_kind(subject: str, text: str) -> str:
     """What a reply to an application most likely is: a rejection, a receipt, or a response from someone. "" when the
     words don't settle it, as with a vague subject and no text, or a language these rules don't read.
 
-    A rejection's words win over everything, since a rejection often thanks you for applying. A response's words win
+    A rejection's words win over a receipt's and over most of a response's, since a rejection often thanks you for
+    applying or interviewing. Beside someone asking you to talk now, they may be about something else, as in "we haven't
+    filled this role yet and we'd love to interview you", so neither is claimed. A response's words win
     over a receipt's, so mail that's both is shown rather than left out. Either one in a sentence that only says what
     may happen later doesn't count. A receipt is a claim that needs its own words: thanking you for applying isn't one."""
     subject, text = (re.sub("[\u2018\u2019\u02bc]", "'", part) for part in (subject, text))
     text = WRAPPED.sub(" ", text)
     bad, good = _said(f"{subject}\n{text}")
     if REJECTION_TEXT.search(bad):
-        return REJECTION
+        return "" if ASKS_YOU.search(good) else REJECTION
     response = RESPONSE_TEXT.search(good)
     if BAD_NEWS.search(good):
         return "" if response else REJECTION

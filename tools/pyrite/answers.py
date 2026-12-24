@@ -38,6 +38,8 @@ STALE_MINUTES = TIME_LIMIT_MINUTES + 5
 LIMIT = re.compile(r"\s*[(\[]\s*(?:max(?:imum)?\.?\s*|up\s+to\s+|at\s+most\s+)?([\d,]+)\s*(words?|characters?|chars?)(?:\s*max(?:imum)?)?\s*[)\]]\s*$", re.I)
 # What Claude hands back, alone, for a question it leaves to you, and what the page says of one.
 LEAVE = "LEAVE TO THE CANDIDATE"
+# The same said within an answer, in words of its own or beside others, which would go on the form as it is.
+LEAVES_IT = re.compile(r"\b(?:leav(?:e|es|ing)|left)(?: \w+){0,3} to the candidate\b")
 LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
                "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
@@ -221,6 +223,11 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
         "Outside the blocks, write only one sentence for the dashboard.\n")
 
 
+def _words(text: str) -> str:
+    """The words an answer prints, in lowercase, so the marker reads the same however it's capitalised or punctuated."""
+    return " ".join(re.sub(r"[\W_]+", " ", checks.printed(text)).lower().split())
+
+
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
            called: bool = False) -> tuple[list[str], list[str]]:
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
@@ -233,6 +240,9 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
         again, _ = check("\n".join(sentence for row in checks.printed(answer).splitlines() for sentence in checks._sentences(row)), where)
         lines = [line["text"] for error in again for found in where.get(error, {}).values() for line in found or ()]
         errors += [f"Blocked sentence: {line[:300]!r}" for line in dict.fromkeys(lines)]
+    if LEAVES_IT.search(_words(answer)):
+        errors.append(f"Answer says the question is left to the candidate, which would go on the form. Write only {LEAVE} to "
+                      "leave it, or an answer that doesn't say so.")
     if not called:
         warnings += checks.review_use_warnings({"Answer": answer}, cfg)
     # The limit is on the text that's saved to be pasted, without notes or citations.
@@ -281,7 +291,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 if not answer:
                     feedback[number] = ["There was no block for this answer. Hand it back numbered as asked."]
                     continue
-                if answer.strip(" .`*") == LEAVE:
+                if _words(answer) == _words(LEAVE):
                     feedback.pop(number, None)
                     item.update(ok=False, left=True, errors=[], warnings=[], answer="")
                     continue

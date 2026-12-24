@@ -81,6 +81,11 @@ def replace(new: Path | str, path: Path) -> None:
 
 
 def write_atomic(path: Path, text: str) -> None:
+    """Write a whole text file or nothing, as write_bytes_atomic does."""
+    write_bytes_atomic(path, text.encode("utf-8"))
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
     """Write a whole file or nothing: to a temporary file of its own beside it, then moved over it in one step. A reader
     never sees half a file, and two writers at once never share a temporary name, so one never moves the other's.
     The move is replace()'s, which raises Busy when something keeps the file open. The file keeps its permissions; a new one
@@ -88,8 +93,8 @@ def write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as file:
-            file.write(text)
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
         os.chmod(temporary, _mode_for(path))
         replace(temporary, path)
     except BaseException:

@@ -169,6 +169,42 @@ class DraftAnswers(ClaudeRun):
         self.assertNotIn(answers.LEAVE, "\n".join(answers.sheet_lines(self.folder)))
         self.assertEqual(list(answers.passing(self.folder, CFG)), ["Why do you want to work at Acme?"])
 
+    # The marker, however Claude writes it, and lines that hold its words and more, which would go on a form.
+    LEFT = (answers.LEAVE, f"**{answers.LEAVE}**", f"`{answers.LEAVE}`.", "Leave to the candidate", "Leave to the Candidate.",
+            "leave to the candidate", '"Leave to the candidate."', "_Leave to the\ncandidate_", "- LEAVE TO THE CANDIDATE", "LEAVE_TO_THE_CANDIDATE",
+            "[LEAVE  TO THE CANDIDATE]", "# Leave to the candidate\n", "“Leave to the candidate”", "LEAVE TO THE CANDIDATE…", "LEAVE TO <!-- a note -->THE CANDIDATE")
+    MENTIONED = ("I like robots. LEAVE TO THE CANDIDATE", "Leave to the candidate: the record doesn't say.", "`LEAVE TO THE CANDIDATE`\nI like robots.",
+                 "Leave this question to the candidate.", "Leave it to the candidate.", "This one is left to the candidate.",
+                 "I like robots. I'm leaving the rest to the candidate.")
+    HONEST = ("I like robots.", "I want to leave the lab in good order.", "I left the lab and joined a team of 7.")
+
+    def test_leaving_a_question_is_told_however_its_written_and_never_shown_as_an_answer(self):
+        def afresh():
+            (self.folder / answers.DATA).unlink()
+            answers.save_questions(self.conn, self.job, f"{WHY}\n{TEAM}")
+        for said in self.LEFT:
+            with self.subTest(left=said):
+                afresh()
+                self.fake(answered("I like robots.", said))
+                self.assertTrue(self.run_answers())
+                self.assertEqual(len(self.prompts), 1)
+                item = answers.load(self.folder)["questions"][1]
+                self.assertEqual((item.get("left"), item["ok"], item["answer"]), (True, False, ""))
+        for said in self.MENTIONED:
+            with self.subTest(mentioned=said):
+                afresh()
+                self.fake(answered("I like robots.", said), answered("", said), answered("", answers.LEAVE))
+                self.assertTrue(self.run_answers())
+                self.assertEqual(len(self.prompts), 3)
+                self.assertIn(f"only {answers.LEAVE}", self.prompts[1])
+                self.assertTrue(answers.load(self.folder)["questions"][1]["left"])
+        for said in self.HONEST:
+            with self.subTest(honest=said):
+                afresh()
+                self.fake(answered("I like robots.", said))
+                self.assertTrue(self.run_answers())
+                self.assertEqual(answers.load(self.folder)["questions"][1]["answer"], said)
+
     def test_a_question_left_to_you_is_asked_again_by_the_next_run(self):
         self.fake(answered("I like robots.", answers.LEAVE), '<answer n="2">\nA team of 7.\n</answer>\nDone.')
         self.assertTrue(self.run_answers())
