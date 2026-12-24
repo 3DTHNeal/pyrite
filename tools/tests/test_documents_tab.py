@@ -8,7 +8,7 @@ import unittest.mock as mock
 import support
 from support import CFG, LETTER, RESUME, WORKSPACE
 
-from pyrite import checks, refresh, store, tasks
+from pyrite import checks, claude_code, refresh, store, tasks
 from test_job_panel import HONEST, WARNED, Panel, node
 
 assert support  # imported first, for the throwaway workspace
@@ -96,7 +96,9 @@ class ReadItThenSendIt(Documents):
         # "the assay changed after this draft passed", with a small letter, was the first thing seen after an update (#705).
         with mock.patch.object(checks, "CHECKER_VERSION", "1.0.0 + pyrite 1"):
             self.assertTrue(self.draft(RESUME)["ok"])
-        said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .callout").first.inner_text())
+        with mock.patch.object(claude_code, "spawn_worker") as worker:  # Opening the page has it checked again (#813).
+            said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .callout").first.inner_text())
+        worker.assert_called_once()
         self.assertIn("The assay was updated since it passed this. Check it again before you send it.", said)
 
     def test_a_job_with_no_draft_has_nothing_to_unfold(self):
