@@ -1,5 +1,6 @@
 """Work history: each employer and role in facts.md, and the headings the master resume writes for them."""
 import re
+from collections import Counter
 from typing import Any
 
 from .. import factsdoc, profile, tomledit
@@ -351,6 +352,46 @@ def _dates_part(head: dict[str, Any], start: str | None, end: str | None) -> str
     return part
 
 
+def _apart(a: tuple[str, str] | None, b: tuple[str, str] | None) -> bool:
+    """Whether two spans of dates are known and never overlap."""
+    return a is not None and b is not None and (_months(a[1], True) < _months(b[0]) or _months(b[1], True) < _months(a[0]))
+
+
+def _stint(key: int, roles: list[tuple[str, str, str]], dates: tuple[str, str] | None = None) -> dict[str, Any]:
+    """An employer, or a ### heading, as what tells it from another of its name: its dates, and its roles' titles and
+    dates. Without dates of its own, as import-resume writes a heading, it has its roles'."""
+    dated = [(start, end) for _, start, end in roles if start is not None]
+    return {"key": key, "roles": set(roles), "titles": {role[0] for role in roles}, "span": dates or (_span(dated) if dated else None)}
+
+
+def _pair_stints(stints: list[dict[str, Any]], heads: list[dict[str, Any]]) -> tuple[dict[int, int], set[int]]:
+    """Which of `heads`, all of one employer's name, is each of its stints', by their keys, and the stints that could be
+    more than one's or share theirs (#761). The surest sign is read first: the same dates or a role in common, then a
+    title, then dates that overlap, then being the only one left. Where a sign points at two, it settles nothing, and
+    dates that never overlap rule a heading out."""
+    signs = (lambda a, b: a["span"] == b["span"] is not None or any(role[1] is not None for role in a["roles"] & b["roles"]),
+             lambda a, b: bool(a["titles"] & b["titles"]),
+             lambda a, b: a["span"] is not None and b["span"] is not None,
+             lambda a, b: True)
+    pairs: dict[int, int] = {}
+    left, free = list(stints), list(heads)
+
+    def surest() -> tuple[dict[str, Any], dict[str, Any]] | None:
+        for sign in signs:
+            fits = [(a, b) for a in left for b in free if not _apart(a["span"], b["span"]) and sign(a, b)]
+            seen_a, seen_b = Counter(a["key"] for a, _ in fits), Counter(b["key"] for _, b in fits)
+            for a, b in fits:
+                if seen_a[a["key"]] == seen_b[b["key"]] == 1:
+                    return a, b
+        return None
+
+    while found := surest():
+        pairs[found[0]["key"]] = found[1]["key"]
+        left.remove(found[0])
+        free.remove(found[1])
+    return pairs, {a["key"] for a in left if any(not _apart(a["span"], b["span"]) for b in free)}
+
+
 def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdoc.Employer]) -> tuple[str, list[str]]:
     """profile/resume.md with its headings changed to match the Timeline: renamed, re-dated, added and removed."""
     doc = factsdoc.Doc(text)
@@ -362,16 +403,11 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
     top = lambda row: row.startswith(("### ", "## ", "# "))
     any_heading = lambda row: row.startswith("#")
 
-    def employer_head(name: str) -> dict[str, Any] | None:
-        return next((h for h in heads if h["level"] == 3 and h["parts"][0] == name), None)
-
-    def role_heads(employer: dict[str, Any] | None) -> list[dict[str, Any]]:
-        if employer is None:
-            return [h for h in heads if h["level"] == 4]
+    def role_heads(employer: dict[str, Any]) -> list[dict[str, Any]]:
         end = _block_end(doc, employer["line"], top)
         return [h for h in heads if h["level"] == 4 and employer["line"] < h["line"] < end]
 
-    def find_role(employer: dict[str, Any] | None, role: factsdoc.Role) -> dict[str, Any] | None:
+    def find_role(employer: dict[str, Any], role: factsdoc.Role) -> dict[str, Any] | None:
         under = role_heads(employer)
         exact = [h for h in under if h["parts"][0] == role.title and h["start"] == _value(role.start)
                  and h["end"] == _value(role.end)]
@@ -383,12 +419,48 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
     def new_role_head(role: dict[str, Any]) -> str:
         return "#### " + " | ".join(p for p in (role["title"], role["place"], f"{role['start'][1]}{sep}{role['end'][1]}") if p)
 
+    # Each employer's own heading. One worked at twice has two of the same name, told apart by their dates and roles.
+    # Those in the Timeline already take theirs first, and one new to it may have what's left.
+    named: dict[str, list[dict[str, Any]]] = {}
+    for h in heads:
+        if h["level"] == 3:
+            named.setdefault(h["parts"][0], []).append(_stint(
+                h["line"], [(r["parts"][0], r["start"], r["end"]) for r in role_heads(h)], (h["start"], h["end"]) if h["dates"] else None))
+    by_line = {h["line"]: h for h in heads}
+    settled = [*removed, *(move["old"] for move in moves if move["old"] is not None)]
+    own: dict[int, dict[str, Any]] = {}  # By id() of the Employer, or of the move that adds one.
+    unclear: set[int] = set()
+    for name, headings in named.items():
+        old_stints = [_stint(id(e), [(r.title, _value(r.start), _value(r.end)) for r in e.roles], (_value(e.start), _value(e.end)))
+                      for e in settled if e.name == name]
+        pairs, unsure = _pair_stints(old_stints, headings)
+        new_stints = [_stint(id(m), [(r["new"]["title"], r["new"]["start"][0], r["new"]["end"][0]) for r in m["roles"]])
+                      for m in moves if m["old"] is None and m["name"] == name]
+        if unsure:
+            unsure |= {stint["key"] for stint in new_stints}
+        else:
+            more, unsure = _pair_stints(new_stints, [h for h in headings if h["key"] not in pairs.values()])
+            pairs |= more
+        own |= {key: by_line[line] for key, line in pairs.items()}
+        unclear |= unsure
+
+    def which(name: str, start: str, end: str) -> str:
+        """An employer as a note names it: with its dates where the resume has a heading of that name that isn't its."""
+        return f"{name}, {start} – {end}" if name in named else name
+
+    def cant_tell(employer: str) -> str:
+        return (f"{path} doesn't show which ### heading is {employer}, so nothing was changed there. "
+                "Make this change in your master resume yourself.")
+
     for employer in removed:
-        head = employer_head(employer.name)
+        head = own.get(id(employer))
+        label = which(employer.name, employer.start, employer.end)
         if head:
             plan.delete(head["line"], _block_end(doc, head["line"], top))
+        elif id(employer) in unclear:
+            notes.append(cant_tell(label))
         else:
-            notes.append(f"{path} has no ### heading for {employer.name}, so nothing was removed there.")
+            notes.append(f"{path} has no ### heading for {label}, so nothing was removed there.")
 
     experience = next((i for i in range(len(doc.lines)) if doc.bare(i).strip().startswith("## Experience")), None)
     for index, move in enumerate(moves):
@@ -396,14 +468,17 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         if old is None:
             # New to the Timeline, but the resume may name it already, as one drafted by `import-resume` does before
             # any work history is typed in. Its heading is kept, and only the roles under it are brought into line.
-            mine = employer_head(move["name"])
+            if id(move) in unclear:
+                notes.append(cant_tell(which(move["name"], *_span_text([r["new"] for r in roles]))))
+                continue
+            mine = own.get(id(move))
             if mine is not None:
                 under = role_heads(mine)
                 for pair in roles:
                     role = pair["new"]
-                    named = [h for h in under if h["parts"][0] == role["title"]]
-                    same = [h for h in named if (h["start"], h["end"]) == (role["start"][0], role["end"][0])]
-                    found = same[0] if same else named[0] if len(named) == 1 else None
+                    titled = [h for h in under if h["parts"][0] == role["title"]]
+                    same = [h for h in titled if (h["start"], h["end"]) == (role["start"][0], role["end"][0])]
+                    found = same[0] if same else titled[0] if len(titled) == 1 else None
                     if found is None:
                         plan.insert(_block_end(doc, mine["line"], top), [new_role_head(role)])
                     # An empty field, as in "Title | | dates", is how a heading with no place may be written.
@@ -412,8 +487,7 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
                 continue
             start, end = _span_text([r["new"] for r in roles])
             block = [f"### {move['name']} | {start}{sep}{end}", *(new_role_head(r["new"]) for r in roles)]
-            after = next((employer_head(m["old"].name) for m in moves[index + 1:] if m["old"] is not None
-                          and employer_head(m["old"].name)), None)
+            after = next((own[id(m["old"])] for m in moves[index + 1:] if id(m["old"]) in own), None)
             if after:
                 plan.insert(after["line"], block)
             elif experience is not None:
@@ -421,9 +495,14 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
             else:
                 notes.append(f"{path} has no ## Experience section, so {move['name']} wasn't added there.")
             continue
-        head = employer_head(old.name)
+        if move["name"] == old.name and not move["removed"] and not any(
+                r["old"] is None or _role_changed(r["old"], r["new"]) for r in roles):
+            continue
+        head = own.get(id(old))
         if head is None:
-            notes.append(f"{path} has no ### heading for {old.name}, so its headings weren't changed. Add them in your master resume.")
+            label = which(old.name, old.start, old.end)
+            notes.append(cant_tell(label) if id(old) in unclear else
+                         f"{path} has no ### heading for {label}, so its headings weren't changed. Add them in your master resume.")
             continue
         parts = list(head["parts"])
         if move["name"] != old.name:

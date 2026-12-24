@@ -361,7 +361,8 @@ function profileSuggestions(ctx, memo, send, off) {
       const kept = memo.kept[i];
       // Said only where it differs from the line, which would otherwise read twice (#681).
       const same = profileSameWords(s.quote, kept ? kept.text : s.text);
-      const quote = same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
+      const quote = s.warning ? h("div", { class: "callout" }, h("b", {}, s.warning), h("p", {}, `From: “${s.quote}”`))
+        : same ? null : h("small", { class: "muted" }, `From: “${s.quote}”`);
       if (!kept) {
         return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
           h("div", { class: "part-actions" },

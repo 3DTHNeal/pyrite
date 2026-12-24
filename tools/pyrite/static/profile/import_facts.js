@@ -65,8 +65,8 @@ profileStep("import_facts", {
           pasted, h("div", { class: "row" }, go, pick, picker), status),
         list.box, review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
-        h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out."),
-        h("p", {}, "Keep what you could back up in an interview, edit it into your own words, and drop the rest. Nothing is saved until you save."),
+        h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out, and so is one with a number, name or term its quote doesn't have. A line is marked where your words may say you didn't do it, someone else did, or its two numbers go the other way round."),
+        h("p", {}, "These checks can miss things, so read each line. Keep what you could back up in an interview, edit it into your own words, and drop the rest. Nothing is saved until you save."),
         h("p", { class: "muted" }, `${spendShort("fact_import")} Each run is counted on the Claude usage panel. The document isn't kept.`, " ", sendsLine("fact_import"))),
     };
   },
