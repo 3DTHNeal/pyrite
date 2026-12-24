@@ -168,7 +168,7 @@ function readyOverlap(job) {
 function readyHead(job) {
   return h("header", { class: "ready-desk-head" },
     h("div", { class: "ready-desk-title" },
-      h("h4", {}, h("span", { class: "ready-desk-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
+      h("h4", { tabindex: "-1" }, h("span", { class: "ready-desk-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
         h("span", { class: "ready-desk-ti" }, job.title)),
       h("button", { class: "btn small", type: "button", title: "The notes, the posting's text and the timeline, at the side",
         onclick: () => openJob(job.id, stageOrder().length ? stageOrder() : [job.id]) }, "Open job panel")),
@@ -211,7 +211,7 @@ function readyDesk(ctx, job) {
 
   // The brass button is always the next thing to do: Open posting until you have, then I applied.
   const postingOpened = opened.has(job.url);
-  const applied = stageApplied(job, postingOpened ? "btn primary" : "btn");
+  const applied = stageApplied(job, postingOpened ? "btn primary" : "btn", () => readyNext(ctx, job));
   const openPosting = href ? h("a", { class: `btn${postingOpened ? "" : " primary"}`, href, target: "_blank", rel: "noopener noreferrer",
     onclick: () => {
       opened.add(job.url);
@@ -266,7 +266,7 @@ function readyDesk(ctx, job) {
 
   const recordStep = readyStep(4, "Submit it there, then record it", false,
     h("p", {}, "Once you've clicked Submit on their site. I applied keeps a read-only copy of what was sent, freezes the folder and sets a follow-up reminder."),
-    h("div", { class: "row" }, applied, stageTriage(job, "pass", "Pass")));
+    h("div", { class: "row" }, applied, readyPass(ctx, job)));
 
   return readyCard(job, readyStops(job), h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep));
 }
@@ -298,7 +298,7 @@ function readyCheckButton(ids, label, cls = "btn small") {
 // in line only once it's checked again.
 // A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
 // the drafts, so it says what will (#364).
-function readyRecheckDesk(job) {
+function readyRecheckDesk(ctx, job) {
   const stale = readyStale(job);
   const said = stale.length
     ? `${stale.join(", and ")}, not as Name and contact has it now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
@@ -309,18 +309,18 @@ function readyRecheckDesk(job) {
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${job.changed_said} That pass no longer covers what you'd send. ${said}`),
-    h("div", { class: "row" }, act, stageTriage(job, "pass", "Pass"))));
+    h("div", { class: "row" }, act, readyPass(ctx, job))));
 }
 
 // A draft whose posting came down. It can't be sent, and it comes back into line if the posting does.
-function readyDownDesk(job) {
+function readyDownDesk(ctx, job) {
   const href = safeHref(job.url);
   return readyCard(job, h("div", { class: "callout bad ready-held" },
     h("strong", {}, "The posting came down"),
     h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Pass moves it to Closed.`),
     h("div", { class: "row" },
       href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
-      stageTriage(job, "pass", "Pass"))));
+      readyPass(ctx, job))));
 }
 
 // Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Above it, on a
@@ -328,11 +328,30 @@ function readyDownDesk(job) {
 function readyChoose(ctx, job) {
   ctx.memo.picked = job.id;
   ctx.redraw();
+  readyShowDesk();
+}
+
+function readyShowDesk() {
   const desk = $("stage-page").querySelector(".ready-main > .stage-section");
   if (!desk) return;
   const top = desk.getBoundingClientRect().top;
   if (top < 0 || top > window.innerHeight * 0.6) desk.scrollIntoView({ block: "start" });
 }
+
+// Once `job` has left the desk, sent or passed, the next draft is shown from its name, with focus there, rather than at
+// the step the last one had reached, where a second press would have recorded an application nobody made (#876). It
+// keeps the desk while the new state comes, and Undo puts `job` back on it. With none left, focus is on the line that
+// says so. Focus you've moved elsewhere meanwhile, such as to a job's panel, stays.
+function readyNext(ctx, job) {
+  Object.assign(ctx.memo, { left: job.id, picked: ctx.memo.desk });
+  const root = $("stage-page");
+  if (stageAt !== ctx.slug || !(focusLost() || root.contains(document.activeElement))) return;
+  readyShowDesk();
+  const next = root.querySelector(".ready-desk-title h4, .empty-state");
+  if (next) next.focus();
+}
+
+const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => readyNext(ctx, job));
 
 // A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
 // what would stop or slow it, or why it can't go.
@@ -380,10 +399,14 @@ stagePage("ready", {
     const all = [...send, ...recheck, ...down];
     // A pick that has been sent or passed is forgotten, so it doesn't jump the line if it ever comes back.
     if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
+    // One just sent or passed that Undo brought back is on the desk again.
+    const back = all.find((job) => job.id === ctx.memo.left);
+    if (back) Object.assign(ctx.memo, { picked: back.id, left: null });
     const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
+    ctx.memo.desk = desk.id;
     const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
-      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(desk))
-        : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
+      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
+        : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(ctx, desk));
     const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
     const list = all.length < 2 ? [] : [
       send.length ? stageSection("In line", readyLineNote(),

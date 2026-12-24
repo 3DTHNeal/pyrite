@@ -1,9 +1,10 @@
 """What a stage page does once you've said what happened to a job: a slip can be undone there as it can in the panel, and
-the message says which application it was (#877)."""
+the message says which application it was (#877). On Ready to send, the next draft is shown from its name, never at the
+last one's I applied (#876)."""
 import support
 
 import test_announce
-from pyrite import store
+from pyrite import server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -99,3 +100,66 @@ class EveryStatusButton(test_announce.InTheBrowser):
             return page.locator("#toast").is_visible()
         self.assertFalse(self.browse(look, "#pipeline/waiting"))
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+
+class NextOnTheDesk(test_announce.InTheBrowser):
+    """After I applied or Pass on the desk, the next draft's name is in view and has focus, before the server has even
+    answered with the new state, so a second press can't reach its I applied."""
+    AT = """() => {
+      const el = document.activeElement, box = el.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + 5, box.top + 5);
+      return { text: el.textContent, seen: box.top >= 0 && box.bottom <= innerHeight && (el === top || el.contains(top)), stops: document.querySelectorAll(".ready-holds").length };
+    }"""
+
+    def drafts(self, names):
+        for n, name in enumerate(names):
+            self.add(source_id=name, company=name, title="Controls Engineer", status="ready", fit="strong", score=90 - n, location="Madison, WI",
+                     comp="$140,000 - $175,000", fit_reason="Motion control and embedded C, as the last two roles were.")
+        self.conn.commit()
+
+    def after(self, button, width, height):
+        def look(page):
+            page.wait_for_selector("#stage-page .ready-desk")
+            applied = page.locator("#stage-page .ready-desk button", has_text=button).first
+            applied.scroll_into_view_if_needed()
+            page.evaluate("() => scrollTo(0, scrollY + 200)")
+            page.evaluate("() => { window.realRefresh = refresh; refresh = () => new Promise(() => {}); }")
+            applied.click()
+            page.wait_for_selector("#toast:not([hidden])")
+            before = page.evaluate(self.AT)
+            page.evaluate("async () => { refresh = realRefresh; await refresh(); }")
+            return before, page.evaluate(self.AT)
+        return self.browse(look, "#pipeline/ready", width=width, height=height)
+
+    def test_the_new_jobs_name_has_focus_and_is_in_view(self):
+        for width, height in ((1366, 768), (390, 844)):
+            for button in ("I applied", "Pass"):
+                with self.subTest(width=width, button=button):
+                    self.conn.execute("DELETE FROM events")
+                    self.conn.execute("DELETE FROM jobs")
+                    self.drafts(("Halcyon", "Kestrel", "Quill"))
+                    for at in self.after(button, width, height):
+                        self.assertIn("Kestrel", at["text"])
+                        self.assertTrue(at["text"].endswith("Controls Engineer"), at)
+                        self.assertTrue(at["seen"], at)
+
+    def test_with_none_left_focus_goes_to_the_empty_line(self):
+        for button in ("I applied", "Pass"):
+            with self.subTest(button):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                self.drafts(("Halcyon",))
+                for at in self.after(button, 1366, 768):
+                    self.assertEqual((at["text"], at["seen"]), ("Nothing to send. A draft comes here once it passes the assay.", True))
+
+    def test_undone_its_back_on_the_desk(self):
+        self.drafts(("Halcyon", "Kestrel"))
+
+        def look(page):
+            page.click("#stage-page .ready-desk button:text-is('I applied')")
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Kestrel']")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Halcyon']")
+        self.browse(look, "#pipeline/ready")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'ready'").fetchone()[0], 2)
+        self.assertTrue(server.build_state(self.conn, self.cfg)["stats"]["to_send"])

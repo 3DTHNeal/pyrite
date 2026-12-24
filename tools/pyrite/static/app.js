@@ -4258,17 +4258,18 @@ function nextInList(id) {
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
-async function triage(job, action, fromPanel, note = "") {
+// `left` is called as soon as the job has moved, for a page whose place it was in.
+async function triage(job, action, fromPanel, note = "", left = null) {
   if (triaging.has(job.id)) return;
   triaging.add(job.id);
   try {
-    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note));
+    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
   } finally {
     triaging.delete(job.id);
   }
 }
 
-async function triageNow(job, action, fromPanel, note) {
+async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
   const next = fromPanel && navAdvance ? nextInList(job.id) : null;
   // Where Undo puts it back to at once, as the server does.
@@ -4290,6 +4291,7 @@ async function triageNow(job, action, fromPanel, note) {
     toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
       ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
   }
+  if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
   if (!fromPanel) return;
