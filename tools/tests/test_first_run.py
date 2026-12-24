@@ -8,11 +8,12 @@ import tempfile
 import threading
 import unittest
 import unittest.mock as mock
+from contextlib import closing
 from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, factsuggest, profile, score, server, steps, store, tomledit, update, workspace
+from pyrite import doctor, factsuggest, postings, profile, score, server, steps, store, tomledit, update, workspace
 from pyrite.sections import companies
 
 # A resume headed with another form of the workspace's name, and a role with no place.
@@ -1023,13 +1024,24 @@ class FirstRun(unittest.TestCase):
             self.assertIn(said, shown)
         self.assertEqual(after, 0)
 
-    def first_steps(self, page, base, last_run, sources, jobs=()):
-        """To do's first steps for a search with these boards and postings, as the page would draw them."""
+    def first_steps(self, page, base, last_run, sources, posting=False):
+        """To do's first steps for a search with these boards, and a posting you added if asked. The server says them, so
+        any of its answers draws the same, however late it comes and whatever the caller presses next (#832)."""
+        if posting:
+            with closing(store.connect()) as conn:
+                postings.add_manual_job(conn, store.load_config(), "Acme", "Data Engineer")
+                conn.commit()
+        working_out = server._state_now
+
+        def told():
+            return {**working_out(), "orders": [], "inbox": [], "last_run": last_run, "sources": sources}
+
+        patcher = mock.patch.object(server.STATE, "_build", told)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         page.goto(f"{base}/")
-        page.wait_for_selector("#orders li")
-        page.evaluate("""([run, sources, jobs]) => {
-            state.orders = []; state.last_run = run; state.sources = sources; state.jobs = jobs; renderOrders();
-        }""", [last_run, sources, list(jobs)])
+        # A reload first draws the state this browser kept, as it was before.
+        page.wait_for_function("() => state && !keptAt")
         return page.inner_text("#orders")
 
     def test_to_do_says_when_no_board_could_be_read_rather_than_blaming_the_filters(self):
@@ -1052,12 +1064,33 @@ class FirstRun(unittest.TestCase):
         self.assertIn("kept no postings", filtered)
         self.assertIn("Open Roles you want", filtered)
 
-    def test_to_do_counts_prospects_without_saying_where_they_came_from(self):
-        run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}
-        added = {"id": 1, "status": "new", "company": "Acme", "title": "Data Engineer", "source_key": "manual"}
+    def test_first_steps_are_read_as_drawn_when_the_servers_answer_comes_in_between(self):
+        # #832: a reload draws the kept state and then the server's answer, which redrew the page before it was read.
+        run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 40, "sources": 1, "new": 0}, "left_out": 40}
+        cases = (("kept no postings", run, []),
+                 ("couldn't read the board", {**run, "stats": {**run["stats"], "postings": 0}},
+                  [{"source_key": "greenhouse:acme", "company": "Acme", "last_error": "URLError: <urlopen error timed out>"}]),
+                 ("Prospects has 1 posting.", run, [], True))
 
         def look(page, base):
-            return self.first_steps(page, base, run, [], [added])
+            read = page.inner_text
+
+            def after_an_answer(selector):
+                page.evaluate("() => refresh()")
+                return read(selector)
+
+            with mock.patch.object(page, "inner_text", after_an_answer):
+                return [self.first_steps(page, base, *given) for _said, *given in cases]
+
+        for (said, *_given), shown in zip(cases, self.browse(look), strict=True):
+            with self.subTest(said):
+                self.assertIn(said, shown)
+
+    def test_to_do_counts_prospects_without_saying_where_they_came_from(self):
+        run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}
+
+        def look(page, base):
+            return self.first_steps(page, base, run, [], posting=True)
 
         shown = self.browse(look)
         self.assertIn("Prospects has 1 posting.", shown)
@@ -1070,8 +1103,7 @@ class FirstRun(unittest.TestCase):
                 body='{"error": "Claude Code isn\'t signed in for background use."}'))
             page.on("dialog", lambda dialog: dialog.accept())
             self.first_steps(page, base, {"finished_at": "2026-12-09T12:00:00+00:00",
-                                          "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}, [],
-                             [{"id": 1, "status": "new", "company": "Acme", "title": "Data Engineer", "source_key": "manual"}])
+                                          "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}, [], posting=True)
             page.click("#orders button:has-text('Run Claude now')")
             page.wait_for_selector("#status-pop:not([hidden])")
             return page.inner_text("#status-pop")

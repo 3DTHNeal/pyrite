@@ -170,6 +170,76 @@ class Failures(Runner):
         self.assertIn("waiting", said)
 
 
+class TriedAgain(Runner):
+    """#832: each failed test runs once more by itself, to say whether it repeats. The run fails either way."""
+
+    def tried(self, code: str, *args: str, split: dict[str, int] | None = None) -> list[str]:
+        """What the run said of each second try."""
+        self.write("test_bad.py", code)
+        exit_code, said = self.ran(*args, split=split)
+        self.assertEqual(exit_code, 1, said)
+        self.assertRegex(said.rstrip().splitlines()[-1], r"^FAILED: \d+ of \d+ processes")
+        self.assertEqual(said.count("Each failed test again, by itself"), 1 if "  by itself: " in said else 0)
+        return re.findall(r"(?m)^  by itself: (.+)$", said)
+
+    def test_whether_each_failure_repeats_is_said_and_the_run_still_fails(self):
+        first = f"open({str(self.folder / 'been')!r}, 'x')"  # Only the first process to make the file gets to.
+        cases = {
+            "one that repeats": ("def test_x(self): self.fail()", ["failed again, test_bad.Bad.test_x"]),
+            "one that doesn't": (f"""def test_x(self):
+                    try: {first}
+                    except FileExistsError: return
+                    self.fail()""", ["passed, test_bad.Bad.test_x"]),
+            "one that fails only after another": ("""seen = []
+                def test_a(self): self.seen.append(1)
+                def test_b(self): self.assertEqual(self.seen, [])""", ["passed, test_bad.Bad.test_b"]),
+            "two parts of one test": ("""def test_x(self):
+                    for n in range(2):
+                        with self.subTest(n=n): self.fail()""", ["failed again, test_bad.Bad.test_x"]),
+            "one that should have failed": ("""@unittest.expectedFailure
+                def test_x(self): pass""", ["failed again, test_bad.Bad.test_x"]),
+            "one that skips": (f"""def test_x(self):
+                    try: {first}
+                    except FileExistsError: self.skipTest("been")
+                    self.fail()""", ["was skipped, test_bad.Bad.test_x"]),
+            "one that takes its process with it": (f"""def test_x(self):
+                    try: {first}
+                    except FileExistsError: __import__("os")._exit(0)
+                    self.fail()""", ["failed again, test_bad.Bad.test_x"]),
+            "a class that can't set up": ("""@classmethod
+                def setUpClass(cls): raise ValueError
+                def test_x(self): pass
+                def test_y(self): pass""", ["failed again, setUpClass (test_bad.Bad)"]),
+        }
+        for name, (body, said) in cases.items():
+            with self.subTest(name):
+                (self.folder / "been").unlink(missing_ok=True)
+                self.assertEqual(self.tried(f"""
+            import unittest
+            class Bad(unittest.TestCase):
+                {body}
+                """), said)
+
+    def test_one_in_a_split_module_and_one_that_doesnt_import(self):
+        self.assertEqual(self.tried(PASSES.replace("test_two(self): pass", "test_two(self): self.fail()"), split={"test_bad": 3}),
+                         ["failed again, test_bad.Passes.test_two"])
+        self.assertEqual(self.tried("import nothing_here\n"), ["failed again, unittest.loader._FailedTest.test_bad"])
+
+    def test_a_process_that_died_names_no_test_to_try(self):
+        self.assertEqual(self.tried("import os, unittest\nclass Bad(unittest.TestCase):\n    def test_x(self): os._exit(3)\n"), [])
+
+    def test_the_second_tries_have_a_time_limit_and_say_what_they_left(self):
+        slow = """
+            import time, unittest
+            class Bad(unittest.TestCase):
+                def test_a(self): self.fail()
+                def test_b(self): self.fail()
+            if "--again" in __import__("sys").argv: time.sleep(60)
+        """
+        with mock.patch.object(run_tests, "AGAIN_LIMIT_SECONDS", 2):
+            self.assertEqual(self.tried(slow), ["stopped when the time for this ran out, test_bad.Bad.test_a", "not tried, test_bad.Bad.test_b"])
+
+
 class Skips(Runner):
     def test_a_skip_is_counted_with_its_reason_a_whole_class_too(self):
         self.write("test_a.py", PASSES)
