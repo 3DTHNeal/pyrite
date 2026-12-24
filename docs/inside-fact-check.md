@@ -179,7 +179,7 @@ Confirming a line edits `facts.md`, so its hash no longer matches any earlier pa
 
 Lines added in a text editor get the same check (#571). `pipeline.keep_facts()` keeps the text each pass was made against, in `meta` by its hash, and drops it once no unsent draft's verdict names it, so [`recheck.py`](../tools/pyrite/recheck.py) can tell an addition from an edit. It looks each time the page asks for its state, waits until the file has been left alone for `SETTLED_SECONDS` (60), since an editor that saves by itself writes half a line, and starts a worker that runs `recheck_after_facts()`, once for each change. **Check all** is the same worker with the drafts named, each built and checked by `finish_job()`.
 
-`CHECKER_VERSION` is `"1.9.0 + pyrite 16"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
+`CHECKER_VERSION` joins the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed and the latest reason on the line itself, so two branches that both bump it conflict when they merge (#831). A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
 
 ## How the catch rate is measured
 

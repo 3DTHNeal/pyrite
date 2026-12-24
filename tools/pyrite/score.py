@@ -14,7 +14,9 @@ from . import nearby, phrases, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 10
+# The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
+# one number (#831).
+VERSION = 10  # 10: a posting naming your town with no state is kept
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 

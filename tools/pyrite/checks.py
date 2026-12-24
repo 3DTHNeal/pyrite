@@ -127,8 +127,9 @@ DRAFTER_VERSION = "3"
 # a draft instead of warning, and a line confirmed as honest passes it as it does a title (#736).
 # 18: a letter that asks for a meeting may say how long, "Could we take 30 minutes to talk", which claims nothing, and
 # a title you told things to or that work went to, "gave project updates to the VP", is someone else's.
-# After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "18"
+# The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
+# rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
+CHECKS_VERSION = "18"  # 18: a letter may say how long a meeting is
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
