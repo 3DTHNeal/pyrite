@@ -601,24 +601,73 @@ def _clean_markup(line: str) -> str:
     return re.sub(r"^(#{1,4} |@ |~ |- )", "", line).replace("**", "")
 
 
+# Short forms of a job's title that aren't among the role nouns, so the title check doesn't read them.
+_TITLE_SHORT_FORMS = {"PM", "TPM", "EM", "GM", "PO", "TL", "SRE", "SDET", "SDE", "SE", "BA", "RN", "NP", "PA", "MD", "PI"}
+
+
+def _in_another_number(word: str) -> str:
+    """A short form in capitals as a plural, "PLCs" for "PLC", or the other way, or "" for any other word (#860). Only as
+    written: "GPS" is no plural of "GP", and a plain word's other form may name another thing, as "Rails" does. A title's
+    has none: "one of two VPs" may claim what "reported to the VP" doesn't."""
+    letters = word[:-1] if word.endswith("s") else word
+    if not letters.isupper() or len(letters) < 2 or letters in _TITLE_SHORT_FORMS or _role_word(letters):
+        return ""
+    return letters if word.endswith("s") else f"{word}s"
+
+
+@functools.lru_cache(maxsize=16)
+def _sources_words(sources: str) -> frozenset[str]:
+    """The sources' vocabulary(), in lowercase, with each short form they write in its other number, as a draft would write
+    it, "PLCs" (_in_another_number)."""
+    written = {part for word in WORD.findall(sources) for part in re.split(r"[-/]", word)}
+    return frozenset(vocabulary(sources) | {form for word in written if (form := _in_another_number(word))})
+
+
+def _words_on_record(cfg: dict[str, Any], sources: str, unsupported: str,
+                     blocked: list[tuple[str, str]] | None = None) -> set[str]:
+    """The words a draft may use capitalized: _sources_words(), less the other number of a term that "Do not use",
+    "Unsupported" or [guard] names in either. `unsupported` is unsupported_text(), `blocked` blocked_patterns()."""
+    patterns = [pattern for pattern, _where in (blocked_patterns(cfg) if blocked is None else blocked)]
+    return set(_words_left(sources, unsupported, (*patterns, *cfg["guard"].get("unsupported", []))))
+
+
+@functools.lru_cache(maxsize=16)
+def _words_left(sources: str, unsupported: str, patterns: tuple[str, ...]) -> frozenset[str]:
+    named = {word.lower() for word in WORD.findall(unsupported)}
+
+    def refused(form: str, other: str) -> bool:
+        return any(said.lower() in named or any(re.search(pattern, said, re.I) for pattern in patterns) for said in (form, other))
+    return frozenset(word for word in _sources_words(sources)
+                     if not (other := _in_another_number(word)) or not refused(word, other))
+
+
+def _on_record(term: str, known: set[str]) -> bool:
+    """Whether a term as written is one of _words_on_record() in another number, or a compound of words they hold."""
+    parts = [part.strip("+") for part in re.split(r"[-/]", term) if part.strip("+")]
+    return any(part in known for part in parts) and all(part in known or part.lower() in known for part in parts)
+
+
 def _novel_terms(text: str, vocab: set[str], allowed: set[str]) -> list[str]:
     """Capitalized terms that no approved source has ever used: likely invented skills."""
-    return novel_terms(text, vocab | allowed | ORDINARY_CAPS, TITLE_WORDS)
+    known = vocab | allowed | ORDINARY_CAPS
+    return [term for term in novel_terms(text, known, TITLE_WORDS) if not _on_record(term, known)]
 
 
 def known_terms(cfg: dict[str, Any]) -> set[str]:
-    """The lowercase words a resume may use capitalized: the approved sources' and the ordinary ones."""
-    return vocabulary(_read_sources(cfg)) | {w.lower() for w in cfg["guard"].get("ordinary_words", [])} | ORDINARY_CAPS
+    """The words a resume may use capitalized: the approved sources' and the ordinary ones."""
+    return (_words_on_record(cfg, _read_sources(cfg), unsupported_text(cfg))
+            | {w.lower() for w in cfg["guard"].get("ordinary_words", [])} | ORDINARY_CAPS)
 
 
 def still_blocked(term: str, known: set[str]) -> bool:
     """Whether a term a resume was blocked for would still be blocked, given known_terms()."""
-    return not known_term(term.lower().strip("+"), known)
+    return not (known_term(term.lower().strip("+"), known) or _on_record(term, known))
 
 
 def _borrowed_terms(text: str, posting: str, vocab: set[str], allowed: set[str], already: list[str]) -> list[str]:
     """Posting terms the draft uses capitalized, where the capitals check alone can't tell a name from a verb."""
-    return borrowed_terms(text, posting, vocab | allowed | ORDINARY_CAPS, already)
+    known = vocab | allowed | ORDINARY_CAPS
+    return [term for term in borrowed_terms(text, posting, known, already) if not _on_record(term, known)]
 
 
 # A job's requisition number, as a posting labels it: "Requisition ID: R-0145", "Req #: 5123", "Job ID JR2026528875".
@@ -1462,12 +1511,6 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
 _sources_text = functools.lru_cache(maxsize=16)(matchable)
 
 
-@functools.lru_cache(maxsize=16)
-def _sources_words(sources: str) -> frozenset[str]:
-    """The sources' vocabulary()."""
-    return frozenset(vocabulary(sources))
-
-
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
@@ -1575,7 +1618,8 @@ def check_text(
     # Nothing else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
     claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() not in exempt)
-    vocab = set(_sources_words(sources))
+    unbacked = unsupported_text(cfg, facts)
+    vocab = _words_on_record(cfg, sources, unbacked, blocked)
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
@@ -1684,7 +1728,7 @@ def check_text(
             claims_out += wins_found
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
-    errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
+    errors += denial_errors(label, denied, guard["unsupported"], unbacked)
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
     # from a job board is no source: on a resume only the exact title was set aside above. A letter
@@ -1805,7 +1849,7 @@ def review_only_errors(text: str, label: str, sources: str, allowed: set[str], c
         return []
     held_base = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, base)))
     held_all = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, sources)))
-    vocab_base, vocab_all = vocabulary(base), vocabulary(sources)
+    vocab_base, vocab_all = set(_sources_words(base)), set(_sources_words(sources))
     by_id = {aiusage.cite_id(line["id"]): line["text"] for line in lines}
     errors: list[str] = []
     for row in text.splitlines():
@@ -6416,7 +6460,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())
     allowed = vocabulary(f"{company} {title}") | {w.lower() for w in guard.get("ordinary_words", [])}
-    held = vocabulary(sources)
+    held = _words_on_record(cfg, sources, unsupported_text(cfg))
     unclaimed = _novel_terms(plain, held, allowed)
     if unclaimed:
         unclaimed = _novel_terms(_beyond_gaps(body.splitlines(), set(unclaimed), disclaimer_patterns(guard)), held, allowed)
@@ -6554,7 +6598,8 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
     plain_company = _as_name(plain_company, NAME_WORDS["company"])
     plain_title = _as_name(plain_title, NAME_WORDS["title"])
     yours = _posting_clauses(set_aside(set_aside(plain_text, plain_company), plain_title))
-    vocab = vocabulary(plain_sources)
+    unsupported_lines = unsupported_text(cfg, facts)
+    vocab = _words_on_record(cfg, plain_sources, unsupported_lines)
     allowed = vocabulary(f"{plain_company} {plain_title}") | {w.lower() for w in guard.get("ordinary_words", [])}
     plain = "\n".join(_clean_markup(NUMBER.sub(" ", line)) for line in yours.splitlines())
     novel = _novel_terms(plain, vocab, allowed)
@@ -6570,7 +6615,6 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
         errors.append(f"{ADVICE_LABEL} claims terms only the posting uses: {', '.join(claimed_terms[:15])}")
     # A line under "Unsupported" may lend its numbers only to a denial of it, as "no ISO 26262 work": anywhere else the
     # line's words are a claim, held below.
-    unsupported_lines = unsupported_text(cfg, facts)
     errors += number_errors(ADVICE_LABEL, yours, f"{without_contact(plain_sources)}\n{matchable(unsupported_lines)}",
                             "not in the fact bank")
     for line in dict.fromkeys(unsupported_lines.splitlines()):
@@ -6742,6 +6786,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             (errors if elsewhere[3] else notes).append(
                 f"{_DIFFER if elsewhere[3] else _MAY_DIFFER}: {quoted!r} names {elsewhere[0]!r} at {elsewhere[1]!r}, "
                 f"which isn't an employer on your record{elsewhere[2]}."
+                + (_starts_the_same(elsewhere[1], reference) if elsewhere[3] else "")
                 + (" Name a title only where your record holds it, and the job's own only as the role you're applying "
                    "for." if elsewhere[3] else _CHECK_PAIRING))
             continue
@@ -6751,8 +6796,9 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             phrase, name, what = held_at
             errors.append(f"{_DIFFER}: {quoted!r} names {phrase!r} at {name!r}, "
                           + ("which your record doesn't hold." if what == "record" else
-                             f"which isn't an employer on your record{', but the company you are applying to' if what == 'applied' else ''}. "
-                             "Name a title only where your record holds it, and the job's own only as the role you're applying for."))
+                             f"which isn't an employer on your record{', but the company you are applying to' if what == 'applied' else ''}."
+                             f"{_starts_the_same(name, reference)} Name a title only where your record holds it, and the job's own "
+                             "only as the role you're applying for."))
             continue
         aimed = _job_title_held(read, roles, aim, own)
         if aimed and aimed[1]:
@@ -6872,6 +6918,18 @@ def _record_roles(reference: str) -> dict[str, list[tuple[str, ...]]]:
     return roles
 
 
+def _starts_the_same(name: str, reference: str) -> str:
+    """What a block for an employer not on record adds when one on record starts with the same words, as the record writes
+    it, so a name cut short or run on is told from one that isn't there (#860)."""
+    said = [word.casefold() for word in _legal_core(name).split()]
+    for row in reference.splitlines():
+        held = (_role_parts(row.strip()) or [""])[0] if row.strip().startswith("### ") else ""
+        words = [word.casefold() for word in _legal_core(held).split()]
+        if said and words and words[:len(said)] == said[:len(words)]:
+            return f" Your record has {held!r}."
+    return ""
+
+
 def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     """An employer's name in a line: whole in any case, its first word alone, capitalized, when that word is long
     enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name)."""
@@ -6928,16 +6986,17 @@ LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEG
 # - a closing bracket that ends the clause or comes before a year;
 # - after one space: a year opening a range ("NB Robotics 2016 – 2020"), a month and a year, or "I" or "we" opening a
 #   clause ("At NB Robotics I was"), though not a year alone, which could be part of the name; a dash or bar and a
-#   year; a word starting a phrase about the job before a word in lowercase or a clause ("at NB Robotics since
-#   2016"); or "as" before anything ("I joined NB Robotics as Principal Firmware Engineer").
+#   year; a word starting a phrase about the job before a word in lowercase, a count or a clause ("at NB Robotics since
+#   2016"); a word saying what was done there ("at NB Robotics leading a team"); or "as" before anything ("I joined NB
+#   Robotics as Principal Firmware Engineer").
 # The pattern is read in the line itself, never in a name already cut from it, so what follows is always seen.
 _LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
 # Words that could go on a name, or open a phrase that renames it: other countries' legal forms ("NB Robotics, s.a.
 # de c.v."), words naming a part, a parent or a place, "the" or "formerly" ("NB Robotics, the parent company"), and
 # words joining names.
-_ENTITY_WORDS = (r"s\.?a|s\.?a\.?s|s\.?l|s\.?r\.?l|s\.?p\.?a|s\.?a\.?r\.?l|b\.?v|n\.?v|pty|pte|pvt|oy|oyj|ab|kk|k\.k|lp|l\.p"
-                 r"|ltda|kg|ug|se|sdn|bhd|gk|private|public|holdings?|group|partners|associates|sons|brothers|bros"
-                 r"|labs?|ai|io|tech|technolog(?:y|ies)|systems|solutions|international|global|worldwide|europe|uk|us|usa"
+_COMPANY_WORDS = (r"s\.?a|s\.?a\.?s|s\.?l|s\.?r\.?l|s\.?p\.?a|s\.?a\.?r\.?l|b\.?v|n\.?v|pty|pte|pvt|oy|oyj|ab|kk|k\.k|lp|l\.p"
+                  r"|ltda|kg|ug|se|sdn|bhd|gk|private|public|holdings?|group|partners|associates|sons|brothers|bros|labs?")
+_ENTITY_WORDS = (rf"{_COMPANY_WORDS}|ai|io|tech|technolog(?:y|ies)|systems|solutions|international|global|worldwide|europe|uk|us|usa"
                  r"|division|subsidiary|spinout|spin|affiliate|parent|unit|branch|part|formerly|now|later|then|the|a|an"
                  r"|its|their|de|del|du|la|le|los|van|von|und|et|y|and|or|of|plus|&")
 _ON_A_NAME = rf"(?i:{_LEGAL_WORDS}|{_ENTITY_WORDS})(?!\w)"
@@ -6945,13 +7004,36 @@ _YEAR_ENDS = r"(?:19|20)\d\d(?=[ ]*(?:$|[,.;:!?)\]]|[-–—]|to[ ]))"
 _YEAR_OPENS = r"(?:19|20)\d\d(?=[ ]*(?:[-–—]|to[ ]))"
 _PRONOUN = r"(?:I|we|We)[ ](?=[a-z])|(?:I|we|We)['’][a-z]"
 _CLAUSE_AFTER = rf"(?:{_YEAR_ENDS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})"
+# Words that open a phrase about the job after an employer's name, before a word in lowercase or a count: "at NB Robotics
+# across two product lines", "... for 9 years" (#860). "By" isn't one, since "NB Robotics by zento" is another name.
+_ABOUT_THE_JOB = ("from|since|in|until|till|through|between|where|when|during|before|after|then|while|to|at|with|for|on|across"
+                  "|over|under|within|into|onto|via|throughout|alongside|without|around|towards?|among|amid|inside|outside"
+                  "|against|despite|per|upon|beyond|about|who|which|that")
+# A word in "-ing" after the name says what was done there: "at NB Robotics leading a team of 7" (#860). It has to go on,
+# and, unless "the" or "a" comes first, not soon to a word that ends a company's name: "building automation group". One
+# that names a trade as well, as "Engineering" does, ends a longer name as often, so it has to be followed by what was
+# made or done: "engineering conveyor drives", not "engineering for two years", "engineering services" or "engineering
+# overseas".
+_TRADES = ("engineering|manufacturing|consulting|marketing|trading|testing|training|learning|staffing|recruiting|printing"
+           "|packaging|machining|tooling|mining|shipping|racing|lighting|publishing|banking|outsourcing|processing|computing"
+           "|networking|hosting|brewing|catering|financing|accounting|advertising|broadcasting|imaging|sensing|gaming|clothing"
+           "|flooring|roofing|plumbing|welding|farming|fishing|drilling|coating|casting|mou?lding|forging|bearing|rigging"
+           "|logging|housing|nursing|holding|evening|morning")
+# A word that closes a company's name where the clause ends on it: "NB Robotics building systems." may be all a name,
+# "NB Robotics building systems for conveyors" isn't.
+_NAME_CLOSES = r"(?i:technolog(?:y|ies)|systems|solutions|services?|supply|supplies|materials|industries|works|global|international)[ ]*(?:$|[^\w ])"
+_DOING = (rf"(?:(?!(?:{_TRADES})[ ,])[a-z]{{0,20}}?[aeiouy][a-z]{{0,20}}ing"
+          rf"(?:[ ](?:(?:the|an?)[ ]\w|(?!(?:\w{{1,30}}[ ]){{0,3}}(?i:{_LEGAL_WORDS}|{_COMPANY_WORDS})(?!\w)|{_NAME_CLOSES})\w)"
+          rf"|,[ ][a-z]{{1,30}}ing[ ,])"
+          rf"|(?:{_TRADES})[ ](?:(?:the|an?)[ ][a-z]|(?!{_ON_A_NAME}|{_NAME_CLOSES}|(?:{_ABOUT_THE_JOB}|as|by|full|part|services?|firm|agency|arm"
+          r"|business|studios?|works|industries|enterprises?|house|shop|practice|boutique|outfit|startup|corporate"
+          r"|abroad|overseas|offshore|onshore|onsite|today|alone|there|here|nationwide|[a-z]+ly)(?!\w))[a-z]+(?![\w'’-])))")
 _SAME_NAME = (rf"(?=[ ]*$"
               rf"|[.!?](?:[ ]*$|[ ]+(?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[A-Z][a-z]+[ ]+[a-z]))"
-              rf"|[,;:][ ](?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
+              rf"|[,;:][ ](?:{_CLAUSE_AFTER}|{_DOING}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
               rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
               rf"|[ ](?:{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})|[ ][-–—|][ ]{_YEAR_ENDS}|[ ]as[ ]+\w"
-              r"|[ ](?:from|since|in|until|till|through|between|where|when|during|before|after|then|while|to|at|with"
-              rf"|for)[ ](?:[a-z]|{_CLAUSE_AFTER}))")
+              rf"|[ ](?:{_ABOUT_THE_JOB})[ ](?:[a-z]|\d[\d,.]*\+?[ ][a-z]|{_CLAUSE_AFTER})|[ ](?:by[ ])?{_DOING})")
 
 
 def _legal_core(employer: str) -> str:

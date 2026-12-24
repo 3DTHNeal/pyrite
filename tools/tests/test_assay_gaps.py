@@ -267,6 +267,67 @@ def answer_titles(text, sources=SOURCES):
     return title_errors_of(errors)
 
 
+class AnotherNumber(unittest.TestCase):
+    """A short form on record in the singular may be written in the plural, and the other way, and nothing else may that
+    couldn't before (#860)."""
+
+    # (a fact on record, a line of a draft, the term it's blocked for or "")
+    CASES = (
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs for three lines.", ""),
+        ("Programmed PLCs for 3 lines", "- Programmed the PLC for three lines.", ""),
+        ("Wrote PLC-based controls", "- Wrote the PLCs behind the controls.", ""),
+        ("Wired an HMI and a PLC", "- Wired HMI/PLCs for three lines.", ""),
+        ("Wrote firmware", "- Programmed PLCs for three lines.", "PLCs"),
+        ("Wrote firmware", "- Programmed a PLC for three lines.", "PLC"),
+        ("Programmed a PLC for 3 lines", "- Programmed PACs for three lines.", "PACs"),
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs-DCS for three lines.", "PLCs-DCS"),
+        # The same letters in capitals are another name, and so may a plain word's other form be.
+        ("Wrote software for a GP", "- Wrote software for GPS.", "GPS"),
+        ("Mounted GPS on 3 robots", "- Wrote software for a GP.", "GP"),
+        ("Ran each robot on a rail", "- Wrote the tools in Rails.", "Rails"),
+        ("Sized the springs", "- Wrote the tools in Spring.", "Spring"),
+        # A plural of a title may claim it.
+        ("Reported to the VP of Engineering", "- One of two VPs of Engineering.", "VPs"),
+        ("Worked with the TPM", "- One of two TPMs on the launch.", "TPMs"),
+        ("Fitted a window sensor", "- Wrote the tools for Windows.", "Windows"),
+    )
+
+    def blocked(self, line, sources, cfg=CFG):
+        errors, _ = resume_check(line, sources=sources, cfg=cfg)
+        return ", ".join(error.split(": ", 1)[1].split(".")[0] for error in errors if "names terms not in your approved" in error)
+
+    def test_a_term_on_record_in_either_number(self):
+        for fact, line, term in self.CASES:
+            with self.subTest(line, fact=fact):
+                self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_what_asks_for_approval_agrees(self):
+        # Blocked words leaves out a term that would pass now.
+        with mock.patch.object(checks, "_read_sources", return_value=f"{SOURCES}\n- Programmed a PLC\n"):
+            known = checks.known_terms(CFG)
+        self.assertFalse(checks.still_blocked("PLCs", known))
+        self.assertTrue(checks.still_blocked("DCSs", known))
+
+    def test_the_posting_naming_the_plural_changes_nothing(self):
+        for fact, blocks in (("Programmed a PLC", False), ("Wrote firmware", True)):
+            errors, _ = checks.check_text("- PLCs are what I program.", "answer", CFG, f"{SOURCES}\n- {fact}\n", "Acme", "Engineer",
+                                          posting="You know our PLCs well.")
+            with self.subTest(fact):
+                self.assertEqual(any("PLCs" in error for error in errors), blocks, errors)
+
+    def test_one_you_said_not_to_use_or_claim_still_blocks_in_either_number(self):
+        line, sources = "- Programmed PLCs for three lines.", f"{SOURCES}\n- Programmed a PLC for 3 lines\n"
+        guard = CFG["guard"]
+        for name, change in (("forbidden", [r"\bPLC\b"]), ("unsupported", [r"\bPLC\b"])):
+            with self.subTest(name):
+                cfg = {**CFG, "guard": {**guard, name: [*guard[name], *change]}}
+                self.assertEqual(self.blocked(line, sources, cfg), "PLCs")
+        with self.subTest("Unsupported in the facts"):
+            real = checks.unsupported_text
+            with mock.patch.object(checks, "unsupported_text", lambda *a: real(*a) + "\nPLC ladder logic"):
+                self.assertEqual(self.blocked(line, sources), "PLCs")
+
+
 class TitleOwnership(unittest.TestCase):
     """Whose title a line names. In the sources a title is the candidate's only where they claim it for them; in a
     draft a title is a claim unless the line plainly gives it to someone else."""
