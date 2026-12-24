@@ -74,7 +74,7 @@ Two to-do items keep a short week from slipping by:
 
 ## Saving the record
 
-**Save as a spreadsheet** downloads every week's activities, oldest first, as a CSV file a spreadsheet opens: the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it, and so is text after a semicolon or a line break, where some spreadsheets start a new cell.
+**Save as a spreadsheet** downloads every week's activities, back to the first on record, oldest first, as a CSV file a spreadsheet opens. That includes weeks the tab doesn't show, from before your claim or longer ago than the last eight weeks, since a state can ask about an earlier claim. If the state wants only this claim, delete the rows before it. For each activity it has the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it, and so is text after a semicolon or a line break, where some spreadsheets start a new cell.
 
 ## The command
 
