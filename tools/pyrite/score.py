@@ -216,6 +216,11 @@ def _city_pattern(name: str, _places: tuple[str, float]) -> str:
     return plain_pattern(name, place=True) if _qualified(name) else _named(name)
 
 
+def _city_name(item: dict[str, Any]) -> str:
+    """What a preferred city is called: its name, or its pattern when that's all search.toml gives it (#900)."""
+    return str(item.get("name") or item.get("match"))
+
+
 def _city_said(item: dict[str, Any]) -> bool:
     """Whether a preferred city says which one of its name it is: by its state, its country, or a pattern."""
     name = str(item.get("name") or "")
@@ -276,9 +281,9 @@ def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str],
         gained = max(given)
         points += gained
         one = _city_that_counts([c for c, its in zip(cities, given, strict=True) if its == gained], location, cfg)
-        names.append(one["name"])
-        too = [c["name"] for c in cities if c is not one]
-        reasons.append(f"Preferred city {one['name']} {gained:+d}")
+        names.append(_city_name(one))
+        too = [_city_name(c) for c in cities if c is not one]
+        reasons.append(f"Preferred city {_city_name(one)} {gained:+d}")
 
     needed = rules.get("mentions_needed", 3)
     industries = [i for i in rules.get("industry", []) if _in_industry(i, job, needed)]
@@ -852,7 +857,7 @@ def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", lin
     cities = preferred_cities(text, cfg, sure=True, description=description, link=link)
     if cities and _abroad(text, loc_cfg):
         cities = [item for item in cities if _foreign(str(item.get("name") or ""))]
-    return [str(item.get("name") or item.get("match")) for item in cities]
+    return [_city_name(item) for item in cities]
 
 
 def whereabouts(kind: str, location: str, cfg: dict[str, Any], cities: list[str], description: str = "", link: str = "") -> str:
