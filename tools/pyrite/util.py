@@ -10,6 +10,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+# How many postings a cache of what was read from each one's text keeps. More than any workspace holds: a page reads them
+# all in the same order each time, so a cache one short of them all would have dropped each just before it's asked (#791).
+PER_POSTING = 20000
+
 
 def version(value: Any) -> str:
     """A short fingerprint of what a page was shown, so a save based on something since changed can be refused. Text is

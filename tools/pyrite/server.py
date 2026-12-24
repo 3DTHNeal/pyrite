@@ -949,6 +949,7 @@ def _run_settings(cfg) -> dict[str, Any]:
     }
 
 
+@nearby.one_look()
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
     rows = conn.execute("SELECT * FROM jobs ORDER BY score DESC, first_seen DESC").fetchall()
@@ -1270,6 +1271,7 @@ def _state_now() -> dict[str, Any]:
 STATE = SharedState(_state_now)
 
 
+@nearby.one_look()
 def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     last_run = last_full_sweep(conn)
     job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,

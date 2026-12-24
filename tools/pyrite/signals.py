@@ -32,10 +32,11 @@ from typing import Any
 
 from . import companies, deadline, outcomes, pay, score, skillage
 from .sources import find_comp
+from .util import PER_POSTING
 
 # The dashboard reads every job's pay twice on each refresh, from text that rarely changes. Cached here rather than on
 # find_comp itself, so a sweep reading thousands of postings once each doesn't keep them all.
-_find_comp = lru_cache(maxsize=2000)(find_comp)
+_find_comp = lru_cache(maxsize=PER_POSTING)(find_comp)
 
 RARE_DAYS = 90
 RARE_WATCHED_DAYS = 30
