@@ -25,8 +25,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, factsdoc, factsuggest, gaps
-from .factsuggest import FENCE, SENTENCE_END, WORD, _line, _plain, _rests_on, _root, _section, _warning, says_more
+from . import claude_code, factsdoc, factsuggest, gaps, plainly
+from .factsuggest import FENCE, WORD, _line, _plain, _rests_on, _root, _section, _warning, says_more
 
 KIND = "gap_chat"
 TIME_LIMIT_MINUTES = 5
@@ -45,7 +45,8 @@ REFUSED = "Claude's answer couldn't be read, so nothing came of it. Send it agai
 
 NOT_YOUR_WORDS = "The fact it proposed doesn't rest on your own words. Say it in a message, and it can use that."
 SAYS_MORE = "The fact it proposed says more than you did, such as a number or a name you didn't give."
-NOT_DONE = "Your words may say you hoped to, planned to or didn't, not that you did. If you did it, say so in a message, and it can use that."
+NOT_DONE = ("Your words may say you hoped to, planned to or didn't, not that you did. If you did it, say so in one sentence that names it, "
+            "such as “I ran a test lab at home”, and it can use that.")
 NO_FACT = "It gave no fact, new or already in your fact bank, to show for it."
 NO_NOTE = "It didn't say what's missing."
 NOT_SAID = "You hadn't said so."
@@ -53,6 +54,8 @@ NOT_CHOSEN = "It isn't one of the gaps in this chat."
 JOINED = "Check this one: no one thing you said has all of it."
 NOTE_ADDS = "Check the note: it names something you didn't."
 NO_SIZE = "It gave it a size that doesn't exist."
+
+IT_THEN = re.compile(r"\b(?:one|it|that|them|some)\b", re.I)
 
 _running = threading.Lock()
 
@@ -185,25 +188,44 @@ def _an_answer(quote: str, said: list[str]) -> bool:
         _plain(quote).strip(" .!") == _plain(part) for message in said for part in re.split(r"[.,;:!?\n]+", message))
 
 
-def _check(text: str, said: list[str]) -> tuple[str, bool]:
-    """What to check in a new fact against everything you've said, or "": that you didn't take it back in another message, or
-    say that someone else did it, and that one sentence of yours has it all, the verb it opens with too, so it doesn't join
-    what you said about two things. And whether a sentence does have it all, as something you did."""
-    opens = WORD.search(text)
+def _check(text: str, said: list[str], quoted: list[str]) -> str | None:
+    """What to check in a new fact against everything you've said, "" when a sentence of yours plainly says it all, or None when
+    you haven't said you did it. `quoted` is what factsuggest reads in the passages the fact quotes.
+
+    One sentence has to have it all, the verb it opens with too, so it doesn't join what you said about two things. It's
+    marked when you took it back in another message or said that someone else did it, and when no sentence says it plainly.
+    It never comes from a wish, a plan or a denial, unless you say elsewhere that you did it after all."""
+    opens = factsuggest._telling(text)
+    verb = _root(opens[0].group(0)) if opens else ""
     ours = {_root(word) for word in WORD.findall(text)}
-    sentences = [part for message in said for part in SENTENCE_END.split(message) if part and part.strip()]
-    found, whole = [], []
-    for sentence in sentences:
+    whole, others, did, undone = [], [], [], []
+    rows = [(sentence, f"{beside}\n{after}" if plainly.RETRACTED.match(after) else beside)
+            for message, after in zip(said, [*said[1:], ""], strict=True) for sentence, beside in plainly.sentences(message)]
+    for sentence, beside in rows:
         theirs = {_root(word) for word in WORD.findall(sentence)}
+        if verb in theirs and plainly.did(verb, sentence, beside):
+            did.append(sentence)
         # Only a sentence that's about the same thing, so a no to something else isn't read as a no to this.
-        warned = _warning(text, sentence) if 2 * len(ours & theirs) >= len(ours) else ""
-        found.append(warned)
-        if _rests_on(text, sentence) and (opens is None or _root(opens.group(0)) in theirs):
-            whole.append(warned)
-    done = any(warned not in factsuggest.UNDONE for warned in whole)
+        if 2 * len(ours & theirs) < len(ours):
+            continue
+        warned = _warning(text, sentence)
+        if _rests_on(text, sentence) and (not verb or verb in theirs):
+            whole.append(warned or ("" if plainly.said_plainly(text, sentence, beside) else plainly.UNSURE))
+            if warned in factsuggest.UNDONE:
+                undone.append(theirs)
+        else:
+            others.append(warned)
     # Hoping for more in one message takes nothing from what you did in another.
-    taken_back = next((warned for warned in found if warned and not (done and warned == factsuggest.WISHED)), "")
-    return taken_back or ("" if done else JOINED), done
+    taken_back = next((warned for warned in [*whole, *others] if warned and warned not in (factsuggest.WISHED, factsuggest.UNSAID_SO, plainly.UNSURE)), "")
+    if standing := [warned for warned in whole if warned not in factsuggest.UNDONE]:
+        return taken_back or ("" if "" in standing else standing[0])
+    turned = next((warned for warned in [*whole, *quoted] if warned in factsuggest.UNDONE), "")
+    if not turned:
+        return taken_back or JOINED
+    # "I wish I'd run one at work", then "I ran one at home": you did, though no one sentence has it all.
+    if any(IT_THEN.search(sentence) for sentence in did) or (did and not any(ours <= theirs for theirs in undone)):
+        return turned
+    return None
 
 
 class _LeftOut(Exception):  # Not an error: the page says why a proposal isn't shown.
@@ -246,10 +268,12 @@ def _proposal(item: dict[str, Any], said: list[str], facts: list[str], bank: str
     if not _rests_on(text, ". ".join(quotes)):
         raise _LeftOut(SAYS_MORE)
     looked = [factsuggest.caution(text, quote, source) for quote, source in zip(quotes, placed, strict=True)]
-    checked, done = _check(text, said)
-    warning = next((warned for _, warned in looked if warned), "") or checked or found["warning"]
-    if not done and (checked in factsuggest.UNDONE or any(warned in factsuggest.UNDONE for _, warned in looked)):
+    read = [warned for _, warned in looked]
+    checked = _check(text, said, read)
+    if checked is None:
         raise _LeftOut(NOT_DONE)
+    # A quote is of the sentence that has it all, unless that says less plainly what another does.
+    warning = checked or next((warned for warned in read if warned and warned != factsuggest.UNSAID_SO), "") or found["warning"]
     return {**found, "text": text, "section": _section(item.get("section"), "\n".join(said), bank), "warning": warning,
             "quotes": [shown for shown, _ in looked]}
 
@@ -269,7 +293,7 @@ def vet(answer: str, said: list[str], groups: list[dict[str, Any]], facts: str) 
                 raise _LeftOut(NOT_CHOSEN)
             kept[gap] = _proposal(item, said, lines, facts, about[gap])
         except _LeftOut as why:
-            left[gap] = {"label": labels.get(gap, gap[:80]), "why": str(why)}
+            left[gap] = {"label": labels.get(gap, gap[:80]), "text": " ".join(item.get("text", "").split())[:gaps.MAX_TEXT], "why": str(why)}
     return {"message": message, "proposals": list(kept.values()), "left_out": [row for gap, row in left.items() if gap not in kept]}
 
 

@@ -83,7 +83,13 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       if (box) box.focus();
     } }, "Start");
     const count = () => {
-      said.textContent = `${gapChat.gaps.length} of up to ${GAP_CHAT_MOST} chosen.`;
+      const full = gapChat.gaps.length >= GAP_CHAT_MOST;
+      said.textContent = `${gapChat.gaps.length} of up to ${GAP_CHAT_MOST} chosen.${full ? " Untick one to choose another." : ""}`;
+      // Closed over ones you've chosen, a fold says so.
+      root.querySelectorAll(".gap-choose details").forEach((fold) => {
+        const chosen = fold.querySelectorAll("input:checked").length;
+        fold.querySelector(".gap-fold-chosen").textContent = chosen ? `, ${chosen} chosen` : "";
+      });
       go.disabled = off || gapChat.asking || !gapChat.gaps.length;
       root.querySelectorAll(".gap-choose input").forEach((box) => { box.disabled = off || (!box.checked && gapChat.gaps.length >= GAP_CHAT_MOST); });
     };
@@ -101,12 +107,12 @@ function gapChatPanel(ctx, { form, groups, changed }) {
     const others = groups.filter((g) => !triage.includes(g) && !once.includes(g) && !sized.includes(g) && gapChat.gaps.includes(g.id));
     fill(root,
       h("p", {}, "Your agent asks what you've really done, then proposes how big each gap still is. You take, edit or turn down each one, and nothing is saved until you save."),
-      groups.length ? h("fieldset", { class: "gap-choose" }, h("legend", {}, "Which gaps to work on"),
+      groups.length ? h("fieldset", { class: "gap-choose" }, h("legend", {}, "Which gaps to work on"), said,
         [...triage, ...others].map(box),
-        once.length ? h("details", { class: "gap-choose-once", open: picked(once) }, h("summary", {}, `Raised by only one application (${once.length})`), once.map(box)) : null,
-        sized.length ? h("details", { open: !(triage.length || once.length) || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`), sized.map(box)) : null)
+        once.length ? h("details", { class: "gap-choose-once", open: picked(once) }, h("summary", {}, `Raised by only one application (${once.length})`, h("span", { class: "gap-fold-chosen" })), once.map(box)) : null,
+        sized.length ? h("details", { open: !(triage.length || once.length) || picked(sized) }, h("summary", {}, `Gaps you've already sized (${sized.length})`, h("span", { class: "gap-fold-chosen" })), sized.map(box)) : null)
         : h("p", { class: "muted" }, "There are no gaps to work on yet."),
-      h("div", { class: "row" }, go, said),
+      h("div", { class: "row" }, go),
       off ? h("p", { class: "muted" }, "The demo doesn't run Claude. In your own workspace, this works through your gaps with you.") : cost(),
       h("p", { class: "error", role: "alert", tabindex: "-1" }, gapChat.error));
     count();
@@ -203,8 +209,8 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       cards.push(card);
       return card.el;
     }),
-    (m.left_out || []).length ? h("details", { class: "gap-left" }, h("summary", {}, `${profileCount(m.left_out.length, "proposal")} left out by Pyrite's checks`),
-      h("ul", {}, m.left_out.map((left) => h("li", {}, h("b", {}, left.label), ": ", left.why)))) : null);
+    (m.left_out || []).length ? h("details", { class: "gap-left", open: !(m.proposals || []).length }, h("summary", {}, `${profileCount(m.left_out.length, "proposal")} left out by Pyrite's checks`),
+      h("ul", {}, m.left_out.map((left) => h("li", {}, h("b", {}, left.label), left.text ? `, “${left.text}”: ` : ": ", left.why)))) : null);
 
   let parts = null;
   const chatting = () => {
@@ -221,6 +227,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
         return;
       }
       gapChat.typed = box.value = "";
+      box.focus(); // Send is about to be disabled, which would drop the focus.
       gapChatTurn(said);
     };
     const go = h("button", { class: "btn primary", type: "button", onclick: submit }, "Send");

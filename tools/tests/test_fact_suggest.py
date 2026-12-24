@@ -74,8 +74,6 @@ UNDONE = (
     ("I would've run a Kubernetes cluster with more time", RAN),
     ("If I had run a Kubernetes cluster I would say so", RAN),
     ("I might run a Kubernetes cluster", RAN),
-    ("I could run a Kubernetes cluster if you asked", RAN),
-    ("I can run a Kubernetes cluster", RAN),
     ("Let's say I ran a Kubernetes cluster", RAN),
     ("Have I run a Kubernetes cluster?", RAN),
     ("Ever run a Kubernetes cluster?", RAN),
@@ -167,9 +165,14 @@ UNDONE += tuple((said, RAN) for said in (
     "Someday I'll have run a Kubernetes cluster",
     "I won't pretend I ran a Kubernetes cluster",
     "I can't claim I ran a Kubernetes cluster",
+))
+# Words that could be read either way, so they're marked: had you run one, or would you?
+EITHER_WAY = (
+    "I could run a Kubernetes cluster if you asked",
+    "I can run a Kubernetes cluster",
     "I would run a Kubernetes cluster",
     "I'd run a Kubernetes cluster given the chance",
-))
+)
 # Your words, and a line they do bear out, with a word for a wish, a plan or a denial near it.
 DONE = (
     ("I wanted to learn Kubernetes, so I ran a Kubernetes cluster at home", "Ran a Kubernetes cluster at home"),
@@ -337,6 +340,9 @@ class Vet(Base):
                 found = self.vet(answer([{"text": case[1], "quote": case[0]}]), source=case[0])["suggestions"]
                 self.assertEqual(len(found), 1)
                 self.assertIn(found[0]["warning"], factsuggest.UNDONE)
+
+    def test_words_that_could_be_read_either_way_have_a_warning(self):
+        self.warnings([(said, RAN) for said in EITHER_WAY], "may not say you did")
 
     def test_a_thing_you_did_beside_a_wish_has_no_warning(self):
         self.warnings(DONE, "")

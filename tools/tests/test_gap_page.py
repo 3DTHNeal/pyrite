@@ -447,15 +447,32 @@ class WithTheAgent(Page):
             first = page.locator(".gap-choice:visible").count(), fold.locator("summary").inner_text(), page.locator(".gap-choose input:checked").count()
             fold.locator("summary").click()
             fold.get_by_label(travel).check()
+            chosen = fold.locator("summary").inner_text()
             page.click(".chip[data-mode=hand]")
             page.click(".chip[data-mode=agent]")
             again = fold.get_by_label(travel).is_visible()  # One you chose is never hidden.
             page.click("button:text-is('Start')")
             page.wait_for_selector(".gap-said.agent")
-            return first, again
+            return first, chosen, again
 
-        self.assertEqual(self.look(act), ((2, "Raised by only one application (1)", 2), True))
+        self.assertEqual(self.look(act), ((2, "Raised by only one application (1)", 2), "Raised by only one application (1), 1 chosen", True))
         self.assertIn("id: travel", self.prompts[0])
+
+    def test_a_wish_is_left_out_with_why_in_view_and_saying_it_plainly_works(self):
+        ran = {**FACT, "text": "Ran a Rust test bench at home"}
+        self.answers = [reply(), reply({**ran, "quotes": ["I wish I had run a Rust test bench"]}), reply({**ran, "quotes": ["I ran a Rust test bench at home"]})]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page, "I wish I had run a Rust test bench at home.")
+            left = page.locator(".gap-left li").inner_text(), page.locator(".gap-proposal").count()
+            self.tell(page, "I ran a Rust test bench at home for a year.")
+            return *left, page.locator(".gap-proposal").count(), page.locator(".gap-proposal .callout").count(), page.evaluate("document.activeElement.tagName")
+
+        why, refused, taken, marked, focus = self.look(act)
+        self.assertIn("“Ran a Rust test bench at home”", why)
+        self.assertIn("say so in one sentence", why)
+        self.assertEqual((refused, taken, marked, focus), (0, 1, 0, "TEXTAREA"))
 
     def test_words_that_look_like_markup_are_only_words(self):
         said = "<img src=x onerror=alert(1)> <b>bold</b>"

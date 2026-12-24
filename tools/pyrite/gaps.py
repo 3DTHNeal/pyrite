@@ -290,14 +290,20 @@ def _about(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> 
     return row.get("id") == gap_id or any(same(key, words) for key in keys for words in wordings)
 
 
+def _renamed(row: dict[str, Any], wordings: list[frozenset[str]]) -> bool:
+    """Whether an answer was given to a gap in just one of these wordings, so it's the same gap under a name it had."""
+    return any(frozenset(key) in wordings for key in row.get("keys", []) if isinstance(key, list) and key)
+
+
 def answer_for(found: Group, rows: list[dict[str, Any]], others: Container[str] = ()) -> dict[str, Any] | None:
-    """The answer given to this group, or else the latest that's about it, matched by words, so a new wording of an answered
-    gap counts too. Where that one was given to another gap that's still listed, by the ids in `others`, it's only ever
-    that one's, and there's none: an older answer to a third gap would say what neither of you did."""
-    own = next((row for row in reversed(rows) if row.get("id") == found.id), None)
+    """The answer given to this group, under its name now or one it had, or else the latest that's about it, matched by
+    words, so a new wording of an answered gap counts too. Where that one was given to another gap that's still listed, by
+    the ids in `others`, it's only ever that one's, and there's none: an older answer to a third gap may say otherwise."""
+    wordings = [gap.tokens for gap in found.gaps]
+    own = next((row for row in reversed(rows) if row.get("id") == found.id), None) or next(
+        (row for row in reversed(rows) if row.get("id") not in others and _renamed(row, wordings)), None)
     if own:
         return own
-    wordings = [gap.tokens for gap in found.gaps]
     latest = next((row for row in reversed(rows) if _about(row, found.id, wordings)), None)
     return latest if latest and latest.get("id") not in others else None
 
@@ -552,7 +558,7 @@ def refuse_unkept(found: dict[str, Any], wanted: object, after: str) -> None:
 def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict[str, Any]]:
     """Keep the answers a save made, and flag the unsent drafts that raised each gap. Only an answer facts.md now holds
     is kept, so what's recorded is what's in the files, whatever the page said."""
-    rows = answers()
+    rows, listed = answers(), {g["id"] for g in found["groups"]}
     kept = []
     for raw in wanted if isinstance(wanted, list) else []:
         match = next((g for g in found["groups"] if g["id"] == raw.get("id")), None) if isinstance(raw, dict) else None
@@ -568,7 +574,9 @@ def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict
                "lines": [line for line in (given.fact or given.text,) if line],
                "keys": [list(key) for key in dict.fromkeys(tuple(sorted(tokens(m["name"]))) for m in match["members"]) if key]}
         row.update({"reason": given.note} if given.note else {}, **({"covered": True} if given.fact else {}))
-        rows = [r for r in rows if r.get("id") != match["id"]] + [row]
+        # An answer it had under another name goes too, or it would come back when a run's notes bring that name back.
+        wordings = [frozenset(key) for key in row["keys"]]
+        rows = [r for r in rows if r.get("id") != match["id"] and (r.get("id") in listed or not _renamed(r, wordings))] + [row]
         kept.append((match, row))
     if not kept:
         return []

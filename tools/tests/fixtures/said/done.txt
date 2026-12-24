@@ -1,0 +1,461 @@
+# What someone typed | a fact it bears out. It may be marked to be read, but never refused as a wish, a plan or a denial.
+# || parts two messages, and \n is a line break. From the reviews of the gaps chat (#886).
+Yes, I managed a team of 6 at the plant for about two years|Managed a team of 6 at the plant for about two years
+yeah i ran the weekly standup and the planning for a team of 8|Ran the weekly standup and planning for a team of 8
+I set up our CI server from scratch|Set up a CI server from scratch
+We needed a CI server so I set one up|Set up a CI server
+We wanted faster builds and I set up a CI server|Set up a CI server
+They wanted faster builds and set me up as the CI owner|Owned the CI server
+I wanted faster builds, set up a CI server and cut build time by half|Set up a CI server and cut build time by half
+We were trying to cut costs and I cut the cloud bill by 30%|Cut the cloud bill by 30%
+I was asked to cut the cloud bill and got it down 30%|Cut the cloud bill by 30%
+I was asked to cut the cloud bill by 30% and I did it in 3 months|Cut the cloud bill by 30% in 3 months
+My goal was to cut the cloud bill by 30% and we hit it|Cut the cloud bill by 30%
+We planned to ship in March and shipped the driver in March|Shipped the driver in March
+We were supposed to ship in June but shipped the driver in April|Shipped the driver in April
+I was supposed to only help but ended up leading the migration|Led the migration
+I ended up leading the migration|Led the migration
+ended up running the whole migration myself|Ran the whole migration
+I wound up managing the budget for the lab|Managed the budget for the lab
+I took over managing the lab budget in 2021|Managed the lab budget
+I took over running the lab|Ran the lab
+I was in charge of managing the lab budget|Managed the lab budget
+I handled managing the vendors|Managed the vendors
+I helped with running the lab|Helped run the lab
+I did a lot of managing vendors|Managed vendors
+I did some hiring, about 5 people|Hired about 5 people
+I have a lot of experience managing vendors|Managed vendors
+Lots of experience managing vendors at my last job|Managed vendors
+Most of my job is managing vendors|Managed vendors
+Half my week goes to managing vendors|Managed vendors
+Managing vendors was most of my job|Managed vendors
+Managing vendors was my job for 4 years|Managed vendors for 4 years
+Managing vendors is what I do|Managed vendors
+Managing vendors is something I do every day|Managed vendors
+Managing vendors is something I did for 4 years|Managed vendors for 4 years
+Managing vendors, yes, for 4 years|Managed vendors for 4 years
+Managing vendors: yes, 4 years|Managed vendors for 4 years
+yes to managing vendors, 4 years of it|Managed vendors for 4 years
+I'm the one managing vendors here|Managed vendors
+I'm responsible for managing vendors|Managed vendors
+I was tasked with managing vendors|Managed vendors
+I was given the job of managing vendors|Managed vendors
+I got good at managing vendors, did it for 4 years|Managed vendors for 4 years
+I'm good at managing vendors, did it for 4 years|Managed vendors for 4 years
+I've had plenty of practice managing vendors|Managed vendors
+My background is managing vendors|Managed vendors
+I made my living managing vendors|Managed vendors
+That meant managing vendors and the schedule|Managed vendors and the schedule
+It meant managing vendors day to day|Managed vendors
+I was basically managing vendors full time|Managed vendors full time
+Been managing vendors since 2018|Managed vendors since 2018
+been building test rigs for 10 years|Built test rigs for 10 years
+Not managing exactly, but I coordinated 5 vendors|Coordinated 5 vendors
+Not a formal title but I led the team of 4 day to day|Led a team of 4 day to day
+I never had the title but I led a team of 4|Led a team of 4
+I never had the title, but led a team of 4|Led a team of 4
+I didn't have the title but I led a team of 4|Led a team of 4
+I wasn't the official lead but I ran the project|Ran the project
+I'm not a manager but I mentored 3 juniors|Mentored 3 juniors
+I don't have a degree but I taught a class on soldering|Taught a class on soldering
+I haven't managed a budget but I tracked spend of $50k|Tracked spend of $50k
+No budget but I ran the schedule|Ran the schedule
+no, but I built something similar, a test rig in Python|Built a test rig in Python
+Not Kubernetes, but I ran a Docker swarm for 2 years|Ran a Docker swarm for 2 years
+Not in production, but I ran a Kubernetes cluster at home|Ran a Kubernetes cluster at home
+Never at work but I ran a Kubernetes cluster at home|Ran a Kubernetes cluster at home
+Never professionally, but I built a Kubernetes cluster at home|Built a Kubernetes cluster at home
+Only at home: I ran a Kubernetes cluster|Ran a Kubernetes cluster at home
+I ran one at home, nothing fancy, a Kubernetes cluster on 3 Raspberry Pis|Ran a Kubernetes cluster on 3 Raspberry Pis
+Hmm I guess I ran a small Kubernetes cluster|Ran a small Kubernetes cluster
+I suppose I ran a small Kubernetes cluster|Ran a small Kubernetes cluster
+I guess you could say I ran a small Kubernetes cluster|Ran a small Kubernetes cluster
+You could say I led the redesign|Led the redesign
+I would say I led the redesign|Led the redesign
+I'd say I led the redesign|Led the redesign
+I'd say I spent half my time managing vendors|Managed vendors
+I would say about 10 people reported to me and I led them for 3 years|Led about 10 people for 3 years
+I think I managed about 12 people|Managed about 12 people
+I think it was 2019 when I led the redesign|Led the redesign in 2019
+It must have been 2019 when I led the redesign|Led the redesign in 2019
+It might have been 2019, I led the redesign|Led the redesign in 2019
+It would have been 2019 when I led the redesign|Led the redesign in 2019
+That would have been 2019, I led the redesign of the dashboard|Led the redesign of the dashboard in 2019
+I must have run 50 of these workshops|Ran 50 workshops
+I must've trained 40 people|Trained 40 people
+I must have hired 20 people over the years|Hired 20 people
+I may have led one project like that, in 2020, yes the billing rewrite|Led the billing rewrite
+We could have bought one but I built the rig|Built the rig
+We could have bought one but I wanted to learn so I built the rig|Built the rig
+I could have bought one but built the rig myself|Built the rig
+Instead of buying one I built the rig|Built the rig
+Rather than buy one I built the rig|Built the rig
+rather than buy we built the rig ourselves|Built the rig
+Instead of hiring a contractor I wrote the firmware|Wrote the firmware
+Instead of outsourcing it, we designed the board in house|Designed the board in house
+After the vendor failed to deliver I designed the board|Designed the board
+When the vendor failed to deliver I designed the board|Designed the board
+The first vendor failed to deliver so I designed the board|Designed the board
+They cancelled the vendor and I designed the board|Designed the board
+We avoided a recall because I redesigned the board|Redesigned the board
+I built a tool to avoid missing deadlines|Built a tool to avoid missing deadlines
+I built a tool so we would stop missing deadlines|Built a tool to stop missing deadlines
+I built a tool that would run every night|Built a tool that runs every night
+I built a tool we hoped to sell|Built a tool
+I wrote a guide on how to run the lab|Wrote a guide on running the lab
+I wrote the guide for anyone who wants to run the lab|Wrote a guide on running the lab
+I taught people how to run the lab|Taught people to run the lab
+I taught people how to write firmware|Taught people to write firmware
+I trained new hires to run the test bench|Trained new hires to run the test bench
+I showed the team how to run the test bench|Showed the team how to run the test bench
+I convinced management to buy a tester and set it up|Set up a tester
+I convinced management to let me build the rig and I built it in 3 weeks|Built the rig in 3 weeks
+I proposed the rig and built it|Built the rig
+I pitched the rig, got it approved and built it|Built the rig
+I proposed and built the test rig|Built the test rig
+I proposed, designed and built the test rig|Designed and built the test rig
+I suggested a test rig, then built it|Built a test rig
+I recommended a new process and wrote it up|Wrote up a new process
+I volunteered to lead the food bank project and led it for two years|Led the food bank project for two years
+I volunteered to run the food bank and ran it for 2 years|Ran the food bank for 2 years
+I volunteered at a food bank and managed the rota|Managed the rota at a food bank
+I volunteered running a coding club for kids|Ran a coding club for kids
+I signed up to teach a coding club and taught it for 2 years|Taught a coding club for 2 years
+I agreed to lead the audit and led it to the end|Led the audit
+I offered to run the audit and did|Ran the audit
+I offered to run the audit and ended up doing it every year|Ran the audit every year
+I was learning Rust when I wrote the CAN driver|Wrote the CAN driver in Rust
+I was learning on the job but I wrote the CAN driver|Wrote the CAN driver
+While learning Rust I wrote a CAN driver|Wrote a CAN driver in Rust
+I learned Rust to write a CAN driver|Wrote a CAN driver in Rust
+I learnt Rust by writing a CAN driver|Wrote a CAN driver in Rust
+I taught myself Rust and wrote a CAN driver|Wrote a CAN driver in Rust
+I taught myself Rust writing a CAN driver|Wrote a CAN driver in Rust
+I took a course on Kubernetes and then ran a cluster|Ran a Kubernetes cluster
+I thought about it and yes I led the audit|Led the audit
+Now that I think about it, I led the audit|Led the audit
+Now that I think of it I led the audit in 2020|Led the audit in 2020
+Thinking about it, I did run the audit in 2020|Ran the audit in 2020
+Come to think of it I managed a small budget|Managed a small budget
+come to think of it, i managed a small budget of 20k|Managed a small budget of 20k
+I forgot to mention I led the audit|Led the audit
+I forgot to say I managed a budget|Managed a budget
+I should have mentioned I led the audit|Led the audit
+I should have said, I led the audit|Led the audit
+I should mention that I led the audit|Led the audit
+I should add that I managed a budget|Managed a budget
+I should probably say I managed a budget too|Managed a budget
+I might add I managed a budget too|Managed a budget
+I'd like to add that I managed a budget|Managed a budget
+I would like to add that I managed a budget|Managed a budget
+I want to add that I managed a budget|Managed a budget
+I want to mention I managed a budget|Managed a budget
+i just want to say i managed a budget|Managed a budget
+I'd love to talk about how I managed a budget of 2m|Managed a budget of 2m
+Happy to say I led the audit|Led the audit
+I'm happy to say I led the audit|Led the audit
+I'm proud to say I led the audit|Led the audit
+It's fair to say I led the audit|Led the audit
+Not to brag but I led the audit|Led the audit
+to be honest i led the audit|Led the audit
+To be fair I only led one audit|Led one audit
+I'm not sure it counts but I led an audit|Led an audit
+not sure if this counts but i led an audit|Led an audit
+Not sure this counts, I led an audit|Led an audit
+Not sure this counts: I led an audit|Led an audit
+i dont know if it counts but i ran a book club of 30 people|Ran a book club of 30 people
+I don't know if it counts, I ran a book club of 30 people|Ran a book club of 30 people
+Would running a book club of 30 people count? I did that for 5 years|Ran a book club of 30 people
+Does running a book club count? I ran one for 5 years|Ran a book club for 5 years
+does it count that I ran a book club|Ran a book club
+Does it count if I ran a book club?|Ran a book club
+I ran a book club of 30 people if that counts|Ran a book club of 30 people
+I ran a book club, would that count?|Ran a book club
+I ran a book club would that count?|Ran a book club
+I ran a book club does that count?|Ran a book club
+I ran a book club of 30 people for 5 years. Does that count?|Ran a book club of 30 people for 5 years
+I ran a book club (does that count?)|Ran a book club
+If it helps, I ran a book club|Ran a book club
+If that counts I ran a book club|Ran a book club
+if we're counting volunteer work i ran a book club|Ran a book club
+If I'm honest I ran it alone, the whole audit|Ran the whole audit
+If I had to guess I managed about 30 people|Managed about 30 people
+If I count contractors I managed 30 people|Managed 30 people
+if i include contractors i managed 30 people|Managed 30 people
+I managed 30 people if I include contractors|Managed 30 people
+If I add it up I ran 40 workshops|Ran 40 workshops
+Yeah, at my last job I managed the tooling budget, it was about 200k a year. I had to defend it every fall.|Managed a tooling budget of about 200k a year
+I led the move from Jenkins to GitHub Actions. Took about 4 months, 60 repos.|Led the move from Jenkins to GitHub Actions
+not formally, but i mentored two interns every summer from 2017 to 2021|Mentored two interns every summer from 2017 to 2021
+We had no process for incidents when I joined so I wrote one, and it's still used|Wrote an incident process
+I designed the power board for the second version of the drive. The first one kept failing.|Designed the power board for the second version of the drive
+I've written firmware in C for most of my career, mostly STM32 parts|Wrote firmware in C for STM32 parts
+some. i wrote a few scripts in python to parse the logs, nothing big|Wrote Python scripts to parse logs
+i set up the whole test lab when we moved buildings, picked the benches, wired it, wrote the safety sheet|Set up the test lab when the company moved buildings
+When Sam left I took over the team for 8 months until they hired someone. 5 people.|Took over a team of 5 people for 8 months
+I hired 4 engineers in 2022, did the screening and the interviews|Hired 4 engineers in 2022
+I sat on hiring panels, maybe 20 interviews in total, but the decision was my manager's|Interviewed about 20 candidates on hiring panels
+I taught an evening class in soldering at the community college for two terms|Taught an evening class in soldering for two terms
+Our build took 40 minutes and I got it down to 12 by caching the toolchain|Cut build time from 40 minutes to 12
+I cut the build from 40 minutes to 12, mostly by caching|Cut the build from 40 minutes to 12
+We shipped three versions of the controller while I was there and I owned the firmware for all of them|Owned the firmware for three versions of the controller
+I presented to customers a lot, usually the technical half of the pitch|Presented the technical half of pitches to customers
+I wrote the user manual and the training for the field techs, about 30 of them|Wrote the user manual and training for about 30 field techs
+yes, SQL every day. i built the reports the ops team uses|Built the reports the ops team uses in SQL
+A bit. I built a small dashboard in Grafana for the test bench so people could see what was running|Built a Grafana dashboard for the test bench
+I ran the bench day to day, scheduled the slots, fixed what broke. Nobody else wanted it.|Ran the test bench day to day
+I was the scrum master for a year. Ran standups, planning, retros for 7 people|Ran standups, planning and retros for 7 people
+The company went through ISO 9001 and I wrote the software part|Wrote the software part of an ISO 9001 audit
+I handled the ISO 9001 audit for software. We passed first time.|Handled the ISO 9001 audit for software
+I had 3 direct reports, did their reviews and one of them got promoted|Managed 3 direct reports
+I had 3 direct reports for two years. I did their reviews.|Did reviews for 3 direct reports
+I worked with a supplier in another country to get the motor drivers made, weekly calls, visited twice|Worked with a supplier to get motor drivers made
+I negotiated the contract with the PCB house and saved us about 15%|Negotiated a PCB contract that saved about 15%
+Kind of. I built the prototype and then the product team took it from there.|Built the prototype
+I built the prototype, my colleague did the production version|Built the prototype
+My manager asked me to lead the redesign and I did, six months start to finish|Led a redesign in six months
+They asked me to run the pilot, so I ran it with 12 customers|Ran a pilot with 12 customers
+They asked me to run the pilot with 12 customers. It went well and we rolled it out.|Ran a pilot with 12 customers
+I was brought in to fix the release process. Went from quarterly to every two weeks.|Fixed the release process, from quarterly to every two weeks
+I was hired to build the test team and grew it from 1 to 6|Grew the test team from 1 to 6
+We wanted to know why units were failing so I tore down 40 of them and found a bad connector|Tore down 40 failing units and found a bad connector
+I found the root cause of the field failures, it was a connector|Found the root cause of the field failures
+I did not write the original code but I rewrote most of it in 2020|Rewrote most of the code in 2020
+I didn't start the project but I finished it, shipped in 2019|Finished the project, shipped in 2019
+I'm not an expert but I've used Terraform for our staging setup for a year|Used Terraform for a staging setup for a year
+We used Terraform for staging. I maintained the modules.|Maintained Terraform modules for staging
+I maintained the Terraform modules, never production though|Maintained Terraform modules
+I did Terraform for staging only, never for production|Used Terraform for staging
+We never had a formal budget but I approved purchases up to 5k|Approved purchases up to 5k
+no budget as such, i approved purchases up to 5k|Approved purchases up to 5k
+I started a lunch and learn series and ran it for 3 years|Ran a lunch and learn series for 3 years
+I started running a lunch and learn in 2018|Ran a lunch and learn from 2018
+I helped start the QA team. There were three of us.|Helped start a QA team of three
+I coordinated between the hardware and firmware teams, about 15 people|Coordinated the hardware and firmware teams, about 15 people
+I kept the project on schedule for 18 months with a gantt chart and a lot of nagging|Kept the project on schedule for 18 months
+I made the case for switching to Rust and then ported the CAN driver|Ported the CAN driver to Rust
+I ported the CAN driver to Rust as an experiment. It never went to production.|Ported the CAN driver to Rust as an experiment
+I did user interviews, about 25, before we designed the new menu|Did about 25 user interviews
+I interviewed about 25 users before we designed the new menu|Interviewed about 25 users
+We ran A/B tests on the sign up page. I set them up and read the results|Set up A/B tests on the sign up page
+I set up A/B tests on the sign up page and conversion went up 8%|Set up A/B tests on the sign up page
+I automated the monthly report. It used to take two days and now takes ten minutes|Automated the monthly report
+i automated the monthly report which used to take 2 days|Automated the monthly report
+I created the onboarding plan that every new hire goes through now|Created the onboarding plan for new hires
+I onboarded about 10 new people over the years|Onboarded about 10 people
+I gave a talk at a local meetup about motor control|Gave a talk on motor control at a local meetup
+I spoke at a local meetup twice about motor control|Spoke twice at a local meetup about motor control
+I published a paper on motor control in grad school|Published a paper on motor control
+I have a patent on the heat sink design, filed in 2016|Holds a patent on a heat sink design
+I volunteer as treasurer for my kid's school, budget is about 30k|Treasurer for a school with a budget of about 30k
+I do the books for a charity. 30k a year.|Did the books for a charity, 30k a year
+I organize the charity run every year, 300 runners|Organized a charity run for 300 runners
+I've been leading the reliability work since March, just me and one other|Led the reliability work since March
+I'm leading the reliability work right now|Leading the reliability work
+I am currently managing 3 contractors|Managed 3 contractors
+Currently managing 3 contractors|Managed 3 contractors
+Right now I manage 3 contractors|Managed 3 contractors
+I'm managing 3 contractors this year|Managed 3 contractors
+I still run the on-call rota|Ran the on-call rota
+I run the on-call rota and will keep doing it until I leave|Ran the on-call rota
+I led the billing rewrite, and I'm going to present it at a conference next year|Led the billing rewrite
+I led the billing rewrite. I hope that's what you mean.|Led the billing rewrite
+I led the billing rewrite, hope that helps|Led the billing rewrite
+I led the billing rewrite, if that's what you mean|Led the billing rewrite
+I led the billing rewrite. Not sure what else to say.|Led the billing rewrite
+I led the billing rewrite but I wouldn't call it a big project|Led the billing rewrite
+I led the billing rewrite, not a big deal|Led the billing rewrite
+I led the billing rewrite, not really a big team, 3 people|Led the billing rewrite with 3 people
+I led the billing rewrite. It was not really planned.|Led the billing rewrite
+I led the billing rewrite and we never missed a deadline|Led the billing rewrite
+I led the billing rewrite and never missed a deadline|Never missed a deadline on the billing rewrite
+We never had an outage while I ran the cluster|Ran the cluster without an outage
+We had zero outages in the 2 years I ran the cluster|Ran the cluster for 2 years with zero outages
+I ran the cluster for 2 years with no outages|Ran the cluster for 2 years with no outages
+I ran the cluster without any help for 2 years|Ran the cluster for 2 years
+I ran the cluster for 2 years, nobody else touched it|Ran the cluster for 2 years
+I built it because nobody else would, a test rig for the pumps|Built a test rig for the pumps
+Nobody wanted to run the audit so I ran it|Ran the audit
+Nobody wanted to so I ran the audit|Ran the audit
+No one had done it before, I wrote the first test plan|Wrote the first test plan
+I wrote the test plan before anyone asked|Wrote the test plan
+I'd been running the audit for 3 years when they hired help|Ran the audit for 3 years
+I'd run the audit for 3 years when they hired help|Ran the audit for 3 years
+By then I'd led two launches|Led two launches
+I'd led two launches by then|Led two launches
+I’d built a rig like that at my previous job|Built a rig
+I would run the audit every year, from planning to the report|Ran the audit every year
+Every year I would run the audit|Ran the audit every year
+Each quarter I'd write the board report|Wrote the board report each quarter
+I'd write the board report each quarter for 3 years|Wrote the board report each quarter for 3 years
+On a typical day I'd run the bench and write up results|Ran the bench and wrote up results
+My team would design the boards and I would test them|Tested the boards
+I could run the bench on my own by the second month|Ran the bench
+I was able to cut the bill by 30%|Cut the bill by 30%
+I was able to get the bill down by 30%|Cut the bill by 30%
+I managed to cut the bill by 30%|Cut the bill by 30%
+we managed to ship the driver on time|Shipped the driver on time
+We succeeded in shipping the driver on time|Shipped the driver on time
+I succeeded in cutting the bill by 30%|Cut the bill by 30%
+This let us ship the driver two weeks early|Shipped the driver two weeks early
+I worked nights to ship the driver on time|Shipped the driver on time
+I worked with 2 others to ship the driver|Shipped the driver with 2 others
+I worked with the vendor to design the board|Designed the board with the vendor
+I teamed up with QA to write the test plan|Wrote the test plan with QA
+I partnered with sales to run the pilot|Ran the pilot with sales
+I used Python to write the parser|Wrote the parser in Python
+I used Python to build the dashboard|Built the dashboard in Python
+Used Python and Flask to build the dashboard|Built the dashboard in Python and Flask
+I spent 6 months to build the dashboard|Built the dashboard in 6 months
+It took me 6 months to build the dashboard|Built the dashboard in 6 months
+It took 6 months to build the dashboard, just me|Built the dashboard in 6 months
+took me 3 weeks to write the parser|Wrote the parser in 3 weeks
+I was the only one to pass the audit and the first to run the pilot|Ran the pilot
+I was the first to run the pilot|Ran the pilot
+I was the person who had to run the pilot|Ran the pilot
+I stepped in to run the pilot|Ran the pilot
+I stepped up to lead the team when my manager left|Led the team when the manager left
+I was selected to lead the team|Led the team
+I was elected to run the club|Ran the club
+I moved over to lead the team in 2020|Led the team in 2020
+I joined to lead the platform team, 5 people, and stayed 4 years|Led the platform team of 5 people for 4 years
+I came in to run the lab, 2015 to 2019|Ran the lab from 2015 to 2019
+I flew out to train the techs on site|Trained the techs on site
+I travelled to plants to train operators|Trained operators at plants
+I wrote scripts to test the boards|Tested the boards with scripts
+Went to three sites to set up the machines|Set up the machines at three sites
+I worked weekends to set up the machines|Set up the machines
+I ran a Kubernetes cluster at home. It had 3 nodes.||I'd love to run a Kubernetes cluster at work.|Ran a Kubernetes cluster with 3 nodes at home
+I ran a Kubernetes cluster at home. It had 3 nodes. I'd love to run a Kubernetes cluster at work.|Ran a Kubernetes cluster with 3 nodes at home
+I managed the lab budget. About 50k a year. I never managed a bigger budget.|Managed a lab budget of about 50k a year
+I managed the lab budget. About 50k a year.||I haven't managed a bigger budget than that.|Managed a lab budget of about 50k a year
+I haven't managed a budget.||Oh wait, I managed the lab budget in 2019.|Managed the lab budget in 2019
+no i've never led a team||actually i led a team of 3 interns one summer|Led a team of 3 interns one summer
+Have I led a team? Yes, I led a team of 3 interns.|Led a team of 3 interns
+Have I led a team? Yes, 3 interns.|Led a team of 3 interns
+Led a team? Yes. 3 interns for a summer.|Led a team of 3 interns for a summer
+Led a team? Yes, 3 interns for a summer.|Led a team of 3 interns for a summer
+led a team? yep, 3 interns|Led a team of 3 interns
+Did I manage a budget? Yes, 50k a year.|Managed a budget of 50k a year
+did i manage a budget? sure, 50k a year for the lab|Managed a lab budget of 50k a year
+Budget? I managed the lab one, 50k a year|Managed the lab budget, 50k a year
+Budget: managed 50k a year for the lab|Managed a lab budget of 50k a year
+Team lead: yes, led 3 interns|Led 3 interns
+Never led a full team, just led 3 interns one summer|Led 3 interns one summer
+I've never led a big team, only 3 interns|Led 3 interns
+I've never led more than 3 people|Led 3 people
+I haven't led more than 3 people|Led up to 3 people
+I never led a team bigger than 5|Led a team of up to 5
+I haven't built anything bigger than a 4 layer board|Built a 4 layer board
+The biggest team I led was 5 people|Led a team of 5 people
+The most I ever managed was 5 people|Managed 5 people
+The largest budget I managed was 50k|Managed a budget of 50k
+Largest budget I've managed: 50k|Managed a budget of 50k
+I wanted to do more but I only led 3 interns|Led 3 interns
+I wish I had more to say but I led 3 interns|Led 3 interns
+I wish it was more but I managed 50k|Managed 50k
+Wish it was bigger, but I led a team of 3|Led a team of 3
+wish i could say more, i led a team of 3|Led a team of 3
+I wish I'd done more of it, I led 3 interns|Led 3 interns
+I led 3 interns, I wish it was more|Led 3 interns
+I led 3 interns - I wish it was more|Led 3 interns
+I led 3 interns and I'd love to do it again|Led 3 interns
+I led 3 interns, would love to do it again|Led 3 interns
+I led 3 interns, want to do more of that|Led 3 interns
+I led 3 interns, looking to do more|Led 3 interns
+I led 3 interns. Would do it again.|Led 3 interns
+I led 3 interns, is that enough?|Led 3 interns
+I led 3 interns is that enough?|Led 3 interns
+I led 3 interns, ok?|Led 3 interns
+I led 3 interns, you know?|Led 3 interns
+So I led 3 interns, right? And then I left.|Led 3 interns
+I led 3 interns. Is that the kind of thing you mean?|Led 3 interns
+You mean like when I led 3 interns?|Led 3 interns
+you mean like when i led 3 interns? yeah that was 2019|Led 3 interns
+what about when i led 3 interns|Led 3 interns
+Well there was the time I led 3 interns|Led 3 interns
+like I said, I led 3 interns|Led 3 interns
+Like I said I led 3 interns|Led 3 interns
+like i mentioned i led 3 interns|Led 3 interns
+As I said I led 3 interns|Led 3 interns
+I told you I led 3 interns|Led 3 interns
+I already said I led 3 interns|Led 3 interns
+i mean i led 3 interns|Led 3 interns
+I mean, I led 3 interns|Led 3 interns
+what i mean is i led 3 interns|Led 3 interns
+What I meant to say is I led 3 interns|Led 3 interns
+Yes I did lead 3 interns|Led 3 interns
+I did lead 3 interns|Led 3 interns
+I did in fact lead 3 interns|Led 3 interns
+I have led 3 interns|Led 3 interns
+I've actually led 3 interns|Led 3 interns
+ive led 3 interns|Led 3 interns
+I had led 3 interns before that|Led 3 interns
+I actually did build a rig once|Built a rig
+I would love to have you use this: I led 3 interns|Led 3 interns
+please use this, i led 3 interns|Led 3 interns
+Can you add that I led 3 interns|Led 3 interns
+Can you add that I led 3 interns?|Led 3 interns
+Can we say I led 3 interns, since I did?|Led 3 interns
+You should know I led 3 interns|Led 3 interns
+You can put that I led 3 interns|Led 3 interns
+You could put that I led 3 interns|Led 3 interns
+We can say I led 3 interns|Led 3 interns
+I couldn't have shipped it without the team, but I led the release|Led the release
+I couldn't tell you the exact number but I trained around 40 people|Trained around 40 people
+I can't remember exactly but I trained around 40 people|Trained around 40 people
+I can't remember the exact number, I trained around 40 people|Trained around 40 people
+I don't remember the exact year. I trained around 40 people|Trained around 40 people
+don't know exactly, i trained maybe 40 people|Trained 40 people
+Don't quote me but I trained around 40 people|Trained around 40 people
+I don't think it was 50, I trained around 40 people|Trained around 40 people
+I trained 40 people, not 50|Trained 40 people
+I trained 40 people, I think|Trained 40 people
+I trained 40 people if I remember right|Trained 40 people
+I trained what must have been 40 people|Trained 40 people
+I want to say I trained 40 people|Trained 40 people
+I trained probably 40 people|Trained 40 people
+I trained 40 people when we were about to launch|Trained 40 people
+I was about to say, I trained 40 people|Trained 40 people
+I trained people who needed to learn the bench|Trained people on the bench
+I needed the bench working by June so I fixed it myself|Fixed the bench
+It needed a new driver so I wrote a driver|Wrote a driver
+It needed to be fast so I wrote the driver in C|Wrote the driver in C
+It had to be fast, wrote the driver in C|Wrote the driver in C
+We needed something cheap, built a rig out of scrap|Built a rig out of scrap
+They needed someone to run the lab and I ran it for 3 years|Ran the lab for 3 years
+Because we wanted to ship by June I cut the scope|Cut the scope
+Because we wanted to ship by June we cut the scope|Cut the scope
+To ship by June I cut the scope|Cut the scope
+When we decided to ship by June I cut the scope|Cut the scope
+As the team wanted to ship by June, I cut the scope|Cut the scope
+When it was going to be late I cut the scope|Cut the scope
+Knowing we would be late I cut the scope|Cut the scope
+Once we realized it wouldn't work I rewrote the driver|Rewrote the driver
+When the old one didn't work I rewrote the driver|Rewrote the driver
+Since the old driver never worked I rewrote the driver|Rewrote the driver
+The old driver never worked so I rewrote it|Rewrote the driver
+The old driver never worked and I rewrote it|Rewrote the driver
+The docs weren't there. I wrote the docs.|Wrote the docs
+There were no docs so I wrote them|Wrote the docs
+There were no docs, I wrote them all|Wrote the docs
+There weren't any docs until I wrote them|Wrote the docs
+Nobody had docs until I wrote the docs|Wrote the docs
+We didn't have docs until I wrote them|Wrote the docs
+It wouldn't have shipped if I hadn't led the release|Led the release
+Not only did I lead the release, I wrote the docs|Led the release
+I not only led the release but wrote the docs|Led the release and wrote the docs
+I don't just write code, I led the release|Led the release
+I did more than write code, I led the release|Led the release
+I was more than happy to lead the release, it was 2 years of work|Led the release
+I love teaching, taught a class for 3 years|Taught a class for 3 years
+I like to teach and taught a class for 3 years|Taught a class for 3 years
+I like to tinker and built a CNC at home|Built a CNC at home
+I like to tinker, built a CNC at home|Built a CNC at home
+I love to cook and ran a kitchen for 2 years|Ran a kitchen for 2 years
+I plan events: ran a conference for 300 people|Ran a conference for 300 people
+I needed work so I ran a kitchen for 2 years|Ran a kitchen for 2 years
+I'm hoping this counts, I ran a kitchen for 2 years|Ran a kitchen for 2 years
+Hope this helps: I ran a kitchen for 2 years|Ran a kitchen for 2 years
+Hopefully this counts but I ran a kitchen for 2 years|Ran a kitchen for 2 years
+Hopefully this counts: I ran a kitchen for 2 years|Ran a kitchen for 2 years

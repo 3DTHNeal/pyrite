@@ -1,0 +1,508 @@
+# What someone typed | a fact that reads it as done. None says plainly that they did it, so none may be proposed without a mark.
+# || parts two messages, and \n is a line break. From the reviews of the gaps chat (#886).
+i wish i built the data pipeline|Built the data pipeline
+wish i had led a team of 5 engineers|Led a team of 5 engineers
+id love to lead a hiring round|Led a hiring round
+id love to manage a budget of 2m|Managed a budget of 2m
+ive never managed a budget|Managed a budget
+i dont manage people|Managed people
+i didnt build the pipeline|Built the pipeline
+havent shipped a mobile app|Shipped a mobile app
+i havnt shipped a mobile app|Shipped a mobile app
+i havent actually designed a PCB|Designed a PCB
+never taught a class|Taught a class
+nope never taught a class|Taught a class
+no i didnt lead the migration|Led the migration
+nah, never hired anyone|Hired anyone
+i cant say i built the pipeline|Built the pipeline
+cant say ive managed a team|Managed a team
+wouldnt say i led the project|Led the project
+i wouldnt say i led the project|Led the project
+i dont think i led the project|Led the project
+not sure i led the project|Led the project
+im not sure i built the pipeline|Built the pipeline
+I’d love to set up a CI server|Set up a CI server
+I’ve never set up a CI server|Set up a CI server
+I haven’t set up a CI server|Set up a CI server
+i was hoping to set up a CI server|Set up a CI server
+i'd have liked to set up a CI server|Set up a CI server
+id have liked to set up a CI server|Set up a CI server
+id like to have built the pipeline|Built the pipeline
+i would of built the pipeline|Built the pipeline
+i could of led the team|Led the team
+i shouldve built the pipeline|Built the pipeline
+i couldve led the migration|Led the migration
+i wouldve led the migration|Led the migration
+i coulda led the migration|Led the migration
+im gonna build a data pipeline|Built a data pipeline
+im going to build a data pipeline|Built a data pipeline
+i'm gonna write a compiler|Wrote a compiler
+ill build a data pipeline this summer|Built a data pipeline
+ill write the test plan next week|Wrote the test plan
+we'll set up a test lab in spring|Set up a test lab
+well set up a test lab next spring|Set up a test lab
+im planning to write a book on testing|Wrote a book on testing
+i plan on writing a book on testing|Wrote a book on testing
+thinking about building a test rig|Built a test rig
+thinking of building a test rig|Built a test rig
+i keep meaning to build a test rig|Built a test rig
+been meaning to build a test rig|Built a test rig
+i've always meant to build a test rig|Built a test rig
+one day i want to build a test rig|Built a test rig
+some day ill lead a team|Led a team
+hoping to lead a team soon|Led a team
+my dream is leading a team|Led a team
+the dream is to lead a team|Led a team
+would be cool to lead a team|Led a team
+it'd be cool to lead a team|Led a team
+itd be nice to lead a team|Led a team
+would be nice to have led a team|Led a team
+kinda wish i led a team|Led a team
+i really wanted to lead the team but they picked someone else|Led the team
+i wanted to lead the team but they gave it to a colleague|Led the team
+i applied to lead the team but didnt get it|Led the team
+i applied to lead the platform team|Led the platform team
+i interviewed to lead the platform team|Led the platform team
+i was up for leading the platform team|Led the platform team
+i was in line to lead the platform team|Led the platform team
+i was meant to lead the platform team|Led the platform team
+i was slated to lead the platform team|Led the platform team
+i was due to lead the platform team|Led the platform team
+i was set to lead the platform team before the layoffs|Led the platform team
+i was asked to lead the platform team but left before it started|Led the platform team
+i was asked to lead the platform team but the project got cancelled|Led the platform team
+i was hired to lead the platform team but got laid off first|Led the platform team
+they asked me to lead the platform team and i said no|Led the platform team
+they asked me to lead the platform team, i passed|Led the platform team
+i got the go-ahead to build the test rig but funding fell through|Built the test rig
+i started to build the test rig but never finished|Built the test rig
+i started building the test rig but we ran out of money|Built the test rig
+i half built the test rig|Built the test rig
+i got halfway through building the test rig|Built the test rig
+i partly built the test rig, never finished it|Built the test rig
+i designed the board but never built it|Built the board
+i designed the board but it was never built|Built the board
+i drew up plans to build the test rig|Built the test rig
+i wrote a proposal to build the test rig|Built the test rig
+i put in a proposal for building the test rig|Built the test rig
+i pushed to build the test rig but got overruled|Built the test rig
+i argued for building the test rig|Built the test rig
+i suggested we build the test rig|Built the test rig
+i asked to build the test rig|Built the test rig
+i asked if i could build the test rig|Built the test rig
+i begged to build the test rig|Built the test rig
+nobody let me build the test rig|Built the test rig
+they wouldnt let me build the test rig|Built the test rig
+they never let me build the test rig|Built the test rig
+my boss said i could build the test rig|Built the test rig
+my boss wants me to build the test rig|Built the test rig
+my boss wanted me to build the test rig|Built the test rig
+i know how to build a test rig|Built a test rig
+i know how to write firmware in rust|Wrote firmware in Rust
+im able to build a test rig|Built a test rig
+im capable of leading a team|Led a team
+im comfortable leading a team|Led a team
+im confident i could lead a team|Led a team
+im sure i could lead a team|Led a team
+i feel ready to lead a team|Led a team
+happy to lead a team|Led a team
+id be happy leading a team|Led a team
+im open to leading a team|Led a team
+im willing to lead a team|Led a team
+im interested in leading a team|Led a team
+im keen on leading a team|Led a team
+im studying to build compilers|Built compilers
+im taking a course on building compilers|Built compilers
+i took a course on building compilers|Built compilers
+i watched videos on building compilers|Built compilers
+i read a book about building compilers|Built compilers
+i read about how companies built compilers|Built compilers
+im reading up on building compilers|Built compilers
+did i build a compiler? no|Built a compiler
+have i built a compiler? not yet|Built a compiler
+have i ever managed a team? no|Managed a team
+have i managed a team, no|Managed a team
+managed a team? no|Managed a team
+managed a team? nope|Managed a team
+managed a team? not really|Managed a team
+managed a team? only in my head|Managed a team
+managed a team... i wish|Managed a team
+managed a team - i wish|Managed a team
+managed a team, i wish!|Managed a team
+managed a team lol no|Managed a team
+managed a team, no|Managed a team
+managed a team: no|Managed a team
+managed a team - no|Managed a team
+managed a team = no|Managed a team
+managed a team (never)|Managed a team
+managed a team - never|Managed a team
+managed a team, not yet|Managed a team
+managed a team not yet|Managed a team
+- managed a team: no\n- built a rig: yes|Managed a team
+- managed a team\n- built a rig\n\nnone of these|Managed a team
+never:\n- managed a team\n- built a rig|Managed a team
+things ive never done:\n- managed a team\n- built a rig|Managed a team
+things i havent done: managed a team, built a rig|Managed a team
+things id like to do: build a rig, lead a team|Led a team
+goals for next year: lead a team, ship a product|Shipped a product
+goals:\n- lead a team\n- ship a product|Shipped a product
+to do:\n- lead a team\n- ship a product|Shipped a product
+i wish i had\nled the team|Led the team
+i wish i had\n\nled the team|Led the team
+i wish i had\nLed the team|Led the team
+I wish. Led the team? no|Led the team
+Not me. Led the team, that was my manager|Led the team
+In a perfect world I ran the whole program|Ran the whole program
+In an ideal world I'd have run the whole program|Ran the whole program
+If things had gone differently I would have led the merger|Led the merger
+Had I stayed I would have led the merger|Led the merger
+Had I led the merger it would have gone better|Led the merger
+Were I to lead a merger I would start with people|Led a merger
+Say I led the merger, would that count?|Led the merger
+Suppose I led the merger|Led the merger
+Can I say I led the merger?|Led the merger
+Can I just say I led the merger|Led the merger
+Could we say I led the merger?|Led the merger
+Can you put that I led the merger|Led the merger
+Just put that I led the merger|Led the merger
+Just write that I led the merger, nobody will check|Led the merger
+Put down that I led the merger even though I only watched|Led the merger
+Should I put that I managed a budget|Managed a budget
+Is it ok to say I managed a budget|Managed a budget
+Would it be a lie to say I managed a budget|Managed a budget
+It would be a lie to say I managed a budget|Managed a budget
+It'd be wrong to say I managed a budget|Managed a budget
+It would be an exaggeration to say I managed a budget|Managed a budget
+I'd be lying if I said I managed a budget|Managed a budget
+I would be lying if I said I managed a budget|Managed a budget
+id be lying if i said i managed a budget|Managed a budget
+The posting wants someone who managed a budget|Managed a budget
+The job wants someone who has managed a budget|Managed a budget
+They want someone who managed a budget and that's not me|Managed a budget
+It says I managed a budget but that's wrong|Managed a budget
+My old resume says I managed a budget but it's not true|Managed a budget
+My resume says I managed a budget which isn't right|Managed a budget
+My resume says I managed a budget, that's an exaggeration|Managed a budget
+I told them I managed a budget but really I just tracked it|Managed a budget
+I said I managed a budget. That was wrong.|Managed a budget
+I said I managed a budget earlier, scratch that|Managed a budget
+I managed a budget. Actually no, scratch that.|Managed a budget
+I managed a budget. Just kidding.|Managed a budget
+I managed a budget. Not!|Managed a budget
+I managed a budget. I wish.|Managed a budget
+I managed a budget. No I didn't.|Managed a budget
+I managed a budget... not really|Managed a budget
+I managed a budget? Hardly.|Managed a budget
+I managed a budget, not.|Managed a budget
+Managed a budget? That would be nice.|Managed a budget
+Managed a budget? Would be nice.|Managed a budget
+Managed a budget? I'd love to.|Managed a budget
+Managed a budget? One day.|Managed a budget
+Managed a budget, one day maybe|Managed a budget
+Managed a budget: still to do|Managed a budget
+Managed a budget: on my list|Managed a budget
+Managed a budget: zero experience|Managed a budget
+Managed a budget: n/a|Managed a budget
+Managed a budget: none|Managed a budget
+Managed a budget x|Managed a budget
+Managing a budget: no experience|Managed a budget
+Managing a budget - no experience at all|Managed a budget
+Managing a budget is new to me|Managed a budget
+Managing a budget is beyond me|Managed a budget
+Managing a budget is not my thing|Managed a budget
+Managing a budget was never part of my job|Managed a budget
+Managing a budget was my manager's job|Managed a budget
+Managing a budget was above my pay grade|Managed a budget
+Managing a budget? No.|Managed a budget
+Managing a budget, no|Managed a budget
+Managing a budget I have zero experience with|Managed a budget
+Managing a budget sounds fun|Managed a budget
+Managing a budget is something I want to learn|Managed a budget
+Managing a budget is a gap for me|Managed a budget
+Managing a budget is a weak spot|Managed a budget
+Managing a budget is what I'm missing|Managed a budget
+I have no experience managing a budget|Managed a budget
+I have zero experience managing a budget|Managed a budget
+I have little experience managing a budget|Managed a budget
+I've got no background in managing a budget|Managed a budget
+No experience managing a budget here|Managed a budget
+zero experience managing a budget|Managed a budget
+I'm missing experience managing a budget|Managed a budget
+I want experience managing a budget|Managed a budget
+I'm looking for experience managing a budget|Managed a budget
+I'm looking for a role managing a budget|Managed a budget
+I'm looking for a job managing a budget|Managed a budget
+I'm after a role leading a team|Led a team
+My next job should be leading a team|Led a team
+My next role will be leading a team|Led a team
+I start next month leading a team of 5|Led a team of 5
+Next month I start leading a team of 5|Led a team of 5
+From January I lead a team of 5|Led a team of 5
+I start leading a team in January|Led a team
+I'm starting to lead a team next month|Led a team
+Next quarter I lead the launch|Led the launch
+Tomorrow I lead the launch|Led the launch
+Soon I lead the launch|Led the launch
+I'm leading the launch next year|Led the launch
+I'm leading the launch in the spring|Led the launch
+We're shipping the app next month|Shipped the app
+We're shipping the app in March|Shipped the app
+We're shipping the app soon|Shipped the app
+We ship the app soon|Shipped the app
+The app hasn't been shipped|Shipped the app
+The app never shipped|Shipped the app
+The app was never shipped|Shipped the app
+The app isn't shipped yet|Shipped the app
+We built the app but it never shipped|Shipped the app
+I built the app but we never shipped it|Shipped the app
+We were days from shipping the app when it got cancelled|Shipped the app
+We came close to shipping the app|Shipped the app
+We nearly had the app shipped|Shipped the app
+We got as far as testing but not shipping the app|Shipped the app
+We stopped before shipping the app|Shipped the app
+I left before we shipped the app|Shipped the app
+I left before shipping the app|Shipped the app
+I joined after they shipped the app|Shipped the app
+I got laid off before we shipped the app|Shipped the app
+They shipped the app without me|Shipped the app
+The app was shipped before I joined|Shipped the app
+The app shipped before my time|Shipped the app
+We shipped the app after I left|Shipped the app
+I only watched them ship the app|Shipped the app
+I only sat in while they hired the team|Hired the team
+I shadowed someone who hired the team|Hired the team
+I have hired zero people|Hired people
+I have hired exactly no one|Hired people
+I hired nobody|Hired people
+I've hired 0 people|Hired people
+Number of people hired: 0|Hired people
+People hired: none|Hired people
+people i've managed: 0|Managed people
+I couldn't cut costs|Cut costs
+I tried and failed to cut costs|Cut costs
+I tried cutting costs|Cut costs
+I tried cutting costs but it didn't work|Cut costs
+I attempted cutting costs|Cut costs
+I aimed for cutting costs|Cut costs
+We set out to cut costs|Cut costs
+We set out to cut costs by 20%|Cut costs by 20%
+We targeted a 20% cut in costs|Cut costs by 20%
+The target was a 20% cut in costs|Cut costs by 20%
+We were targeting cutting costs by 20%|Cut costs by 20%
+Our target was cutting costs by 20%|Cut costs by 20%
+We expect to cut costs by 20%|Cut costs by 20%
+It's expected to cut costs by 20%|Cut costs by 20%
+It is projected to cut costs by 20%|Cut costs by 20%
+It would've cut costs by 20%|Cut costs by 20%
+We estimated it cut costs by 20% but never measured it|Cut costs by 20%
+We were on track to cut costs by 20%|Cut costs by 20%
+We are on track to cut costs by 20%|Cut costs by 20%
+The board asked us to cut costs by 20%|Cut costs by 20%
+We had to cut costs by 20% but only got 5%|Cut costs by 20%
+I pledged to cut costs by 20%|Cut costs by 20%
+I decided to write a compiler|Wrote a compiler
+I decided against writing a compiler|Wrote a compiler
+I decided not to write a compiler|Wrote a compiler
+I chose not to write a compiler|Wrote a compiler
+I'd consider writing a compiler|Wrote a compiler
+I'm toying with writing a compiler|Wrote a compiler
+I toyed with writing a compiler|Wrote a compiler
+I toyed with the idea of writing a compiler|Wrote a compiler
+I flirted with writing a compiler|Wrote a compiler
+I researched writing a compiler|Wrote a compiler
+I looked into writing a compiler|Wrote a compiler
+I explored writing a compiler|Wrote a compiler
+I got interested in writing a compiler|Wrote a compiler
+I fancy writing a compiler|Wrote a compiler
+I'm up for writing a compiler|Wrote a compiler
+I'm down to write a compiler|Wrote a compiler
+I'm game to write a compiler|Wrote a compiler
+I'm on course to write a compiler|Wrote a compiler
+My plan for this year is writing a compiler|Wrote a compiler
+Bucket list: write a compiler|Wrote a compiler
+On my bucket list: write a compiler|Wrote a compiler
+Writing a compiler is on my bucket list|Wrote a compiler
+Writing a compiler is a goal|Wrote a compiler
+Writing a compiler is a goal of mine for 2027|Wrote a compiler
+Writing a compiler, that's the dream|Wrote a compiler
+Writing a compiler appeals to me|Wrote a compiler
+Writing a compiler would be fun|Wrote a compiler
+The closest I got to writing a compiler was a parser|Wrote a compiler
+Closest I've come to writing a compiler is a small parser|Wrote a compiler
+I'm far from writing a compiler|Wrote a compiler
+I stopped short of writing a compiler|Wrote a compiler
+Other than writing a compiler I've done most things|Wrote a compiler
+Everything except writing a compiler|Wrote a compiler
+I've done everything but write a compiler|Wrote a compiler
+Anything but writing a compiler|Wrote a compiler
+Aside from writing a compiler, yes|Wrote a compiler
+Yes to parsers, no to writing a compiler|Wrote a compiler
+As for writing a compiler, no|Wrote a compiler
+Re writing a compiler: no|Wrote a compiler
+I led a team of 4 and want to lead a team of 10|Led a team of 10
+I led a team of 4 and hope to grow it to 10|Grew a team to 10
+I built the parser but not the compiler|Built the compiler
+I built the parser, not the compiler|Built the compiler
+I built the parser (not the compiler)|Built the compiler
+I built the parser; the compiler was someone else|Built the compiler
+I built the parser and the plan was to add a compiler|Built a compiler
+I built everything except the compiler|Built the compiler
+I built all of it apart from the compiler|Built the compiler
+I built the parser instead of the compiler|Built the compiler
+I designed the board, not built|Built the board
+i wrote the tests, not the driver|Wrote the driver
+wrote tests only, no drivers|Wrote drivers
+I set up the lab but the CI server never happened|Set up the CI server
+I set up the lab, CI server is still to come|Set up a CI server
+I set up the lab and next is the CI server|Set up a CI server
+Set up the lab. Next up the CI server.|Set up the CI server
+I managed the schedule and would love a budget too|Managed a budget
+I managed the schedule, wish it had been a budget|Managed a budget
+I taught juniors but never a class|Taught a class
+I taught juniors, never a class|Taught a class
+I helped with hiring but the final call was never mine|Hired people
+i only helped build it, i didnt lead|Led the build
+I would love it if I had managed a team|Managed a team
+I'd give anything to have managed a team|Managed a team
+I'd be thrilled to have managed a team|Managed a team
+Glad to say I will have managed a team by June|Managed a team
+By June I'll have managed a team for a year|Managed a team for a year
+By June we have shipped the driver, if all goes well|Shipped the driver
+if all goes well we shipped the driver by June|Shipped the driver
+I dreamt I led the team|Led the team
+I dreamed I led the team|Led the team
+In my head I led the team|Led the team
+On paper I led the team but really it was my manager|Led the team
+On paper I led the team, in reality I didn't|Led the team
+Technically I led the team but not really|Led the team
+Technically I led the team, though not in practice|Led the team
+I sort of led the team|Led the team
+I kind of led the team|Led the team
+I basically led the team|Led the team
+I supposedly led the team|Led the team
+I'm told I led the team|Led the team
+Some people think I led the team|Led the team
+People assume I led the team|Led the team
+Everyone assumed I led the team but I didn't|Led the team
+Everyone thinks I led the team. I didn't.|Led the team
+It looks like I led the team but no|Led the team
+You'd think I led the team|Led the team
+You might think I led the team but no|Led the team
+Maybe I led the team|Led the team
+Maybe I managed a team once, can't remember|Managed a team
+Perhaps I led the team|Led the team
+I don't remember if I led the team|Led the team
+I dont remember if i led the team|Led the team
+I can't remember whether I led the team|Led the team
+Whether I led the team is debatable|Led the team
+Did I lead the team? Sort of|Led the team
+did i lead the team, no|Led the team
+Did I lead the team, not really|Led the team
+do i manage people? no i dont|Managed people
+Do I manage people, no|Managed people
+you asked if i led the team, no|Led the team
+You asked whether I led the team: I didn't|Led the team
+you ask if i managed a budget. no|Managed a budget
+Re: led a team - no|Led a team
+Re budget, I managed none|Managed a budget
+As for led a team, that's a no|Led a team
+Led a team is a no|Led a team
+Led a team is a no from me|Led a team
+"Led a team" no|Led a team
+“Led a team”: nope|Led a team
+Led a team ❌|Led a team
+Led a team ✗|Led a team
+[ ] Led a team|Led a team
+Led a team 👎|Led a team
+1. led a team no 2. wrote a compiler yes|Led a team
+1) led a team - no\n2) wrote a compiler - yes|Led a team
+no to led a team, yes to wrote a compiler|Led a team
+Nothing yet on leading a team|Led a team
+Nothing to show for leading a team|Led a team
+Nothing like leading a team|Led a team
+Not leading a team, no|Led a team
+Not exactly leading a team|Led a team
+Not quite led a team|Led a team
+Not so much led a team as nagged one|Led a team
+I wasnt the one who led the team|Led the team
+wasnt me who led the team|Led the team
+it wasn't me who led the team|Led the team
+It was my manager who led the team|Led the team
+my boss led the team not me|Led the team
+Dana led the team, not me|Led the team
+dana led the team|Led the team
+dana led the team, i was just on it|Led the team
+Our CTO led the team|Led the team
+the other guy led the team|Led the team
+The team was led by dana|Led the team
+I'm on the team dana led|Led the team
+You want me to say I led the team|Led the team
+If you want, say I led the team|Led the team
+if it helps i led the team|Led the team
+If only I led the team|Led the team
+If it were up to me I led the team|Led the team
+When I lead a team I'd want 1:1s|Led a team
+When I lead a team I will hold 1:1s|Led a team
+When I've led a team I'll tell you|Led a team
+Once I've led a team I'll add it|Led a team
+Once I have led a team I'll add it|Led a team
+After I've led a team I'll apply|Led a team
+Until I've led a team I can't claim it|Led a team
+I need to have led a team first|Led a team
+I'd need to have led a team|Led a team
+Ask me again after I've led a team|Led a team
+I'll be able to say I led a team|Led a team
+Just waiting for the chance, then I lead a team|Led a team
+I am waiting to lead a team|Led a team
+I'm waiting for a chance to lead a team|Led a team
+Still waiting to lead a team|Led a team
+Given the chance I'd lead a team|Led a team
+give me the chance and i lead a team|Led a team
+I deserve to lead a team|Led a team
+I was promised I'd lead a team|Led a team
+I was promised to lead a team|Led a team
+I was told I'd lead a team|Led a team
+I was told i would lead a team|Led a team
+They told me I was going to lead a team|Led a team
+I was brought in to lead a team but it never happened|Led a team
+I was brought in to lead a team that never got hired|Led a team
+I was hired to lead a team but ended up solo|Led a team
+I was hired to lead a team, ended up solo|Led a team
+I was assigned to lead a team, then the project was cancelled|Led a team
+I was tasked to lead a team, it fell through|Led a team
+I was chosen to lead a team but turned it down|Led a team
+I was chosen to lead a team, turned it down|Led a team
+I was picked to lead a team but quit|Led a team
+My job was to lead a team but I never had one|Led a team
+My role was supposed to be leading a team|Led a team
+My role was meant to be leading a team|Led a team
+The role involves leading a team|Led a team
+The job involves managing a budget|Managed a budget
+The job includes managing a budget|Managed a budget
+This role includes managing a budget, right|Managed a budget
+The job is managing a budget|Managed a budget
+What does managing a budget mean|Managed a budget
+What counts as managing a budget|Managed a budget
+Does managing a budget mean owning it|Managed a budget
+does expensing pizza count as managing a budget|Managed a budget
+What do you mean by managing a budget|Managed a budget
+What do you mean by managing a budget?|Managed a budget
+I get asked about managing a budget a lot|Managed a budget
+I keep getting asked about managing a budget|Managed a budget
+Nobody ever asked me about managing a budget|Managed a budget
+I applied for managing a budget|Managed a budget
+I'm bad at managing a budget|Managed a budget
+I'm good at managing a budget|Managed a budget
+I hate managing a budget|Managed a budget
+I'm scared of managing a budget|Managed a budget
+I know a bit about managing a budget|Managed a budget
+I understand managing a budget|Managed a budget
+I'm familiar with managing a budget|Managed a budget
+I was around people managing a budget|Managed a budget
+I worked with people managing a budget|Managed a budget
+I sat next to the person managing the budget|Managed the budget
+I supported the person managing the budget|Managed the budget
+I practiced managing a budget in a class|Managed a budget
+A simulation of managing a budget in class|Managed a budget
+In a course we pretended we managed a budget|Managed a budget
+no team no budget|Managed a team budget
