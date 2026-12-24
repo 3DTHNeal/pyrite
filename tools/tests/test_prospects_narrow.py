@@ -96,7 +96,7 @@ FILTERS = """() => { const seen = (id) => Boolean(document.getElementById(id).ge
   const top = (el) => Math.round(el.getBoundingClientRect().top);
   return { first: top(document.querySelector("#radar tbody tr[data-id]")), fold: document.querySelector("#radar-limits summary").innerText.trim(),
     line: Math.abs(top(document.querySelector("#radar-sort")) - top(document.querySelector("#radar-limits summary"))) < 6,
-    shown: ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
+    shown: ["radar-search", "radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", "radar-min-score"].filter(seen),
     note: document.querySelector(".radar-note").checkVisibility(), order: [...document.querySelectorAll("#view-radar :is(input, select, summary)")]
       .filter((el) => el.checkVisibility() && !el.closest("table")).map((el) => el.id || el.tagName),
     page: document.documentElement.scrollWidth - innerWidth }; }"""
@@ -130,7 +130,7 @@ class Filters(Seeded):
             page.click("#radar-limits-clear")
             return opened, two, page.evaluate(FILTERS), page.input_value("#radar-show")
         opened, two, cleared, listing = self.filters(steps)
-        self.assertEqual(opened["order"][:6], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-place", "radar-show"])
+        self.assertEqual(opened["order"][:7], ["radar-search", "radar-sort", "SUMMARY", "radar-track", "radar-manages", "radar-place", "radar-show"])
         self.assertTrue(opened["line"])  # Opening it leaves Sort and the fold's own line where they were.
         self.assertEqual((opened["note"], opened["page"]), (True, 0))
         self.assertEqual((two["fold"], cleared["fold"], listing), ("Filters (2)", "Filters", ""))
@@ -148,7 +148,7 @@ class Filters(Seeded):
             page.wait_for_timeout(200)
             return wide, narrow, page.evaluate(FILTERS)
         wide, narrow, again = self.filters(steps, 1280)
-        self.assertEqual(wide["order"][:6], ["radar-search", "radar-track", "radar-place", "radar-show", "radar-sort", "SUMMARY"])
+        self.assertEqual(wide["order"][:7], ["radar-search", "radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", "SUMMARY"])
         self.assertEqual((wide["fold"], wide["note"]), ("Filters: score 10+", True))
         self.assertEqual(narrow["fold"], "Filters (1)")
         self.assertEqual(again, wide)

@@ -1418,11 +1418,16 @@ const RADAR_SHOWS = {
   dealbreaker: (j) => (j.dealbreakers || []).length && !j.priority,
 };
 
+// What a job manages, by manages.py's word for it. A track is a subject, so it holds engineers and their managers alike.
+const MANAGES = { own: "Individual contributor", people: "People manager", work: "Product or other manager" };
+// Said under the track for a manager's job alone: most are an individual contributor's, and a line on every row says nothing.
+const managesTag = (j) => (j.manages && j.manages !== "own" ? MANAGES[j.manages] : "");
+
 // The Prospects filters that set a bar a posting has to clear. They hide, never drop: Show the filtered out lists
 // what they leave out, each with why.
 const RADAR_LIMITS = ["radar-min-score", "radar-min-priority", "radar-min-pay", "radar-max-miles", "radar-hide-places"];
 // The Prospects filters you last used, kept in this browser only. Storage can be switched off, so a failed read or write is ignored.
-const RADAR_FILTERS = ["radar-track", "radar-place", "radar-show", "radar-sort", ...RADAR_LIMITS];
+const RADAR_FILTERS = ["radar-track", "radar-manages", "radar-place", "radar-show", "radar-sort", ...RADAR_LIMITS];
 const RADAR_STORE = "pyrite.radar-filters";
 // Whether the table lists the postings the limits hide, in place of the ones they let through. Never remembered.
 let radarOut = false;
@@ -1537,12 +1542,12 @@ function saveRadarFilters() {
 }
 
 // The filters that leave postings out, with the word the count line uses for each. Sorting hides nothing.
-const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-place", "location"], ["radar-show", "listing"]];
+const RADAR_NARROWING = [["radar-search", "search"], ["radar-track", "track"], ["radar-manages", "role"], ["radar-place", "location"], ["radar-show", "listing"]];
 
-// On a phone the filters are one fold beside Sort, with the filters by track, location and listing and the line on
+// On a phone the filters are one fold beside Sort, with the filters by track, IC or manager, location and listing and the line on
 // Priority in it too, so the first job isn't two-thirds of a screen down (#691). Moved rather than drawn twice, so each
 // box keeps its value and what listens to it.
-const RADAR_PICKS = ["radar-track", "radar-place", "radar-show"];
+const RADAR_PICKS = ["radar-track", "radar-manages", "radar-place", "radar-show"];
 const radarNarrow = matchMedia("(max-width: 640px)");
 function placeRadarFilters() {
   const narrow = radarNarrow.matches;
@@ -1585,10 +1590,12 @@ function renderRadar() {
   trackSel.value = tracks.includes(picked) ? picked : "";
 
   const query = searchText($("radar-search").value.trim());
+  const manages = $("radar-manages").value;
   const place = $("radar-place").value;
   const prospects = state.jobs.filter((j) => j.status === "new");
   const narrowed = prospects.filter((j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
     && (!trackSel.value || j.track === trackSel.value)
+    && (!manages || j.manages === manages)
     && (!place || j.location_kind === place)
     && RADAR_SHOWS[$("radar-show").value](j));
   // The limits split what the filters above leave into what they let through and what they hide, with why.
@@ -1680,11 +1687,11 @@ function renderRadar() {
         // In a narrow frame the track, the signals and the age fold in under the title, so the pinned buttons never
         // cover them. Only one copy of each shows at a time.
         h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.seen ? null : "You haven't opened this one yet" }, j.title),
-          h("span", { class: "fold-track muted" }, j.track),
+          h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),
         h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location)), milesTag(j)),
-        h("td", { class: "col-track" }, j.track),
+        h("td", { class: "col-track" }, j.track, managesTag(j) ? h("small", { class: "manages muted" }, managesTag(j)) : null),
         payCell(j.comp),
         h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
         h("td", { class: "col-signals" }, signals(j, "signals")),
@@ -5668,7 +5675,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     $("drawer").scrollTop = 0;
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : statusName(job.status);
   const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
-    ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
+    ["Track", job.track], ["IC or manager", MANAGES[job.manages]], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],
