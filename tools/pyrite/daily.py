@@ -24,6 +24,7 @@ from . import (
     dealbreakers,
     discover,
     drafthold,
+    findings,
     keepdraft,
     myroles,
     outcomes,
@@ -368,12 +369,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
             return get_job(conn, job_id)["status"] != "needs_fix"
         if checks.unfixable(report):
             return False  # Not something a rewrite can fix, such as a failed build.
-        feedback = "\n".join(f"- {error}" for error in report["errors"])
-        # A title warning doesn't block, but a rewrite is a chance to say whose the title is (adv-warnings).
-        unsure = checks.title_warnings(report)
-        if unsure:
-            feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                         "title the record holds, or say plainly whose it is:\n" + "\n".join(f"- {warning}" for warning in unsure))
+        feedback = findings.feedback(report)
     return False
 
 
@@ -401,7 +397,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
     failure: Exception | None = None
     added: list[str] = []
     try:
-        text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish="\n".join(f"- {ask}" for ask in asks))
+        text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish=findings.requests(asks))
         say("clearing the assay's warnings")
         _ask(conn, job_id, "tailor", cmd, text, deadline)
         keepdraft.writes(ROOT / folder)

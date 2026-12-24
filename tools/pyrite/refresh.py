@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, keepdraft, myroles, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, myroles, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, not_put_back, polish_undone, put_back, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -348,9 +348,10 @@ def _your_line(ask: str) -> str:
             f"> {ask}\n")
 
 
-def prompt(job, folder: str, feedback: str = "", polish: str = "", unusable: bool = False, which: str = RESUME_KIND,
+def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str = "", which: str = RESUME_KIND,
            ask: str = "", cfg: dict[str, Any] | None = None) -> str:
-    """The instructions and the files. `feedback` is the checker's errors, or with `unusable`, why the last answer was no use."""
+    """The instructions and the files. `feedback` is what blocked the last draft checked, and `missing` why the
+    answer after it couldn't be used. With both, the last try is told both (#874)."""
     kind = KINDS[which]
     if which == AGAIN_KIND:
         text = _again_text(folder, cfg)
@@ -371,9 +372,10 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", unusable: boo
     text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     if ask:
         text += _your_line(ask)
+    if missing:
+        text += f"\nYour last answer couldn't be used:\n- {missing}\n"
     if feedback:
-        heading = "Your last answer couldn't be used:" if unusable else "The fact checker blocked your last draft. Fix the draft:"
-        text += f"\n{heading}\n{feedback if unusable else claude_code.quoted(feedback)}\n"
+        text += f"\nThe fact checker blocked your last draft. Fix the draft:\n{claude_code.quoted(feedback)}\n"
     if polish:
         text += f"\n{checks.POLISH_ASK}\n{claude_code.quoted(polish)}\n"
     if which == AGAIN_KIND:
@@ -399,7 +401,8 @@ def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: 
     answer = claude_code.ask(conn, job_id, kind.usage, command(claude, cfg), text, ROOT, deadline - time.monotonic(), TIME_LIMIT_MINUTES)
     try:
         found, summary = claude_code.documents(answer, kind.required, tuple(name for name in changes(which, cfg) if name != kind.required))
-        missing = [name for name in wanted(which, cfg) if name not in found]
+        # The notes are yours, not the employer's, so a draft handed back without them is still checked (#874).
+        missing = [name for name in wanted(which, cfg) if name not in found and name != NOTES]
         if missing:
             said = " ".join(answer.split())
             raise NoDocument(f"Claude didn't hand back {' or '.join(missing)}, so nothing was saved. Its answer began: {said[:160]}")
@@ -448,7 +451,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
                  left: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept) -> None:
     why = "wasn't kept"
     try:
-        text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
+        text = prompt(get_job(conn, job_id), folder, polish=findings.requests(asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
         left.update(_on_disk(ROOT / folder, left))
@@ -481,18 +484,18 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
     # new letter. A resume that blocks only now, for a change to your sources since its pass, isn't the letter's doing,
     # and a ready draft isn't left blocked by a letter refresh (r4 adversarial 2).
     resume_blocked = resume_blocks(get_job(conn, job_id))
-    feedback = ""
+    feedback, last_said, lacked = "", "", ""
     missing: NoDocument | None = None
     for _ in range(ATTEMPTS):
         job = get_job(conn, job_id)
-        text = prompt(job, folder, feedback, unusable=missing is not None, which=which, ask=ask, cfg=cfg)
+        text = prompt(job, folder, feedback, missing=lacked if missing else "", which=which, ask=ask, cfg=cfg)
         try:
             summary = _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         except NoDocument as err:
             missing = err
             names = wanted(which, cfg)
-            lacked = f"no {names[0]} block" if len(names) == 1 else f"not all of {', '.join(names)}, each in a block of its own"
-            feedback = f"- Your answer had {lacked}, so nothing was saved. Hand back the whole of each, as the end of these instructions says."
+            had = f"no {names[0]} block" if len(names) == 1 else f"not all of {', '.join(names)}, each in a block of its own"
+            lacked = f"Your answer had {had}, so nothing was saved. Hand back the whole of each, as the end of these instructions says."
             continue
         missing = None
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
@@ -515,14 +518,10 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
                     return summary
                 raise RefreshFailed("The new cover letter passes the assay's checks of the letter, but the resume no longer "
                                     "passes, which a new letter can't fix: " + "; ".join(resume_findings(report)))
-        feedback = "\n".join(f"- {error}" for error in errors)
-        unsure = checks.title_warnings(report)
-        if unsure:  # A title warning doesn't block, but a rewrite is a chance to say whose it is (adv-warnings).
-            feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                         "title the record holds, or say plainly whose it is:\n" + "\n".join(f"- {warning}" for warning in unsure))
+        feedback, last_said = findings.feedback(report, errors), findings.listed(errors, report)
     if missing:
         raise RefreshFailed(f"{missing} It was asked {ATTEMPTS} times.")
-    raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries: {feedback}")
+    raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries: {last_said}")
 
 
 def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:

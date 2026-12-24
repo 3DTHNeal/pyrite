@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, keepdraft, pipeline, runnotes, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 
@@ -318,11 +318,7 @@ def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, cla
                 report = finish(cfg, rel, str(pitch).strip())
             if report["ok"] or checks.unfixable(report):
                 break
-            feedback = "\n".join(f"- {error}" for error in report["errors"])
-            unsure = checks.title_warnings(report)
-            if unsure:
-                feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                             "title the record holds:\n" + "\n".join(f"- {warning}" for warning in unsure))
+            feedback = findings.feedback(report)
     return {"folder": rel, "lean": lean, "ok": bool(report["ok"]), "errors": report.get("errors") or [],
             "warnings": report.get("warnings") or []}
 
