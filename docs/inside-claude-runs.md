@@ -22,6 +22,7 @@ Each kind of run gets a different, fixed set of powers:
 | Facts for a first note | [`outreach.py`](../tools/pyrite/outreach.py) | none | an empty temporary folder | up to two numbers from a list of your fact lines, which the code copies in |
 | Import facts, Interview me | [`factsuggest.py`](../tools/pyrite/factsuggest.py) | none | an empty temporary folder | JSON suggestions, each vetted against its quote |
 | My roles, Suggest picks | [`myroles.py`](../tools/pyrite/myroles.py) | none | an empty temporary folder | numbers from a list of your facts, each with a reason, shown and never saved |
+| Gaps to answer, Work with my agent | [`gapchat.py`](../tools/pyrite/gapchat.py) | none | an empty temporary folder | a message and JSON proposals, each vetted against your own messages, shown and never saved |
 | AI usage review | [`aiusage_review.py`](../tools/pyrite/aiusage_review.py) | none | an empty temporary folder | the review in the closing message, each line checked against the evidence before it's kept |
 | Skill ages, employer research, outlooks and other web research | `ask_web()` in [`outlook.py`](../tools/pyrite/outlook.py) | WebSearch, WebFetch | an empty temporary folder | an answer whose sources are checked against the pages it came across |
 | Checking mail | [`mail.py`](../tools/pyrite/mail.py) | ToolSearch, allowed only two Gmail reading tools | the workspace | a JSON list of messages ([How mail checking works](inside-mail.md)) |
@@ -89,7 +90,7 @@ The workspace's own `.claude/settings.json` is still read under `--setting-sourc
 
 A writing run goes further. `own_folder_only()` writes a temporary settings file, passed with `--settings` and deleted afterwards, that denies reads of every top-level entry in the workspace except `applications/`, and every folder in `applications/` except this job's (`other_reads()`). Without it, a posting could ask Claude to read another application's notes and name in a letter the other companies you're talking to. The rules go in a file because there's one for every other application, and on Windows `claude.cmd` runs through `cmd.exe`, whose command line holds 8,191 characters at most.
 
-Runs that need nothing from the workspace don't start in it. `factsuggest.suggest()`, `myroles.suggest()`, `ask_web()` and the model-name check in `model_problem()` each run in a new empty temporary folder, so Claude Code picks up no `CLAUDE.md` and no git history. The workspace's history names the employers you've applied to, and a page a web run reads could ask for them in a link.
+Runs that need nothing from the workspace don't start in it. `factsuggest.suggest()`, `myroles.suggest()`, `gapchat.chat()`, `ask_web()` and the model-name check in `model_problem()` each run in a new empty temporary folder, so Claude Code picks up no `CLAUDE.md` and no git history. The workspace's history names the employers you've applied to, and a page a web run reads could ask for them in a link.
 
 ## When the profile changes mid-run
 
@@ -138,6 +139,7 @@ Stopping a run stops Claude too. `stop_on_signals()` in [`cli.py`](../tools/pyri
 | A refresh, prep or answers run | 20 minutes | `TIME_LIMIT_MINUTES` in each module |
 | Import facts, Interview me | 5 minutes | `factsuggest.TIME_LIMIT_MINUTES` |
 | Suggest picks | 5 minutes | `myroles.TIME_LIMIT_MINUTES` |
+| Gaps to answer, each message | 5 minutes | `gapchat.TIME_LIMIT_MINUTES` |
 | The AI usage review | 20 minutes | `aiusage_review.TIME_LIMIT_MINUTES` |
 | Claude calls in a daily run or batch, and in the last 7 days | off unless you set them | `max_calls` and `max_calls_week` under `[run]`, held by `calllimit.Budget` |
 

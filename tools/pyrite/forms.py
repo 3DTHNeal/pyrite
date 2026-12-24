@@ -18,3 +18,11 @@ def one_line(value, what: str, bullet: bool = False) -> str:
     if len(text.splitlines()) > 1:  # The breaks above ASCII too, such as U+2028, which end a line where the file is read.
         raise ValueError(f"{what} can't hold a line break or control characters.")
     return BULLET.sub("", text).strip() if bullet else text
+
+
+def outside_comments(text: str, what: str) -> str:
+    """Text for a line of facts.md, refused with a comment mark in it. One would put the lines after it, up to the end of
+    the next note, out of the assay's sight: facts, and what's never to be used."""
+    if "<!--" in text or "-->" in text:
+        raise ValueError(f"{what} can't hold <!-- or -->, which would hide the rest of the file from the assay.")
+    return text

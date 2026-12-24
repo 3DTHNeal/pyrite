@@ -52,6 +52,8 @@ SENDS: dict[str, str] = {
     "fact_interview": "what you say the interview is about, your answers, and your fact bank",
     "role_picks": ("the role's name and title words, your fact bank's lines about your work and your education, and up to 5 recent "
                    "postings for that kind of role"),
+    "gap_chat": ("the chat so far, the gaps you chose with what your drafts' notes say of them and how you've sized them, your "
+                 "fact bank's lines about your work, and what it lists under Unsupported"),
     "outlook": (f"the industry's name and codes, the metro area, state and country you set, the employers you follow in "
                 f"it, and the official numbers. {WEB}"),
     "culture": f"the employer's name, the job's title and the posting's link, and nothing about you. {WEB}",
