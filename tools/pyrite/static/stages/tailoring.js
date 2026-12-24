@@ -94,6 +94,7 @@ function tailoringLeftWhy(job) {
     return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or tailor it anyway.`;
   }
   if (job.queue_skip === "edited") return "You edited this one, so the daily run leaves it to you.";
+  if (job.queue_skip === "check") return "The fact check was updated, so the daily run leaves it until it's been checked again.";
   if (job.queue_skip === "build") {
     return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you, even if you picked it. "
       + "Fix what the message says, then Check again. To have Claude rewrite it anyway, use Tailor this one first.";

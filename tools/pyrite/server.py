@@ -465,6 +465,8 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
     if job.get("queue_skip") == "edited":
         # The run won't write over an edit of yours (#569).
         return _joined(job["blocked_step"], "The daily run leaves your edit alone.")
+    if job.get("queue_skip") == "check":
+        return _joined(job["blocked_step"], "The fact check was updated, so the daily run leaves it until it's been checked again.")
     if job.get("fix_attempts", 0) >= fix_limit:
         return _joined(job["blocked_step"], "The daily run has stopped retrying it.")
     return job["blocked_step"]
@@ -1029,10 +1031,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
-    # place says why: "edited", "stuck", "expired", "build" or "dealbreaker".
+    # place says why: "edited", "stuck", "expired", "build", "dealbreaker" or "check".
     in_line = [j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
-    line, left = tailor_line(in_line, cfg, tries, edited=edited)
+    line, left = tailor_line(in_line, cfg, tries, edited=edited, unchecked=recheck.waiting(conn, cfg))
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:
         job["queue_place"] = place.get(job["id"])

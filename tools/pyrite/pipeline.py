@@ -15,7 +15,7 @@ from typing import Any
 
 from assay import seal
 
-from . import blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store, util
+from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -157,7 +157,9 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
     edited = edited_by_hand(conn, waiting)
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), edited=edited)
+    from . import recheck  # Here, since it's built on this module.
+
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), edited=edited, unchecked=recheck.waiting(conn, cfg))
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
@@ -191,7 +193,8 @@ def written_last(job: dict[str, Any], run_cfg: dict[str, Any]) -> str | None:
 
 
 def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
-                edited: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
+                edited: set[int] | frozenset[int] = frozenset(),
+                unchecked: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits
     before good, then the best of the rest, and after all of those the ones written_last() names, in the same order among
@@ -199,10 +202,11 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
     that still holds an edit you made by hand, which a run would write over (#569); "build", a draft whose documents
     couldn't be built, which no rewrite fixes (#406), until you ask for it again after that failure (#428); "expired", a
-    firm deadline that has passed, which waits for the sweep to pass on it; or "dealbreaker", one of yours under
-    [dealbreakers]. A job you picked is never left out for either of the last two, and one you added isn't for its
-    deadline (#539). The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor
-    these now takes them all."""
+    firm deadline that has passed, which waits for the sweep to pass on it; "dealbreaker", one of yours under
+    [dealbreakers]; or "check", a blocked draft in `unchecked`, one an update to the fact check may pass as it stands, which
+    is checked again before a run spends a Claude call on writing it anew (#895). A job you picked is never left out for a
+    deadline or a dealbreaker, and one you added isn't for its deadline (#539). The daily run takes the first
+    `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes them all."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
@@ -218,6 +222,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             left[job["id"]] = "expired"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"
+        elif job["id"] in unchecked:
+            left[job["id"]] = "check"
         else:
             line.append(job)
     line.sort(key=lambda j: (-j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not j["decide_soon"],
@@ -643,6 +649,36 @@ def not_put_back(refused: list[str]) -> str:
 JUDGED_BY = ("company", "title", "description", "source_key", "source_id", "app_folder")
 
 
+# Under this, a blocked verdict keeps what it was given on: the draft's files and built documents, the sources, rules and
+# checker, and the posting (#895). It's apart from a pass's `checked` and `checked_sources`, which say a draft may be sent.
+JUDGED_ON = "judged_on"
+
+
+def posting_digest(job) -> str:
+    """A hash of what a verdict reads of a job besides its folder and the sources."""
+    posting = job["description"] or checks.saved_posting(store.ROOT / job["app_folder"])
+    return seal.value_digest([job[key] or "" for key in JUDGED_BY if key != "description"] + [posting])
+
+
+def _judged_on(cfg: dict[str, Any], job) -> dict[str, Any]:
+    """What a check of a draft is about to read, for JUDGED_ON. Taken before the check, so a file saved while it runs shows
+    as changed since, rather than as one the check read."""
+    folder = store.ROOT / job["app_folder"]
+    sources = checks.source_fingerprints(cfg)
+    if checks.review_called_for(job["title"], job["description"] or checks.saved_posting(folder)):
+        items = aiusage.fact_items(cfg, store.ROOT)
+        if items:
+            sources[checks.AI_REVIEW_KEY] = aiusage.lines_digest(items)
+    return {"files": _files_now(folder), "sources": sources, "posting": posting_digest(job)}
+
+
+def _files_now(folder: Path, drafts: bool = True) -> dict[str, str]:
+    """The hash of each document built in a draft's folder, and of each draft too unless `drafts` is False."""
+    names = [path.name for path in folder.iterdir() if path.is_file() and checks._built(path)] if folder.is_dir() else []
+    prints = {name: seal.file_digest(folder / name) for name in [*(checks.DRAFT_LABELS if drafts else ()), *names]}
+    return {name: found for name, found in prints.items() if found}
+
+
 def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any]:
     """The verdict on a draft just put back. `was` is the job's row from before the run. When it had passed, and every
     file, source and rule is as that pass covered it, the pass is still the verdict, so it comes back as it was and
@@ -664,16 +700,22 @@ def polish_undone(why: str, what: str, back: dict[str, Any]) -> str:
     return f"A pass to clear the assay's warnings {why}, {said}"[:store.FINDINGS_KEPT]
 
 
+# What the timeline says of a draft that passed once it was written.
+TAILORED = "Tailored and passed the assay"
+
+
 def collect_files(folder: Path) -> list[str]:
     wanted = [p for p in sorted(folder.iterdir()) if p.suffix in (".pdf", ".docx", ".txt", ".md")]
     # Forward slashes on every system, since the dashboard builds its document links from these.
     return [p.relative_to(store.ROOT).as_posix() for p in wanted]
 
 
-def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True) -> dict[str, Any]:
+def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True,
+               passed: str = TAILORED) -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
     a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
-    as when you confirm one of its lines as honest: that's no attempt at the draft. The caller holds the draft
+    as when you confirm one of its lines as honest: that's no attempt at the draft. `passed` is what the timeline says of
+    a pass that makes the draft ready. The caller holds the draft
     (drafthold), so nothing else writes it or keeps it as sent while it's built (#645)."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
@@ -684,6 +726,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
 
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
+    judged = _judged_on(cfg, job)
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                       job["source_key"], job["source_id"], rebuilding=True, sent=False)
     if report["ok"]:
@@ -716,7 +759,9 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = edited_since(report, checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                                                    job["source_key"], job["source_id"], sent=False))
-    if not _keep_verdict(conn, job_id, folder, report, count_try):
+        # The build may have written the documents again, and those are its own, not an edit of yours.
+        judged["files"] = {name: found for name, found in judged["files"].items() if name in checks.DRAFT_LABELS} | _files_now(folder, drafts=False)
+    if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed):
         return _frozen(get_job(conn, job_id))
     return report
 
@@ -739,10 +784,12 @@ def _frozen(job) -> dict[str, Any]:
 
 
 def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count_try: bool = True,
-                  still: Callable[[Any], bool] = lambda job: True) -> bool:
+                  still: Callable[[Any], bool] = lambda job: True, judged: dict[str, Any] | None = None,
+                  passed: str = TAILORED) -> bool:
     """Record a check's verdict, with when it was made, and move the job to match: a pass makes a draft ready, and a
     draft that was ready and no longer passes isn't. A blocked draft that fails again logs one more failed try
-    (store.fix_attempts), unless `count_try` is False.
+    (store.fix_attempts), unless `count_try` is False. A block keeps what it was given on, `judged`, so an update to the
+    fact check can tell which blocked drafts are as they were (recheck.py), and `passed` is what the timeline says of a pass.
 
     The job is read again first, since a build takes most of a minute with Word: one recorded as sent meanwhile isn't
     moved and keeps the verdict it was sent with (#645), and nor is one `still` says no to. Returns whether it was kept."""
@@ -756,16 +803,17 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
     report["checked_at"] = report.get("checked_at") or store.now()
+    kept = {**report, JUDGED_ON: judged} if judged and not report["ok"] else report
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
-        (json.dumps(report), json.dumps(collect_files(folder)), job_id),
+        (json.dumps(kept), json.dumps(collect_files(folder)), job_id),
     )
     # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
     blocked.record(conn, job_id, report)
-    keep_facts(conn, (report.get("checked_sources") or {}).get(checks.FACTS_FILE))
+    keep_sources(conn, sources_of(kept))
     if report["ok"]:
         if status in ("new", "shortlisted", "needs_fix"):
-            set_status(conn, job_id, "ready", "Tailored and passed the assay")
+            set_status(conn, job_id, "ready", passed)
     elif status == "needs_fix" and not count_try:
         pass  # Still blocked, for what the new verdict says, with no try used.
     elif status in ("new", "shortlisted", "needs_fix", "ready"):
@@ -775,29 +823,43 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     return True
 
 
-# In `meta`, the text of each fact bank an unsent draft's pass was made against, by its hash, so an edit to facts.md made
-# outside the dashboard can be told from lines only added to it (recheck.py).
+# The sources that lines are only ever added to by a save that approves something, a fact or a term, each with where `meta`
+# keeps the text an unsent draft's verdict was given against, by its hash. So an edit to one can be told from lines only
+# added to it (recheck.py).
+TERMS_FILE = "profile/approved-terms.txt"
 FACTS_CHECKED = "facts_checked:"
+ADDED_TO = {checks.FACTS_FILE: FACTS_CHECKED, TERMS_FILE: "terms_checked:"}
 
 
-def keep_facts(conn, digest: str | None) -> None:
-    """Keep facts.md's text, if it's still the one with this hash, and drop those no pass is of any more."""
-    if digest and facts_checked(conn, digest) is None:
-        try:
-            text = (checks.ROOT / checks.FACTS_FILE).read_bytes()
-            if seal.digest(text) == digest:
-                store.set_meta(conn, FACTS_CHECKED + digest, text.decode("utf-8"))
-        except (OSError, UnicodeDecodeError):
-            pass
-    kept = {key for (key,) in conn.execute("SELECT key FROM meta WHERE key LIKE ?", (FACTS_CHECKED + "%",))}
-    if len(kept) > 1:
-        used = {(json.loads(result).get("checked_sources") or {}).get(checks.FACTS_FILE) for (result,) in
-                conn.execute("SELECT check_result FROM jobs WHERE applied_at IS NULL AND check_result != ''")}
-        conn.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in kept if key.removeprefix(FACTS_CHECKED) not in used])
+def sources_of(report: dict[str, Any]) -> dict[str, Any]:
+    """The hashes of what a verdict was judged against: a pass's, or a block's (JUDGED_ON), or {} for one from before
+    either kept them."""
+    return report.get("checked_sources") or (report.get(JUDGED_ON) or {}).get("sources") or {}
 
 
-def facts_checked(conn, digest: str) -> bytes | None:
-    text = store.get_meta(conn, FACTS_CHECKED + digest)
+def keep_sources(conn, prints: dict[str, Any]) -> None:
+    """Keep the text of each ADDED_TO source that's still the one with its hash in `prints`, and drop those no unsent
+    draft's verdict is of any more."""
+    kept = []
+    for rel, prefix in ADDED_TO.items():
+        digest = prints.get(rel)
+        if digest and source_checked(conn, rel, digest) is None:
+            try:
+                text = (checks.ROOT / rel).read_bytes()
+                if seal.digest(text) == digest:
+                    store.set_meta(conn, prefix + digest, text.decode("utf-8"))
+            except (OSError, UnicodeDecodeError):
+                pass
+        kept.append([key for (key,) in conn.execute("SELECT key FROM meta WHERE key LIKE ?", (prefix + "%",))])
+    if any(len(keys) > 1 for keys in kept):
+        verdicts = [sources_of(json.loads(result)) for (result,) in
+                    conn.execute("SELECT check_result FROM jobs WHERE applied_at IS NULL AND check_result != ''")]
+        used = {prefix + str(found.get(rel)) for found in verdicts for rel, prefix in ADDED_TO.items()}
+        conn.executemany("DELETE FROM meta WHERE key = ?", [(key,) for keys in kept for key in keys if key not in used])
+
+
+def source_checked(conn, rel: str, digest: str) -> bytes | None:
+    text = store.get_meta(conn, ADDED_TO[rel] + digest)
     return text.encode("utf-8") if text is not None else None
 
 
@@ -828,12 +890,13 @@ def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
     if not keepdraft.mend(conn, row["id"]):
         return None
     folder = store.ROOT / row["app_folder"]
+    judged = _judged_on(cfg, row)
     report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
                                       row["source_key"], row["source_id"], sent=False)
 
     def as_read(now) -> bool:
         return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])
-    return report if _keep_verdict(conn, row["id"], folder, report, still=as_read) else None
+    return report if _keep_verdict(conn, row["id"], folder, report, still=as_read, judged=judged) else None
 
 
 def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source: str = checks.FACTS_FILE,

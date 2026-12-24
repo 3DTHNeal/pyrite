@@ -1321,7 +1321,7 @@ const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, fl
 // and all of them are only in line when a run writes none. In the order the column counts them.
 const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Held back", "Left to you",
   "Stopped retrying", "Deadline passed"];
-const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", stuck: "Stopped retrying",
+const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", check: "In line", stuck: "Stopped retrying",
   expired: "Deadline passed" };
 // What Tailor this one first is called on a job with no line to be first in: one your dealbreakers or its passed deadline
 // hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
