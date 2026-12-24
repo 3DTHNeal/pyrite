@@ -4,9 +4,9 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -79,6 +79,12 @@ LEFT_OUT_VERSION = "left_out_version"
 # "limit_cut", a try your limit left for the next run, and a posting Claude gave no clear verdict on or had no text of.
 UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
                      "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
+
+
+# How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
+# the day, how many were asked for in it, the last one, and when this began.
+TEXTS_A_DAY = 25
+TEXTS_READ = "texts_read"
 
 
 def dedupe_key(company: str, title: str, description: str) -> str:
@@ -563,12 +569,12 @@ def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, An
 
 
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
-               open_ids: list[str] | None = None) -> dict[str, Any]:
+               open_ids: list[str] | None = None, textless: Iterable[str] = ()) -> dict[str, Any]:
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
     company = _company(ident, spec)
     result: dict[str, Any] = {"source_key": source_key, "company": company, "postings": [], "seen": [], "dates": {}, "error": "",
-                              "complete": True, "closed": [], "live": [], "near_whole": True}
+                              "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}}
     # One entry written the wrong way fails only its own source, saying how to write it.
     result["error"] = watch_problem(kind, ident, spec)
     if result["error"]:
@@ -605,6 +611,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                     except Exception:
                         pass  # Retried on the next sweep, since it was never recorded as rejected.
             result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
+            result["texts"] = _read_texts(textless, lambda path: sources.workday_detail(spec, company, path), deadline)
             return result
 
         postings = _read_feed(kind, ident, spec, company)
@@ -626,9 +633,26 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                     result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
                     pass  # Retried on the next sweep.
+        listed = {posting.source_id: posting for posting in postings}
+
+        def read(source_id: str) -> sources.Posting:
+            whole = bool(listed[source_id].description) or kind not in sources.DETAILS
+            return listed[source_id] if whole else getattr(sources, sources.DETAILS[kind])(ident, company, source_id)
+        result["texts"] = _read_texts([source_id for source_id in textless if source_id in listed], read, deadline)
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.
         result["error"] = f"{type(err).__name__}: {err}"[:300]
     return result
+
+
+def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting], deadline: float) -> dict[str, sources.Posting]:
+    """The postings of jobs stored with no text, read again."""
+    found = {}
+    for source_id in source_ids:
+        if time.monotonic() > deadline:
+            break
+        with suppress(Exception):  # Asked for again another day.
+            found[source_id] = read(source_id)
+    return found
 
 
 # The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
@@ -665,9 +689,11 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         known: dict[str, set[str]] = {}
         for row in known_rows:
             known.setdefault(row["source_key"], set()).add(row["source_id"])
+        textless, unread = _without_text(conn, cfg, {f"{kind}:{ident}" for kind, ident, _ in boards}, started)
         rejected: dict[str, set[str]] = {}
         for row in conn.execute("SELECT source_key, source_id FROM rejected"):
-            rejected.setdefault(row["source_key"], set()).add(row["source_id"])
+            if row["source_id"] not in unread.get(row["source_key"], ()):
+                rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
         # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
         open_ids: dict[str, list[str]] = {}
@@ -708,6 +734,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                     rejected.get(f"{item[0]}:{item[1]}", set()),
                     deadline,
                     open_ids.get(f"{item[0]}:{item[1]}", []),
+                    textless.get(f"{item[0]}:{item[1]}", ()),
                 )
                 for item in items
             ]
@@ -839,6 +866,55 @@ def _read_untitled_again(conn, boards: set[str]) -> dict[str, set[str]]:
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(board, source_id) for board, ids in found.items() for source_id in ids])
     return found
+
+
+def _today() -> str:
+    return date.today().isoformat()
+
+
+def _without_text(conn, cfg: dict[str, Any], boards: set[str], started: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """The postings on these boards whose text this pan should ask for, by board: of the prospects stored without it, and
+    of those left out for the score they got without it. Until #750 a board's remote role under a far town was judged by
+    its title alone. Each is asked for until it's read once, TEXTS_A_DAY at most, in turn, so one that can't be read
+    doesn't hold up the rest. One you've sent keeps the record it was sent with."""
+    kept = json.loads(get_meta(conn, TEXTS_READ) or "{}")
+    since = kept.get("since") or started
+    used = kept.get("used", 0) if kept.get("day") == _today() else 0
+    waiting = [("job", row["source_key"], row["source_id"]) for row in conn.execute(
+        "SELECT jobs.source_key, jobs.source_id FROM jobs JOIN listings USING (source_key, source_id) "
+        f"WHERE TRIM(jobs.description) = '' AND jobs.posting_closed_at IS NULL AND listings.read_at IS NULL "
+        f"AND (jobs.status IN ({','.join('?' * len(NOT_SENT))}) OR jobs.left_out IS NOT NULL)", NOT_SENT)]
+    judged = _gate_cfg(cfg)
+    for row in conn.execute("SELECT * FROM rejected WHERE reason = 'score' AND workplace != '' AND ts < ?", (since,)):
+        place = (row["title"] or "", row["location"] or "", judged)
+        if (row["source_key"].partition(":")[0] in sources.DETAILS and _is_candidate(*place, row["workplace"], row["company"] or "")
+                and not _is_candidate(*place, "", row["company"] or "")):
+            waiting.append(("rejected", row["source_key"], row["source_id"]))
+    last = tuple(kept.get("last") or ())
+    waiting = sorted((found for found in waiting if found[1] in boards), key=lambda found: (found <= last, found))
+    asked = waiting[:max(0, TEXTS_A_DAY - used)]
+    set_meta(conn, TEXTS_READ, json.dumps({"since": since, "day": _today(), "used": used + len(asked),
+                                          "last": asked[-1] if asked else list(last)}))
+    conn.commit()
+    by_board: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
+    for kind, key, source_id in asked:
+        by_board[kind == "rejected"].setdefault(key, []).append(source_id)
+    return by_board
+
+
+def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts: str) -> None:
+    """Give a job stored with no text the one its board has now, and judge a prospect with it."""
+    conn.execute("UPDATE listings SET read_at = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
+    if not posting.description.strip():
+        return
+    changed = conn.execute(
+        "UPDATE jobs SET description = ?, comp = COALESCE(NULLIF(comp, ''), ?), dedupe_key = ? WHERE source_key = ? AND source_id = ? "
+        f"AND TRIM(description) = '' AND (status IN ({','.join('?' * len(NOT_SENT))}) OR left_out IS NOT NULL)",
+        (posting.description, posting.comp, dedupe_key(posting.company, posting.title, posting.description), key, source_id,
+         *NOT_SENT)).rowcount
+    row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
+    if changed and row:
+        _judge_again(conn, row, cfg)
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:
@@ -1030,6 +1106,12 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
         conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
         conn.execute("UPDATE jobs SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     _note_redates(conn, result, cfg, ts, stats)
+
+    for source_id, posting in result.get("texts", {}).items():
+        _take_text(conn, key, source_id, posting, cfg, ts)
+    # One left out before that was read again is judged as a new one.
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
+                     [(key, posting.source_id) for posting in result["postings"]])
 
     # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
     for posting in result["postings"]:
@@ -1317,7 +1399,7 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
     if posting.description.strip():
         fingerprint = dedupe_key(posting.company, posting.title, posting.description)
-        board_text = None if _same_text(posting.description, row["description"] or "") else posting.description
+        board_text = None if not row["description"] or _same_text(posting.description, row["description"]) else posting.description
         conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
     _fill_in(conn, get_job(conn, row["id"]), cfg)
 
@@ -1328,10 +1410,11 @@ def _text(row) -> str:
 
 
 def _same_text(one: str, other: str) -> bool:
-    """Whether two descriptions share nearly all their vocabulary. With one of them empty there's nothing to compare."""
+    """Whether two descriptions share nearly all their vocabulary. With one of them empty nothing says they're the same: a
+    wrong join is silent, and nothing undoes it (#750)."""
     words, others = set(re.findall(r"\w+", one.lower())), set(re.findall(r"\w+", other.lower()))
     if not words or not others:
-        return True
+        return False
     return len(words & others) / len(words | others) >= NEAR_TWIN_OVERLAP
 
 

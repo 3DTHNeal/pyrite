@@ -1381,14 +1381,14 @@ class Reposts(Discovery):
         self.assertEqual((stats["redated"], self.job()["redates"]), (1, 1))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0], 1)
 
-    def test_a_posting_with_no_text_is_the_same_job_as_its_twin_with_none(self):
-        # With nothing to compare, the same company and title with the same (empty) opening text is one job.
+    def test_a_posting_with_no_text_is_never_the_same_job_as_its_twin_with_none(self):
+        # With nothing to compare, nothing says the same company and title is one job, and a wrong join can't be undone (#750).
         with mock.patch.object(sources, "greenhouse_detail", side_effect=lambda board, company, job_id: self.posting(job_id, desc="")):
             self.first_sweep(self.posting("1", desc=""))
             stub_feed(None, [self.posting("2", desc="")])
             stats = self.sweep()
-        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+        self.assertEqual((stats["new"], stats["reposted"]), (1, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 2)
 
     def test_rescore_leaves_out_a_job_with_its_listings_kept(self):
         self.first_sweep(self.posting("1"))
