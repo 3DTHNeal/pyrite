@@ -184,4 +184,6 @@ On top of that copy, `support.py`:
 - gives each test in its `Base` class a fresh database in a temporary folder, through the same `store.connect()` the code uses;
 - fails the run if any file, socket or database is left open, and gives each test a time limit (`PYRITE_TEST_LIMIT`, 300 seconds unless set), past which every thread's stack is printed, so a hung test names itself.
 
+[`realistic.py`](../tools/tests/realistic.py) invents a whole search, a few hundred postings as messy as real ones and what somebody did about them, and `test_realistic.py` checks what must hold over all of it. `CONTRIBUTING.md` says how to make one to look at.
+
 Other tests use fakes for the rest of the world: a local web server for `net.py` and a fake IMAP server that refuses writes. `test_assay_core.py` fails if the mirrored [`tools/assay`](../tools/assay/) package is edited here rather than in Drillcore, and `test_drillcore_core.py` does the same for the mirrored [`tools/drillcore`](../tools/drillcore/), which is tested in its own repository and left out of coverage here. CI runs the suite on Linux and Windows, and fails if coverage drops below the `fail_under` floor in `pyproject.toml` (86%).
