@@ -601,8 +601,35 @@ def _clean_markup(line: str) -> str:
     return re.sub(r"^(#{1,4} |@ |~ |- )", "", line).replace("**", "")
 
 
-# Short forms of a job's title that aren't among the role nouns, so the title check doesn't read them.
-_TITLE_SHORT_FORMS = {"PM", "TPM", "EM", "GM", "PO", "TL", "SRE", "SDET", "SDE", "SE", "BA", "RN", "NP", "PA", "MD", "PI"}
+# Short forms of a job's title or a licence that aren't among the role nouns, so the title check doesn't read them. Only a
+# list of skills needs these, where a licence stands as a tool does: anywhere else _things_used() asks what was done with it.
+_TITLE_SHORT_FORMS = {"PM", "TPM", "EM", "GM", "PO", "TL", "SRE", "SDET", "SDE", "SE", "BA", "RN", "NP", "PA", "MD", "PI",
+                      "PE", "PMP", "CPA", "EMT", "LPN", "CNA", "MBA", "DBA", "SME", "CSM", "AE", "SDR", "BDR"}
+# What shows a short form in capitals is a thing used, not a person, a title or a licence (#860). A closed list, so what
+# isn't known to be one stays in the number on record. The verbs are ones nobody does to a person: "tested", "used",
+# "trained", "assembled" and "deployed" aren't here.
+_SHORT_FORM = r"(?P<form>[A-Z0-9]*[A-Z][A-Z0-9]+)s?"
+_MADE = re.compile(r"\b(?:re)?(?:program(?:med|ming)|wir(?:ed|ing)|buil(?:t|ding)|(?:wrote|writing|written)|cod(?:ed|ing)|design(?:ed|ing)"
+                   r"|install(?:ed|ing)|configur(?:ed|ing)|commission(?:ed|ing)|solder(?:ed|ing)|fabricat(?:ed|ing)"
+                   r"|debug(?:ged|ging)|calibrat(?:ed|ing)|(?:proto)typ(?:ed|ing)|flash(?:ed|ing)|automat(?:ed|ing)|implement(?:ed|ing)"
+                   r"|(?:fine-)?tun(?:ed|ing)|simulat(?:ed|ing)|operat(?:ed|ing)|repair(?:ed|ing)|machin(?:ed|ing)|refactor(?:ed|ing)"
+                   r"|engineer(?:ed|ing)|pars(?:ed|ing)|la(?:id|ying)[ ]out)(?:[ ]|,[ ])", re.I)
+_NOT_DONE = re.compile(r"(?:\b(?:never|not|no|nor|without|cannot)|n['’]t)\b[^.;]*$", re.I)
+_JOINS = r"a|an|the|and|or|nor|for|of|to|in|on|at|by|with|from|as|that|which|who|our|my|your|his|her|its|their|while|when|where"
+# One thing in a row of them, up to two words before it ("a Python API"), and what may follow where it's the thing itself:
+# not "PE stamped drawings", "BDR team" or "the CPE signed it".
+_ONE_MADE = re.compile(rf"(?:(?:an?|\d+)[ ])?(?:(?!(?:{_JOINS})[ ]|[a-z'’-]{{1,30}}s[ ])[\w+#./-]{{1,30}}[ ]){{0,2}}{_SHORT_FORM}(?!\w)"
+                       r"(?=[ ]*(?:$|[.,;:!?()/]|-(?:based|controlled|powered|enabled|batched)\b)"
+                       r"|[ ](?:for|on|in|at|with|to|from|and|or|that|which|across|under|by|over|using|per|so|behind|inside|through"
+                       r"|via|within|against|between|then|while|when)\b)")
+_AND_ANOTHER = re.compile(r",?[ ](?:and|or)[ ]|,[ ]|/")
+# A thing used by the word it's joined to or stands before, wherever that is.
+_PART_OF_A_THING = re.compile(rf"(?<![\w-]){_SHORT_FORM}(?:-(?:based|controlled|powered|batched)\b|[ ](?:ladder|logic|firmware|code"
+                              r"|wiring|layouts?|schematics?|circuits?|endpoints?|drivers?|cabinets?|hardware|inference|kernels?|clusters?)\b)")
+_SKILLS = r"(?:skills?|tools?|tooling|technolog(?:y|ies)|languages?|software|hardware|firmware|equipment|platforms?|controls|frameworks?)"
+_SKILLS_LABEL = re.compile(rf"\W{{0,6}}(?:[\w&,/-]{{1,30}}[ ]){{0,4}}{_SKILLS}(?:[ ](?:and|&)[ ]\w{{1,30}})?[*_ ]{{0,3}}:[*_ ]{{0,3}}", re.I)
+_SKILLS_HEADING = re.compile(rf"#+[ ].{{0,60}}\b{_SKILLS}\b", re.I)
+_LISTED = re.compile(rf"\W*{_SHORT_FORM}(?:[ ]\([^)]*\)?)?\W*")
 
 
 def _in_another_number(word: str) -> str:
@@ -616,11 +643,43 @@ def _in_another_number(word: str) -> str:
 
 
 @functools.lru_cache(maxsize=16)
+def _things_used(sources: str) -> frozenset[str]:
+    """The short forms in capitals the sources hold as a thing used, each in the singular: made or worked on ("programmed
+    a PLC"), joined to a word only a thing takes ("PLC-based", "PLC ladder logic"), or an item in a list of skills. "Reported
+    to the PE" holds a person, so "one of two PEs" stays blocked."""
+    found: set[str] = set()
+    skills = False
+    for line in sources.splitlines():
+        if line.startswith("#"):
+            skills = bool(_SKILLS_HEADING.match(line))
+            continue
+        found.update(part["form"] for part in _PART_OF_A_THING.finditer(line))
+        label = _SKILLS_LABEL.match(line)
+        if label or (skills and ":" not in line):
+            found.update(item["form"] for one in re.split(r"[,;·|/]", line[label.end() if label else 0:]) if (item := _LISTED.fullmatch(one)))
+        read = 0
+        for verb in _MADE.finditer(line):
+            if verb.start() < read or _NOT_DONE.search(line, max(0, verb.start() - 60), verb.start()):
+                continue
+            at: int | None = verb.end()
+            if line.startswith(("the ", "our ", "my "), at):
+                at = line.index(" ", at) + 1
+            while at is not None and (one := _ONE_MADE.match(line, at)):
+                found.add(one["form"])
+                read = one.end()
+                more = _AND_ANOTHER.match(line, read)
+                at = more.end() if more else None
+    return frozenset(found)
+
+
+@functools.lru_cache(maxsize=16)
 def _sources_words(sources: str) -> frozenset[str]:
-    """The sources' vocabulary(), in lowercase, with each short form they write in its other number, as a draft would write
-    it, "PLCs" (_in_another_number)."""
+    """The sources' vocabulary(), in lowercase, with each short form they hold as a thing used (_things_used) in its other
+    number, as a draft would write it, "PLCs" (_in_another_number)."""
+    used = _things_used(sources)
     written = {part for word in WORD.findall(sources) for part in re.split(r"[-/]", word)}
-    return frozenset(vocabulary(sources) | {form for word in written if (form := _in_another_number(word))})
+    return frozenset(vocabulary(sources) | {form for word in written
+                                            if word.removesuffix("s") in used and (form := _in_another_number(word))})
 
 
 def _words_on_record(cfg: dict[str, Any], sources: str, unsupported: str,
