@@ -94,7 +94,7 @@ class Rails(Chat):
         found = self.say(reply({**FACT, "gap": "travel"}, {**FACT, "gap": "made-up"}), SAID)
         self.assertEqual(found["proposals"], [])
         self.assertEqual(len(found["left_out"]), 2)
-        with self.assertRaisesRegex(ValueError, "No gap called"):
+        with self.assertRaisesRegex(ValueError, "start a new chat"):
             self.say(reply(), SAID, ids=("nope",))
 
     def test_each_size_needs_what_it_rests_on(self):

@@ -65,7 +65,7 @@ def _parse(answer: str) -> list[dict[str, Any]]:
     body = fenced.group("body") if fenced else answer
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # The second is a list nested past reading.
         raise _schema_error("wasn't JSON") from None
     if not isinstance(data, dict) or set(data) != {"facts"} or not isinstance(data["facts"], list):
         raise _schema_error('wasn\'t an object holding only a "facts" list')
@@ -83,12 +83,17 @@ def _plain(text: str) -> str:
 def _line(raw: str) -> str | None:
     """A proposed line as it would go into facts.md, or None if it can't be one."""
     try:
-        text = forms.one_line(raw, "A fact", bullet=True)
+        text = forms.outside_comments(forms.one_line(raw, "A fact", bullet=True), "A fact")
     except ValueError:
         return None
     if not text or len(text) > MAX_LINE or text.startswith("#"):
         return None
     return text
+
+
+def says_more(text: str, source: str) -> bool:
+    """Whether the text has a number, a name or a specialist term the source doesn't."""
+    return bool(number_errors("line", text, source, "not in the source") or checks._novel_terms(text, vocabulary(source), set()))
 
 
 def _rests_on(text: str, quote: str) -> bool:
@@ -97,11 +102,9 @@ def _rests_on(text: str, quote: str) -> bool:
     isn't shown, whatever the quote is."""
     if len(quote.split()) < MIN_QUOTE_WORDS:
         return False
-    if number_errors("line", text, quote, "not in the quote"):
+    if says_more(text, quote):
         return False
     known = vocabulary(quote)
-    if checks._novel_terms(text, known, set()):
-        return False
     words = set(CONTENT_WORD.findall(text.lower()))
     return not words or len(words & known) >= SHARED_WORDS * len(words)
 
@@ -268,11 +271,18 @@ def caution(text: str, quote: str, source: str) -> tuple[str, str]:
     return SPACE.sub(" ", quote).strip(), ""
 
 
-def _section(raw: str | None) -> str:
-    """The suggested section's title, or "" for the person to choose, when it's unusable or approves nothing."""
+def _section(raw: str | None, source: str, facts: str) -> str:
+    """The suggested section's title: one the fact bank has, or a new one that names nothing the person's words don't, since
+    the assay reads a heading as it reads a fact. "" for the person to choose, when it's neither, or approves nothing."""
     try:
-        title = forms.one_line(raw, "A section").lstrip("#").strip()
+        title = forms.outside_comments(forms.one_line(raw, "A section").lstrip("#").strip(), "A section")
     except ValueError:
+        return ""
+    has = next((s.title for s in factsdoc.Doc(facts).sections() if s.kind == "facts" and s.title.lower() == title.lower()), None)
+    if has:
+        return has
+    # After a word of its own, since a capital that opens a line isn't read as a name.
+    if says_more(f"in {title}", source):
         return ""
     if not title or len(title) > MAX_SECTION or factsdoc.Section(title, 0, 0).kind != "facts":
         return ""
@@ -298,7 +308,7 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
             continue
         have.add(_plain(text))
         shown, warning = caution(text, item["quote"], source)
-        kept.append({"text": text, "quote": shown, "section": _section(item.get("section")), "warning": warning})
+        kept.append({"text": text, "quote": shown, "section": _section(item.get("section"), source, facts), "warning": warning})
     return {"suggestions": kept, "dropped": dropped}
 
 
@@ -438,14 +448,14 @@ def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
     for raw in accepted:
         if not isinstance(raw, dict):
             raise ValueError("Each fact to keep names its line and its section.")
-        text = forms.one_line(raw.get("text"), "A fact", bullet=True)
+        text = forms.outside_comments(forms.one_line(raw.get("text"), "A fact", bullet=True), "A fact")
         if not text:
             continue
         if text.startswith("#"):
             raise ValueError(f"“{text[:40]}” would read as a heading in facts.md, not a fact.")
         if len(text) > MAX_LINE:
             raise ValueError(f"“{text[:40]}…” is too long for one fact: keep it under {MAX_LINE} characters.")
-        title = forms.one_line(raw.get("section"), "The section").lstrip("#").strip()
+        title = forms.outside_comments(forms.one_line(raw.get("section"), "The section").lstrip("#").strip(), "The section")
         if not title:
             raise ValueError(f"Choose the section of facts.md that “{text}” goes in.")
         if factsdoc.Section(title, 0, 0).kind != "facts":

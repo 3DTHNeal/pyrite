@@ -7,7 +7,7 @@
 const GAP_CHAT_MOST = 12; // gapchat.MAX_GAPS
 const GAP_CHAT_START = 5;
 const GAP_CHAT_LONGEST = 4000; // gapchat.MAX_MESSAGE
-const gapChatNew = () => ({ gaps: [], started: false, messages: [], asking: false, error: "", typed: "", draw: null, id: Symbol("chat") });
+const gapChatNew = () => ({ gaps: [], started: false, messages: [], asking: false, error: "", typed: "", draw: null });
 let gapChat = gapChatNew();
 
 // Where a proposal stands. One you took goes back to waiting if the edits were discarded, and is saved once the gap's
@@ -145,7 +145,7 @@ function gapChatPanel(ctx, { form, groups, changed }) {
       const decide = (act) => () => { act(); changed(true); drawProposals(); draw("button, select"); };
       const a = form.answers[p.gap];
       // Once taken, it reads as what a save would write, with any edit of yours in it.
-      const now = state === "kept" ? { size: a.answer, ...gapSent(p.gap, a) } : p;
+      const now = state === "kept" ? { size: a.answer, ...gapSent(ctx, p.gap, a) } : p;
       const fact = now.text || now.fact;
       fill(box,
         h("div", { class: "row" }, h("b", {}, group ? group.label : p.gap), pill("info", gapLabel(found, now.size)),

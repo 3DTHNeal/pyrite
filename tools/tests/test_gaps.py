@@ -206,7 +206,7 @@ class Answering(Workspace):
         self.assertIn("Leading a team of 10 or more", result["changes"]["facts"])
 
     def test_answers_that_cant_be_written_are_refused(self):
-        for answer, why in (({"id": "nope", "answer": "no"}, "No gap called"),
+        for answer, why in (({"id": "nope", "answer": "no"}, "Your gaps changed"),
                             ({"id": "rust", "answer": "yes", "text": "Rust", "section": ""}, "Choose the section"),
                             ({"id": "rust", "answer": "yes", "text": "Rust", "section": "Unsupported"}, "approves nothing"),
                             ({"id": "rust", "answer": "maybe"}, "yes or no"),
@@ -236,10 +236,11 @@ class Answering(Workspace):
 
     def test_what_is_recorded_follows_the_file_not_the_page(self):
         result = self.draft({"id": "team-size", "answer": "no"})
-        server._save_profile({"changes": result["changes"], "based_on": profile.versions(), "step": "gaps",
-                              "answers": [{"id": "team-size", "answer": "no"},
-                                          {"id": "rust", "answer": "yes", "text": "Rust everywhere", "section": "Leadership"}]})
-        self.assertEqual([r["id"] for r in gaps.answers()], ["team-size"])
+        with self.assertRaisesRegex(ValueError, "“Rust” isn't in what this would save"):
+            server._save_profile({"changes": result["changes"], "based_on": profile.versions(), "step": "gaps",
+                                  "answers": [{"id": "team-size", "answer": "no"},
+                                              {"id": "rust", "answer": "yes", "text": "Rust everywhere", "section": "Leadership"}]})
+        self.assertEqual(gaps.answers(), [])
 
     def test_a_save_that_loosens_a_check_still_asks_for_a_code(self):
         # Taking a line off Unsupported is loosening wherever the save comes from.
@@ -400,7 +401,7 @@ class Command(Workspace):
         self.assertIn("“Travel” is now “N/A”", self.run_cli("answer", "travel", "--na", "--note", "A choice, not a fact."))
         self.assertEqual({r["id"]: r.get("reason") for r in gaps.answers()}["travel"], "A choice, not a fact.")
         self.assertIn("back in triage", self.run_cli("forget", "travel"))
-        self.assertIn("No gap called", self.run_cli("answer", "nope", "--no"))
+        self.assertIn("Your gaps changed", self.run_cli("answer", "nope", "--no"))
 
     def test_the_example_cant_be_answered(self):
         with mock.patch.object(store, "IS_EXAMPLE", True):

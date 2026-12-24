@@ -24,8 +24,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, factsuggest, gaps
-from .factsuggest import FENCE, _line, _plain, _rests_on, _section
+from . import claude_code, factsdoc, factsuggest, gaps
+from .factsuggest import FENCE, SENTENCE_END, WORD, _line, _plain, _rests_on, _root, _section, _warning, says_more
 
 KIND = "gap_chat"
 TIME_LIMIT_MINUTES = 5
@@ -48,6 +48,8 @@ NO_FACT = "It gave no fact, new or already in your fact bank, to show for it."
 NO_NOTE = "It didn't say what's missing."
 NOT_SAID = "You hadn't said so."
 NOT_CHOSEN = "It isn't one of the gaps in this chat."
+JOINED = "Check this one: no one thing you said has all of it."
+NOTE_ADDS = "Check the note: it names something you didn't."
 NO_SIZE = "It gave it a size that doesn't exist."
 
 _running = threading.Lock()
@@ -153,7 +155,7 @@ def _parse(answer: str) -> tuple[str, list[dict[str, Any]]]:
         return body[:MAX_SAID], []
     try:
         data = json.loads(body[body.index("{"):].removesuffix("```").strip())
-    except ValueError:
+    except (ValueError, RecursionError):  # The second is a list nested past reading.
         raise _refuse("wasn't JSON") from None
     if not isinstance(data, dict) or set(data) != {"message", "proposals"} or not isinstance(data["message"], str) \
             or not isinstance(data["proposals"], list) or not (data["message"].strip() or data["proposals"]):
@@ -175,12 +177,35 @@ def _said_in(quote: str, said: list[str]) -> str | None:
     return next((message for message in said if found.search(_plain(message))), None)
 
 
+def _an_answer(quote: str, said: list[str]) -> bool:
+    """Whether a quote says something by itself: more than a word, or all of a short answer, such as "Nope"."""
+    return len(_plain(quote).split()) >= 2 or any(
+        _plain(quote).strip(" .!") == _plain(part) for message in said for part in re.split(r"[.,;:!?\n]+", message))
+
+
+def _check(text: str, said: list[str]) -> str:
+    """What to check in a new fact against everything you've said, or "": that you didn't take it back in another message, or
+    say that someone else did it, and that one sentence of yours has it all, the verb it opens with too, so it doesn't join
+    what you said about two things."""
+    opens = WORD.search(text)
+    ours = {_root(word) for word in WORD.findall(text)}
+    sentences = [part for message in said for part in SENTENCE_END.split(message) if part and part.strip()]
+    for sentence in sentences:
+        # Only a sentence that's about the same thing, so a no to something else isn't read as a no to this.
+        if 2 * len(ours & {_root(word) for word in WORD.findall(sentence)}) >= len(ours) and (warned := _warning(text, sentence)):
+            return warned
+    whole = any(_rests_on(text, sentence) and (opens is None or _root(opens.group(0)) in {_root(word) for word in WORD.findall(sentence)})
+                for sentence in sentences)
+    return "" if whole else JOINED
+
+
 class _LeftOut(Exception):  # Not an error: the page says why a proposal isn't shown.
     pass
 
 
-def _proposal(item: dict[str, Any], said: list[str], facts: list[str]) -> dict[str, Any]:
-    """One proposal as the page shows it, once it holds. _LeftOut, with why, when it doesn't."""
+def _proposal(item: dict[str, Any], said: list[str], facts: list[str], bank: str, about: str) -> dict[str, Any]:
+    """One proposal as the page shows it, once it holds. _LeftOut, with why, when it doesn't. `bank` is facts.md, and
+    `about` what the gap's notes say, which a note on what's missing may name."""
     size = item["size"]
     if size not in SIZE_IDS:
         raise _LeftOut(NO_SIZE)
@@ -193,13 +218,16 @@ def _proposal(item: dict[str, Any], said: list[str], facts: list[str]) -> dict[s
     placed = [source for source in sources if source is not None]
     quoted = bool(quotes) and len(placed) == len(quotes)
     found = {"gap": item["gap"], "size": size, "text": "", "section": "", "note": note, "fact": "", "quotes": quotes if quoted else [], "warning": ""}
+    if note and says_more(note, "\n".join([*said, *facts, about])):
+        found["warning"] = NOTE_ADDS
     if size in ("no", "dismissed"):
-        if not quoted:
+        if not quoted or not any(_an_answer(quote, said) for quote in quotes):
             raise _LeftOut(NOT_SAID)
         return {**found, "text": (_line(item.get("text", "")) or "") if size == "no" else ""}
     if size != "yes" and not note:
         raise _LeftOut(NO_NOTE)
-    number, text = item.get("fact"), _line(item.get("text", ""))
+    # An id is Pyrite's to give, and one of its own could be another fact's.
+    number, text = item.get("fact"), _line(factsdoc.split_id(item.get("text", ""))[0])
     if text is None:
         if number is None or not 1 <= number <= len(facts):
             raise _LeftOut(NO_FACT)
@@ -211,8 +239,8 @@ def _proposal(item: dict[str, Any], said: list[str], facts: list[str]) -> dict[s
     if not _rests_on(text, ". ".join(quotes)):
         raise _LeftOut(SAYS_MORE)
     looked = [factsuggest.caution(text, quote, source) for quote, source in zip(quotes, placed, strict=True)]
-    warning = next((warned for _, warned in looked if warned), "")
-    return {**found, "text": text, "section": _section(item.get("section")), "warning": warning,
+    warning = next((warned for _, warned in looked if warned), "") or _check(text, said) or found["warning"]
+    return {**found, "text": text, "section": _section(item.get("section"), "\n".join(said), bank), "warning": warning,
             "quotes": [shown for shown, _ in looked]}
 
 
@@ -221,6 +249,7 @@ def vet(answer: str, said: list[str], groups: list[dict[str, Any]], facts: str) 
     with why. ClaudeFailed when the answer isn't the agreed shape."""
     message, items = _parse(answer)
     labels, lines = {group["id"]: group["label"] for group in groups}, facts_given(facts)
+    about = {group["id"]: "\n".join([group["label"], *(m["text"] for m in group["members"])]) for group in groups}
     kept: dict[str, dict[str, Any]] = {}
     left: dict[str, dict[str, str]] = {}
     for item in items[-2 * MAX_GAPS:]:
@@ -228,7 +257,7 @@ def vet(answer: str, said: list[str], groups: list[dict[str, Any]], facts: str) 
         try:
             if gap not in labels:
                 raise _LeftOut(NOT_CHOSEN)
-            kept[gap] = _proposal(item, said, lines)
+            kept[gap] = _proposal(item, said, lines, facts, about[gap])
         except _LeftOut as why:
             left[gap] = {"label": labels.get(gap, gap[:80]), "why": str(why)}
     return {"message": message, "proposals": list(kept.values()), "left_out": [row for gap, row in left.items() if gap not in kept]}
@@ -270,7 +299,11 @@ def chat(conn, cfg: dict[str, Any], body: dict[str, Any], facts: str, claude: st
         raise ValueError(f"Choose up to {MAX_GAPS} gaps for one chat.")
     messages, decided = _messages(body.get("messages")), _decided(body.get("decided"))
     found = gaps.view()
-    groups = [gaps.find(found, gap_id) for gap_id in ids]
+    # One a run has since given another name is left out, and what's proposed for it says so.
+    groups = [group for group in found["groups"] if group["id"] in ids]
+    if not groups:
+        raise ValueError("The gaps in this chat aren't listed under those names now, as when a run writes new notes. Reload the page "
+                         "and start a new chat.")
     claude = claude or claude_code.find_claude()
     if not claude:
         raise ValueError("Claude Code wasn't found on this computer, so there's no agent to work with.")

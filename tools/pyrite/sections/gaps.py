@@ -29,7 +29,10 @@ def _gap_answers(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, An
     for raw in _list(edits.get("answers"), "Answers"):
         if not isinstance(raw, dict):
             raise ValueError("An answer should name its gap and say what you'd answer.")
-        match = gaps.find(found, str(raw.get("id") or ""))
+        try:
+            match = gaps.find(found, str(raw.get("id") or ""))
+        except ValueError:
+            raise ValueError(gaps.MOVED) from None
         if match["id"] in seen:
             raise ValueError(f"“{match['label']}” has two answers. Keep one.")
         seen.add(match["id"])

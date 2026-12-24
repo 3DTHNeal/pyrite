@@ -28,14 +28,17 @@ function gapAnswer(ctx, group, size, more) {
 
 const gapFactSections = (ctx) => ctx.data.sections.filter((s) => s.kind === "facts").map((s) => s.title);
 
-// The same as the server takes it.
-function gapSent(id, a) {
-  const fact = !["no", "dismissed"].includes(a.answer);
+// The same as the server takes it. A fact typed that facts.md already has is that line, not a new one.
+function gapSent(ctx, id, a) {
+  const takes = !["no", "dismissed"].includes(a.answer);
+  const typed = takes && a.how === "new" ? a.text : "";
+  const have = typed.trim() ? ctx.data.sections.filter((s) => s.kind === "facts").flatMap((s) => s.items.map((i) => i.text.replace(/\s*\{#[\w-]+\}\s*$/, "")))
+    .find((line) => line === typed.trim()) : "";
   return { id, answer: a.answer,
-    text: a.answer === "no" ? a.lack : fact && a.how === "new" ? a.text : "",
+    text: a.answer === "no" ? a.lack : have ? "" : typed,
     section: a.section === GAP_NEW_SECTION ? a.newSection : a.section,
     note: a.answer === "yes" || a.answer === "no" ? "" : a.note,
-    fact: fact && a.how === "line" ? a.fact : "" };
+    fact: takes && a.how === "line" ? a.fact : have || "" };
 }
 
 // The boxes for one answer: its size, and what that size needs. `changed(now)` is told of each edit, `redraw` when the
@@ -110,7 +113,7 @@ profileStep("gaps", {
     const error = h("p", { class: "error", role: "alert" });
     const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
 
-    const wanted = () => Object.entries(form.answers).filter(([, a]) => !a.same).map(([id, a]) => gapSent(id, a));
+    const wanted = () => Object.entries(form.answers).filter(([, a]) => !a.same).map(([id, a]) => gapSent(ctx, id, a));
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
       if (result) ctx.change(result.changes, result.count, { answers: wanted() });
@@ -246,6 +249,7 @@ profileStep("gaps", {
       const go = h("button", { class: "btn small", type: "button", disabled: !gapLook.size, onclick: () => {
         chosen.forEach((g) => {
           const had = form.answers[g.id];
+          if (had && had.from) had.from.saved = gapLook.size;
           const note = gapLook.note.trim() ? { note: gapLook.note.trim() } : {};
           form.answers[g.id] = had ? { ...had, same: false, answer: gapLook.size, ...note } : gapAnswer(ctx, g, gapLook.size, note);
         });

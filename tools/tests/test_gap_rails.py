@@ -1,0 +1,169 @@
+"""What an adversarial review of Gaps to answer found, each a way a gap's answer could be lost or a proposal could say more
+than you did (#856, #857)."""
+import json
+import sys
+import unittest.mock as mock
+from pathlib import Path
+
+import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+
+from pyrite import cli, factsuggest, forms, gaps, profile, server
+from test_gap_chat import FACT, SAID, Chat, reply
+from test_gap_sizes import SECTION, Sized
+
+
+class Kept(Sized):
+    def notes_file(self, folder, *names):
+        path = self.root / "applications" / folder
+        path.mkdir(exist_ok=True)
+        listed = "\n".join(f"{n}. **{name}.** {rest}" for n, (name, rest) in enumerate(names, 1))
+        (path / "notes.md").write_text(f"# Hooli: Lead\n\n## Gaps to prepare for\n\n{listed}\n", encoding="utf-8")
+
+    def sizes(self):
+        return {g["id"]: g["size"] for g in gaps.view()["groups"]}
+
+    def test_an_answer_about_one_gap_never_answers_or_removes_anothers(self):
+        for folder, name in (("a", "Zig"), ("b", "Haskell"), ("c", "Zig and Haskell")):
+            self.notes_file(f"2026-12-{folder}", (name, "x"))
+        before = self.sizes()
+        self.assertEqual((before["zig"], before["haskell"]), ("triage", "triage"))
+        self.save({"id": "zig", "answer": "partial", "note": "Only a parser"})
+        self.assertEqual((self.sizes()["zig"], self.sizes()["haskell"]), ("partial", "triage"))
+        self.save({"id": "haskell", "answer": "dismissed", "note": "Nobody asked"})
+        self.assertEqual((self.sizes()["zig"], self.sizes()["haskell"]), ("partial", "dismissed"))
+        self.assertIn(("Zig", "Partial gap. Only a parser"), self.notes())
+        gaps.forget("haskell")
+        self.assertEqual((self.sizes()["zig"], self.sizes()["haskell"]), ("partial", "triage"))
+        self.assertEqual(self.notes(), [("Zig", "Partial gap. Only a parser")])
+
+    def test_two_gaps_with_one_name_are_told_apart_and_both_kept(self):
+        self.notes_file("2026-12-a", ("Domain", "Data center power infrastructure."))
+        self.notes_file("2026-12-b", ("Domain", "Consumer wearables."))
+        found = {g["id"]: g["label"] for g in gaps.view()["groups"] if g["id"].startswith("domain")}
+        self.assertEqual(sorted(found), ["domain", "domain-2"])
+        self.assertEqual(len(set(found.values())), 2, found)
+        self.assertTrue(all(label.startswith("Domain") for label in found.values()))
+        self.save({"id": "domain", "answer": "partial", "note": "One"}, {"id": "domain-2", "answer": "dismissed", "note": "Two"})
+        self.assertEqual((self.sizes()["domain"], self.sizes()["domain-2"]), ("partial", "dismissed"))
+        self.assertEqual(len(self.notes()), 2)
+
+    def test_a_save_that_couldnt_keep_an_answer_is_refused_whole(self):
+        answers = [{"id": "rust", "answer": "dismissed", "note": "Not needed"}, {"id": "team-size", "answer": "partial"}]
+        result, versions, before = self.draft(*answers), profile.versions(), self.facts()
+        body = {"changes": result["changes"], "based_on": versions, "step": "gaps", "reason": "Gaps to answer"}
+        # A daily run writes notes that name the gap otherwise while the page is open.
+        for name in ("a", "b", "c"):
+            self.notes_file(f"2026-12-{name}", ("Systems Rust", "x"))
+        self.assertNotIn("rust", self.sizes())
+        with self.assertRaisesRegex(ValueError, "nothing was saved"):
+            server._save_profile({**body, "answers": answers})
+        self.assertEqual((self.facts(), gaps.answers()), (before, []))
+        # Nor one whose words aren't in the files it's saved with.
+        with self.assertRaisesRegex(ValueError, "“Team size”"):
+            server._save_profile({**body, "answers": [{"id": "team-size", "answer": "no"}]})
+        self.assertEqual((self.facts(), gaps.answers()), (before, []))
+
+    def test_a_line_two_complete_gaps_share_goes_with_the_last(self):
+        words = "Anything on a ship"
+        self.save({"id": "rust", "answer": "no", "text": words}, {"id": "team-size", "answer": "no", "text": words})
+        result = self.draft({"id": "rust", "answer": "partial"})
+        self.assertIn(f"- {words}", result["changes"]["facts"])
+
+    def test_a_comment_mark_cant_be_put_in_a_fact_or_a_section(self):
+        for raw in ({"text": "Wrote a CAN driver <!--", "section": SECTION}, {"text": "Wrote --> it", "section": SECTION},
+                    {"text": "Wrote a CAN driver", "section": "Rust <!-- and more"}):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "<!--"):
+                self.draft({"id": "rust", "answer": "yes", **raw})
+        with self.assertRaisesRegex(ValueError, "<!--"):
+            factsuggest.add(self.facts(), [{"text": "Wrote a CAN driver <!--", "section": SECTION}])
+        self.assertEqual(forms.outside_comments("A fact -- with dashes", "A fact"), "A fact -- with dashes")
+
+    def test_the_drafter_uses_the_line_a_note_names_only_while_its_a_fact(self):
+        text = (Path(gaps.__file__).with_name("tailor.md")).read_text(encoding="utf-8")
+        self.assertRegex(text, r"\*Closed\*: .*only while it's still a fact")
+
+
+class Rails(Chat):
+    def one(self, proposal, *said):
+        found = self.say(reply(proposal), *said)
+        self.assertEqual(len(found["proposals"]), 1, found)
+        return found["proposals"][0]
+
+    def test_a_fact_joined_from_two_things_you_said_is_marked(self):
+        cases = (("We had 40 warehouse robots on the floor. I tested 3 of them.", "Tested 40 warehouse robots", ["40 warehouse robots", "I tested 3"]),
+                 ("We had 40 warehouse robots on the floor. I tested 3 of them.", "Tested 40 warehouse robots",
+                  ["We had 40 warehouse robots on the floor. I tested 3"]),
+                 ("I led the coffee club. My company has 12 engineers building robots.", "Led 12 engineers building robots",
+                  ["I led the coffee club", "12 engineers building robots"]))
+        for said, text, quotes in cases:
+            with self.subTest(text=text, quotes=quotes):
+                self.assertIn("no one thing", self.one({**FACT, "text": text, "quotes": quotes}, said)["warning"])
+        self.assertEqual(self.one(FACT, SAID)["warning"], "")
+
+    def test_a_fact_you_took_back_is_marked(self):
+        back = "Sorry, I mixed that up. I never wrote a CAN driver in Rust for our test bench, Sam did."
+        for said in ((SAID, back), (back, SAID)):
+            with self.subTest(first=said[0][:20]):
+                self.assertIn("Check this one", self.one(FACT, *said)["warning"])
+
+    def test_a_new_section_says_no_more_than_you_did(self):
+        for title, kept in (("Led 40 engineers at NASA on Kubernetes", ""), ("Kubernetes", ""), ("Rust drivers", "Rust drivers"),
+                            ("robotics AND firmware", "Robotics and firmware"), ("Leadership", "Leadership"), ("12 years of Rust", "")):
+            with self.subTest(title=title):
+                self.assertEqual(self.one({**FACT, "section": title}, SAID)["section"], kept)
+
+    def test_import_holds_a_new_section_to_the_document(self):
+        source = "I wrote a CAN driver in Rust for our test bench."
+        for title, kept in (("At NASA on Kubernetes", ""), ("Rust drivers", "Rust drivers"), ("Leadership", "Leadership")):
+            answer = json.dumps({"facts": [{"text": "Wrote a CAN driver in Rust", "quote": source, "section": title}]})
+            with self.subTest(title=title):
+                self.assertEqual(factsuggest.vet(answer, source, self.facts())["suggestions"][0]["section"], kept)
+
+    def test_a_note_that_says_what_you_didnt_is_marked(self):
+        found = self.one({**FACT, "note": "They shipped Rust to 5,000 customers at NASA"}, SAID)
+        self.assertIn("note", found["warning"])
+        self.assertEqual(self.one({**FACT, "note": "Nothing in Rust has shipped"}, SAID)["warning"], "")
+
+    def test_a_scrap_of_a_word_doesnt_make_a_gap_complete(self):
+        for quote, holds in (("it", False), ("a", False), ("never touched it", True)):
+            for size in ("no", "dismissed"):
+                with self.subTest(quote=quote, size=size):
+                    found = self.say(reply({"gap": "rust", "size": size, "quotes": [quote]}), "Honestly I never touched it in a job")
+                    self.assertEqual(len(found["proposals"]), int(holds))
+        self.assertEqual(len(self.say(reply({"gap": "rust", "size": "no", "quotes": ["Nope"]}), "Nope, not once.")["proposals"]), 1)
+
+    def test_an_id_it_gives_a_fact_is_dropped(self):
+        self.assertEqual(self.one({**FACT, "text": f"{FACT['text']} {{#hired-4}}"}, SAID)["text"], FACT["text"])
+        self.assertEqual(self.say(reply({**FACT, "text": "Wrote a CAN driver <!--"}), SAID)["proposals"], [])
+
+    def test_an_answer_nested_too_deep_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "couldn't be read"):
+            self.say('{"message": ' + "[" * 200_000, SAID)
+
+    def test_a_gap_that_went_away_meanwhile_doesnt_stop_the_chat(self):
+        self.assertEqual(len(self.say(reply(FACT), SAID, ids=("rust", "gone"))["proposals"]), 1)
+        with self.assertRaisesRegex(ValueError, "[Ss]tart a new chat"):
+            self.say(reply(), SAID, ids=("gone",))
+
+
+class Terminal(Sized):
+    def run_cli(self, *args):
+        out: list[str] = []
+        with mock.patch.object(sys, "argv", ["pyrite", "gaps", *args]), mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            try:
+                cli.main()
+            except SystemExit as stop:
+                out.append(str(stop.code or ""))
+        return "\n".join(out)
+
+    def test_a_fact_only_goes_with_a_size_that_takes_one(self):
+        before = self.facts()
+        for flags in (("--no",), ("--na",), ("--yes", "Wrote it")):
+            with self.subTest(flags=flags):
+                self.assertIn("--fact", self.run_cli("answer", "rust", *flags, "--fact", "Wrote a CAN driver", "--section", SECTION))
+        self.assertEqual((self.facts(), gaps.answers()), (before, []))
+
+    def test_forget_says_where_the_gap_is_now(self):
+        self.save({"id": "rust", "answer": "no", "text": "Rust in production"}, {"id": "team-size", "answer": "partial"})
+        self.assertNotIn("back in triage", self.run_cli("forget", "rust"))
+        self.assertIn("back in triage", self.run_cli("forget", "team-size"))

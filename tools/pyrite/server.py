@@ -2467,7 +2467,10 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
     # what the save actually added to facts.md, so the page can't record an answer the files don't hold.
     with closing(connect()) as conn:
         found = gaps.view(conn)
-        _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "gaps")
+        changes = body.get("changes")
+        text = changes.get("facts") if isinstance(changes, dict) else None
+        gaps.refuse_unkept(found, body.get("answers"), profile._clean("facts", text) if isinstance(text, str) else profile.read("facts"))
+        _write_profile(changes, body.get("based_on"), body, str(body.get("reason") or ""), "gaps")
         gaps.record(conn, found, body.get("answers"), profile.read("facts"))
     return _profile_page()
 

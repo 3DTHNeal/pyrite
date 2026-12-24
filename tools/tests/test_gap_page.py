@@ -156,6 +156,38 @@ class ByHand(Page):
         row = self.saved()["rust"]
         self.assertEqual((row["answer"], row["lines"], self.facts().count(f"- {LINE}")), ("yes", [LINE], 1))
 
+    def test_closing_by_typing_a_fact_you_already_have_is_saved(self):
+        def act(page, dialogs):
+            row = self.row(page, self.label("rust"))
+            row.locator("select").select_option("yes")
+            row.get_by_label("What you did").fill(f" {LINE}")
+            self.save_it(page)
+
+        self.look(act)
+        self.assertEqual((self.saved()["rust"]["answer"], self.facts().count(f"- {LINE}")), ("yes", 1))
+
+    def test_a_gap_renamed_while_you_work_refuses_the_save_and_keeps_your_words(self):
+        def act(page, dialogs):
+            row = self.row(page, self.label("rust"))
+            row.locator("select").select_option("partial")
+            row.get_by_label("What's still missing").fill("Bench only")
+            page.wait_for_function("() => !profileDrafting() && JSON.stringify((profilePending || {}).changes || '').includes('Bench only')")
+            for name in "abc":
+                folder = self.root / "applications" / f"2026-12-{name}"
+                folder.mkdir()
+                (folder / "notes.md").write_text("# X: Y\n\n## Gaps to prepare for\n\n1. **Systems Rust.** x\n", encoding="utf-8")
+            page.locator(".profile-foot .btn.primary").click()
+            page.wait_for_selector(".profile-foot .error:has-text('nothing was saved')")
+            # A further edit is refused in the same words, not the terminal's.
+            row.get_by_label("What's still missing").press("End")
+            page.keyboard.type(" ")
+            page.wait_for_selector(".profile-review [role=alert]:has-text('Your gaps changed')")
+            return row.get_by_label("What's still missing").input_value()
+
+        before = self.facts()
+        self.assertEqual(self.look(act), "Bench only")
+        self.assertEqual((self.facts(), gaps.answers()), (before, []))
+
     def test_closed_with_no_fact_isnt_saved(self):
         def act(page, dialogs):
             self.row(page, self.label("rust")).locator("select").select_option("yes")
@@ -267,6 +299,25 @@ class WithTheAgent(Page):
 
         self.assertEqual(self.look(act), 0)
         self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"rust": "partial", "team-size": "yes"})
+
+    def test_taken_then_resized_together_is_saved_and_not_offered_again(self):
+        self.answers = [reply(), reply(FACT)]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            page.locator(".gap-proposal").get_by_role("button", name="Accept").click()
+            page.click(".chip[data-mode=hand]")
+            page.get_by_label("Select all 2").click()
+            page.get_by_label("Set the selected gaps to").select_option("dismissed")
+            page.click(".gap-bulk button:text-is('Set')")
+            self.save_it(page)
+            page.click(".chip[data-mode=agent]")
+            return page.locator(".gap-proposal .pill").all_inner_texts(), page.locator(".gap-proposal button").count()
+
+        pills, buttons = self.look(act)
+        self.assertIn("saved", pills)
+        self.assertEqual(buttons, 0)
 
     def test_a_turn_that_fails_gives_your_message_back(self):
         self.answers = [reply(), claude_code.ClaudeFailed("Claude Code stopped."), reply(message="Got it.")]

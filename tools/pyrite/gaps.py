@@ -17,7 +17,9 @@ answered, since they were written without the answer.
 """
 import json
 import re
+import textwrap
 from collections import Counter
+from collections.abc import Container
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +85,8 @@ NOTED = ("talk_past", "partial", "dismissed")
 ANSWERED, SEEN = "gap_answered", "gap_seen"
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
 MAX_TEXT = 300
+MOVED = ("Your gaps changed while this page was open, as when a run writes new notes, and one you answered is listed under another "
+         "name now, so nothing was saved. Copy anything you wrote, then reload the page.")
 
 
 @dataclass
@@ -244,6 +248,16 @@ def group(gaps: list[Gap]) -> list[Group]:
         while found.id in used:
             found.id, number = f"{slug}-{number}", number + 1
         used.add(found.id)
+    # Two called "Domain" are told apart by what follows it, here and in the notes kept for them in facts.md.
+    names = Counter(found.label.lower() for found in groups)
+    for found in groups:
+        if names[found.label.lower()] > 1:
+            rest = found.gaps[0].text.removeprefix(found.gaps[0].name).strip(" .:;,")
+            found.label = f"{found.label} ({textwrap.shorten(rest, 60, placeholder='…') if rest else found.id})"
+    if len({found.label.lower() for found in groups}) < len(groups):
+        for found in groups:
+            if sum(other.label.lower() == found.label.lower() for other in groups) > 1:
+                found.label = f"{found.label} {found.id}"
     groups.sort(key=lambda g: (-len(g.folders), g.label.lower()))
     return groups
 
@@ -276,10 +290,11 @@ def _about(row: dict[str, Any], gap_id: str, wordings: list[frozenset[str]]) -> 
     return row.get("id") == gap_id or any(same(key, words) for key in keys for words in wordings)
 
 
-def answer_for(found: Group, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too."""
+def answer_for(found: Group, rows: list[dict[str, Any]], others: Container[str] = ()) -> dict[str, Any] | None:
+    """The latest answer that's about this group, matched by words, so a new wording of an answered gap counts too. One
+    given to another gap that's still listed, by the ids in `others`, is only ever that one's."""
     wordings = [gap.tokens for gap in found.gaps]
-    return next((row for row in reversed(rows) if _about(row, found.id, wordings)), None)
+    return next((row for row in reversed(rows) if _about(row, found.id, wordings) and (row.get("id") == found.id or row.get("id") not in others)), None)
 
 
 def _unsupported(facts: str) -> list[str]:
@@ -332,8 +347,10 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     have = _fact_lines(facts)
     unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
     out = []
-    for found in group(gaps):
-        answer = answer_for(found, rows)
+    groups = group(gaps)
+    ids = {found.id for found in groups}
+    for found in groups:
+        answer = answer_for(found, rows, ids)
         listed = covered(found, unsupported)
         kinds = Counter(gap.kind for gap in found.gaps)
         state = ("answered" if answer else "unsupported" if listed else
@@ -421,8 +438,8 @@ def reply(raw: dict[str, Any], match: dict[str, Any]) -> Reply:
     answer = raw.get("answer")
     if not isinstance(answer, str) or answer not in ANSWERS:
         raise ValueError(f"Answer “{match['label']}” with yes or no, or with how much of it is left.")
-    text = _one_line(raw.get("text"), "The answer")
-    section = _one_line(raw.get("section"), "The section").lstrip("#").strip()
+    text = forms.outside_comments(_one_line(raw.get("text"), "The answer"), "The answer")
+    section = forms.outside_comments(_one_line(raw.get("section"), "The section").lstrip("#").strip(), "The section")
     note = _one_line(raw.get("note"), "The note")
     fact = forms.one_line(raw.get("fact"), "The fact") if answer not in ("no", "dismissed") and not text else ""
     if answer == "no":
@@ -444,7 +461,9 @@ def _put_away(facts: str, match: dict[str, Any], given: Reply | None) -> str:
         return facts
     doc = factsdoc.Doc(facts)
     section = _unsupported_section(doc)
-    gone = [item for item in doc.items(section) if item.text in before.get("lines", [])] if section else []
+    # Another complete gap may have been given the same words, and still needs them.
+    shared = {line for row in answers() if row.get("id") != before.get("id") and row.get("answer") == "no" for line in row.get("lines", [])}
+    gone = [item for item in doc.items(section) if item.text in before.get("lines", []) and item.text not in shared] if section else []
     for item in reversed(gone):
         doc.remove_item(item)
     return doc.render()
@@ -510,6 +529,20 @@ def _phrase(row: dict[str, Any]) -> str:
     return f"it's “{LABELS[row['answer']]}” now{shown}{why}"
 
 
+def refuse_unkept(found: dict[str, Any], wanted: object, after: str) -> None:
+    """ValueError when a save wouldn't keep one of its answers: its gap is listed under another name since the page was
+    drawn, as when a run wrote new notes, or facts.md as it would be saved doesn't hold it. Saving the rest would leave
+    that one's words in facts.md with nothing recorded, and say it was saved."""
+    for raw in wanted if isinstance(wanted, list) else []:
+        match = next((g for g in found["groups"] if g["id"] == raw.get("id")), None) if isinstance(raw, dict) else None
+        if match is None:
+            raise ValueError(MOVED)
+        given = reply(raw, match)
+        if not given.waiting and not _holds(after, match, given):
+            raise ValueError(f"The answer to “{match['label']}” isn't in what this would save, so nothing was saved. Copy anything "
+                             "you wrote, then reload the page.")
+
+
 def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict[str, Any]]:
     """Keep the answers a save made, and flag the unsent drafts that raised each gap. Only an answer facts.md now holds
     is kept, so what's recorded is what's in the files, whatever the page said."""
@@ -559,7 +592,7 @@ def forget(gap_id: str) -> bool:
     groups = view()["groups"]
     match = next((g for g in groups if g["id"] == gap_id), None)
     wordings = [tokens(m["name"]) for m in match["members"]] if match else []
-    others = {g["id"] for g in groups} - {gap_id, ((match or {}).get("answer") or {}).get("id")}
+    others = {g["id"] for g in groups} - {gap_id}
     gone = [row for row in rows if row.get("id") not in others and _about(row, gap_id, wordings)]
     if not gone:
         return False

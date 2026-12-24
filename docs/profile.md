@@ -96,13 +96,13 @@ A new gap waits in **Triage** until you say how big it really is:
 | **Closed** | You've done it | The fact that shows it, or a note naming the one you already have |
 | **N/A** | It isn't a real gap, such as a choice about travel | A note. Drafts still can't claim it, and it's no longer counted or asked about |
 
-- The chips above the list choose the size on show, and count what's in it. Nothing you've sized goes away: **Edit** changes it, and **Back to triage** asks about it again.
+- The chips above the list choose the size on show, and count what's in it. Nothing you've sized goes away: **Edit** changes it, and **Back to triage** asks about it again. A complete gap has only **Edit**, since its line stays under "Unsupported" until you give it another size.
 - To size several at once, select them, choose a size and a note to keep with each, and press **Set**. **Closed** isn't offered there, since each one needs a fact of its own.
 - A fact goes in as you write it, in the section you choose, made if it isn't there. Say what you did, where, and a number if there is one. One whose words match a line you already have offers that line, since drafts written before it was added didn't have it.
 - A note goes under "Unsupported" as a comment the drafter reads. It approves nothing: the assay reads past it. To have the assay block a complete gap as a claim too, add it on Off limits.
 - A new size takes the place of the one before, with its note and any line it put under "Unsupported". Taking that line away asks for a code. A fact it added stays, since it's still true.
 - A gap raised by one application is listed only when you ask. A line already under "Unsupported" counts as a complete gap, and one every application's notes call settled isn't listed. Pay is never asked about, since what a job pays is no gap in what you've done.
-- Answers go through the usual save, with the diff first and History after. Which gaps you've sized is kept in `data/gap-answers.json`, and only an answer the save really put in `facts.md` counts.
+- Answers go through the usual save, with the diff first and History after. Which gaps you've sized is kept in `data/gap-answers.json`. A save that couldn't keep every answer, as when a run writes notes that rename a gap while the page is open, is refused whole and says so.
 - Each draft you haven't sent whose notes list a gap you size gets a **Rework** item on the to-do list, since it was written without your answer: use **Refresh resume** or **Tailor this one first**, or **Got it** to keep it as it is. One you mark **N/A** with no note flags nothing. Sent applications are records and aren't flagged. Once a gap in triage comes up in three applications or more, the to-do list has a **Gaps to answer** item that opens this section.
 
 #### Work with my agent
@@ -112,7 +112,8 @@ A new gap waits in **Triage** until you say how big it really is:
 Pyrite's own code holds the agent to this, whatever it says:
 
 - It has no tools and never sees your files. It's given the chat, the gaps you chose with what your notes said, and the lines of your fact bank about your work.
-- A new fact has to quote your messages word for word, and one with a number, name or term you didn't say is left out. One where your words may say someone else did it, or that you didn't, is marked for you to read.
+- A new fact has to quote your messages word for word, and one with a number, name or term you didn't say is left out. A new section's title is held to the same.
+- It's marked for you to read when any message of yours may say that you didn't do it or that someone else did, when no one sentence of yours has all of it, or when its note names something you didn't. **Accept all** leaves the marked ones to you.
 - It can't close a gap or make it smaller with nothing to show, and can't call one complete or **N/A** unless you said something it can quote.
 - What the checks leave out is listed under its message, with why.
 

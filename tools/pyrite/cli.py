@@ -628,11 +628,19 @@ def cmd_gaps(args):
         try:
             match = gaps.find(found, args.id)
             if args.action == "forget":
-                print(f"“{match['label']}” is back in triage. Lines an answer added to facts.md stay until you change them."
-                      if gaps.forget(args.id) else f"“{match['label']}” wasn't answered, so it's in triage already.")
+                forgot = gaps.forget(args.id)
+                now = next((g["size"] for g in gaps.view(conn)["groups"] if g["id"] == match["id"]), gaps.TRIAGE)
+                if now != gaps.TRIAGE:
+                    print(f"“{match['label']}” is still “{gaps.LABELS.get(now, now)}”, since facts.md has a line for it under Unsupported. "
+                          "Take that off on the dashboard's Profile tab, under Off limits.")
+                else:
+                    print(f"“{match['label']}” is back in triage. Lines an answer added to facts.md stay until you change them."
+                          if forgot else f"“{match['label']}” wasn't answered, so it's in triage already.")
                 return
             if args.size is None and args.yes is None and args.no is None:
                 sys.exit(f"Say how big the gap is: {GAP_ANSWERS}")
+            if args.fact and args.size not in ("talk_past", "partial"):
+                sys.exit("--fact goes with --talk-past or --partial, for the part you have done. With --yes, the fact is what follows it.")
             answer = args.size or ("no" if args.yes is None else "yes")
             raw = {"id": args.id, "answer": answer, "text": (args.no if answer == "no" else args.yes) or args.fact,
                    "section": args.section, "note": args.note}

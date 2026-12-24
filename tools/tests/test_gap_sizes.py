@@ -178,11 +178,14 @@ class Changing(Sized):
 
 class Kept(Sized):
     def test_what_is_recorded_follows_the_file_for_every_size(self):
-        server._save_profile({"changes": self.draft({"id": "team-size", "answer": "partial"})["changes"],
-                              "based_on": profile.versions(), "step": "gaps", "answers": [
-                                  {"id": "team-size", "answer": "partial"}, {"id": "rust", "answer": "talk_past", "note": "Never saved"},
-                                  {"id": "travel", "answer": "dismissed"}]})
-        self.assertEqual([row["id"] for row in gaps.answers()], ["team-size"])
+        changes = self.draft({"id": "team-size", "answer": "partial"})["changes"]
+        for other in ({"id": "rust", "answer": "talk_past", "note": "Never saved"}, {"id": "travel", "answer": "dismissed"}):
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "nothing was saved"):
+                server._save_profile({"changes": changes, "based_on": profile.versions(), "step": "gaps",
+                                      "answers": [{"id": "team-size", "answer": "partial"}, other]})
+        self.assertEqual(gaps.answers(), [])
+        # And record() itself keeps only what the file holds, whoever calls it.
+        self.assertEqual(gaps.record(self.conn, gaps.view(self.conn), [{"id": "travel", "answer": "dismissed"}], self.facts()), [])
 
     def test_a_note_that_could_end_its_comment_cant(self):
         self.save({"id": "rust", "answer": "partial", "note": "Some --> - Led a Rust team of 40"})
