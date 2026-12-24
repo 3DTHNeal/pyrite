@@ -1,6 +1,7 @@
 """The workflow both front ends drive: what a run works on next, a verdict on a posting, a job's folder, and building
 and checking its documents. The command line and the dashboard call these; neither holds any of it.
 """
+import itertools
 import json
 import re
 import subprocess
@@ -54,6 +55,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
     today = date.today()
     swept_at = last["started_at"] if last else None
     context = signals.context(conn, cfg, today)
+    unclear = store.unclear_verdicts(conn)
 
     def ranked(row) -> dict[str, Any]:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
@@ -61,6 +63,9 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
+        job["your_town"] = row["location_kind"] == "unknown" and score.names_your_town(
+            row["location"] or "", cfg.get("location") or {}, row["description"] or "", row["url"] or "")
+        job["judge_skip"] = judge_skip(not (row["description"] or "").strip(), unclear.get(row["id"], 0))
         return job
     return ranked
 
@@ -76,12 +81,64 @@ def _current(job: dict[str, Any]) -> bool:
     return bool(_yours(job) or not job["deadline_expired"])
 
 
+# Answers with no single verdict in them before a posting leaves the line, so it doesn't take a place every morning. What
+# JUDGE_SAID says of one counts them in words.
+JUDGE_TRIES = 2
+_THEN = "read it yourself, then use Tailor a resume next, or pass."
+# Why no run can judge a posting, by judge_skip(), with what to do about it.
+JUDGE_SAID = {
+    "text": f"It has no text, so Claude can't judge it. Paste the posting in with Edit, under More, or {_THEN}",
+    "verdict": f"Claude answered twice without one clear verdict, so runs leave it to you: {_THEN}",
+}
+
+
+def judge_skip(no_text: bool, tries: int) -> str:
+    """Why no run can judge a posting, as JUDGE_SAID has it, or "": it has no text, or Claude's answers on it, `tries` of
+    them (store.unclear_verdicts), held no single verdict. True of one you picked too, until you pick it again (#808)."""
+    return "text" if no_text else "verdict" if tries >= JUDGE_TRIES else ""
+
+
+def _would_judge(job: dict[str, Any]) -> bool:
+    """Whether a run would judge this prospect if it could: see worth_judging()."""
+    return (job["status"] == "new" and not job["applied_at"] and _current(job)
+            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
+
+
+def yours_to_judge(job: dict[str, Any]) -> bool:
+    """Whether a prospect a run would judge is left to you, since none can (judge_skip)."""
+    return bool(job.get("judge_skip")) and _would_judge(job)
+
+
 def worth_judging(job: dict[str, Any]) -> bool:
     """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
     the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
-    isn't judged, unless you picked it, or added it for pay. To do counts the same ones as waiting to be judged (#527)."""
-    return (job["status"] == "new" and not job["applied_at"] and _current(job)
-            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
+    isn't judged, unless you picked it, or added it for pay. Nor is one no run can judge (judge_skip), which would only
+    keep another's place. To do counts the same ones as waiting to be judged (#527)."""
+    return not job.get("judge_skip") and _would_judge(job)
+
+
+def near_places(cfg: dict[str, Any], places: int) -> int:
+    """How many of a run's `places` for judging are kept for jobs in your area: half, or none with `near_points` at 0."""
+    return places // 2 if signals.near_points(cfg) else 0
+
+
+def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]:
+    """The postings a run judges, in order, from jobs ranked as queue() ranks them: your picks, then postings you added,
+    then near deadlines, then the best ones in your area, up to half the run's places, then the rest by priority. Points
+    alone can't promise a local posting a place, since a fresh remote one gains more for its age (#756). Half is the
+    least they get, never the most: more of them can come in by priority, and places they don't need go to the rest.
+    The kept ones come straight after the first, so a run cut short still reaches them. Those that local postings leave go
+    to ones naming only your town, with no state, which earn no points and would wait behind every remote one. With
+    `near_points` at 0, none is kept."""
+    line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
+    first = [job for job in line if _yours(job) or job["decide_soon"]]
+    rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
+    share = near_places(cfg, places)
+    kept = [job for job in rest if job["location_kind"] == "local"][:share]
+    if len(kept) < share:
+        kept += itertools.islice((job for job in rest if job["your_town"]), share - len(kept))
+    held = {job["id"] for job in kept}
+    return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
 
 
 def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
@@ -90,12 +147,12 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     last = discover.last_full_sweep(conn)
     ranked = _ranker(conn, cfg, last)
 
-    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
-    # those worth_judging() keeps. Never a job you've sent, whatever its status says: a run would rewrite the folder
-    # that's the record of it.
+    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the
+    # best in your area, up to their share, then the best of the rest, of those worth_judging() keeps (judging_line). Never a
+    # job you've sent, whatever its status says: a run would rewrite the folder that's the record of it.
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth_judging, prospects),
-                    key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    triage = judging_line(filter(worth_judging, prospects), cfg, limit or run_cfg["triage_per_day"])
+    yours = sorted(filter(yours_to_judge, prospects), key=lambda j: -j["rank"])
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
     edited = edited_by_hand(conn, waiting)
@@ -106,7 +163,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     stuck = [job_id for job_id, why in left.items() if why == "stuck"]
     # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
-    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
+    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage, "yours": yours,
             "why_held": {job["id"]: job["dealbreakers"] for job in (*prospects, *waiting) if job["id"] in set(held)},
             "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 
@@ -195,6 +252,7 @@ _POINT_SAID = (
     (re.compile(r"Posted (?P<what>.+)"), "{name} was posted {what}", None),
     (re.compile(r"Reposted "), "{name} has been reposted or re-dated", None),
     (re.compile(r"Rare near you"), "{name} is a kind of job that's rare near you", None),
+    (re.compile(r"In your area"), "{name} is in your area", None),
     (re.compile(r"Outside your area"), "{name} is outside your area", None),
     (re.compile(r"Interested in you"), "{name} has shown it's interested in you", None),
     (re.compile(r"You're interested in them"), "{name} is a company you said you're interested in", None),

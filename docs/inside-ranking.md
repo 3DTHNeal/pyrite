@@ -7,7 +7,7 @@ Every posting a board check reads goes through plain code before Claude sees any
 ## Two numbers: the score and the priority
 
 - **The score** ([`score.py`](../tools/pyrite/score.py) `evaluate()`) decides whether a posting is kept at all and whether it may be tailored. It's worked out when a board check finds the posting and stored on the job's row in `data/pyrite.db`, with its reasons (`score_reasons`), role type (`track`), flags and kind of place (`location_kind`). The marks themselves follow your settings as they stand: every load reads the posting for them again (`flags_now()`), and only the points wait for a rescore.
-- **The priority** (`rank` in the code) decides the order you, the to-do list and the daily run see things in. It's the score plus or minus points for age, reposts, preferred cities and industries, pay, rarity, distance and past rejections. It's never stored: `score.freshness()` and [`signals.py`](../tools/pyrite/signals.py) `read()` work it out each time the dashboard loads or a run builds its queue.
+- **The priority** (`rank` in the code) decides the order you, the to-do list and the daily run see things in. It's the score plus or minus points for age, reposts, preferred cities and industries, being in your area, pay, rarity, distance and past rejections. It's never stored: `score.freshness()` and [`signals.py`](../tools/pyrite/signals.py) `read()` work it out each time the dashboard loads or a run builds its queue.
 
 Claude's verdict, the fit, is a third measure and a different kind: the score and priority hold the posting against what you asked for in `search.toml`, and the fit holds your record against the posting. Drafts ready to send go by a deadline within `decide_days`, then fit, then priority ([`pipeline.py`](../tools/pyrite/pipeline.py) `send_order()`), and `send_reasons()` says, on each, which of those decided its place against its neighbour. `fit_disagreement()` writes one line for the job panel when the score and the fit fall far apart, a score in the upper half of those from `tailor_min_score` to 100 with a stretch or skip, or one under `tailor_min_score` with a strong fit. Both explain; neither changes a number or the order.
 
@@ -21,7 +21,7 @@ A board's posting
   4. Opening?    a talent pool, or a scam's tells                  dropped ("not_open", "scam")
   5. Deadline    its own firm deadline has gone by                 dropped ("expired")
      Stored, with its score and reasons.
-  6. Priority    on every load: age, reposts, promotion, pay, rarity, distance, rejections
+  6. Priority    on every load: age, reposts, promotion, in your area, pay, rarity, distance, rejections
   7. Dealbreakers                                                  held back from runs, never dropped
   8. Claude      the daily run's verdict: strong, good, stretch or skip
 ```
@@ -66,7 +66,7 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 |---|---|
 | Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
-| Age, reposts, preferred city or industry, pay, rarity, outside your area, turned down before | Move the priority |
+| Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
 | Possible ghost, not rechecked, may be a repost, asks the impossible | Marked only |
 | Dealbreakers | Held back from runs, never dropped |
 
@@ -100,9 +100,11 @@ The mark itself costs nothing, though age and reposts already have. In the READM
 
 **Comparing.** The yardstick is the position, not you. `judge()` compares the range's middle with the median middle of other postings like it (`_yardstick()`): same track and level, then the whole track, then every track, taking the narrowest with `MIN_PEERS` (5). The posting is left out of its own group. Pay's `level()` reads "manager" in a Product or Program Manager's title as the role, not a rung, and compares entry-level titles only with each other, "since senior pay says nothing about what a junior role should pay". The peers come from every job in the database, in the `[pay]` currency.
 
+A posting in your area is compared with the others there first, at its level and then in its track (`NEAR`), since remote and big-city roles pay what their own market does. With fewer than five of those it's compared with postings everywhere, which can put it under the going rate but never make it too low to bother, so its place alone never keeps it from being judged (#757). `score.maybe_local()` gives the same to a posting that may be in your area: one that names your town with no state, or no town at all, as "2 Locations" does. It earns no points for its place, and one kept only because you'd relocate is compared with every place, as before. The sentence under the pay says which postings it was compared with.
+
 | Result | Rule | Priority |
 |---|---|---|
-| **Too low to bother** | Even the top is under `TOO_LOW` (75%) of the typical middle, at its own level | `points` × 3 off, and the daily run doesn't judge it unless you pick it |
+| **Too low to bother** | Even the top is under `TOO_LOW` (75%) of the typical middle, at its own level, and near you for one near you | `points` × 3 off, and the daily run doesn't judge it unless you pick it |
 | **Pays under the going rate** | The middle is under `LOW` (80%) | `points` off (5 unless set) |
 | **Pays well above similar roles** | The middle is `HIGH` (1.4 times) or more | None: often a level above the title, a high-cost city or a typo |
 | **Wide range** | The top is `WIDE` (1.8 times) the bottom or more | None: it spans levels |
@@ -117,6 +119,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 ## Rarity, distance and past rejections
 
 - **Rare near you** (`signals.rarity()`): a local posting in a track with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
+- **In your area** (`signals.near()`): a local posting earns `near_points` (15) until it's sent. It's worth one or two of the age steps, so it leads a remote posting of the same age and score without burying a much fresher one. That is also why points alone can't promise it a judging: see [What Claude adds](#what-claude-adds).
 - **Outside your area** (`signals.elsewhere()`): a job kept for a city or industry you'd move for loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
 - **Turned down here before** ([`outcomes.py`](../tools/pyrite/outcomes.py) `employer()`): an employer that turned you down before any interview in `turned_down_days` (180) costs its other openings `turned_down_penalty` (10) per rejection, two at most, since "a third says little the second didn't". A rejection after an interview means the resume worked, so it doesn't count, and nor does a ghosted application. Nor does one that a sign of the employer's interest came with or after (`companies.unanswered()`).
 - **Interest** ([`companies.py`](../tools/pyrite/companies.py)): a sign that the employer is interested in you, logged for a day in the last year (`SIGN_LASTS`), and your own tick for it, each add `interest_points` (10) to its unsent jobs. Having applied there often lists it under **You're interested in** but adds nothing, or priority would feed on itself. Only the order changes.
@@ -131,7 +134,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 
 ## What Claude adds
 
-Everything above is plain code: the same posting and settings give the same answer. Claude comes in after it. [`pipeline.py`](../tools/pyrite/pipeline.py) `queue()` leaves out postings past a firm deadline, too low to bother, or with a dealbreaker, unless you picked them (or, for pay and deadlines, added them yourself), sorts the rest by your picks, then postings you added, then deadlines within `decide_days`, then priority, and takes `triage_per_day`. Claude judges each against `facts.md` and `run-notes.md` ([`triage.md`](../tools/pyrite/triage.md)) and answers strong, good, stretch or skip, with one sentence.
+Everything above is plain code: the same posting and settings give the same answer. Claude comes in after it. [`pipeline.py`](../tools/pyrite/pipeline.py) `queue()` leaves out postings past a firm deadline, too low to bother, or with a dealbreaker, unless you picked them (or, for pay and deadlines, added them yourself), sorts the rest by your picks, then postings you added, then deadlines within `decide_days`, then the best in your area, then priority, and takes `triage_per_day`. The ones in your area get up to half the places (`judging_line()`): a floor, never a cap, with unused places going back, since a day-old remote posting gains 30 for its age and twenty of those would otherwise leave every older local one unread (#756). Claude judges each against `facts.md` and `run-notes.md` ([`triage.md`](../tools/pyrite/triage.md)) and answers strong, good, stretch or skip, with one sentence.
 
 It's also given Pyrite's markings, worded by the code rather than the board ([`daily.py`](../tools/pyrite/daily.py) `markings()`): the ghost mark, scam signs, pay, rarity, distance, skill ages, and the gaps named by recent applications that were turned down. Weighing a posting against those gaps is left to Claude because, as `outcomes.py` says, it "is a judgment of what it means": with a handful of rejections, the words they share most are boilerplate.
 
@@ -174,7 +177,8 @@ Posted 4 days ago +20
 Preferred city Sunnydale +10
 Pay $120k-$140k -5
 Rare near you, no other Embedded, controls and simulation roles near you in 90 days +5
-= priority 115
+In your area +15
+= priority 130
 ```
 
 The middle, $130k, is 76% of the $170k median, under 80%: **Pays under the going rate**. The top, $140k, isn't under 75% of $170k, so it isn't too low to bother and will be judged. Robotics, a preferred industry, adds nothing: "robot" appears once, under `mentions_needed`. It's **New**.

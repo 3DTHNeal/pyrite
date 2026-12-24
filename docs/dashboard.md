@@ -89,7 +89,7 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Possible ghost**, a deadline within two days |
 | Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days`, a [flag](prospects.md#flags) that costs points or is a dealbreaker |
-| Teal | Information | **New listing**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
+| Teal | Information | **New listing**, **Your call**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost**, **Added by you**, a flag at 0 points |
 
@@ -147,7 +147,8 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
-| **Judge** | Prospects has postings a Claude run would judge, as one item counting them. It opens Prospects, and **Run Claude now** beside it starts a run as the status line's button does, asking first, since it uses your Claude plan. [While a run is going](#judge-while-a-run-is-going) it stays where it was |
+| **Judge** | Prospects has postings a Claude run would judge, as one item counting them. With more than a run takes, it says how many it judges and which go first: near deadlines and jobs in your area, so not quite the order of Prospects, which it opens. **Run Claude now** beside it starts a run as the status line's button does, asking first, since it uses your Claude plan. [While a run is going](#judge-while-a-run-is-going) it stays where it was |
+| **Your call** | A prospect Claude can't judge: it has no text, or Claude answered twice without one clear verdict. Runs leave it to you, so it takes no other posting's place. Paste its text in with **Edit**, under **More**, which scores it again, or read it yourself and use **Tailor a resume next** or **Pass** |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out. Or you imported a resume and haven't yet drafted fact lines from it, written them by hand or said **Not now** ([Starting from the resume you have](documents.md#starting-from-the-resume-you-have)): it opens Import facts with the resume in its box |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
@@ -372,13 +373,13 @@ After that, **Back a stage** under **More**, on a job that has heard back, moves
 
 **Edit** under **More** corrects a posting you added: its company, title, location, link, description, pay and closing date, each change a line in its timeline. The company is what reply detection and the count of applications to an employer go by, so a typo there is worth putting right.
 
-A board's posting takes only what the board left out: a closing date, and pay when the posting gave none. A closing date you set wins over the posting's own words and the notes' **Deadline:** line, and a firm one that passes moves a job you haven't sent to Closed, as a posting's would.
+A board's posting takes only what the board left out: a closing date, and pay or its text when the posting gave none. A closing date you set wins over the posting's own words and the notes' **Deadline:** line, and a firm one that passes moves a job you haven't sent to Closed, as a posting's would.
 
 **Remove**, on a posting you added that has no folder, such as one added twice or added as applied by mistake, deletes it, its timeline and its rounds and people after you confirm. One with a folder holds drafts, or the record of what you sent, so it stays: pass on it or withdraw instead.
 
 **Score** measures how well the posting matches what you asked for in `search.toml`: its title, level, place and your own skill words, out of 100. **Fit** is Claude's read of your record against the posting, so a posting can score high on your asks and still be a stretch for your record, and neither overrides the other.
 
-**Priority** is the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts; Prospects sorts by it, and drafts ready to send go by fit, then by it ([How postings are ranked](inside-ranking.md)).
+**Priority** is the Score plus or minus points for how new the posting is, being in your area, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts; Prospects sorts by it, and drafts ready to send go by fit, then by it ([How postings are ranked](inside-ranking.md)).
 
 Four tabs hold the rest: Overview, Documents, Posting and Activity. The one you were on stays picked as you move to the next job, and the arrow keys move along the tabs.
 
@@ -391,7 +392,7 @@ In the order you'd apply:
 - The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Once you've applied, the files are the copies kept of what you sent.
 - Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**.
 - **The offer**, for an offer or the one you took.
-- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
+- The facts: status, which on a blocked draft is **Blocked by the fact check** and opens Documents, location, pay, track, whether it's an individual contributor's or a manager's, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
 - **What this stretch is missing**, for a stretch: what the posting asks for that your fact bank doesn't hold, any line of your **Unsupported** list it touches, up to three lines of your fact bank to lead with, word for word, and, until it's sent, whether it's worth the try, from the run that judged it.
 
 A quoted line shows only while it's in `facts.md` exactly as written, outside **Do not use**, **Unsupported** and **Confirmed lines**, and Claude's own sentences show only if they pass what a draft is held to: no term or number your fact bank doesn't hold, a term only the posting uses only where the sentence denies it, and nothing a line under **Unsupported** names unless it's denied.
@@ -567,7 +568,7 @@ The first **Tab** on the page offers **Skip to main content**, past the rail. Cl
 |---|---|---|
 | **Claude** | Which model judges postings and writes drafts, and how hard it thinks. The models for the smaller jobs: reading mail, industry outlooks, skill ages, employer research, local tax research and your state's work search rule | `[claude]` `model` and `effort`; `model` under `[inbox]`, `[market]`, `[skills]`, `[culture]`, `[relocation]` and `[work_search]` |
 | **Mail** | Whether replies are read over IMAP or through the Gmail connector, and how many days back | `[inbox]` `source` and `lookback_days` |
-| **Daily run** | When the board check and the daily run start, in Task Scheduler, launchd or systemd. How many postings are judged and resumes written each morning, how many tries a draft gets, whether a cover letter is written, whether Claude looks up how long a skill has existed, and your limits on Claude calls | The scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters`; `[skills]` `research` |
+| **Daily run** | When the board check and the daily run start, in Task Scheduler, launchd or systemd. How many postings are judged and resumes written each morning, how much being in your area counts, how many tries a draft gets, whether a cover letter is written, whether Claude looks up how long a skill has existed, and your limits on Claude calls | The scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters`; `[freshness]` `near_points`; `[skills]` `research` |
 | **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted (after days with nothing heard, or once its posting has been down a while) or a deadline close, whether it reminds you to reach out, which [notifications](#notifications) it sends, whether single letters are [keys](#keys), whether it asks GitHub for updates, and whether it installs them automatically | `[run]` `follow_up_days`, `quiet_days`, `ghost_after_down_days` and `decide_days`; `[dashboard]` `reach_out`, `notify_run`, `notify_mail`, `notify_closing`, `notify_health`, `letter_keys`, `check_updates` and `auto_update` |
 | **Work search** | Whether you're claiming unemployment benefits, which shows the [Work search](work-search.md) tab. A new workspace starts with it off | `[work_search]` `claiming` |
 | **Relocation** | Your pay now, filing status, whether you rent or own, your share of spending on housing, and your local taxes at home, for [Moving for a job](#moving-for-a-job) | `[relocation]` `current_pay`, `filing`, `housing`, `housing_share`, `home_local_taxes` and `own_local_taxes` |

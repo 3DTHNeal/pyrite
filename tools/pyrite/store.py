@@ -160,6 +160,9 @@ ACTIVE = ("new", "shortlisted", "needs_fix", "ready", "applied", "responded", "i
 CHECKER_ONLY = ("ready", "needs_fix")
 # Logged when you ask for a job to be tailored next, which also gives a blocked draft a fresh set of tries.
 TAILOR_REQUESTED = "tailor_requested"
+# Logged by a run that asked Claude about a posting and got no single verdict back, and by one that met a posting with no
+# text to judge (#808).
+NO_VERDICT, NO_TEXT = "no_verdict", "no_text"
 # Failed tries at a draft before the daily run stops retrying it. `fix_attempts` under [run] overrides this.
 DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
@@ -428,7 +431,7 @@ NUMBERS = {
             "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
     "freshness": ("new_days", "older_points", "repost_penalty", "redate_penalty", "max_penalty", "redate_tolerance_days",
                   "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted",
-                  "interest_points"),
+                  "interest_points", "near_points"),
     "promote": ("city_points", "industry_points", "mentions_needed"),
     "relocation": ("current_pay", "housing_share"),
 }
@@ -1667,6 +1670,18 @@ def fix_attempts(conn) -> dict[int, int]:
             tries[job_id] = tries.get(job_id, 0) + 1
         before[job_id] = kind
     return {job_id: count for job_id, count in tries.items() if count}
+
+
+def unclear_verdicts(conn) -> dict[int, int]:
+    """How many times Claude's answer on each prospect held no single verdict, by job, since you last asked for the job or
+    changed its text. A Claude run that failed isn't one: that says nothing about the posting."""
+    rows = conn.execute(
+        """SELECT e.job_id, COUNT(*) FROM events AS e JOIN jobs AS j ON j.id = e.job_id
+           WHERE j.status = 'new' AND e.kind = ? AND e.id > COALESCE(
+               (SELECT MAX(id) FROM events WHERE job_id = e.job_id
+                AND (kind = ? OR (kind = 'edited' AND detail LIKE 'Description:%'))), 0)
+           GROUP BY e.job_id""", (NO_VERDICT, TAILOR_REQUESTED)).fetchall()
+    return {job_id: count for job_id, count in rows}
 
 
 # Where one of the assay's findings ends in a needs_fix event's detail, which joins them with "; ": before the next

@@ -11,8 +11,9 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Board check** | Pyrite reads the job boards you watch, keeps the postings that fit your search, and looks in your mail for replies |
 | **Sources** | The job boards Pyrite reads, and whether each one is working |
 | **Track** | One kind of role you're looking for, as you named it under **Roles you want** |
+| **IC** | Individual contributor: a job doing the work rather than managing people, a product or a program |
 | **Score** | How well a posting matches what you asked for, out of 100, worked out without Claude |
-| **Priority** | The Score, plus or minus points for how new the posting is, the cities and industries you prefer, its pay and its reposts |
+| **Priority** | The Score, plus or minus points for how new the posting is, being in your area, the cities and industries you prefer, its pay and reposts |
 | **Flag** | Something a posting says that could decide it for you, such as needing a security clearance |
 | **Dealbreaker** | Something you won't take, so no run judges or tailors a job that has it unless you pick the job yourself |
 | **Possible ghost** | A listing that's been up a long time or keeps coming back, so it may not be a real opening |

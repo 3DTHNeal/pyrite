@@ -93,6 +93,12 @@
     <div class="filters">
       <input id="radar-search" type="search" placeholder="Search company, title or place" aria-label="Search postings" title="Shortcut: /">
       <select id="radar-track" aria-label="Filter by track"></select>
+      <select id="radar-manages" aria-label="Filter by IC or manager" title="Read from the title, and from the posting where the title leaves it open">
+        <option value="">ICs and managers</option>
+        <option value="own">Individual contributor</option>
+        <option value="people">People manager</option>
+        <option value="work">Product or other manager</option>
+      </select>
       <select id="radar-place" aria-label="Filter by location">
         <option value="">Any location</option>
         <option value="local">Local</option>
@@ -123,7 +129,7 @@
          hide, each with why. Kept in this browser, as the filters above are. -->
     <details id="radar-limits" class="radar-limits">
       <summary>Filters<span id="radar-limits-on" class="muted"></span></summary>
-      <!-- On a phone, app.js moves the filters by track, location and listing here, so one fold holds every filter. -->
+      <!-- On a phone, app.js moves the filters by track, IC or manager, location and listing here, so one fold holds every filter. -->
       <div id="radar-picks" class="limits-row" hidden></div>
       <div class="limits-row">
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>

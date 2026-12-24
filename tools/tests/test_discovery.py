@@ -1135,7 +1135,8 @@ class DiscoveryMatching(Discovery):
                          location="Berlin, Germany", description="firmware embedded c++ python robot hardware", score=0,
                          score_reasons='["Added by you"]', track="Added by you", location_kind="unknown")
         untitled = self.add(source_key="manual", source_id="m2", company="Initech", title="Test Technician", location="Madison, WI")
-        sent = self.add(source_key="manual", source_id="m3", company="Initech", title="Firmware Lead", status="applied", score=0)
+        sent = self.add(source_key="manual", source_id="m3", company="Initech", title="Firmware Lead", status="applied", score=0,
+                        description="")
         self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "removed": []})
         row = store.get_job(self.conn, added)
         self.assertGreater(row["score"], 25)

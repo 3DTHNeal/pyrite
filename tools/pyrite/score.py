@@ -705,6 +705,20 @@ def _only_your_town(location: str, places: tuple[str, ...], description: str = "
     return True
 
 
+# What boards write for a posting in more than one place, once it's named none of them.
+_NO_TOWN = re.compile(r"\s*(?:\d+|multiple|various|several)\s+locations?\s*", re.I)
+
+
+def maybe_local(kind: str, location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> bool:
+    """Whether a posting Pyrite isn't sure is in your area may be, by what it says of its place: only your town, with no
+    state, or no town at all, as "2 Locations", "Hybrid" and an empty place don't. `kind` is its classify_location kind.
+    One kept only since you'd relocate names somewhere else, so it isn't, and nor is a remote one."""
+    if kind != "unknown" or REMOTE.search(location):
+        return False
+    return (bool(_NO_TOWN.fullmatch(location)) or nearby.names_nowhere(location)
+            or names_your_town(location, _table(cfg.get("location")), description, link))
+
+
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
     """Return local, remote, unknown or out. A code a US state shares with a country is read by the posting's pay
     (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
