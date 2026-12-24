@@ -89,7 +89,8 @@ class Sizes(Sized):
         page = self.save({"id": "rust", "answer": "partial", "text": FACT, "section": SECTION})
         self.assertEqual(self.group(page=page["gaps"])["fact"], FACT)
         path = store.ROOT / "profile" / "facts.md"
-        path.write_text(self.facts().replace(f"- {FACT}\n", ""), encoding="utf-8")
+        # In the file's own line endings, which are \r\n on Windows.
+        path.write_text(self.facts().replace(f"- {FACT}", "- Something else"), encoding="utf-8", newline="")
         self.assertEqual(self.group()["fact"], "")
         self.assertEqual(self.group("travel")["fact"], "")
 
