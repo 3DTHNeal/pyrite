@@ -173,6 +173,16 @@ class TheList(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(errors(line), [])
 
+    def test_what_the_list_says_may_follow_the_name_passes(self):
+        # Without it, "I want to join Contoso next year" blocks, and the error lists the very words it used.
+        after = 'After the name, end the sentence or go on with "and", "because" or "so"'
+        self.assertIn(after, errors("I want to join Contoso next year.")[0])
+        self.assertIn(after, answers_prompt())
+        for start in ("I want to join Contoso", "This role at Contoso", "I decided to apply to Contoso"):
+            for rest in (".", " and I like robots.", " because I like robots.", " so I can build robots."):
+                with self.subTest(start + rest):
+                    self.assertEqual(errors(start + rest), [])
+
     def test_what_the_list_cant_catch_is_known(self):
         for line in STILL_PASS:
             with self.subTest(line):
@@ -232,6 +242,18 @@ class NamesOfEveryShape(unittest.TestCase):
                 found = errors(self.BLOCK.format(said), company=company, posting="")
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("the employer you're applying to", found[0])
+
+    def test_either_apostrophe_spells_the_name(self):
+        for written in ("Marlow's Contoso", "O'Contoso", "Contoso Farmers' Trust"):
+            for company, said in ((written, written.replace("'", "’")), (written.replace("'", "’"), written)):
+                with self.subTest(company=company, said=said):
+                    self.assertEqual(errors(self.PASS.format(said), company=company, posting=""), [])
+                    found = errors(self.BLOCK.format(said), company=company, posting="")
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn(f"Answer names {said}, the employer you're applying to", found[0])
+                    # A source that names it clears it, whichever of the two it's typed with.
+                    self.assertEqual(errors(self.BLOCK.format(said), company=company, posting="",
+                                            sources=f"{support.SOURCES}\nRan {company} for 2 years.\n"), [])
 
     def test_a_name_of_words_the_sources_use_blocks_whole(self):
         # Both words are in the sources, and no one there names an employer called that.
