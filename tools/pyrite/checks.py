@@ -895,6 +895,13 @@ def _as_name(phrase: str, words: int) -> str:
     return phrase if len(phrase.split()) <= words and len(re.findall(r"\d+", phrase)) <= 1 else ""
 
 
+def _unfilled(line: str, title: str) -> str:
+    """The first placeholder left in a line, or "". A bracket in the job's own title, as in "Staff Engineer [R228]", is the
+    title's, unless the title is nothing but a placeholder itself."""
+    found = PLACEHOLDER.search(line if PLACEHOLDER.fullmatch(title.strip()) else set_aside(line, title))
+    return found.group(0) if found else ""
+
+
 def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
     """The words under [guard] that open a denial, each written with a straight apostrophe also given with a curly one,
     since Word, Google Docs and a pasted letter write "haven’t" for "haven't" (#408)."""
@@ -1676,6 +1683,7 @@ def check_text(
     sources = _sources_text(sources)
     text, company, title, posting = (matchable(part) for part in (text, company, title, posting))
     employer = company  # As given: an answer is held to a long name too.
+    title_as_given = title  # As given: a placeholder is looked for past the whole of a long title too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     # Whether each row read here is the row of the same number as written: not when a note ran across rows, say.
@@ -1771,9 +1779,9 @@ def check_text(
             continue
         if link(line, own):
             errors.append(f"{label} contains a link or domain that isn't yours: {line[:120]!r}")
-        placeholder = PLACEHOLDER.search(line)
+        placeholder = _unfilled(line, title_as_given)
         if placeholder:
-            errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
+            errors.append(f"{label} has an unfilled placeholder: {placeholder!r}")
 
     held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
     title_rows: dict[str, set[int]] = {}
@@ -6762,6 +6770,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     guard = cfg["guard"]
     errors += disguises(text, "Brief")
     text, sources, company, title, posting = (matchable(part) for part in (text, sources, company, title, posting))
+    title_as_given = title  # As given: a placeholder is looked for past the whole of a long title too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
 
     for pattern, where in blocked_patterns(cfg):
@@ -6781,9 +6790,9 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     for line in (line.strip() for line in body.splitlines()):
         if link(line, own):
             errors.append(f"Brief contains a link or web address: {line[:120]!r}")
-        placeholder = PLACEHOLDER.search(line)
+        placeholder = _unfilled(line, title_as_given)
         if placeholder:
-            errors.append(f"Brief has an unfilled placeholder: {placeholder.group(0)!r}")
+            errors.append(f"Brief has an unfilled placeholder: {placeholder!r}")
 
     known = without_contact(sources) + "\n" + posting
     errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
