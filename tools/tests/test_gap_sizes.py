@@ -77,6 +77,22 @@ class Sizes(Sized):
         with self.assertRaisesRegex(ValueError, "isn't in facts.md"):
             self.draft({"id": "rust", "answer": "yes", "fact": "Wrote every driver in Rust"})
 
+    def test_a_smaller_gap_can_rest_on_a_line_you_already_have(self):
+        line = "Cut motion-controller boot time from 42 s to 9 s"
+        page = self.save({"id": "rust", "answer": "partial", "fact": line, "note": "Not in Rust"})
+        group = self.group(page=page["gaps"])
+        self.assertEqual((group["answer"]["lines"], group["fact"]), ([line], line))
+        self.assertEqual(self.facts().count(line), 1)
+        self.assertEqual(self.notes(), [("Rust", "Partial gap. Not in Rust")])
+
+    def test_the_fact_an_answer_rests_on_is_shown_only_while_facts_has_it(self):
+        page = self.save({"id": "rust", "answer": "partial", "text": FACT, "section": SECTION})
+        self.assertEqual(self.group(page=page["gaps"])["fact"], FACT)
+        path = store.ROOT / "profile" / "facts.md"
+        path.write_text(self.facts().replace(f"- {FACT}\n", ""), encoding="utf-8")
+        self.assertEqual(self.group()["fact"], "")
+        self.assertEqual(self.group("travel")["fact"], "")
+
     def test_a_fact_you_already_have_isnt_added_twice(self):
         line = gaps._fact_lines(self.facts())[0]
         self.save({"id": "rust", "answer": "partial", "text": line, "section": SECTION})

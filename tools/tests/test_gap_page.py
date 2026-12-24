@@ -1,0 +1,346 @@
+"""Gaps to answer as you'd use it: one list with a chip for each size, one or many sized at once, and the chat with your
+agent beside it, whose proposals go through the same save (#856, #857)."""
+import re
+import shutil
+import threading
+import unittest.mock as mock
+from pathlib import Path
+
+import support  # First, since it points Pyrite at a throwaway workspace.
+
+from pyrite import claude_code, gapchat, gaps, server, store
+from test_gap_chat import FACT, SAID, reply
+from test_gaps import Workspace
+
+LINE = "Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"
+WHERE = "#profile/gaps"
+
+
+class Page(support.OnThePage, Workspace):
+    def setUp(self):
+        super().setUp()
+        # on_page opens the database beside the workspace's folders.
+        self.conn.close()
+        shutil.copy(store.DB_PATH, self.root / "t.db")
+        patchers = [mock.patch.object(store, "DB_PATH", self.root / "t.db"), mock.patch.object(server, "IS_EXAMPLE", False),
+                    mock.patch.object(claude_code, "require_ready", return_value="claude"),
+                    mock.patch.object(claude_code, "ask", side_effect=self.answer)]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.conn = store.connect()
+        self.answers: list = []  # What the agent says next, oldest first. An exception is raised.
+        self.prompts: list[str] = []
+
+    def answer(self, conn, job_id, kind, cmd, text, *rest, **more):
+        self.prompts.append(text)
+        said = self.answers.pop(0)
+        if callable(said):
+            said = said()
+        if isinstance(said, Exception):
+            raise said
+        return claude_code.Answer(said)
+
+    def look(self, act, accept=True):
+        def opened(page, dialogs):
+            page.set_default_timeout(8000)  # A page that stops answering says so soon.
+            page.wait_for_selector(".chip-row")
+            return act(page, dialogs)
+        return self.on_page(opened, WHERE, accept=accept)
+
+    @staticmethod
+    def chips(page):
+        return {chip.get_attribute("data-size"): chip.locator(".chip-count").inner_text() for chip in page.locator(".chip[data-size]").all()}
+
+    @staticmethod
+    def rows(page):
+        return page.locator(".gap-row h3").all_inner_texts()
+
+    @staticmethod
+    def row(page, label):
+        return page.locator(f".gap-row[aria-label='{label}']")
+
+    @staticmethod
+    def save_it(page):
+        page.locator(".profile-foot .btn.primary").click()
+        page.wait_for_selector(".profile-dirty:has-text('No changes')")
+
+    def saved(self):
+        return {row["id"]: row for row in gaps.answers()}
+
+    @staticmethod
+    def label(gap_id):
+        return next(g["label"] for g in gaps.view()["groups"] if g["id"] == gap_id)
+
+
+class ByHand(Page):
+    def test_new_gaps_wait_in_triage_and_the_rare_ones_behind_a_button(self):
+        def act(page, dialogs):
+            first = self.chips(page), self.rows(page)
+            page.click(".gap-once")
+            return *first, self.rows(page)
+
+        chips, rows, more = self.look(act)
+        self.assertEqual(chips, {"triage": "2", "no": "1"})
+        self.assertEqual(sorted(rows), sorted([self.label("rust"), self.label("team-size")]))
+        self.assertEqual(set(more) - set(rows), {self.label("travel")})
+
+    def test_a_size_with_a_fact_and_a_note_is_saved_and_moves_to_its_chip(self):
+        rust = self.label("rust")
+
+        def act(page, dialogs):
+            row = self.row(page, rust)
+            row.locator("select").select_option("partial")
+            row.locator("select").nth(1).select_option("new")
+            row.get_by_label("What you did").fill("Wrote a CAN driver in Rust for the test bench")
+            row.locator("select").nth(2).select_option("Robotics and firmware")
+            row.get_by_label("What's still missing").fill("Nothing shipped")
+            self.save_it(page)
+            chips = self.chips(page)
+            page.click(".chip[data-size=partial]")
+            return chips, self.rows(page), page.inner_text(".gap-kept")
+
+        chips, rows, kept = self.look(act)
+        self.assertEqual(chips, {"triage": "1", "partial": "1", "no": "1"})
+        self.assertEqual(rows, [rust])
+        self.assertIn("Wrote a CAN driver in Rust for the test bench", kept)
+        self.assertIn("Nothing shipped", kept)
+        self.assertIn("- Wrote a CAN driver in Rust for the test bench", self.facts())
+        self.assertEqual(self.saved()["rust"]["answer"], "partial")
+
+    def test_many_at_once(self):
+        def act(page, dialogs):
+            page.click(".gap-once")
+            page.get_by_label("Select all 3").click()
+            page.get_by_label("Set the selected gaps to").select_option("dismissed")
+            page.get_by_label("A note to keep with each").fill("Not skills")
+            page.click(".gap-bulk button:text-is('Set')")
+            self.save_it(page)
+            empty = page.inner_text(".gap-list")
+            chips = self.chips(page)
+            page.click(".chip[data-size=dismissed]")
+            return empty, chips, len(self.rows(page))
+
+        empty, chips, shown = self.look(act)
+        self.assertIn("Nothing in triage", empty)
+        self.assertEqual((chips, shown), ({"triage": "0", "no": "1", "dismissed": "3"}, 3))
+        self.assertEqual({(row["answer"], row["reason"]) for row in gaps.answers()}, {("dismissed", "Not skills")})
+
+    def test_na_can_be_edited_and_put_back_in_triage(self):
+        self.save({"id": "rust", "answer": "dismissed", "note": "Not needed"}, {"id": "team-size", "answer": "dismissed"})
+        rust, team = self.label("rust"), self.label("team-size")
+
+        def act(page, dialogs):
+            page.click(".chip[data-size=dismissed]")
+            self.row(page, rust).get_by_role("button", name="Edit").click()
+            unchanged = page.inner_text(".profile-dirty")
+            self.row(page, rust).get_by_label("Why it isn't one").fill("A preference")
+            self.save_it(page)
+            self.row(page, team).get_by_role("button", name="Back to triage").click()
+            page.wait_for_selector(".chip[data-size=triage]:has-text('1')")
+            return unchanged
+
+        self.assertEqual(self.look(act), "No changes")
+        self.assertEqual({gap: row["reason"] for gap, row in self.saved().items()}, {"rust": "A preference"})
+
+    def test_a_change_of_size_keeps_the_fact(self):
+        self.save({"id": "rust", "answer": "partial", "fact": LINE, "note": "Not on a target"})
+
+        def act(page, dialogs):
+            page.click(".chip[data-size=partial]")
+            self.row(page, self.label("rust")).get_by_role("button", name="Edit").click()
+            page.locator(".gap-editor select").first.select_option("yes")
+            self.save_it(page)
+
+        self.look(act)
+        row = self.saved()["rust"]
+        self.assertEqual((row["answer"], row["lines"], self.facts().count(f"- {LINE}")), ("yes", [LINE], 1))
+
+    def test_closed_with_no_fact_isnt_saved(self):
+        def act(page, dialogs):
+            self.row(page, self.label("rust")).locator("select").select_option("yes")
+            page.wait_for_timeout(600)
+            return page.inner_text(".profile-dirty"), page.inner_text(".gap-editor")
+
+        dirty, editor = self.look(act)
+        self.assertEqual(dirty, "No changes")
+        self.assertIn("It needs the fact that shows it", editor)
+
+    def test_long_words_never_push_the_page_sideways(self):
+        self.save({"id": "rust", "answer": "dismissed", "note": "x" * 290})
+
+        def act(page, dialogs):
+            page.set_viewport_size({"width": 360, "height": 780})
+            wide = []
+            for size in ("triage", "dismissed"):
+                page.click(f".chip[data-size={size}]")
+                wide.append(page.evaluate("() => document.documentElement.scrollWidth - innerWidth"))
+            page.click(".chip[data-mode=agent]")
+            return [*wide, page.evaluate("() => document.documentElement.scrollWidth - innerWidth")]
+
+        self.assertLessEqual(max(self.look(act)), 0)
+
+
+class WithTheAgent(Page):
+    def start(self, page):
+        page.click(".chip[data-mode=agent]")
+        page.click("button:text-is('Start')")
+        page.wait_for_selector(".gap-said.agent")
+
+    def tell(self, page, text=SAID):
+        had = page.locator(".gap-said.agent").count()
+        page.get_by_label("Your message").fill(text)
+        page.click("button:text-is('Send')")
+        page.wait_for_function("(n) => document.querySelectorAll('.gap-said.agent').length === n", arg=had + 1)
+
+    def test_what_it_proposes_is_saved_only_when_you_accept_and_save(self):
+        self.answers = [reply(), reply(FACT, {"gap": "team-size", "size": "yes"}, message="Here's the first.")]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            card = page.inner_text(".gap-proposal")
+            left = page.locator(".gap-left").text_content()
+            before = page.inner_text(".profile-dirty"), self.facts()
+            page.locator(".gap-proposal").get_by_role("button", name="Accept").click()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            unsaved = self.facts()
+            self.save_it(page)
+            page.wait_for_selector(".gap-proposal .pill:text-is('saved')")
+            return card, left, before, unsaved, page.locator(".gap-said").count()
+
+        card, left, (dirty, facts), unsaved, said = self.look(act)
+        self.assertIn(FACT["text"], card)
+        self.assertIn(FACT["note"], card)
+        self.assertIn(gapchat.NO_FACT, left)
+        self.assertEqual((dirty, unsaved, said), ("No changes", facts, 3))
+        self.assertEqual(self.saved()["rust"]["answer"], "partial")
+        self.assertIn(f"- {FACT['text']}", self.facts())
+        self.assertIn(SAID, self.prompts[1])
+
+    def test_you_can_edit_turn_down_or_undo(self):
+        team = {"gap": "team-size", "size": "no", "text": "Led a team of 10", "quotes": ["never shipped"]}
+        self.answers = [reply(), reply(FACT, team), reply()]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            cards = page.locator(".gap-proposal")
+            cards.nth(1).get_by_role("button", name="Turn down").click()
+            cards.nth(0).get_by_role("button", name="Accept").click()
+            cards.nth(0).get_by_label("What you did").fill("Wrote a CAN driver in Rust")
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            self.tell(page, "What next?")
+            kept = cards.nth(0).get_by_label("What you did").input_value()
+            cards.nth(0).get_by_role("button", name="Leave it as it was").click()
+            page.wait_for_selector(".profile-dirty:has-text('No changes')")
+            again = cards.nth(0).get_by_role("button", name="Accept").count()
+            cards.nth(0).get_by_role("button", name="Accept").click()
+            cards.nth(0).get_by_label("What you did").fill("Wrote a CAN driver in Rust")
+            page.wait_for_timeout(400)
+            self.save_it(page)
+            return kept, again, cards.nth(1).inner_text()
+
+        kept, again, down = self.look(act)
+        self.assertEqual((kept, again), ("Wrote a CAN driver in Rust", 1))
+        self.assertIn("turned down", down)
+        self.assertIn("They turned down", self.prompts[2])
+        self.assertEqual(list(self.saved()), ["rust"])
+        self.assertIn("- Wrote a CAN driver in Rust\n", self.facts().replace("\r\n", "\n"))
+
+    def test_accept_all_leaves_one_with_a_warning_for_you(self):
+        said = "I led a team of 10 for a year. I wrote a CAN driver in Rust for our test bench. Travel is fine."
+        self.answers = [reply(), reply(
+            {**FACT, "quotes": ["I wrote a CAN driver in Rust for our test bench"]},
+            {"gap": "team-size", "size": "yes", "text": "Led a team of 10 for a year", "section": "Leadership", "quotes": ["I led a team of 10 for a year"]},
+            {"gap": "rust", "size": "partial", "text": "Wrote a CAN driver in Rust", "note": "Bench only", "quotes": ["I wrote a CAN driver in Rust"]})]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page, said)
+            page.click("button:text-is('Accept all 2')")
+            page.wait_for_selector(".profile-dirty:has-text('2 unsaved changes')")
+            self.save_it(page)
+            return page.locator(".gap-every button").count()
+
+        self.assertEqual(self.look(act), 0)
+        self.assertEqual({gap: row["answer"] for gap, row in self.saved().items()}, {"rust": "partial", "team-size": "yes"})
+
+    def test_a_turn_that_fails_gives_your_message_back(self):
+        self.answers = [reply(), claude_code.ClaudeFailed("Claude Code stopped."), reply(message="Got it.")]
+
+        def act(page, dialogs):
+            self.start(page)
+            page.get_by_label("Your message").fill(SAID)
+            page.click("button:text-is('Send')")
+            page.wait_for_selector(".gap-chat .error:has-text('stopped')")
+            back = page.get_by_label("Your message").input_value()
+            page.click("button:text-is('Send')")
+            page.wait_for_selector(".gap-said.agent:has-text('Got it.')")
+            return back, page.locator(".gap-said.you").count(), page.locator(".gap-chat .error").all_inner_texts()
+
+        self.assertEqual(self.look(act), (SAID, 1, [""]))
+
+    def test_the_chat_outlives_leaving_the_section_and_an_answer_meanwhile_is_said(self):
+        hold = threading.Event()
+        self.answers = [reply(), lambda: (hold.wait(10), reply(FACT))[1]]
+
+        def act(page, dialogs):
+            self.start(page)
+            page.get_by_label("Your message").fill(SAID)
+            page.click("button:text-is('Send')")
+            page.wait_for_selector(".gap-said.you")
+            page.evaluate("() => profileGo('skills')")
+            page.wait_for_function("() => profileAt === 'skills' && !document.querySelector('.gap-chat')")
+            hold.set()
+            page.wait_for_selector("#toast:has-text('Your agent answered')")
+            page.evaluate("() => profileGo('gaps')")
+            page.wait_for_selector(".gap-proposal")
+            return page.locator(".gap-said").count(), dialogs
+
+        self.assertEqual(self.look(act), (3, []))
+
+    def test_after_discard_a_proposal_waits_again(self):
+        self.answers = [reply(), reply(FACT)]
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            page.locator(".gap-proposal").get_by_role("button", name="Accept").click()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            page.click(".profile-foot button:has-text('Discard')")
+            page.wait_for_selector(".profile-dirty:has-text('No changes')")
+            return page.locator(".gap-proposal").get_by_role("button", name="Accept").count()
+
+        self.assertEqual(self.look(act), 1)
+        self.assertEqual(gaps.answers(), [])
+
+    def test_gaps_selected_in_the_list_are_the_ones_in_the_chat(self):
+        self.answers = [reply()]
+
+        def act(page, dialogs):
+            page.get_by_label(f"Select {self.label('team-size')}").check()
+            page.click("button:has-text('Work on these with my agent')")
+            chosen = page.locator(".gap-choose input:checked").count()
+            page.click("button:text-is('Start')")
+            page.wait_for_selector(".gap-said.agent")
+            return chosen
+
+        self.assertEqual(self.look(act), 1)
+        self.assertIn("id: team-size", self.prompts[0])
+        self.assertNotIn("id: rust", self.prompts[0])
+
+    def test_words_that_look_like_markup_are_only_words(self):
+        said = "<img src=x onerror=alert(1)> <b>bold</b>"
+        self.answers = [reply(message=said)]
+
+        def act(page, dialogs):
+            self.start(page)
+            return page.inner_text(".gap-said.agent p"), page.locator(".gap-said img").count()
+
+        self.assertEqual(self.look(act), (said, 0))
+
+    def test_the_page_and_the_server_agree_on_the_limits(self):
+        text = (Path(server.STATIC) / "profile" / "gap_chat.js").read_text(encoding="utf-8")
+        self.assertEqual({name: int(n) for name, n in re.findall(r"const (GAP_CHAT_(?:MOST|LONGEST)) = (\d+)", text)},
+                         {"GAP_CHAT_MOST": gapchat.MAX_GAPS, "GAP_CHAT_LONGEST": gapchat.MAX_MESSAGE})

@@ -329,7 +329,8 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     except OSError:
         facts = ""
     # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
-    unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(_fact_lines(facts)), answers()
+    have = _fact_lines(facts)
+    unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
     out = []
     for found in group(gaps):
         answer = answer_for(found, rows)
@@ -356,6 +357,8 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
             "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
             "kinds": dict(kinds), "answer": answer, "unsupported": listed,
             "hint": covered(found, fact_lines) if state == "open" else None,
+            # The fact its answer rests on, while facts.md still has it, so a change of size can keep it.
+            "fact": next((line for line in answer.get("lines") or [] if line in have), "") if answer and answer["answer"] != "no" else "",
             "raised_again": any(m["after_answer"] for m in members) and state == "answered",
             "members": members,
         })
@@ -399,12 +402,12 @@ class Reply:
     text: str = ""  # The fact to add, or for a complete gap what goes under Unsupported.
     section: str = ""  # The section of facts.md the fact goes in.
     note: str = ""  # What's missing, or why, for the drafter.
-    fact: str = ""  # A line already in facts.md that closes the gap.
+    fact: str = ""  # A line already in facts.md that closes the gap, or shows the part you've done.
 
     @property
     def said(self) -> str:
         """The note kept in facts.md for this answer, or "" when its line says it all."""
-        more = f"Covered by: {self.fact}" if self.fact else self.note
+        more = f"Covered by: {self.fact}" if self.fact and self.answer == "yes" else self.note
         return ". ".join(part for part in (LABELS[self.answer], more) if part) if more or self.answer in NOTED else ""
 
     @property
@@ -421,7 +424,7 @@ def reply(raw: dict[str, Any], match: dict[str, Any]) -> Reply:
     text = _one_line(raw.get("text"), "The answer")
     section = _one_line(raw.get("section"), "The section").lstrip("#").strip()
     note = _one_line(raw.get("note"), "The note")
-    fact = forms.one_line(raw.get("fact"), "The fact") if answer == "yes" and not text else ""
+    fact = forms.one_line(raw.get("fact"), "The fact") if answer not in ("no", "dismissed") and not text else ""
     if answer == "no":
         text = text or match["label"]
     elif answer == "dismissed":
@@ -459,7 +462,7 @@ def apply(facts: str, match: dict[str, Any], given: Reply) -> str:
     facts = _put_away(facts, match, given)
     have = _fact_lines(facts)
     if given.fact and given.fact not in have:
-        raise ValueError(f"“{given.fact}” isn't in facts.md any more, so it can't close “{match['label']}”.")
+        raise ValueError(f"“{given.fact}” isn't in facts.md any more, so it can't answer “{match['label']}”.")
     doc = factsdoc.Doc(facts)
     if given.answer == "no":
         home = _unsupported_section(doc)
@@ -503,7 +506,8 @@ def _phrase(row: dict[str, Any]) -> str:
         return "you haven't done it, so it's under Unsupported now"
     if row["answer"] == "dismissed":
         return f"you reviewed it{why}"
-    return f"it's “{LABELS[row['answer']]}” now" + (f", with “{line}” added to your facts" if line else "") + why
+    shown = f", with “{line}” {'from' if row.get('covered') else 'added to'} your facts" if line else ""
+    return f"it's “{LABELS[row['answer']]}” now{shown}{why}"
 
 
 def record(conn, found: dict[str, Any], wanted: object, after: str) -> list[dict[str, Any]]:
