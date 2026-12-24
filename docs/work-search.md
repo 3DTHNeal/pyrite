@@ -94,7 +94,7 @@ logs an activity, today unless `--day` gives another. `--kind` is one of `applic
 .venv/Scripts/python.exe tools/pyrite.py worksearch export record.csv
 ```
 
-saves the record as a spreadsheet, or prints it with no file named.
+saves the record as a spreadsheet in a new file, or prints it with no file named. As `pyrite export` does, it never writes over a file that's there, since last week's may have your notes in it, or into Pyrite's folder or your workspace's own. Give each week's file its own name, such as `record-2026-12-05.csv`.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch rules Wisconsin

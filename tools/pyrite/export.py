@@ -7,10 +7,13 @@ as two wrong letters, and each cell goes through util.sheet_cell(), since an emp
 stranger and a spreadsheet would run one that starts as a formula does."""
 import csv
 import io
+from contextlib import suppress
 from datetime import date
+from pathlib import Path
 from typing import Any
 
-from . import score, util, words
+from . import score, store, util, words
+from .secondcopy import _holds
 
 COLUMNS = ("Employer", "Position", "Location", "Applied", "Status", "Outcome", "Reply recorded", "First interview", "Offer", "Closed", "Link")
 # The day you recorded each, but for the interview, which has a day of its own: its earliest round's (#713).
@@ -76,3 +79,34 @@ def as_csv(found: list[dict[str, str]]) -> str:
     writer.writerow(COLUMNS)
     writer.writerows([[util.sheet_cell(value) for value in row.values()] for row in found])
     return out.getvalue()
+
+
+def save(name: str, text: str) -> Path:
+    """Write a spreadsheet to a new file, and return its path. A file that's there may have your own notes in it, and the
+    workspace's folders and Pyrite's own aren't places for one, so each of those raises ValueError and writes nothing."""
+    try:
+        path = Path(name).expanduser()
+        in_code = _holds(store.CODE_ROOT, path)
+        inside = next((folder for folder in ("profile", "data", "applications") if _holds(store.ROOT / folder, path)), "")
+        is_folder = path.is_dir()
+    except (OSError, RuntimeError) as err:  # A name too long for the disk, a loop of links, or a ~name with no home.
+        raise ValueError(f"{name[:200]} couldn't be written: {getattr(err, 'strerror', None) or err}.") from err
+    if in_code:
+        raise ValueError(f"{path} is inside Pyrite's own folder, which is public code. Give a path outside it.")
+    if inside:
+        raise ValueError(f"{path} is in your workspace's {inside} folder, which Pyrite reads. Give a path outside it.")
+    if is_folder:
+        raise ValueError(f"{path} is a folder. Give another name, for a new file.")
+    begun = False
+    try:
+        with path.open("x", encoding="utf-8-sig", newline="") as file:
+            begun = True
+            file.write(text)
+    except FileExistsError:
+        raise ValueError(f"{path} is there already, and Pyrite won't write over it. Give another name.") from None
+    except OSError as err:
+        if begun:  # Half a file, which would refuse the next try.
+            with suppress(OSError):
+                path.unlink()
+        raise ValueError(f"{path} couldn't be written: {err.strerror or err}.") from err
+    return path

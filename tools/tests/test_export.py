@@ -131,27 +131,35 @@ class Rows(Sent):
         self.assertEqual(self.rows()[-1]["Employer"], "Two Lines Inc")
 
 
-class CommandLine(Sent):
+class SavedFile:
+    """What holds for any command that saves a spreadsheet: `verb` is the command, and each is held to all of these (#807)."""
+    verb = ()
+
     def command(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")):
             try:
-                cli.main(["export", *argv])
+                cli.main([*self.verb, *argv])
             except SystemExit as stop:
                 return stop.code, out.getvalue(), err.getvalue()
         return 0, out.getvalue(), err.getvalue()
 
     def test_it_writes_a_file_excel_reads_as_utf_8(self):
-        path = Path(self.tmp.name) / "sent.csv"
-        code, out, _ = self.command(str(path), "--from", "2026-12-01")
+        path = Path(self.tmp.name) / "saved.csv"
+        code, out, _ = self.command(str(path))
         self.assertEqual(code, 0)
-        self.assertIn("2 applications", out)
+        self.assertIn(str(path), out)
         data = path.read_bytes()
         self.assertTrue(data.startswith(b"\xef\xbb\xbf"))  # Without it, Excel reads Søren as SÃ¸ren.
         self.assertIn("Søren & Müller", data.decode("utf-8-sig"))
-        self.assertEqual(data.count(b"\r\n"), 3)
+        self.assertIn(b"\r\n", data)
         self.assertNotIn(b"\r\r\n", data)
+
+    def test_your_home_folder_can_be_written_as_a_tilde(self):
+        with mock.patch.dict("os.environ", {"HOME": self.tmp.name, "USERPROFILE": self.tmp.name}):
+            self.assertEqual(self.command("~/home.csv")[0], 0)
+        self.assertTrue((Path(self.tmp.name) / "home.csv").is_file())
 
     def test_a_file_thats_there_is_never_written_over(self):
         there = Path(self.tmp.name) / "mine.csv"
@@ -169,14 +177,14 @@ class CommandLine(Sent):
         self.assertEqual(list(folder.iterdir()), [])
 
     def test_nothing_is_added_to_the_workspaces_own_folders(self):
-        seed = store.ROOT / "profile" / "search.toml"
-        text = seed.read_bytes()
-        for path in (seed, store.ROOT / "profile" / "seed.csv", store.ROOT / "data" / "x.csv", store.ROOT / "applications" / "a" / "x.csv",
+        seed, facts = store.ROOT / "profile" / "search.toml", store.ROOT / "profile" / "facts.md"
+        text, fact_bank = seed.read_bytes(), facts.read_bytes()
+        for path in (seed, facts, store.ROOT / "profile" / "seed.csv", store.ROOT / "data" / "x.csv", store.ROOT / "applications" / "a" / "x.csv",
                      store.ROOT / "profile" / ".." / "data" / "x.csv"):
             with self.subTest(path=path):
                 code, _, _ = self.command(str(path))
                 self.assertRegex(str(code), "is in your workspace's (profile|data|applications) folder|is there already")
-        self.assertEqual(seed.read_bytes(), text)
+        self.assertEqual((seed.read_bytes(), facts.read_bytes()), (text, fact_bank))
         self.assertFalse((store.ROOT / "profile" / "seed.csv").exists() or (store.ROOT / "data" / "x.csv").exists())
 
     def test_one_that_stops_partway_leaves_no_file_in_the_way_of_the_next_try(self):
@@ -186,24 +194,54 @@ class CommandLine(Sent):
             def write(self, data):
                 raise OSError(errno.ENOSPC, "No space left on device")
 
-        def full(self, mode, encoding, newline):
+        real = Path.open
+
+        def full(self, mode="r", *args, encoding=None, newline=None, **kw):
             # As a full disk does it: the writes are held, and closing the file is what fails.
+            if mode != "x":
+                return real(self, mode, *args, encoding=encoding, newline=newline, **kw)
             return io.TextIOWrapper(io.BufferedWriter(Full(self, mode)), encoding=encoding, newline=newline)
         with mock.patch.object(Path, "open", full):
             self.assertIn("couldn't be written: No space left", str(self.command(str(path))[0]))
         self.assertFalse(path.exists())
         self.assertEqual(self.command(str(path))[0], 0)
 
-    def test_what_it_refuses(self):
-        inside = store.CODE_ROOT / "my-applications.csv"
-        fine = str(Path(self.tmp.name) / "x.csv")
-        for argv, said in (([fine, "--from", "12/01/2026"], "YYYY-MM-DD"), ([fine, "--from", "2026-12-02", "--to", "2026-12-01"], "after"),
-                           ([str(inside)], "Pyrite's own folder"), ([str(Path(self.tmp.name) / "no" / "x.csv")], "couldn't be written")):
-            with self.subTest(argv=argv):
-                code, _, err = self.command(*argv)
+    def test_a_place_it_cant_go_is_refused(self):
+        inside = store.CODE_ROOT / "my-record.csv"
+        for path, said in ((inside, "Pyrite's own folder"), (Path(self.tmp.name) / "no" / "x.csv", "couldn't be written"),
+                           (Path(self.tmp.name) / ("x" * 400), "couldn't be written")):
+            with self.subTest(path=path):
+                code, _, err = self.command(str(path))
                 self.assertNotIn(code, (0, None))
                 self.assertIn(said, f"{code}{err}")
         self.assertFalse(inside.exists())
+
+
+class Applications(SavedFile, Sent):
+    verb = ("export",)
+
+    def test_only_the_days_chosen(self):
+        path = Path(self.tmp.name) / "sent.csv"
+        self.assertIn("Saved 2 applications to", self.command(str(path), "--from", "2026-12-01")[1])
+        self.assertEqual(path.read_bytes().count(b"\r\n"), 3)
+        for argv, said in ((["--from", "12/01/2026"], "YYYY-MM-DD"), (["--from", "2026-12-02", "--to", "2026-12-01"], "after")):
+            with self.subTest(argv=argv):
+                self.assertIn(said, str(self.command(str(path.with_name("x.csv")), *argv)[0]))
+        self.assertFalse(path.with_name("x.csv").exists())
+
+
+class WorkSearch(SavedFile, Sent):
+    verb = ("worksearch", "export")
+
+    def setUp(self):
+        super().setUp()
+        self.sent("Søren & Müller", "Tester", date.today().isoformat(), "applied")
+        self.conn.commit()
+
+    def test_with_no_file_named_its_printed(self):
+        code, out, _ = self.command()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("Week,Date,Activity"))
 
 
 class Dashboard(Sent, support.OnThePage):
