@@ -74,7 +74,7 @@ Two to-do items keep a short week from slipping by:
 
 ## Saving the record
 
-**Save as a spreadsheet** downloads every week's activities, oldest first, as a CSV file a spreadsheet opens: the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it, and so is text after a semicolon or a line break, where some spreadsheets start a new cell.
+**Save as a spreadsheet** downloads every week's activities, back to the first on record, oldest first, as a CSV file a spreadsheet opens. That includes weeks the tab doesn't show, from before your claim or longer ago than the last eight weeks, since a state can ask about an earlier claim. If the state wants only this claim, delete the rows before it. For each activity it has the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it, and so is text after a semicolon or a line break, where some spreadsheets start a new cell.
 
 ## The command
 
@@ -94,7 +94,7 @@ logs an activity, today unless `--day` gives another. `--kind` is one of `applic
 .venv/Scripts/python.exe tools/pyrite.py worksearch export record.csv
 ```
 
-saves the record as a spreadsheet, or prints it with no file named.
+saves the record as a spreadsheet in a new file, or prints it with no file named. As `pyrite export` does, it never writes over a file that's there, since last week's may have your notes in it, or into Pyrite's folder or your workspace's own. Give each week's file its own name, such as `record-2026-12-05.csv`.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch rules Wisconsin

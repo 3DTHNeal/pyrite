@@ -34,6 +34,10 @@ MAX_TEXT = 600
 DIED = research.DIED
 CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+# How WebFetch begins its answer when it didn't read the page. It marks most of these as errors, but not every one in every
+# version, and a redirect it leaves for Claude to follow isn't an error at all.
+UNREAD = re.compile(r'\s*(?:\{\s*"error|<tool_use_error>|Error:|REDIRECT DETECTED|The server returned HTTP|Request failed|Not fetched'
+                    r'|Nothing was fetched)', re.IGNORECASE)
 
 
 def folder() -> Path:
@@ -192,10 +196,11 @@ def _texts(value: Any) -> list[str]:
 
 
 def read_stream(output: str) -> tuple[str, dict[str, Any], set[str]]:
-    """Claude's closing message, the run's result, and the pages this run came across: each address WebFetch was asked
-    to open, and each link a WebSearch result listed. An address that only appears inside a fetched page isn't one, since
-    the page's author wrote it."""
+    """Claude's closing message, the run's result, and the pages this run came across: each address WebFetch opened, and
+    each link a WebSearch result listed. An address WebFetch was asked for and couldn't open isn't one, since Claude may
+    have made it up (#765). Nor is one that only appears inside a fetched page, since the page's author wrote it."""
     seen: set[str] = set()
+    fetches: dict[str, str] = {}
     searches: set[str] = set()
     result: dict[str, Any] = {}
     for line in output.splitlines():
@@ -210,19 +215,32 @@ def read_stream(output: str) -> tuple[str, dict[str, Any], set[str]]:
             result = event
         elif kind == "assistant":
             for block in _list(_dict(event.get("message")).get("content")):
-                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                if not isinstance(block, dict) or block.get("type") != "tool_use" or not isinstance(block.get("id"), str):
                     continue
                 if block.get("name") == "WebFetch" and isinstance(_dict(block.get("input")).get("url"), str):
-                    seen.add(block["input"]["url"])
-                elif block.get("name") == "WebSearch" and isinstance(block.get("id"), str):
+                    fetches[block["id"]] = block["input"]["url"]
+                elif block.get("name") == "WebSearch":
                     searches.add(block["id"])
         elif kind == "user":
             for block in _list(_dict(event.get("message")).get("content")):
-                if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id") in searches:
+                if not isinstance(block, dict) or block.get("type") != "tool_result" or not isinstance(block.get("tool_use_id"), str):
+                    continue
+                if block["tool_use_id"] in fetches and _opened(block, event.get("tool_use_result")):
+                    seen.add(fetches[block["tool_use_id"]])
+                elif block["tool_use_id"] in searches:
                     seen.update(link for text in _texts(block.get("content")) for link in _search_links(text))
                     # Claude Code also gives the result as data beside the message, links and all.
                     seen.update(_urls(_dict(event.get("tool_use_result")).get("results")))
     return str(result.get("result") or "").strip(), result, seen
+
+
+def _opened(block: dict[str, Any], beside: Any) -> bool:
+    """Whether a WebFetch result is a page it read. `beside` is the same result as data, which holds the page's HTTP status."""
+    code = _dict(beside).get("code")
+    if block.get("is_error") or (isinstance(code, int) and not 200 <= code < 300):
+        return False
+    said = claude_code._result_text(block.get("content"))
+    return bool(said.strip()) and not UNREAD.match(said)
 
 
 def _bare(url: str) -> str:
@@ -255,6 +273,15 @@ def _json(answer: str, what: str = "outlook") -> dict[str, Any]:
     return data
 
 
+def number(cited: Iterable[int], numbers: dict[int, int]) -> list[int]:
+    """The numbers of the sources cited, in order, giving each one new to `numbers` the next while the list has room.
+    None means every source is past MAX_SOURCES, so what cites them would show no source and isn't kept."""
+    for i in cited:
+        if i not in numbers and len(numbers) < MAX_SOURCES:
+            numbers[i] = len(numbers) + 1
+    return sorted({numbers[i] for i in cited if i in numbers})
+
+
 def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS,
         what: str = "outlook") -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Keep the points whose sources this run's own tools came across. Returns sections, sources and what was dropped.
@@ -275,16 +302,15 @@ def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS,
                 continue
             text = _text(raw.get("text"), MAX_TEXT)
             cited = [i for i in _list(raw.get("sources")) if isinstance(i, int) and not isinstance(i, bool) and i in sources]
-            if not text or not cited or len(points) >= MAX_POINTS:
+            shown = number(cited, numbers) if text and len(points) < MAX_POINTS else []
+            if not shown:
                 dropped += 1
                 continue
-            for i in cited:
-                numbers.setdefault(i, len(numbers) + 1)
             scope = raw.get("scope") if raw.get("scope") in SCOPES else ""
-            points.append({"text": text, "scope": scope, "sources": sorted({numbers[i] for i in cited})})
+            points.append({"text": text, "scope": scope, "sources": shown})
         if points:
             sections.append({"heading": heading, "points": points})
-    kept = [{"n": n, **sources[i]} for i, n in sorted(numbers.items(), key=lambda pair: pair[1])][:MAX_SOURCES]
+    kept = [{"n": n, **sources[i]} for i, n in sorted(numbers.items(), key=lambda pair: pair[1])]
     return sections, kept, {"points": dropped, "sources": unconfirmed}
 
 

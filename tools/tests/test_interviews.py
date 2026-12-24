@@ -315,8 +315,9 @@ class People(Dated):
         when = datetime.now(UTC) + timedelta(minutes=5)
         mine = inbox.Message(name="Dana", local="dana", domain="example.com", subject="Next steps", date=when)
         stranger = inbox.Message(name="Sam", local="sam", domain="example.com", subject="Next steps", date=when)
-        self.assertTrue(inbox.may_answer(mine, jobs, CFG, contacts))
-        self.assertFalse(inbox.may_answer(stranger, jobs, CFG, contacts))
+        domains = inbox.all_domains(jobs, CFG, contacts)
+        self.assertTrue(inbox.may_answer(mine, jobs, domains))
+        self.assertFalse(inbox.may_answer(stranger, jobs, domains))
         found = inbox.record_matches(self.conn, jobs, [mine], CFG, contacts)
         self.assertEqual([f["job_id"] for f in found], [self.job])
 

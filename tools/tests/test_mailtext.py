@@ -3,6 +3,7 @@ import unittest
 
 import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before anything from pyrite loads.
 
+from mail_wordings import NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES, STILL_REJECTIONS
 from pyrite import mailtext
 from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE, excerpt, reply_kind
 
@@ -94,6 +95,28 @@ class ReplyKind(unittest.TestCase):
     def test_a_promise_about_later_isnt_an_answer(self):
         self.assertEqual(reply_kind("Application received", "If you are not selected, we will keep your resume on file."), RECEIPT)
         self.assertEqual(reply_kind("Application received", "Should we wish to interview you, we'll be in touch."), RECEIPT)
+
+    def test_the_family_of_rejections(self):
+        # #752: 23 of these 28 were read as a receipt, and dropped, or as a response.
+        for subject, text, kind in REJECTIONS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), kind)
+
+    def test_the_family_of_receipts(self):
+        for subject, text, kind in RECEIPTS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), kind)
+
+    def test_a_response_in_words_a_rejection_or_receipt_also_uses(self):
+        for subject, text in RESPONSES:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), RESPONSE)
+        for subject, text in NOT_REJECTIONS:
+            with self.subTest(text=text):
+                self.assertNotIn(reply_kind(subject, text), (REJECTION, RECEIPT))
+        for subject, text in STILL_REJECTIONS:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), REJECTION)
 
 
 if __name__ == "__main__":

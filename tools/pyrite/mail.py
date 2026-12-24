@@ -1010,6 +1010,9 @@ def summary(result: dict[str, Any]) -> str:
         said = f"Mail checked: {replies} possible repl{'y' if replies == 1 else 'ies'}"
         said += f", {alerts} possible scam{'' if alerts == 1 else 's'}." if alerts else "."
         left_out = result.get("left_out", 0)
+        left = result.get("left", 0)
+        if left:
+            said += f" {left} older message{'' if left == 1 else 's'} {'is' if left == 1 else 'are'} left for a later check to read."
         if left_out:
             said += (f" {left_out} message{' was' if left_out == 1 else 's were'} left out because Gmail's search didn't "
                      "show it from the sender Claude named.")

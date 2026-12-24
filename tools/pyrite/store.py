@@ -1634,8 +1634,11 @@ def possible_replies(conn) -> dict[int, dict[str, Any]]:
     ).fetchall()
     flags: dict[int, dict[str, Any]] = {}
     for row in rows:
-        count = flags.get(row["job_id"], {}).get("count", 0) + 1
-        flags[row["job_id"]] = {"detail": row["detail"], "count": count}
+        flag = flags.setdefault(row["job_id"], {"detail": row["detail"], "count": 0})
+        flag["count"] += 1
+        # The latest by the date its line ends with, since a mail check may read an older message after a newer one.
+        if row["detail"].rpartition("| Date: ")[2] >= flag["detail"].rpartition("| Date: ")[2]:
+            flag["detail"] = row["detail"]
     # The latest message's kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
     for flag in flags.values():
         mail = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (flag["detail"],)).fetchone()
