@@ -170,9 +170,15 @@ def pay_is_yours(conn, job) -> bool:
                                            (job["id"],)).fetchone() is not None
 
 
+def text_is_yours(conn, job) -> bool:
+    """Whether a board's posting came with no text, or has what you pasted in for it, which you can change again (#808)."""
+    return not (job["description"] or "").strip() or conn.execute(
+        "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
+
+
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
-    """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay when
-    the posting gave none. Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
+    """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay or its
+    text when the posting gave none. Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
     from . import postings  # Here, since postings records what it adds through this module.
     from . import score as scoring
 
@@ -185,7 +191,8 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
         value = _clean(field, raw)
         if (job[field] or None) == (value or None):
             continue
-        if not added_by_you(job) and not (field == "closes_on" or (field == "comp" and pay_is_yours(conn, job))):
+        if not added_by_you(job) and not (field == "closes_on" or (field == "comp" and pay_is_yours(conn, job))
+                                              or (field == "description" and text_is_yours(conn, job))):
             raise ValueError(f"{EDITABLE[field]} comes from the board's posting, so it can't be changed here. "
                              "A board's posting takes only what the board left out, such as a closing date.")
         if field == "url" and value:

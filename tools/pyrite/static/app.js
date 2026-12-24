@@ -3984,7 +3984,8 @@ const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"
 function showEditForm(job) {
   const box = $("drawer").querySelector(".edit-form");
   if (!box) return;
-  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable);
+  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable)
+    || (key === "description" && job.text_editable);
   const inputs = {};
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
@@ -4435,10 +4436,11 @@ function rankBlock(job) {
   if (!NOT_SENT.includes(job.status)) return null;
   const reasons = job.score_reasons || [];
   const points = job.freshness_reasons || [];
-  if (!reasons.length && !points.length && !job.fit_gap && !job.send_why) return null;
+  if (!reasons.length && !points.length && !job.fit_gap && !job.send_why && !job.judge_said) return null;
   const line = (label, text) => h("p", {}, h("strong", {}, label), text ? `: ${text}` : "");
   return h("div", { class: "rank-why" }, h("h3", {}, "Why it ranks here"),
     job.fit_gap ? h("div", { class: "callout" }, job.fit_gap) : null,
+    job.judge_said ? h("div", { class: "callout" }, job.judge_said) : null,
     reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
     points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
     job.send_why ? line("In line to send", job.send_why) : null,

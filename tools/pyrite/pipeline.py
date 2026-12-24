@@ -49,6 +49,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
     today = date.today()
     swept_at = last["started_at"] if last else None
     context = signals.context(conn, cfg, today)
+    unclear = store.unclear_verdicts(conn)
 
     def ranked(row) -> dict[str, Any]:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
@@ -56,6 +57,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
+        job["judge_skip"] = judge_skip(not (row["description"] or "").strip(), unclear.get(row["id"], 0))
         return job
     return ranked
 
@@ -71,12 +73,40 @@ def _current(job: dict[str, Any]) -> bool:
     return bool(_yours(job) or not job["deadline_expired"])
 
 
+# Answers with no single verdict in them before a posting leaves the line, so it doesn't take a place every morning. What
+# JUDGE_SAID says of one counts them in words.
+JUDGE_TRIES = 2
+_THEN = "read it yourself, then use Tailor a resume next, or pass."
+# Why no run can judge a posting, by judge_skip(), with what to do about it.
+JUDGE_SAID = {
+    "text": f"It has no text, so Claude can't judge it. Paste the posting in with Edit, under More, or {_THEN}",
+    "verdict": f"Claude answered twice without one clear verdict, so runs leave it to you: {_THEN}",
+}
+
+
+def judge_skip(no_text: bool, tries: int) -> str:
+    """Why no run can judge a posting, as JUDGE_SAID has it, or "": it has no text, or Claude's answers on it, `tries` of
+    them (store.unclear_verdicts), held no single verdict. True of one you picked too, until you pick it again (#808)."""
+    return "text" if no_text else "verdict" if tries >= JUDGE_TRIES else ""
+
+
+def _would_judge(job: dict[str, Any]) -> bool:
+    """Whether a run would judge this prospect if it could: see worth_judging()."""
+    return (job["status"] == "new" and not job["applied_at"] and _current(job)
+            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
+
+
+def yours_to_judge(job: dict[str, Any]) -> bool:
+    """Whether a prospect a run would judge is left to you, since none can (judge_skip)."""
+    return bool(job.get("judge_skip")) and _would_judge(job)
+
+
 def worth_judging(job: dict[str, Any]) -> bool:
     """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
     the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
-    isn't judged, unless you picked it, or added it for pay. To do counts the same ones as waiting to be judged (#527)."""
-    return (job["status"] == "new" and not job["applied_at"] and _current(job)
-            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
+    isn't judged, unless you picked it, or added it for pay. Nor is one no run can judge (judge_skip), which would only
+    keep another's place. To do counts the same ones as waiting to be judged (#527)."""
+    return not job.get("judge_skip") and _would_judge(job)
 
 
 def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
@@ -91,6 +121,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
     triage = sorted(filter(worth_judging, prospects),
                     key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    yours = sorted(filter(yours_to_judge, prospects), key=lambda j: -j["rank"])
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
     edited = edited_by_hand(conn, waiting)
@@ -101,7 +132,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     stuck = [job_id for job_id, why in left.items() if why == "stuck"]
     # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
-    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
+    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage, "yours": yours,
             "why_held": {job["id"]: job["dealbreakers"] for job in (*prospects, *waiting) if job["id"] in set(held)},
             "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 

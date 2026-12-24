@@ -98,12 +98,14 @@ from . import (
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
 from .pipeline import (
+    JUDGE_SAID,
     build_trouble,
     changed_said,
     changed_since_check,
     edited_by_hand,
     finish_job,
     fit_disagreement,
+    judge_skip,
     read_first,
     ready_to_send,
     recheck_after_facts,
@@ -113,6 +115,7 @@ from .pipeline import (
     worth_a_look,
     worth_judging,
     written_last,
+    yours_to_judge,
 )
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
@@ -322,6 +325,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    job["no_text"] = not (row["description"] or "").strip()
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
     job["flag_quotes"] = scoring.flag_quotes(job["flags"], row["title"], row["description"], cfg)
@@ -471,6 +475,12 @@ def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refres
         job["changed_since_check"] = []
 
 
+def _attach_judging(job: dict[str, Any], unclear: dict[int, int]) -> None:
+    """Why no run can judge a prospect, and what to do about it, or "" (pipeline.judge_skip)."""
+    job["judge_skip"] = judge_skip(job["no_text"], unclear.get(job["id"], 0))
+    job["judge_said"] = JUDGE_SAID[job["judge_skip"]] if yours_to_judge(job) else ""
+
+
 def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
     """What happens to a sent application whose posting came down, and when."""
     down = quiet_days_since(job["posting_closed_at"]) or 0
@@ -618,9 +628,14 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                      key=lambda j: (max(j["days_to_deadline"], 0), -j["rank"]))
     for job in closing[:5]:
         decide = "Tailor it now or pass." if job["status"] != "new" else "Decide now: use Tailor this one first, or pass."
+        said = job.get("judge_said", "")
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_BLOCKED, "kind": "Closing soon", "job_id": job["id"],
-                       "text": f"{job['company']}: {job['title']}",
-                       "own": joined(_deadline_text(job), _history_text(job)), "detail": joined(_deadline_text(job), _history_text(job), decide)})
+                       "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), _history_text(job), said),
+                       "detail": joined(_deadline_text(job), _history_text(job), said or decide)})
+        listed.add(job["id"])
+    for job in sorted((j for j in jobs if j.get("judge_said") and j["id"] not in listed), key=lambda j: -j["rank"]):
+        orders.append({"rank": TODO_JUDGE, "kind": "Your call", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
+                       "detail": job["judge_said"]})
         listed.add(job["id"])
     fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed
                     and not dealbreakers.holds(j)), key=lambda j: -j["rank"])
@@ -664,6 +679,7 @@ INBOX_CAUSES = {
     "New listing": "Posted in the last few days and never reposted, best first.",
     "Runs back on": "A pause you set in Settings has run out.",
     "Judge": "Postings no Claude run has judged yet.",
+    "Your call": "Postings Claude can't judge, so runs leave them to you. Read each, then use Tailor a resume next, or pass.",
 }
 
 
@@ -958,7 +974,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     context = signals.context(conn, cfg, date.fromisoformat(today))
     jobs = [_enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
     replies, refreshes, preps, tries = possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
-    noted = outreach.states(conn)
+    noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
     alerts = mail.open_alerts(conn)
     scams = _scam_alerts(alerts)
     history = _applied_by_company(conn)
@@ -974,6 +990,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
+        _attach_judging(job, unclear)
         job["note_run"] = noted.get(job["id"])
         _attach_history(job, history, limit, context.keen)
         job["encouraged"] = job["id"] in encouraged
@@ -1280,6 +1297,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
                     companies.keen(conn, date.today()))
+    _attach_judging(job, store.unclear_verdicts(conn))
     job["encouraged"] = job_id in companies.encouraged(conn)
     # Its employer: each other's interest, and how much has been done there (companies.py).
     job["employer"] = companies.of_job(conn, get_job(conn, job_id))
@@ -1311,6 +1329,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
+    job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
     job["rounds"] = interviews.rounds(conn, job_id)
     job["people"] = interviews.people(conn, job_id)
