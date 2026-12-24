@@ -568,7 +568,7 @@ class ACopyMadeDuringARun(Workspace):
             self.going(conn, tasks.SWEEP)
             conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
             conn.commit()
-            copy = discover._backup_first(conn)
+            copy = discover.copy_first(conn)
         self.put_back(copy)
         with closing(store.connect()) as conn:
             self.assertNothingFailed(conn, tasks.SWEEP)
@@ -706,7 +706,7 @@ class CopiesPyriteMakes(Workspace):
         mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
         backup.restore(self.root, mine[-1])
         with closing(store.connect()) as conn:
-            self.assertTrue(discover._backup_first(conn))
+            self.assertTrue(discover.copy_first(conn))
         self.assertTrue(set(mine) <= set(self.names()))
         self.assertEqual(len(self.names()), backup.KEEP + 2)
 
