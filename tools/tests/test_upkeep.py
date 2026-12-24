@@ -10,7 +10,7 @@ import unittest
 import unittest.mock as mock
 import urllib.error
 import urllib.request
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -131,6 +131,27 @@ class PutBack(Workspace):
             tasks.begin(conn, tasks.SWEEP)
         with self.assertRaisesRegex(ValueError, "board check"):
             backup.restore(self.root, old["name"])
+
+    def test_a_check_pyrite_started_by_itself_gives_way(self):
+        # It stops, and starts again on the copy put back if that needs it (#813).
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            run = tasks.begin(conn, tasks.RECHECK)
+        real, did = tasks.recheck_aside, []
+
+        @contextmanager
+        def aside(conn):
+            tasks._finish(conn, run, True, "1 ready draft is still to be checked again.")
+            with real(conn):
+                with closing(store.connect()) as other:
+                    did.append(tasks.refusal(other, tasks.RECHECK))
+                yield
+        with mock.patch.object(tasks, "recheck_aside", aside):
+            backup.restore(self.root, old["name"])
+        self.assertIsNotNone(did[0])  # None starts meanwhile.
+        with closing(store.connect()) as conn:
+            self.assertIsNone(tasks.refusal(conn, tasks.RECHECK))
+            self.assertEqual(conn.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
 
     def test_a_run_that_starts_after_the_first_check_is_caught_by_the_second(self):
         old = backup.make(self.root)

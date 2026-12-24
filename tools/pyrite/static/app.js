@@ -737,10 +737,15 @@ function drawBriefing() {
 // the server's to check in turn, so closing the page doesn't stop it (#571).
 let recheckProgress = "";
 
-// How far a check of drafts has got, from this page, another one or lines added to facts.md in an editor, or "".
+// The runs that check drafts: Check all, and the one Pyrite starts by itself after an update to the check or lines added to
+// facts.md.
+const CHECKS = ["check", "recheck"];
+
+// How far a check of drafts has got, from this page, another one or by itself, or "".
 function checkingNow() {
-  const run = state && state.tasks && state.tasks.check;
-  if (!run || run.state !== "running") return recheckProgress;
+  const tasks = (state && state.tasks) || {};
+  const run = CHECKS.map((kind) => tasks[kind]).find((task) => task && task.state === "running");
+  if (!run) return recheckProgress;
   return run.detail.startsWith("Checking") ? run.detail : "Checking…";
 }
 
@@ -760,10 +765,13 @@ async function recheckAll(ids) {
 
 // What the last check of drafts came to, over the list its drafts are in or left, for as long as a run's result shows.
 function renderCheckSaid() {
-  const run = (state.tasks || {}).check;
-  const recent = run && run.finished_at && run.state !== "cleared" && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
+  const tasks = state.tasks || {};
+  const ended = CHECKS.filter((kind) => tasks[kind] && tasks[kind].finished_at && tasks[kind].state !== "cleared");
+  const kind = ended.sort((a, b) => toDate(tasks[b].finished_at) - toDate(tasks[a].finished_at))[0];
+  const run = tasks[kind];
+  const recent = run && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
   $("check-said").hidden = !recent;
-  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid("check", run) : run.detail;
+  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid(kind, run) : run.detail;
 }
 
 // A draft flagged after you answered a gap it lists: keep it as it is.
@@ -2966,6 +2974,7 @@ const RUNS = {
   tailor: { button: "run-tailor", idle: "Tailor these now", busy: "Tailoring…", name: "Tailoring batch" },
   // Check all has its button on To do and on Ready to send, which draw it themselves.
   check: { busy: "Checking your drafts…", name: "Check of your drafts" },
+  recheck: { busy: "Checking your drafts…", name: "Check of your ready drafts" },
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
@@ -3279,7 +3288,7 @@ function runEnded(kind, task, focusWas) {
     return;
   }
   if (task.state !== "done") return;
-  if (kind === "check") {
+  if (CHECKS.includes(kind)) {
     // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
     if ($("view-todo").hidden) toast(task.detail);
     else announce(task.detail);
@@ -4921,8 +4930,9 @@ function othersChecked(rechecked) {
   if (!rechecked || !rechecked.checked) return "";
   const dropped = (rechecked.dropped || []).length;
   const checked = rechecked.checked === 1 ? "Your other ready draft was checked again with it too" : `Your other ${rechecked.checked} ready drafts were checked again with it too`;
-  if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.`;
-  return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.`;
+  const rest = rechecked.left ? ` ${rechecked.left} more ${rechecked.left === 1 ? "follows" : "follow"}.` : "";
+  if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.${rest}`;
+  return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.${rest}`;
 }
 
 // A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result

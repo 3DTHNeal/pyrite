@@ -1,5 +1,6 @@
 """Ready drafts checked again on the server (#571): Check all, which finishes with the page closed, and lines added to
 facts.md outside the dashboard, which check them by themselves."""
+import contextlib
 import os
 import shutil
 import time
@@ -85,14 +86,14 @@ class AddedInAnEditor(Ready):
         state = self.look()
         self.assertEqual(self.changed(), [[], []])
         self.assertEqual([order["kind"] for order in state["orders"] if order.get("job_id") in self.jobs], ["Send", "Send"])
-        self.assertEqual(state["tasks"][tasks.CHECK]["detail"],
+        self.assertEqual(state["tasks"][tasks.RECHECK]["detail"],
                          "You added to your fact bank, so your 2 ready drafts were checked again: both still pass.")
 
     def test_one_the_addition_blocks_is_named(self):
         self.edit("## Contact\n", "## Contact\n@ Chicago, IL · (555) 010-9999 · alex@example.com\n")
         state = self.look()
         self.assertEqual(self.statuses(), ["needs_fix", "needs_fix"])
-        said = state["tasks"][tasks.CHECK]["detail"]
+        said = state["tasks"][tasks.RECHECK]["detail"]
         self.assertIn("2 ready drafts were checked again", said)
         self.assertIn("Quill Robotics and Halcyon Instruments no longer pass, so they're under Blocked.", said)
 
@@ -104,7 +105,7 @@ class AddedInAnEditor(Ready):
                 self.edit(old, new)
                 state = self.look()
                 self.assertEqual(self.changed(), [[checks.FACTS_FILE]] * 2)
-                self.assertNotIn(tasks.CHECK, state["tasks"])
+                self.assertNotIn(tasks.RECHECK, state["tasks"])
 
     def test_it_waits_until_the_file_has_been_left_alone(self):
         # An editor that saves by itself writes half a line, which would be taken for the line you added.
@@ -128,14 +129,14 @@ class AddedInAnEditor(Ready):
         self.add_line()
         state = self.look()
         self.assertEqual(self.changed(), [[checks.FACTS_FILE], []])
-        self.assertIn("your ready draft was checked again: it still passes.", state["tasks"][tasks.CHECK]["detail"])
+        self.assertIn("your ready draft was checked again: it still passes.", state["tasks"][tasks.RECHECK]["detail"])
 
     def test_with_every_draft_changed_too_nothing_starts(self):
         for job in self.jobs:
             with open(self.folder(job) / "resume.md", "a", encoding="utf-8") as resume:
                 resume.write("\n")
         self.add_line()
-        self.assertNotIn(tasks.CHECK, self.look()["tasks"])
+        self.assertNotIn(tasks.RECHECK, self.look()["tasks"])
 
     def test_a_pass_from_before_this_is_remembered_once_the_dashboard_sees_it(self):
         self.conn.execute("DELETE FROM meta WHERE key LIKE ?", (pipeline.FACTS_CHECKED + "%",))
@@ -163,24 +164,18 @@ class AddedInAnEditor(Ready):
         self.add_line()
         with mock.patch.object(checks, "check_application", side_effect=RuntimeError("no")):
             self.look()
-        self.assertEqual(server._state_now()["tasks"][tasks.CHECK]["state"], "failed")
+        self.assertEqual(server._state_now()["tasks"][tasks.RECHECK]["state"], "failed")
         self.spawned.assert_not_called()
         self.assertEqual(self.changed(), [[checks.FACTS_FILE]] * 2)
 
-    def test_it_waits_for_a_run_that_writes_drafts(self):
+    def test_it_doesnt_wait_for_a_run_that_writes_drafts(self):
         self.add_line()
-        run = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at) VALUES (?, ?, ?)",
-                                (tasks.CLAUDE, store.now(), store.now())).lastrowid
-        self.conn.commit()
-        self.look()
-        self.assertEqual(self.changed(), [[checks.FACTS_FILE]] * 2)
-        self.conn.execute("UPDATE tasks SET finished_at = ?, ok = 1 WHERE id = ?", (store.now(), run))
-        self.conn.commit()
+        tasks.begin(self.conn, tasks.CLAUDE)
         self.look()
         self.assertEqual(self.changed(), [[], []])
 
     def test_trouble_with_it_never_costs_the_page_its_state(self):
-        with mock.patch.object(recheck, "after_an_outside_edit", side_effect=RuntimeError("no")), \
+        with mock.patch.object(recheck, "by_itself", side_effect=RuntimeError("no")), \
                 mock.patch.object(server.traceback, "print_exc") as said:
             self.assertTrue(server._state_now()["jobs"])
         said.assert_called_once()
@@ -188,8 +183,254 @@ class AddedInAnEditor(Ready):
     def test_the_demo_checks_nothing(self):
         self.add_line()
         with mock.patch.object(recheck, "IS_EXAMPLE", True):
-            self.assertFalse(recheck.after_an_outside_edit(self.conn, CFG))
+            self.assertFalse(recheck.by_itself(self.conn, CFG))
         self.spawned.assert_not_called()
+
+
+def a_newer_checker(version: str = "99"):
+    """The checker as an update leaves it: another version, which every pass so far is older than."""
+    return mock.patch.object(checks, "CHECKER_VERSION", f"9.9.9 + pyrite {version}")
+
+
+class ANewerChecker(Ready):
+    """An update to the check itself (#813)."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = a_newer_checker()
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def said(self) -> str:
+        return tasks.latest(self.conn)[tasks.RECHECK]["detail"]
+
+    def test_ready_drafts_that_still_pass_are_ready_again_with_nothing_built(self):
+        self.assertEqual(self.changed(), [[checks.CHECKER_KEY]] * 2)
+        with mock.patch.object(pipeline, "_build", side_effect=AssertionError("built")):
+            state = self.look()
+        self.assertEqual(self.changed(), [[], []])
+        self.assertEqual([order["kind"] for order in state["orders"] if order.get("job_id") in self.jobs], ["Send", "Send"])
+        self.assertEqual(self.said(), "The fact check was updated, so your 2 ready drafts were checked again: both still pass.")
+        self.told.assert_not_called()
+
+    def test_one_that_no_longer_passes_is_blocked_and_named(self):
+        real = checks.check_application
+
+        def stricter(folder, *args, **kwargs):
+            report = real(folder, *args, **kwargs)
+            return {**report, "ok": False, "errors": ["No."]} if folder == self.folder(self.jobs[0]) else report
+        with mock.patch.object(checks, "check_application", side_effect=stricter):
+            self.look()
+        self.assertEqual(self.statuses(), ["needs_fix", "ready"])
+        self.assertEqual(self.said(), "The fact check was updated, so your 2 ready drafts were checked again. Quill Robotics no longer "
+                                      "passes, so it's under Blocked.")
+
+    def test_what_you_changed_yourself_stays_marked(self):
+        with open(self.folder(self.jobs[0]) / "resume.md", "a", encoding="utf-8") as resume:
+            resume.write("\n")
+        self.look()
+        self.assertEqual(self.changed(), [[checks.CHECKER_KEY], []])
+        self.assertTrue(checks.not_covered(self.folder(self.jobs[0]), CFG, store.get_job(self.conn, self.jobs[0])["check_result"]))
+
+    def test_after_an_edit_to_facts_every_draft_stays_marked(self):
+        self.edit(FACT, "- Hired 5 engineers; 2 promoted")
+        state = self.look()
+        self.assertEqual(self.changed(), [[checks.FACTS_FILE, checks.CHECKER_KEY]] * 2)
+        self.assertNotIn(tasks.RECHECK, state["tasks"])
+
+    def test_an_update_and_lines_added_at_once(self):
+        self.add_line()
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_its_tried_once_for_each_version(self):
+        with mock.patch.object(checks, "check_application", side_effect=RuntimeError("no")):
+            self.look()
+        self.assertEqual(server._state_now()["tasks"][tasks.RECHECK]["state"], "failed")
+        self.spawned.assert_not_called()
+        with a_newer_checker("100"):
+            self.look()
+            self.assertEqual(self.changed(), [[], []])
+
+    def test_one_draft_that_cant_be_checked_doesnt_cost_the_rest_theirs(self):
+        real = checks.check_application
+
+        def unreadable(folder, *args, **kwargs):
+            if folder == self.folder(self.jobs[0]):
+                raise PermissionError(13, "in use")
+            return real(folder, *args, **kwargs)
+        with mock.patch.object(checks, "check_application", side_effect=unreadable):
+            self.look()
+        self.assertEqual(self.changed(), [[checks.CHECKER_KEY], []])
+        self.assertIn("Quill Robotics couldn't be checked", self.said())
+        self.assertEqual(tasks.latest(self.conn)[tasks.RECHECK]["state"], "failed")
+
+    def test_one_that_cant_be_checked_beside_one_left_isnt_tried_without_end(self):
+        with mock.patch.object(checks, "check_application", side_effect=PermissionError(13, "in use")), \
+                drafthold.holding(self.conn, self.jobs[1], drafthold.RUN):
+            for _ in range(recheck.TRIES):
+                server._state_now()
+                self.spawned.assert_called_once()
+                tasks.run(self.conn, CFG, self.spawned.call_args.args[1])
+                self.spawned.reset_mock()
+            server._state_now()
+            self.spawned.assert_not_called()
+
+    def test_one_whose_process_ended_is_tried_again_but_not_for_ever(self):
+        for _ in range(recheck.TRIES):
+            server._state_now()
+            self.spawned.assert_called_once()
+            self.spawned.reset_mock()
+            self.conn.execute("UPDATE tasks SET pid = '999999', pid_started = 'another boot' WHERE kind = ?", (tasks.RECHECK,))
+            self.conn.commit()
+        server._state_now()
+        self.spawned.assert_not_called()
+
+    def test_one_in_a_copy_put_back_is_started_again(self):
+        server._state_now()
+        self.spawned.reset_mock()
+        tasks.end_all(self.conn)  # As Put back leaves it.
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_it_and_the_runs_dont_wait_for_each_other(self):
+        for kind in (tasks.CLAUDE, tasks.TAILOR, tasks.SWEEP):
+            with self.subTest(kind):
+                run = tasks.begin(self.conn, kind)
+                self.assertIsNone(tasks.refusal(self.conn, tasks.RECHECK))
+                tasks._finish(self.conn, run, True, "")
+        tasks.begin(self.conn, tasks.RECHECK)
+        for kind in (tasks.CLAUDE, tasks.TAILOR, tasks.SWEEP, tasks.CHECK):
+            self.assertIsNone(tasks.refusal(self.conn, kind))
+        self.assertIsNone(tasks.in_the_way(self.conn, tasks.CLAUDE))
+        self.assertIsNone(tasks.going(self.conn))
+
+    def test_a_draft_a_run_has_is_left_to_it_and_checked_after(self):
+        with drafthold.holding(self.conn, self.jobs[0], drafthold.RUN):
+            self.look()
+            self.assertEqual(self.changed(), [[checks.CHECKER_KEY], []])
+            server._state_now()
+            self.spawned.assert_not_called()  # Not again and again while the run has it.
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_a_verdict_given_meanwhile_stands(self):
+        real = checks.check_application
+
+        def meanwhile(*args, **kwargs):
+            report = real(*args, **kwargs)
+            self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.jobs[0]))
+            self.conn.commit()
+            return report
+        before = store.get_job(self.conn, self.jobs[0])["check_result"]
+        with mock.patch.object(checks, "check_application", side_effect=meanwhile):
+            self.look()
+        self.assertEqual(store.get_job(self.conn, self.jobs[0])["check_result"], before)
+
+    def test_a_dashboard_whose_code_was_updated_under_it_leaves_it_to_the_next(self):
+        with mock.patch.object(recheck.update, "moved", return_value={"from": "a", "to": "b"}):
+            server._state_now()
+        self.spawned.assert_not_called()
+
+
+class GivingWay(Ready):
+    """Update, a restart and Put back don't wait for it: it stops, and goes on afterwards (#813)."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = a_newer_checker()
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_stopped_partway_it_ends_as_done_says_how_many_follow_and_checks_them_after(self):
+        real = checks.check_application
+        with contextlib.ExitStack() as aside:
+            def one(*args, **kwargs):
+                report = real(*args, **kwargs)
+                aside.enter_context(tasks.recheck_aside(self.conn))  # Update pressed while the first is checked.
+                return report
+            with mock.patch.object(checks, "check_application", side_effect=one):
+                self.look()
+            run = tasks.latest(self.conn)[tasks.RECHECK]
+            self.assertEqual((run["state"], run["detail"]), (
+                "done", "The fact check was updated, so your ready draft was checked again: it still passes. 1 more follows."))
+            self.spawned.assert_not_called()  # Nothing starts while it's held off.
+            self.assertIsNotNone(tasks.refusal(self.conn, tasks.RECHECK))
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_what_asked_goes_on_once_the_process_has_gone(self):
+        server._state_now()
+        row = "UPDATE tasks SET pid = '4242', pid_started = 'then' WHERE kind = ?"
+        self.conn.execute(row, (tasks.RECHECK,))
+        self.conn.commit()
+        running = iter([True] * 5)
+        with mock.patch.object(tasks.launch, "process_started", side_effect=lambda pid: "then" if pid != 4242 or next(running, False) else None), \
+                mock.patch.object(tasks.time, "sleep"), tasks.recheck_aside(self.conn):
+            self.assertIsNone(next(running, None))  # Asked until it had gone.
+
+    def test_one_that_wont_stop_is_said_rather_than_waited_for_without_end(self):
+        server._state_now()
+        with mock.patch.object(tasks, "ASIDE_SECONDS", 0.05), self.assertRaisesRegex(ValueError, "still being checked"), \
+                tasks.recheck_aside(self.conn):
+            self.fail("went on beside it")
+        self.assertFalse(self.conn.execute("SELECT 1 FROM meta WHERE key LIKE ?", (tasks.ASIDE + "%",)).fetchone())
+
+    def test_a_note_left_by_a_process_that_ended_holds_nothing_off(self):
+        with mock.patch.object(tasks.launch, "process_started", return_value="another boot"):
+            note = tasks.recheck_aside(self.conn)
+            note.__enter__()
+        self.assertIsNone(tasks.refusal(self.conn, tasks.RECHECK))
+
+    def test_update_and_restart_go_on_with_one_going(self):
+        tasks.begin(self.conn, tasks.RECHECK)
+        self.assertIsNone(server._going())
+        did = []
+
+        @contextlib.contextmanager
+        def aside(conn):
+            did.append("stopped")
+            yield
+            did.append("over")
+        page = mock.Mock(server=mock.Mock(restart_soon=lambda: did.append("restarted")))
+        with mock.patch.object(tasks, "recheck_aside", aside), mock.patch.object(server, "IS_EXAMPLE", False), \
+                mock.patch.object(server.update, "apply", side_effect=lambda **_: did.append("updated") or {"from": "a", "to": "b", "packages": ""}), \
+                mock.patch.object(server.update, "moved", return_value={"from": "a", "to": "b"}), \
+                mock.patch.object(server, "update_state", return_value={"available": True}), mock.patch("builtins.print"):
+            server.Handler._update(page, {}, False)
+            self.assertEqual(did, ["stopped", "updated", "over", "restarted"])
+            did.clear()
+            server.Handler._restart(page)
+            self.assertEqual(did, ["stopped", "over", "restarted"])
+            did.clear()
+            server.auto_update(page.server, {"dashboard": {"auto_update": True}})
+            self.assertEqual(did, ["stopped", "updated", "over", "restarted"])
+
+
+class ASaveHandsOverTheRest(Ready):
+    def save(self, line: str = "- Ran the bench's weekly review") -> dict | None:
+        self.add_line(line, minutes_ago=0)
+        return server.recheck_ready(self.was)
+
+    def test_a_save_checks_for_a_moment_and_the_worker_does_the_rest(self):
+        with mock.patch.object(server, "SAVE_SECONDS", 0):
+            found = self.save()
+        self.assertEqual(found, {"checked": 1, "dropped": [], "left": 1})
+        self.assertEqual(sorted(map(len, self.changed())), [0, 1])
+        self.spawned.assert_called_once()
+        tasks.run(self.conn, CFG, self.spawned.call_args.args[1])
+        self.assertEqual(self.changed(), [[], []])
+        self.assertEqual(tasks.latest(self.conn)[tasks.RECHECK]["detail"],
+                         "You added to your fact bank, so your ready draft was checked again: it still passes.")
+
+    def test_a_save_that_finishes_starts_nothing(self):
+        self.assertEqual(self.save(), {"checked": 2, "dropped": []})
+        self.spawned.assert_not_called()
+
+    def test_a_worker_that_cant_start_costs_the_save_nothing(self):
+        self.spawned.side_effect = OSError("no")
+        with mock.patch.object(server, "SAVE_SECONDS", 0):
+            self.assertEqual(self.save()["left"], 1)
 
 
 class CheckAll(Ready):

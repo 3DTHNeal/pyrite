@@ -4,7 +4,7 @@ generic resume, the AI usage review, or a check of drafts again.
 Each runs in its own process, one of each kind at a time, and reports its progress through the
 `tasks` table so the dashboard can show it. The Claude run, the tailoring batch, a generic resume
 and the AI usage review all have Claude write, so only one of those goes at a time. A check of drafts (recheck.py)
-takes turns with the two that write applications.
+takes turns with the two that write applications, unless Pyrite started it by itself.
 """
 import hashlib
 import json
@@ -12,8 +12,8 @@ import os
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,8 +22,11 @@ from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
+# The check of ready drafts that Pyrite starts by itself (recheck.by_itself), which builds nothing. It waits for no run and
+# no run waits for it, and an update, a restart or Put back stops it (recheck_aside), so it's never what's "going" (#813).
+RECHECK = "recheck"
 LABELS = {SWEEP: "board check", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
-          CHECK: "check of your drafts"}
+          CHECK: "check of your drafts", RECHECK: "check of your ready drafts"}
 WRITERS = (CLAUDE, TAILOR, GENERIC, AI_USAGE)  # all have Claude write, so they take turns
 # The writers that write from your fact bank, so can't start while it's the example's or blank. The AI usage review
 # writes from the evidence alone, and writes under profile/, so it only takes turns with them.
@@ -36,7 +39,7 @@ DRAFTERS = (CLAUDE, TAILOR, CHECK)  # all write or judge the drafts under applic
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
 STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES, AI_USAGE: STEP_MINUTES,
-                 CHECK: STEP_MINUTES}
+                 CHECK: STEP_MINUTES, RECHECK: STEP_MINUTES}
 # How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
@@ -185,9 +188,9 @@ def _scheduled_sweep_running(conn) -> bool:
 
 
 def going(conn) -> str | None:
-    """The run going now, by its label, or None. A pan the timer started counts too."""
+    """The run going now, by its label, or None. A pan the timer started counts too, and a RECHECK never does."""
     for kind, run in latest(conn).items():
-        if run["state"] == "running":
+        if run["state"] == "running" and kind != RECHECK:
             return LABELS.get(kind, kind)
     return LABELS[SWEEP] if _scheduled_sweep_running(conn) else None
 
@@ -215,7 +218,7 @@ def not_ready(kind: str) -> str | None:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
         if kind == GENERIC:
             return "The demo doesn't run Claude. In your own workspace, this writes a generic resume."
-        if kind == CHECK:
+        if kind in (CHECK, RECHECK):
             return "The demo doesn't rebuild documents."
         if kind == AI_USAGE:
             return "The demo doesn't run Claude. In your own workspace, this reviews how you use AI from the evidence you gather."
@@ -252,6 +255,8 @@ def refusal(conn, kind: str) -> str | None:
     running ={name for name, run in latest(conn).items() if run["state"] == "running"}
     if kind in running or (kind == SWEEP and _scheduled_sweep_running(conn)):
         return f"A {LABELS[kind]} is already going."
+    if kind == RECHECK and held_aside(conn):
+        return "Pyrite is being updated or restarted, or a backup is being put back. Your ready drafts are checked after it."
     for other in _turns_with(kind):
         if other in running:
             if CHECK in (kind, other):
@@ -465,9 +470,75 @@ def end_all(conn) -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN cleared_at TEXT")
         conn.execute("UPDATE tasks SET finished_at = updated_at, ok = 0, cleared_at = updated_at, detail = ? WHERE finished_at IS NULL",
                      ("It was going when this copy of the database was made.",))
+    if conn.execute("PRAGMA table_info(meta)").fetchone():
+        conn.execute("DELETE FROM meta WHERE key LIKE ?", (ASIDE + "%",))  # Of the Put back that saved this copy first.
     if conn.execute("PRAGMA table_info(runs)").fetchone():
         conn.execute("UPDATE runs SET finished_at = started_at, stats = ? WHERE finished_at IS NULL", (discover.CUT_SHORT,))
     conn.commit()
+
+
+# While an update, a restart or Put back needs the check of ready drafts (RECHECK) out of its way, it says so in `meta` under
+# this, with its process, so one that was stopped holds nothing off.
+ASIDE = "recheck_aside:"
+# How long it waits for the check to end: longer than any one draft takes. And how long it waits for the database to say so.
+ASIDE_SECONDS = 60.0
+ASIDE_WRITE_SECONDS = 2
+
+
+def held_aside(conn) -> bool:
+    """Whether something needs the check of ready drafts to stop, and none to start."""
+    for (value,) in conn.execute("SELECT value FROM meta WHERE key LIKE ?", (ASIDE + "%",)):
+        with suppress(ValueError, TypeError, KeyError):
+            note = json.loads(value)
+            if launch.process_started(int(note["pid"])) == note["pid_started"] and _minutes_since(note["since"]) < STEP_MINUTES:
+                return True
+    return False
+
+
+def _recheck_there(conn) -> bool:
+    """Whether the latest check of ready drafts still has its process: it's going, or has just said how it went."""
+    row = conn.execute("SELECT * FROM tasks WHERE kind = ? ORDER BY id DESC LIMIT 1", (RECHECK,)).fetchone()
+    if not row or row["pid"] == str(os.getpid()):
+        return False
+    if not row["finished_at"]:
+        return not _died(row)
+    return bool(row["pid"] and row["pid_started"]) and launch.process_started(int(row["pid"])) == row["pid_started"]
+
+
+@contextmanager
+def recheck_aside(conn) -> Iterator[None]:
+    """Have the check of ready drafts stop at the draft it's on, and none start, while the block runs. The block starts once
+    its process has gone. Raises ValueError, to say to the person, for one that doesn't stop. What it left is checked
+    afterwards (recheck.by_itself)."""
+    pid = os.getpid()
+    key = f"{ASIDE}{pid}:{time.monotonic_ns()}"
+    wait = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute(f"PRAGMA busy_timeout = {ASIDE_WRITE_SECONDS * 1000}")
+    noted = False
+    try:
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                     (key, json.dumps({"pid": pid, "pid_started": launch.process_started(pid), "since": now()})))
+        conn.commit()
+        noted = True
+    except sqlite3.OperationalError as err:
+        conn.rollback()
+        # Held by another write, so no check can start either, and what the block does says so for itself if it matters.
+        if not store.busy(err):
+            raise
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {wait}")
+    try:
+        until = time.monotonic() + ASIDE_SECONDS
+        while _recheck_there(conn):
+            if time.monotonic() > until:
+                raise ValueError("Your ready drafts are still being checked again. Try again in a minute.")
+            time.sleep(0.1)
+        yield
+    finally:
+        if noted:
+            with suppress(sqlite3.Error):
+                conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+                conn.commit()
 
 
 def start(conn, kind: str, args: str | None = None) -> None:
@@ -478,7 +549,7 @@ def start(conn, kind: str, args: str | None = None) -> None:
 
         generic.leaning(args)  # Raises ValueError for a lean that isn't there.
         args = args or ""
-    elif kind != CHECK:
+    elif kind not in (CHECK, RECHECK):
         args = None
     problem = refusal(conn, kind)
     if problem:
@@ -585,6 +656,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             from . import recheck
 
             said = recheck.run(conn, cfg, lambda text: progress(conn, task_id, text), row["args"])
+        elif kind == RECHECK:
+            from . import recheck
+
+            said = recheck.run_by_itself(conn, cfg, lambda text: progress(conn, task_id, text), task_id)
         else:
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
@@ -606,13 +681,13 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         return False
     except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
         conn.rollback()
-        _finish(conn, task_id, False, CHECK_STOPPED if kind == CHECK else STOPPED)
+        _finish(conn, task_id, False, CHECK_STOPPED if kind in (CHECK, RECHECK) else STOPPED)
         raise
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
         _after_pan(conn, cfg)
-    else:
+    elif kind != RECHECK:  # An update may be waiting for this one to end.
         _watch(conn, cfg)
     return True
 
