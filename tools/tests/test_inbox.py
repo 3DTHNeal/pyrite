@@ -357,6 +357,96 @@ class ReplyMailboxAccess(InboxBase):
         self.assertNotIn("OTHER", stored)
         self.assertEqual(len(self.replies(job)), 1)
 
+    def read(self):
+        """The messages whose text the last scan read, by where they are in the mailbox."""
+        return [int(command[1]) for command in self.fake.commands if command[-1] == inbox.BODY_FETCH]
+
+    def said(self):
+        state = server.build_state(self.conn, CFG)
+        return next(source for source in state["sources"] if source["source_key"] == inbox.SOURCE_KEY)["note"]
+
+    def test_the_newest_matches_are_read_first_and_none_is_read_twice(self):
+        # #776: the 40 oldest were read at every scan, so with 45 receipts a rejection after them never was.
+        job = self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", date=f"Fri, 06 Nov 2026 16:{minute:02}:00 +0000",
+                    body="We have received your application.") for minute in range(45)]
+        box.append(mail("sam@contoso.com", "Your application", date="Sat, 07 Nov 2026 09:00:00 +0000", body="Your application was not selected."))
+        found = self.scan(*box)["found"]
+        self.assertEqual([(hit["job_id"], hit["kind"]) for hit in found], [(job, "rejection")])
+        self.assertEqual(self.read(), list(range(46, 6, -1)))
+        self.assertEqual(self.said(), "6 older messages that may be replies weren't read this time. The next check reads them.")
+        # The next check takes up where that one stopped, and after it there's nothing left to read.
+        self.assertEqual(self.scan(*box)["found"], [])
+        self.assertEqual(self.read(), list(range(6, 0, -1)))
+        self.assertIsNone(self.said())
+        self.assertEqual(self.scan(*box)["found"], [])
+        self.assertEqual(self.read(), [])
+        self.assertEqual(len(self.replies(job)), 1)
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        self.assertEqual((reply["kind"], reply["excerpt"]), ("rejection", "Your application was not selected."))
+
+    def test_an_older_message_read_later_isnt_shown_as_the_latest(self):
+        job = self.applied()
+        box = [mail("sam@contoso.com", "Older", body="First"), mail("sam@contoso.com", "Newer", date="Sat, 07 Nov 2026 09:00:00 +0000", body="Second")]
+        with mock.patch.object(inbox, "MAX_BODIES", 1):
+            self.scan(*box)
+            self.assertEqual(self.said(), "1 older message that may be a reply wasn't read this time. The next check reads it.")
+            self.scan(*box)
+        reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
+        self.assertEqual((reply["count"], reply["excerpt"]), (2, "Second"))
+
+    def test_a_check_that_fails_halfway_reads_the_same_mail_again(self):
+        class Dropped(FakeImap):
+            def uid(self, command, *args):
+                if args[-1] == inbox.BODY_FETCH and args[0] == "1":
+                    raise OSError("connection reset")
+                return super().uid(command, *args)
+
+        job = self.applied()
+        box = [mail("sam@contoso.com", f"Hello {number}") for number in range(3)]
+        self.assertEqual(self.scan(fake=Dropped(box))["state"], "error")
+        self.assertEqual(self.replies(job), [])
+        self.scan(*box)
+        self.assertEqual(self.read(), [3, 2, 1])
+        self.assertEqual(len(self.replies(job)), 3)
+
+    def test_mail_about_another_job_there_is_never_read(self):
+        self.applied(title="Staff Firmware Engineer")
+        self.applied(title="Principal Robotics Engineer", status="rejected")
+        self.scan(mail("sam@contoso.com", "Principal Robotics Engineer at Contoso"))
+        self.assertEqual(self.read(), [])
+
+    def test_a_damaged_record_of_what_was_read_is_started_again(self):
+        self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", body="We have received your application.")]
+        for damaged in ("{", "[]", "null", '{"receipts": 7, "left": "x"}'):
+            with self.subTest(damaged=damaged):
+                store.set_meta(self.conn, inbox.READ_META, damaged)
+                self.assertEqual(self.scan(*box)["found"], [])
+                self.assertEqual(self.read(), [1])
+                self.scan(*box)
+                self.assertEqual(self.read(), [])
+
+    def test_matching_works_out_each_employer_once_and_never_holds_the_database(self):
+        for number in range(5):
+            self.applied(f"Employer{number}")
+        self.conn.commit()
+        worked_out, matching = [], inbox.is_match
+
+        def watched(job, message, domains):
+            self.assertFalse(self.conn.in_transaction)
+            return matching(job, message, domains)
+
+        def domains_of(job, *more):
+            worked_out.append(job["id"])
+            return original(job, *more)
+
+        original = inbox.employer_domains
+        with mock.patch.object(inbox, "is_match", watched), mock.patch.object(inbox, "employer_domains", domains_of):
+            result = self.scan(*(mail(f"sam@employer{number % 5}.com", f"Hello {number}") for number in range(20)))
+        self.assertEqual(len(result["found"]), 20)
+        self.assertEqual(len(worked_out), 5)
+
     def test_a_reply_shows_its_text_and_what_it_looks_like(self):
         job = self.applied()
         page = ("<html><head><style>p{}</style></head><body>"

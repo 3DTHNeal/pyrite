@@ -29,9 +29,11 @@ inbox.run()                          mail.run()
 **Over IMAP**, `_read_mailbox()` chooses folders with `_choose_folders()`: those `IMAP_FOLDER` names in `imap.env`, if any; else Gmail's All Mail where there is one, so a reply you read and archived before the morning check still counts; else the folder flagged `\All`; else the inbox and the folder flagged `\Archive`. It searches from the later of `lookback_days` ago (14 by default) and the earliest point a tracked job was last updated, a day early because IMAP's `SINCE` ignores time zones. Then two steps:
 
 1. **Headers for everything,** in batches of `BATCH_SIZE` (200), at most `MAX_MESSAGES` (5,000) a folder. `HEADER_FETCH` asks for `From`, `Subject`, `Date` and `List-Unsubscribe`, nothing else.
-2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages with `BODY.PEEK[]<0.65536>`: the first 64 KiB of each, up to `MAX_BODIES` (40) a folder, one at a time so each answer is known to be its own.
+2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages with `BODY.PEEK[]<0.65536>`: the first 64 KiB of each, one at a time so each answer is known to be its own. It takes the newest first, up to `MAX_BODIES` (40) a folder. Nothing is made of the rest until the next check reads them, and the Sources tab says how many there are.
 
-Nothing is written until the network is done, so a slow server never holds the database.
+A message is read once. One already on the timeline it belongs to is skipped, and so is a receipt an earlier check judged: receipts are on no timeline, so `READ_META` keeps a hash of each one's sender, subject and date for as long as the search still finds it.
+
+Nothing is written until the network is done and every message is matched, so neither a slow server nor a long list holds the database.
 
 **Through Gmail**, the search from `QUERY` covers mail since the start date, not sent by you, in Primary and Updates only, and not from the job boards in `JOB_BOARDS`. A board's alert names employers in every line but is never a reply, so leaving the rest out saves paying Claude to page through it. `window()` starts the search `lookback_days` back at most, and otherwise `OVERLAP_DAYS` (2) before the last good check, so late mail is still seen and later runs stay short.
 

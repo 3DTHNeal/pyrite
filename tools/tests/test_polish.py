@@ -517,6 +517,17 @@ class Addresses156(Dashboard):
         self.assertEqual(self.js("() => sourceLabel({ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: x', said: 'Refused.' })"),
                          "Acme (Greenhouse): Refused.")
 
+    def test_mail_left_for_the_next_check_is_said_on_sources(self):
+        cell = self.js("""() => { const was = state.sources;
+          state.sources = [{ source_key: 'inbox:imap', company: 'Email replies', last_error: '', last_count: 90, last_ok: new Date().toISOString(),
+                             note: "6 older messages weren't read." }];
+          renderSources();
+          const note = document.querySelector('#sources tbody .source-help').textContent;
+          state.sources = was;
+          renderSources();
+          return note; }""")
+        self.assertEqual(cell, "6 older messages weren't read.")
+
     def test_the_status_line_names_a_failing_board_in_words_with_one_full_stop(self):
         said = self.js("""() => { const was = [state.sources, state.last_run];
           state.sources = [{ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'URLError: <urlopen error x>',

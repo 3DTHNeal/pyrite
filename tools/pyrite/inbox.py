@@ -13,6 +13,7 @@ text by `mailtext` before it's kept, shown as text only, and cleared after a whi
 import email
 import email.policy
 import getpass
+import hashlib
 import imaplib
 import json
 import os
@@ -20,11 +21,12 @@ import re
 import sqlite3
 import ssl
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -32,7 +34,7 @@ from urllib.parse import urlparse
 from . import hosts, interviews, mailtext
 from .hosts import within as _within
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, log_event, now, set_meta
+from .store import ACTIVE, REPLY_DETECTED, get_meta, log_event, now, set_meta
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -46,6 +48,9 @@ DEFAULT_FOLDER = "[Gmail]/All Mail"
 FALLBACK_FOLDER = "INBOX"
 # The folders the last good check read, for Settings › Mail to show.
 FOLDER_META = "inbox_folders"
+# What the last good check read: the receipts among it, which aren't on any timeline and so would be read again at
+# every check, and how many matches it left for the next one.
+READ_META = "inbox_read"
 TIMEOUT_SECONDS = 60
 DEFAULT_LOOKBACK_DAYS = 14
 BATCH_SIZE = 200
@@ -56,7 +61,7 @@ HEADER_FETCH = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-UNSUBSCRIBE)])"
 BODY_FETCH = "(BODY.PEEK[]<0.65536>)"
 # Matched messages whose text is read in each folder a check reads, as a UID means something only in its own folder:
 # up to twice this with the inbox and archive read in place of all mail, and more with more folders named in
-# IMAP_FOLDER. A first check of two weeks rarely has more replies than this in one folder.
+# IMAP_FOLDER. The newest are read first, and the next check reads the ones left over.
 MAX_BODIES = 40
 UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 
@@ -138,6 +143,10 @@ class Message:
     @property
     def text(self) -> str:
         return f"{self.snippet}\n{self.body}".strip()
+
+    def mark(self) -> str:
+        """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
+        return hashlib.sha256(f"{self.address}\n{self.subject}\n{self.date.isoformat()}".encode("utf-8", "replace")).hexdigest()[:20]
 
     def kind(self) -> str:
         """Whether it looks like a rejection, a receipt or a response, or "" if there's too little to tell."""
@@ -248,6 +257,7 @@ def registrable(host: str) -> str:
     return ".".join(labels[-keep:])
 
 
+@lru_cache(maxsize=4096)
 def _core_name(company: str) -> str:
     name = re.sub(r"\(.*?\)", " ", company or "").strip()
     name = LEGAL_SUFFIX.sub("", name).strip()
@@ -274,6 +284,11 @@ def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | N
     if host and DOMAIN_SHAPE.fullmatch(host.lower()) and not _within(host.lower(), ATS_DOMAINS + JOB_BOARDS):
         domains.add(registrable(host))
     return domains
+
+
+def all_domains(jobs: Iterable[sqlite3.Row], cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> dict[int, set[str]]:
+    """`employer_domains` for every job, by its id. A check works them out once, not again for every message."""
+    return {job["id"]: employer_domains(job, cfg, contacts) for job in jobs}
 
 
 def is_match(job, message: Message, domains: set[str]) -> bool:
@@ -395,26 +410,31 @@ def text_of(raw: bytes) -> str:
     return mailtext.body_text(content, html=html) if isinstance(content, str) else ""
 
 
-def read_bodies(client, messages: list[Message]) -> None:
-    """Read the start of each message's text, one at a time so each answer is known to be its own."""
-    for message in [message for message in messages if message.uid][:MAX_BODIES]:
+def read_bodies(client, messages: list[Message]) -> list[Message]:
+    """Read the start of each message's text, one at a time so each answer is known to be its own. The newest to arrive
+    come first, up to MAX_BODIES. Returns the rest, which nothing should be made of until they're read."""
+    newest = sorted((message for message in messages if message.uid), key=lambda message: int(message.uid), reverse=True)
+    for message in newest[:MAX_BODIES]:
         typ, data = client.uid("FETCH", message.uid, BODY_FETCH)
         if typ != "OK":
             raise imaplib.IMAP4.error("Reading a message's text failed.")
         raw = next((part[1] for part in data or () if isinstance(part, tuple) and isinstance(part[1], bytes)), b"")
         message.body = text_of(raw)
+    return newest[MAX_BODIES:]
 
 
-def may_answer(message: Message, jobs: list[sqlite3.Row], cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> bool:
+def may_answer(message: Message, jobs: list[sqlite3.Row], domains: dict[int, set[str]]) -> bool:
     """Whether a message matches an application closely enough to be worth reading: never an order from the employer's
     shop, and never one from before you last updated the job."""
     if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
         return False
-    return any(message.date >= _cutoff(job) and is_match(job, message, employer_domains(job, cfg, contacts)) for job in jobs)
+    return any(is_match(job, message, domains[job["id"]]) and message.date >= _cutoff(job) for job in jobs)
 
 
 def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, Any], client_factory,
-                  contacts: dict[str, set[str]] | None = None) -> tuple[list[Message], str]:
+                  wanted: Callable[[Message], bool]) -> tuple[list[Message], int, int, str]:
+    """The messages `wanted` picks, with their text, then how many headers were read, how many wanted messages were left
+    for the next check, and the folders."""
     client = client_factory(creds)
     try:
         typ, _ = client.login(creds.user, creds.password)
@@ -423,6 +443,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
         folders, selected = _choose_folders(client, creds)
         shown = ", ".join(folders)
         messages: list[Message] = []
+        headers = left = 0
         since = None
         if jobs:
             days = cfg.get("inbox", {}).get("lookback_days", DEFAULT_LOOKBACK_DAYS)
@@ -436,9 +457,12 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
                 continue  # Still logged in and opened each folder, so setup can be tested before the first application.
             # A UID means something only in its own folder, so each folder's matches are read while it's open.
             found = read_messages(client, since, creds.user.lower())
-            read_bodies(client, [message for message in found if may_answer(message, jobs, cfg, contacts)])
-            messages += found
-        return messages, shown
+            headers += len(found)
+            matches = [message for message in found if wanted(message)]
+            unread = {message.uid for message in read_bodies(client, matches)}
+            left += len(unread)
+            messages += [message for message in matches if message.uid not in unread]
+        return messages, headers, left, shown
     finally:
         try:
             client.logout()
@@ -477,8 +501,25 @@ def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 
+def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
+    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on."""
+    matched = [job for job in about if message.date >= _cutoff(job)]
+    named = [job for job in matched if _names_title(message.subject, job["title"])]
+    if matched and not named and _names_another_job(conn, matched, message.subject):
+        return []
+    return named or matched
+
+
+def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
+    """The mail already on each job's timeline."""
+    return {job["id"]: {row["detail"] for row in conn.execute(
+        "SELECT detail FROM events WHERE job_id = ? AND kind = ?", (job["id"], REPLY_DETECTED),
+    )} for job in jobs}
+
+
 def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], cfg: dict[str, Any],
-                   contacts: dict[str, set[str]] | None = None) -> list[dict[str, Any]]:
+                   contacts: dict[str, set[str]] | None = None, domains: dict[int, set[str]] | None = None,
+                   receipts: set[str] | None = None) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
     Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
@@ -486,26 +527,28 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's about, so they all do.
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
-    it belongs to, never in it, so the timeline stays the sender's headers alone."""
-    forget_old_text(conn)
-    found = []
-    domains = {job["id"]: employer_domains(job, cfg, contacts) for job in jobs}
-    cutoffs = {job["id"]: _cutoff(job) for job in jobs}
-    seen = {job["id"]: {row["detail"] for row in conn.execute(
-        "SELECT detail FROM events WHERE job_id = ? AND kind = ?", (job["id"], REPLY_DETECTED),
-    )} for job in jobs}
+    it belongs to, never in it, so the timeline stays the sender's headers alone.
+
+    `domains` is `all_domains()`, where the caller has it already. `receipts`, when given, gains the mark of each
+    receipt left out. Everything is matched before anything is written, so the database is never held while it is."""
+    domains = all_domains(jobs, cfg, contacts) if domains is None else domains
+    seen = _on_timelines(conn, jobs)
+    matches = []
     for message in messages:
         about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
-        matched = [job for job in about if message.date >= cutoffs[job["id"]]]
+        targets = _belongs_to(conn, about, message)
         # Every application there counts, since a receipt a minute older than the one it's for isn't mail about another.
-        if not matched or is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
-            continue
-        named = [job for job in matched if _names_title(message.subject, job["title"])]
-        if not named and _names_another_job(conn, matched, message.subject):
-            continue
+        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
+            if receipts is not None:
+                receipts.add(message.mark())
+        elif targets:
+            matches.append((message, targets))
+    forget_old_text(conn)
+    found = []
+    for message, targets in matches:
         detail = message.detail()
         kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
-        for job in named or matched:
+        for job in targets:
             if detail in seen[job["id"]]:
                 continue
             seen[job["id"]].add(detail)
@@ -535,6 +578,26 @@ def _record_status(conn, error: str = "", count: int = 0, source_key: str = SOUR
     )
 
 
+def _last_read(conn) -> tuple[set[str], int]:
+    """The marks of the receipts the last good check knew, and how many matches it left unread."""
+    try:
+        last = json.loads(get_meta(conn, READ_META) or "{}")
+    except ValueError:
+        last = {}
+    last = last if isinstance(last, dict) else {}
+    receipts, left = last.get("receipts"), last.get("left")
+    return set(map(str, receipts)) if isinstance(receipts, list) else set(), left if isinstance(left, int) else 0
+
+
+def unread_note(conn) -> str:
+    """What the Sources tab says when the last check found more matches than it reads at once, or ""."""
+    left = _last_read(conn)[1]
+    if not left:
+        return ""
+    return (f"{left} older message{'' if left == 1 else 's'} that may be {'a reply' if left == 1 else 'replies'} "
+            f"{'wasn' if left == 1 else 'weren'}'t read this time. The next check reads {'it' if left == 1 else 'them'}.")
+
+
 def _describe(err: Exception, creds: Credentials) -> str:
     text = f"{type(err).__name__}: {err}"
     for secret in {creds.password, creds.user}:
@@ -557,17 +620,32 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     jobs = tracked_jobs(conn)
     contacts = interviews.addresses(conn)
+    domains = all_domains(jobs, cfg, contacts)
+    seen = _on_timelines(conn, jobs)
+    known, receipts = _last_read(conn)[0], set[str]()
+
+    def wanted(message: Message) -> bool:
+        """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
+        if not may_answer(message, jobs, domains):
+            return False
+        if message.mark() in known:
+            receipts.add(message.mark())  # Kept for as long as the mailbox search still finds it.
+            return False
+        about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
+        return any(message.detail() not in seen[job["id"]] for job in _belongs_to(conn, about, message))
+
     try:
         # Nothing is written until the network is done, so a slow mailbox never holds the database.
-        messages, folder = _read_mailbox(creds, jobs, cfg, client_factory, contacts)
+        messages, headers, left, folder = _read_mailbox(creds, jobs, cfg, client_factory, wanted)
     except (imaplib.IMAP4.error, OSError, EOFError, UnicodeError) as err:
         message = _describe(err, creds)
         _record_status(conn, error=message)
         conn.commit()
         return {"state": "error", "message": message}
 
-    found = record_matches(conn, jobs, messages, cfg, contacts)
-    _record_status(conn, count=len(messages))
+    found = record_matches(conn, jobs, messages, cfg, contacts, domains, receipts)
+    _record_status(conn, count=headers)
+    set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": left}))
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
-    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": len(messages), "found": found}
+    return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": left}

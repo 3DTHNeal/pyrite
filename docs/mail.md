@@ -12,7 +12,7 @@ There are two ways to read the mailbox. IMAP with an app password is the plain o
 
 ## Reading a possible reply
 
-A match's text is read too, so you can work through the list without opening your mailbox for each one. In the to-do list, **Read its text** opens the start of the email under the line; the job's panel shows it under **Possible reply**. Each one is marked with what it looks like:
+A match's text is read too, the newest 40 at each check with any others left for the next, so you can work through the list without opening your mailbox for each one. In the to-do list, **Read its text** opens the start of the email under the line; the job's panel shows it under **Possible reply**. Each one is marked with what it looks like:
 
 - **Looks like a rejection**: it says so in the usual words, such as "unfortunately", "we've decided to move forward with other candidates" "we won't be moving forward" or "the position has been filled". The panel offers **Log the rejection**.
 - **Looks like a response**: someone wants to talk, schedule, interview, test or make an offer. The panel offers **Log the reply** for a job still marked applied.
