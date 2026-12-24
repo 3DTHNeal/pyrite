@@ -1,7 +1,7 @@
 ### Added
 
 - A job near home gains 15 points in Priority, which its panel shows as **Near home**. Each daily run also judges the best ones near home early, up to half its postings, so fresh remote ones no longer push them out, and the field report says how many. **Points for a job near home** under Settings › Daily run changes it, and 0 turns both off (#756).
-- **Your call** on To do lists each posting Claude can't judge, with what to do about it: one with no text, or one Claude answered twice without a clear verdict. **Edit** takes a board posting's text when the board sent none (#808).
+- **Your call** on To do lists each posting Claude can't judge, with what to do about it: one with no text, or one Claude answered twice without a clear verdict. **Edit** takes a board posting's text when the board sent none, and scores the posting again with it (#808).
 
 ### Fixed
 

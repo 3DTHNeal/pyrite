@@ -3,11 +3,12 @@ line, so they don't take another posting's place every morning, and are left to 
 import json
 import subprocess
 import unittest
+from typing import Any
 from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import claude_code, daily, discover, pipeline, server, store, tracking, words
+from pyrite import claude_code, daily, discover, pipeline, score, server, store, tracking, words
 
 ONE = '{"fit": "skip", "reason": "Wrong field."}'
 TWO = '{"fit": "strong", "reason": "As the posting says."} {"fit": "skip", "reason": "Wrong field."}'
@@ -151,6 +152,38 @@ class YoursToJudge(Base):
         self.assertFalse(server.job_detail(self.conn, self.rest[0], CFG)["text_editable"])
         with self.assertRaisesRegex(ValueError, "comes from the board"):
             tracking.edit(self.conn, self.rest[0], {"description": "Mine now."}, CFG)
+
+    def test_the_text_you_paste_scores_the_posting_again(self):
+        # Scored on its title and place alone, it stayed behind the postings that came with their text.
+        text = "Embedded firmware in C++ and Python for motion control, robots, sensors, simulation and hardware."
+        cases: list[tuple[str, dict[str, Any], bool]] = [
+            ("remote by its place", dict(location="Remote - US"), True),
+            ("remote by its workplace alone", dict(location="Austin, TX", workplace="remote"), True),
+            ("near home", dict(location="Madison, WI", location_kind="local"), True),
+            # As a rescore leaves one your settings would no longer take, such as while the Census list is missing.
+            ("outside your area now", dict(location="Austin, TX", location_kind="local"), False),
+            ("a title no role type takes now", dict(location="Remote - US", title="Barista"), False),
+        ]
+        for name, given, higher in cases:
+            with self.subTest(name):
+                job = self.add(**{"source_id": name, "description": "", "score": 45, "location_kind": "remote", "track": "Old track", **given})
+                before = dict(store.get_job(self.conn, job))
+                tracking.edit(self.conn, job, {"description": text}, CFG)
+                after = store.get_job(self.conn, job)
+                self.assertEqual((after["score"] > 60, after["track"] != "Old track"), (higher, higher))
+                self.assertEqual((after["location_kind"], after["description"]), (before["location_kind"], text))
+                self.assertNotEqual(after["track"], score.ADDED_TRACK)
+                if not higher:
+                    self.assertEqual((after["score"], after["score_reasons"], after["flags"]), (45, before["score_reasons"], before["flags"]))
+        # So the next run reads it, with 20 postings of 70 waiting.
+        blank = self.add(source_id="blank", description="", score=45, location="Remote - US", location_kind="remote")
+        for number in range(20):
+            self.add(source_id=f"more{number}", score=70)
+        tracking.edit(self.conn, blank, {"description": text}, CFG)
+        self.assertIn(blank, [job["id"] for job in pipeline.queue(self.conn, CFG, limit=10)["to_triage"]])
+        # Its pay and closing date say nothing of the score.
+        tracking.edit(self.conn, self.rest[0], {"closes_on": "2099-01-01"}, CFG)
+        self.assertEqual(store.get_job(self.conn, self.rest[0])["score"], 60)
 
     def test_the_queue_command_names_them(self):
         blank = self.add(source_id="blank", description="")
