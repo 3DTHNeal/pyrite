@@ -5523,6 +5523,30 @@ def _stem(word: str) -> str:
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
+# Verbs a fact often opens with whose past isn't the verb with an ending.
+PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "ran": "run", "made": "make", "taught": "teach",
+        "brought": "bring", "took": "take", "taken": "take", "gave": "give", "given": "give", "held": "hold", "grew": "grow",
+        "grown": "grow", "drove": "drive", "driven": "drive", "chose": "choose", "chosen": "choose", "sold": "sell", "won": "win",
+        "found": "find", "oversaw": "oversee", "overseen": "oversee", "began": "begin", "kept": "keep", "spoke": "speak",
+        "did": "do", "done": "do", "got": "get", "bought": "buy", "sped": "speed"}
+
+
+def _root(word: str) -> str:
+    """A word without its ending, so "built", "building" and "build" are one, and "managed" and "managing"."""
+    word = word.lower().replace("’", "'")
+    word = PAST.get(word, word)
+    if len(word) > 4 and word.endswith("ing"):
+        word = word[:-3]
+    elif len(word) > 3 and word.endswith("ed"):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]
+    word = word[:-1] if len(word) > 3 and word.endswith("e") else word
+    return word[:-1] + "i" if word.endswith("y") else word
+
+
 def _same_noun(one: str, other: str) -> bool:
     """Whether two stems name the same thing, allowing for an irregular plural: "thes" for "theses" and "thesis"."""
     return one == other or (min(len(one), len(other)) >= 4 and (one.startswith(other) or other.startswith(one)))
