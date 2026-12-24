@@ -431,7 +431,7 @@ NUMBERS = {
             "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
     "freshness": ("new_days", "older_points", "repost_penalty", "redate_penalty", "max_penalty", "redate_tolerance_days",
                   "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted",
-                  "interest_points"),
+                  "interest_points", "near_points"),
     "promote": ("city_points", "industry_points", "mentions_needed"),
     "relocation": ("current_pay", "housing_share"),
 }

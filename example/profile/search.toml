@@ -130,6 +130,9 @@ rare_max = 2
 # A job outside your area, kept only for a preferred city or an industry marked `anywhere`, loses this much until triage calls it a strong
 # fit, so it shows beside local and remote roles only when it's close to perfect. A preferred city still adds its points.
 elsewhere_penalty = 30
+# A job in your area adds this much until you've applied, and the daily run judges the best of them early, up to half of
+# triage_per_day. Places they don't fill go to the rest. 0 turns both off.
+near_points = 15
 # An employer that turned you down before an interview, in the last turned_down_days, costs its other openings this
 # much for each such rejection, counting two at most. Triage also hears what gaps those applications' notes named.
 turned_down_penalty = 10

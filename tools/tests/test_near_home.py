@@ -1,0 +1,146 @@
+"""Jobs near home come first: points in Priority, and up to half of each run's judging kept for them (#756)."""
+import subprocess
+import unittest
+from datetime import date, timedelta
+from unittest import mock
+
+from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
+
+from pyrite import claude_code, daily, options, pipeline, server, signals, store
+from test_settings import SettingsBase
+
+GOOD = '{"fit": "skip", "reason": "Wrong field."}'
+
+
+def config(points=None, **run):
+    fresh = {key: value for key, value in CFG["freshness"].items() if key != "near_points"}
+    return {**CFG, "freshness": fresh if points is None else {**fresh, "near_points": points}, "run": {**CFG["run"], **run}}
+
+
+class NearBase(Base):
+    def post(self, name, kind="local", days=1, score=80, **more):
+        day = (date.today() - timedelta(days=days)).isoformat()
+        return self.add(source_id=name, company=name, location_kind=kind, score=score, posted_at=day, first_posted_at=day,
+                        location="Madison, WI" if kind == "local" else "Remote - US", **more)
+
+    def probe(self):
+        """The systems review's line: 25 fresh remote postings, and 6 local ones ten days old."""
+        remote = [self.post(f"far{n}", "remote", score=80) for n in range(25)]
+        near = [self.post(f"near{n}", days=10, score=85) for n in range(6)]
+        self.conn.commit()
+        return remote, near
+
+    def judged(self, cfg, limit=None):
+        return [job["id"] for job in pipeline.queue(self.conn, cfg, limit)["to_triage"]]
+
+    def read(self, job_id, cfg):
+        return signals.read(dict(store.get_job(self.conn, job_id)), cfg, signals.context(self.conn, cfg, date.today()), None)
+
+
+class Line(NearBase):
+    def test_being_near_home_earns_points_that_priority_shows(self):
+        near, far = self.post("near"), self.post("far", "remote")
+        for points, said in ((None, "Near home +15"), (20, "Near home +20")):
+            with self.subTest(points=points):
+                cfg = config(points)
+                self.assertIn(said, self.read(near, cfg)["signal_reasons"])
+                self.assertEqual(self.read(near, cfg)["near_points"], points or signals.NEAR_POINTS)
+                self.assertFalse([reason for reason in self.read(far, cfg)["signal_reasons"] if "Near home" in reason])
+        job = server.job_detail(self.conn, near, config())
+        self.assertIn("Near home +15", job["freshness_reasons"])
+
+    def test_no_points_once_its_sent_nor_with_the_setting_at_0(self):
+        near, sent = self.post("near"), self.post("sent", status="applied", applied_at=store.now())
+        for name, job_id, cfg in (("sent", sent, config()), ("off", near, config(0)), ("below 0", near, config(-5))):
+            with self.subTest(name):
+                self.assertEqual(self.read(job_id, cfg)["near_points"], 0)
+                self.assertNotIn("Near home", " ".join(self.read(job_id, cfg)["signal_reasons"]))
+
+    def test_every_local_posting_in_the_probe_is_judged_in_the_first_run(self):
+        _, near = self.probe()
+        line = self.judged(config(triage_per_day=20))
+        self.assertEqual((line[:6], len(line)), (near, 20))
+
+    def test_at_most_half_is_kept_and_a_strong_local_one_past_it_still_gets_in_by_priority(self):
+        for n in range(8):
+            self.post(f"far{n}", "remote", score=80)
+        old = [self.post(f"old{n}", days=60, score=60) for n in range(8)]
+        self.assertEqual([job in old for job in self.judged(config(triage_per_day=7))], [True] * 3 + [False] * 4)
+        best = [self.post(f"best{n}", score=95) for n in range(5)]
+        self.assertEqual(self.judged(config(triage_per_day=6))[:5], best)  # A floor, never a cap.
+
+    def test_your_picks_added_postings_and_near_deadlines_still_go_first(self):
+        _, near = self.probe()
+        soon = f"Applications close {(date.today() + timedelta(days=2)).isoformat()}. Firmware."
+        closing = self.post("closing", "remote", score=50, description=soon)
+        added = self.post("added", "remote", score=50, source_key="manual")
+        picked = self.post("picked", "remote", score=50, priority=1)
+        line = self.judged(config(triage_per_day=8))
+        self.assertEqual(line[:3], [picked, added, closing])
+        self.assertEqual((line[3:7], line[7] in near), (near[:4], False))
+        # They can fill the run, and the kept places never push one of them out.
+        self.assertEqual(self.judged(config(triage_per_day=3)), [picked, added, closing])
+
+    def test_0_keeps_no_places_and_unused_ones_go_back(self):
+        remote, near = self.probe()
+        self.assertFalse(set(self.judged(config(0, triage_per_day=20))) & set(near))
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE location_kind = 'local'")
+        self.assertEqual(sorted(self.judged(config(triage_per_day=20))), sorted(set(remote) & set(self.judged(config(triage_per_day=20)))))
+        self.assertEqual(len(self.judged(config(triage_per_day=20))), 20)
+
+    def test_a_small_line_judges_what_it_can(self):
+        remote, near = self.probe()
+        self.assertEqual(self.judged(config(triage_per_day=0)), [])
+        self.assertEqual(len(self.judged(config(triage_per_day=1))), 1)
+        self.assertEqual(sorted(self.judged(config(), limit=1000)), sorted(remote + near))
+
+    def test_a_local_posting_no_run_can_judge_takes_no_kept_place(self):
+        _, near = self.probe()
+        self.conn.execute("UPDATE jobs SET description = '' WHERE id IN (?, ?)", near[:2])
+        self.assertEqual(self.judged(config(triage_per_day=20))[:4], near[2:])
+
+
+class Report(NearBase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(claude_code, "run_process", side_effect=self.answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.reply = GOOD
+
+    def answer(self, cmd, input=None, **kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout=self.reply, stderr="")
+
+    def test_the_field_report_says_how_many_were_near_home(self):
+        self.probe()
+        cfg = config(triage_per_day=20)
+        self.assertIn("Of those, 6 were near home, in the places kept for jobs there.", daily.run(self.conn, cfg, claude="claude"))
+        self.assertNotIn("near home", daily.run(self.conn, cfg, claude="claude"))  # None are left.
+
+    def test_it_says_nothing_with_the_setting_at_0(self):
+        self.probe()
+        self.assertNotIn("near home", daily.run(self.conn, config(0, triage_per_day=20), claude="claude"))
+
+    def test_it_counts_only_the_ones_a_cut_run_reached(self):
+        self.probe()
+        said = daily.run(self.conn, config(triage_per_day=20, max_calls=4), claude="claude")
+        self.assertIn("Of those, 4 were near home, in the places kept for jobs there.", said)
+
+
+class Setting(SettingsBase):
+    def test_settings_has_the_points_and_nothing_else_for_it(self):
+        ids = [name for name in options.FIELDS if "near" in name or "local_share" in name]
+        self.assertEqual(ids, ["freshness.near_points"])
+        for value in (0, 25):
+            options.save({"version": options.view()["version"], "values": {"freshness.near_points": value}})
+            self.assertEqual(store.load_config()["freshness"]["near_points"], value)
+        for wrong in (-1, "ten", 1000):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                options.save({"version": options.view()["version"], "values": {"freshness.near_points": wrong}})
+
+    def test_a_number_written_as_text_is_named(self):
+        self.assertTrue(any("near_points" in said for said in store.config_problems(config("ten"))))
+
+
+if __name__ == "__main__":
+    unittest.main()

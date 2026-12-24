@@ -466,7 +466,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None,
              not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "", unclear: list[str] | None = None,
-             yours: list[str] | None = None) -> str:
+             yours: list[str] | None = None, near: int = 0) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
@@ -481,12 +481,15 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     started had when their turn came (#616). `not_tried` is how many drafts were
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
     as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
-    run asks about again, and `yours` the prospects no run can judge, which are left to you (#808)."""
+    run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
+    it judged in the places kept for jobs near home (#756)."""
     parts = []
     total = sum(judged.values())
     if total:
         parts.append(f"Judged {_count(total, 'new posting')}: {judged['strong']} strong, {judged['good']} good, "
                      f"{judged['stretch']} a stretch and {judged['skip']} skipped.")
+        if near:
+            parts.append(f"Of those, {near} {'was' if near == 1 else 'were'} near home, in the places kept for jobs there.")
     elif not unjudged and not held_back:
         parts.append("No new postings to judge.")
     if unjudged:
@@ -593,7 +596,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, RUN_KINDS)
-    judged, unjudged = dict.fromkeys(FITS, 0), 0
+    judged, unjudged, near = dict.fromkeys(FITS, 0), 0, 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
     errors: list[str] = []
     not_judged, worked = 0, 0
@@ -645,6 +648,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             worked += 1
         if fit:
             judged[fit] += 1
+            near += bool(job.get("kept_near"))
         else:
             unjudged += 1
 
@@ -715,7 +719,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     held = dealbreakers.held_said([{**dict(get_job(conn, job_id)), "dealbreakers": why} for job_id, why in found["why_held"].items()])
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back, retrying,
-                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]])
+                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near)
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"

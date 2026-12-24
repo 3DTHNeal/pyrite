@@ -109,18 +109,33 @@ def worth_judging(job: dict[str, Any]) -> bool:
     return not job.get("judge_skip") and _would_judge(job)
 
 
+def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]:
+    """The postings a run judges, in order, from jobs ranked as queue() ranks them: your picks, then postings you added,
+    then near deadlines, then the best ones near home, up to half the run's places, then the rest by priority. Points
+    alone can't promise a local posting a place, since a fresh remote one gains more for its age (#756). Half is the
+    least they get, never the most: more of them can come in by priority, and places they don't need go to the rest.
+    The kept ones come straight after the first, so a run cut short still reaches them. Each has `kept_near`, for the
+    field report to count. With `near_points` at 0, none is kept."""
+    line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
+    first = [job for job in line if _yours(job) or job["decide_soon"]]
+    rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
+    share = places // 2 if signals.near_points(cfg) else 0
+    kept = [{**job, "kept_near": True} for job in rest if job["location_kind"] == "local"][:share]
+    held = {job["id"] for job in kept}
+    return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
+
+
 def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
     """What a run should work on, best first: the postings to judge and the drafts to write."""
     run_cfg = cfg["run"]
     last = discover.last_full_sweep(conn)
     ranked = _ranker(conn, cfg, last)
 
-    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
-    # those worth_judging() keeps. Never a job you've sent, whatever its status says: a run would rewrite the folder
-    # that's the record of it.
+    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the
+    # best near home, up to their share, then the best of the rest, of those worth_judging() keeps (judging_line). Never a
+    # job you've sent, whatever its status says: a run would rewrite the folder that's the record of it.
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth_judging, prospects),
-                    key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    triage = judging_line(filter(worth_judging, prospects), cfg, limit or run_cfg["triage_per_day"])
     yours = sorted(filter(yours_to_judge, prospects), key=lambda j: -j["rank"])
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
@@ -221,6 +236,7 @@ _POINT_SAID = (
     (re.compile(r"Posted (?P<what>.+)"), "{name} was posted {what}", None),
     (re.compile(r"Reposted "), "{name} has been reposted or re-dated", None),
     (re.compile(r"Rare near you"), "{name} is a kind of job that's rare near you", None),
+    (re.compile(r"Near home"), "{name} is near home", None),
     (re.compile(r"Outside your area"), "{name} is outside your area", None),
     (re.compile(r"Interested in you"), "{name} has shown it's interested in you", None),
     (re.compile(r"You're interested in them"), "{name} is a company you said you're interested in", None),

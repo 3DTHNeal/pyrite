@@ -18,6 +18,8 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
 - Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
   `interest_points` under [freshness], so what's new at one isn't lost among the rest.
+- Near home: a job in your area adds `near_points` under [freshness], since it asks for no move. The run also keeps up
+  to half its judging for these (pipeline.queue), as points alone lose to fresh remote postings.
 
 Pay, rarity, place, past rejections and interest add to a job's priority, beside its age and your [promote] cities and
 industries. None of it changes the filter score, which still decides what's kept and tailored.
@@ -43,6 +45,7 @@ RARE_WATCHED_DAYS = 30
 DEFAULT_RARE_MAX = 2
 DEFAULT_RARE_POINTS = 5
 DEFAULT_ELSEWHERE_PENALTY = 30
+NEAR_POINTS = 15
 
 
 @dataclass
@@ -127,6 +130,17 @@ def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return {"elsewhere_points": -penalty, "elsewhere_reason": f"Outside your area -{penalty}" if penalty else ""}
 
 
+def near_points(cfg: dict[str, Any]) -> int:
+    """What being near home adds to a job's priority. 0, or anything under it, also keeps no places in a run for one."""
+    return max(0, int((cfg.get("freshness") or {}).get("near_points", NEAR_POINTS)))
+
+
+def near(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """The priority a job in your area earns, while it's not yet sent."""
+    points = near_points(cfg) if job.get("location_kind") == "local" and not job.get("applied_at") else 0
+    return {"near_points": points, "near_reason": f"Near home {points:+d}" if points else ""}
+
+
 def interest(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, Any]:
     """The priority an interest between you and the job's employer earns it, and why. Only for a job not yet sent: for
     one already sent, the order no longer matters."""
@@ -153,19 +167,22 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
                       job.get("location_kind") == "local")
     rare = rarity(job, cfg, ctx)
     far = elsewhere(job, cfg)
+    home = near(job, cfg)
     refused = outcomes.employer(job, cfg, ctx.turned_down, ctx.today)
     wanted = interest(job, cfg, ctx)
     reasons = list(money["pay_reasons"])
     if rare["rare"]:
         reasons.append(f"Rare near you, {rare['rare_reason']} {rare['rare_points']:+d}")
+    if home["near_reason"]:
+        reasons.append(home["near_reason"])
     if far["elsewhere_reason"]:
         reasons.append(far["elsewhere_reason"])
     if refused["turned_down"]:
         reasons.append(f"Turned down here before, {refused['turned_down_reason']} {refused['turned_down_points']:+d}")
     reasons += wanted["interest_reasons"]
     points = (money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
-              + wanted["interest_points"])
-    return {**found, **skills, **money, **rare, **far, **refused, **wanted, "comp": comp, "signal_points": points,
+              + wanted["interest_points"] + home["near_points"])
+    return {**found, **skills, **money, **rare, **home, **far, **refused, **wanted, "comp": comp, "signal_points": points,
             "signal_reasons": reasons}
 
 
