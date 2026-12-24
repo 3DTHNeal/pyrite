@@ -61,7 +61,7 @@ class Linear(unittest.TestCase):
         for slowed in ({3: 5}, {3: 5, 5: 5}, {0: 5}, {0: 3, 1: 3, 3: 4}):
             with self.subTest(slowed=slowed):
                 self.assertEqual(self.verdict(lambda n: 0.1 * n / 1000, slowed=slowed), "linear")
-        for slowed in ({0: 5}, {0: 5, 1: 5}, {1: 9, 2: 9, 4: 9}):
+        for slowed in ({0: 5}, {1: 5, 2: 5}, {1: 9, 2: 9, 4: 9}):
             with self.subTest(slowed=slowed, quadratic=True):
                 self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
 

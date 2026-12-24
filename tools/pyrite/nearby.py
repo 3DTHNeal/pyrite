@@ -424,6 +424,144 @@ def _parts_of(place: str) -> list[str]:
     return split
 
 
+# What stands between two places a posting lists, besides what _LISTED has: a line, a bullet, "and", a slash with space
+# around it, as in "Austin, TX / Remote", or the start of the next of Workday's own.
+_PLACES_APART = re.compile(r"[|;\n•·&]|\s+(?:or|and)\s+|\s+/\s+|/(?=\s*remote\b)|(?<=remote)/|,\s*(?=USA?\s?-\s?[A-Z]{2}\s?-)", re.I)
+# What a posting says it isn't open to, or where its office is, as in "Remote (not available in Colorado)" and "Remote
+# (HQ: Austin, TX)". Neither is a place it lists.
+_NOT_THERE = re.compile(r"\b(?:not|no|except|excluding|excludes?|other than|outside|hq|headquarter\w*|with travel|travel)\b.*$", re.I)
+# Places it doesn't name: "Austin, TX, +2 more".
+_MORE = re.compile(r"(?:\bplus )?(?:\+ ?\d{1,3}|\b\d{1,3} (?:more|others?|additional))\b[^,|;]*"
+                   r"|\b(?:multiple|various|other) (?:locations|places|cities|sites)\b", re.I)
+_REMOTE = re.compile(r"\bremote\b", re.I)
+_WIDE = re.compile(r"^(?:europe|eu|emea|apac|latam|asia|north america|latin america)$", re.I)
+# A part beside a town that names no other town: a street, a site's number or a ZIP code.
+_NO_TOWN = re.compile(r"^\d+\b|\b(?:floor|building|bldg|suite|street|st\.?$)", re.I)
+# A state's own area, as "Bay Area, CA", which the Census list has no town for.
+_AN_AREA = re.compile(r"\b(?:area|metro|metroplex|region|valley|county)\b", re.I)
+
+
+@lru_cache(maxsize=1)
+def _state_ways() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Two more ways to write a state: "Washington State", and "US-TX" or "US-Texas-Austin", a country and then a state."""
+    names = "|".join(sorted(score.US_STATES.values(), key=len, reverse=True))
+    return (re.compile(rf"\b({names})\s+state\b", re.I),
+            re.compile(rf"\bUSA?\s?-\s?({'|'.join(score.US_STATES)}|{names})\b(?:\s?-\s?)?"))
+
+
+@lru_cache(maxsize=20000)
+def places_named(location: str) -> tuple[dict[str, Any], ...]:
+    """Each place a posting lists, for Hide places on Prospects: its `text` and, for one in a US state, the `state`'s
+    letters and the `town`, by every name it may go by (`normalize`), empty for a state alone, as "Remote - Texas" is.
+    Whatever no state is sure to cover is a place of its own, so "Chicago, Austin, TX" is Austin in Texas and a Chicago
+    in no state: hiding a posting for a place it isn't in is worse than showing one."""
+    found: list[dict[str, Any]] = []
+    # Runs of space as one, so no pattern here has them to try over and over.
+    text = "\n".join(" ".join(line.split()) for line in _undot((location or "")[:MAX_READ]).splitlines())
+    for place in _PLACES_APART.split(text):
+        place, more = _MORE.subn("", place)
+        kept = _NOT_THERE.sub("", place).strip(" ,-–(")
+        if kept:
+            # A code in small letters after a comma, as in "Austin, Tx", is still the state's.
+            kept = re.sub(r"(,\s*)([A-Za-z]{2})(?=\s*(?:$|[,(]))", lambda m: m[1] + (m[2].upper() if m[2].upper() in score.US_STATES else m[2]), kept)
+            found += _in_states(kept) or _in_none(kept)
+        elif place.strip(" ,-("):
+            found.append({"text": place.strip(" ,-(")})
+        if more:
+            found.append({"text": "more places"})
+    return tuple(found)
+
+
+def _in_none(place: str) -> list[dict[str, Any]]:
+    """One listed place in no US state. "London, Paris, Berlin" is three, where "London, England, UK" ends in its country."""
+    # "Remote (US, Canada)" is open in the United States too, whatever you hide.
+    areas = [part for part in map(_clean, _PARTS.split(place)) if part]
+    abroad = [part for part in areas if part.lower() in score._BY_NAME or _WIDE.match(part)]
+    if abroad and len(abroad) < len(areas) and all(part in abroad or _COUNTRY.match(part) for part in areas):
+        return [{"text": part} for part in areas]
+    parts = [part.strip() for part in place.split(",") if part.strip()]
+    return [{"text": place}] if len(parts) < 3 or _ends_abroad(parts) else [{"text": part} for part in parts]
+
+
+def _ends_abroad(parts: list[str]) -> bool:
+    """Whether a place's parts end in a country, or in letters that may be one or a region's."""
+    return parts[-1].lower() in score._BY_NAME or bool(re.fullmatch(r"[A-Z]{2,3}", parts[-1]))
+
+
+def _nearest(states: list[str | None]) -> list[str | None]:
+    """For each part, the nearest state named before it, or None."""
+    found: list[str | None] = []
+    held = None
+    for state in states:
+        found.append(held)
+        held = state or held
+    return found
+
+
+def _in_states(place: str) -> list[dict[str, Any]]:
+    """One listed place's towns, each in its state, and whatever else it names. Nothing when it names no state."""
+    coded = _CODED.match(place)
+    if coded and coded.group(1) in score.US_STATES:
+        # A site's name may follow its town, as in "US-WI-Middleton-Parmenter St", and a dash may be the town's own.
+        words = coded.group(2).split("-")[:5]
+        town = list(dict.fromkeys(normalize("-".join(words[:size])) for size in range(len(words), 0, -1)))
+        return [{"text": place, "state": coded.group(1), "town": town}]
+    reading = score.place_code(place)[0]
+    if reading == "country" or (reading == "either" and not _AN_AREA.search(place)):
+        return []
+    said, us_first = _state_ways()
+    parts = _parts_of(us_first.sub(r"\1 - ", said.sub(r"\1", place)))
+    if len(parts) == 1 and TOWN_NAMES.get(normalize(parts[0])) == "new york":
+        parts.append("NY")
+    # "Bethesda, Montgomery County, MD" is the town. A county alone beside its state is all there is to go on.
+    parts = [part for part in parts if not re.search(r"\bcounty$", part, re.I)] if len(parts) > 2 else parts
+    states = [_state(part) for part in parts]
+    # "Delaware, OH", "New York, NY" and "Washington, DC" are towns with a state's name. "Texas, Florida" is two states.
+    for at in range(len(parts) - 1):
+        beside = states[at + 1]
+        if states[at] and beside and len(parts[at]) > 2 and (len(parts[at + 1]) == 2 or beside in (states[at], "DC")):
+            states[at] = None
+    if not any(states):
+        return []
+    # "US, WI, Madison" and "Wisconsin - Madison" put each state before its towns. "New York, San Francisco" is two towns.
+    first = bool(states[0])
+    sure = not first or bool(re.match(r"\s*(?:US|USA|United States)\b", place, re.I)) or bool(re.search(r"\s[-–—]\s", place))
+    found: list[dict[str, Any]] = []
+    runs: list[list[str]] = [[]]  # What else it names, each run of parts together, as "Toronto, Canada" is.
+    towned: set[str] = set()
+    # What's asked of the whole place is asked once: asked again for each part, a long list of them took quadratic time.
+    area, slashed = bool(_AN_AREA.search(place)), "/" in place
+    aheads = _nearest(states) if first else _nearest(states[::-1])[::-1]
+    for at, part in enumerate(parts):
+        if states[at] or _NO_TOWN.search(part):
+            runs.append([])
+            continue
+        ahead = aheads[at]
+        near = at - 1 if first else at + 1
+        name = normalize(part)
+        listed = bool(ahead and points(part, ahead))
+        adjoins = sure and 0 <= near < len(states) and bool(states[near]) and not (slashed and f"{part}/" in place)
+        # Once the Census list is here, a code nothing settles, as in "Calgary, CA", and "Tbilisi, Georgia" aren't the state's.
+        abroad = have() and not listed and not area and (reading == "unsure" or parts[near:near + 1] == ["Georgia"])
+        if ahead and (listed or (adjoins and not abroad)):
+            found.append({"text": f"{part}, {ahead}", "state": ahead, "town": list(dict.fromkeys((name, TOWN_NAMES.get(name, name))))})
+            towned.add(ahead)
+            runs.append([])
+        else:
+            runs[-1].append(part)
+    others = [text for run in runs if run for text in ([", ".join(run)] if _ends_abroad(run) else run)]
+    alone = [{"text": score.US_STATES[state], "state": state, "town": []} for state in dict.fromkeys(filter(None, states)) if state not in towned]
+    if others and not found and len(alone) == 1 and (reading == "unsure" or "Georgia" in parts) and have():
+        return []
+    # "Austin, TX (Remote)" and "New York, Remote" can be done from elsewhere, where "Remote, TX" is in Texas.
+    if _REMOTE.search(place) and (found or re.search(r"\w\s*,\s*remote\b[^,]*$", place, re.I)):
+        others.append("Remote")
+    found += alone + [{"text": other} for other in others]
+    if len(found) == 1:
+        found[0]["text"] = place
+    return found
+
+
 @lru_cache(maxsize=20000)
 def towns_beside(location: str) -> list[tuple[str, str]]:
     """Each (town, state) a posting's place names, each town with the state it's written beside and no other, nearest that

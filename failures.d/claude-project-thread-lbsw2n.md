@@ -27,3 +27,21 @@
 - **Symptom:** three of main's runs failed on one job each: `test_flags` took "1.0 not less than 1.0" seconds, `test_town_alone` 45 milliseconds against 39, and `test_areas` downloaded a list twice. Each passed by itself.
 - **Cause:** the first two held a read to seconds, or to a few milliseconds of ordinary time, on a runner doing other work. The third was in the code: a kept list was known by its time alone, and Windows gave two writes a moment apart the same one.
 - **Rule:** proposed: **Time the growth, not the seconds.** A test that something is read quickly compares the processor time of two sizes (`support.assert_linear`) and is itself tried on a quadratic function. And what a cache knows a file by includes its size.
+
+### 2026-12-24 The first fix of Hide places hid postings the old one kept
+
+- **Symptom:** adversarial review: with the first fix, "Texas" hid "Austin, TX / Remote" and "Austin, TX and Denver, CO".
+- **Cause:** a part of a place that no state was read from was dropped, so what was left looked like all of it.
+- **Rule:** proposed: **What isn't read is said, not dropped.** A filter that hides counts a part it can't read as a reason to keep, and its tests list the ways that part is written.
+
+### 2026-12-24 Typed text was dropped in seven places, each by a form that kept its own
+
+- **Symptom:** a review and then a sweep: the achievement builder, a pasted company, two boxes that add to a list, Interview me, a posting's Edit form and both Work search forms lost what was typed on a redraw, a restart or a save.
+- **Cause:** the page already had ways to keep text (`keepDraft`, `keepForm`, `profileAdder`), and each of these forms was written without one, which nothing checked.
+- **Rule:** proposed: **Typed text has an owner.** A box you type in is kept or counted as unsaved by the shared helper, and a test types in it, draws the page again and looks for the text.
+
+### 2026-12-24 A save dropped the edit made while it was on its way
+
+- **Symptom:** the product owner's cycle: text typed in a Profile section between pressing Save and the answer was gone.
+- **Cause:** the answer draws the section again from the files, and only the button was off meanwhile.
+- **Rule:** proposed: **What an answer will replace takes no edits until it's in.** Test each save with a slow answer.
