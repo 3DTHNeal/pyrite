@@ -318,6 +318,57 @@ class WinsOverALesserHonour(unittest.TestCase):
             with self.subTest(won):
                 self.assertEqual(self.found("- Received Best Paper at IROS.", self.RECORD + won + "\n"), [])
 
+    BOTH = "- Won Best Paper at IROS 2022\n- Runner-up in the 2022 Robotics Hackathon\n"
+
+    def test_a_true_win_hides_no_false_one_in_the_same_sentence(self):
+        """#840: each thing a sentence says was won is judged, not the sentence once."""
+        for line in ("Won the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon.",
+                     "Won the 2022 Robotics Hackathon and Best Paper at IROS 2022.",
+                     "Won Best Paper at IROS 2022, and won the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 as well as the Robotics Hackathon.",
+                     "Winner of Best Paper at IROS 2022 and of the 2022 Robotics Hackathon.",
+                     "I won Best Paper at IROS 2022 and I also won the Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022, first place at the 2022 Robotics Hackathon and a travel grant.",
+                     "Never won a grant but won Best Paper at IROS 2022 and the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 for a slip model and the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                found = self.found(f"- {line}", self.BOTH)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("your sources say runner-up: 'Runner-up in the 2022 Robotics Hackathon'", found[0])
+
+    def test_a_long_list_of_wins_is_read_once_over(self):
+        read = []
+        words = checks._event_words
+        with mock.patch.object(checks, "_event_words", side_effect=lambda text: read.append(len(text)) or words(text)):
+            self.found("- " + "Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon, " * 500, self.BOTH + "- Won the Osprey Cup\n")
+        self.assertLess(sum(read), 3 * 500 * 62)
+
+    def test_a_win_beside_something_not_won_is_left_alone(self):
+        for line in ("Won Best Paper at IROS 2022.",
+                     "Won Best Paper at IROS 2022 and was runner-up in the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 and second place at the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 and coached students for the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022, then organized the Madison Open and the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 for work shown at Automate and the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022 but never won the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022, not the 2022 Robotics Hackathon.",
+                     "After the 2022 Robotics Hackathon, won Best Paper at IROS 2022.",
+                     "Won Best Paper at IROS 2022, ahead of the 2022 Robotics Hackathon winners.",
+                     "Won Best Paper at IROS 2022 and entered the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                self.assertEqual(self.found(f"- {line}", self.BOTH), [])
+        won = self.BOTH + "- Won the 2023 Robotics Hackathon\n"
+        for line, count in (("Won Best Paper at IROS 2022 and the 2023 Robotics Hackathon.", 0),
+                            ("Won Best Paper at IROS and the Robotics Hackathon in 2023.", 0),
+                            ("Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon.", 1)):
+            with self.subTest(line):
+                self.assertEqual(len(self.found(f"- {line}", won)), count)
+        same = "- Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon\n- Runner-up in the 2021 Robotics Hackathon\n"
+        self.assertEqual(self.found("- Won Best Paper at IROS 2022 and the 2022 Robotics Hackathon.", same), [])
+        joined = "- Won the 2022 Robotics and Automation Challenge\n- Finalist, 2021 Automation Challenge\n"
+        self.assertEqual(self.found("- Won the 2022 Robotics and Automation Challenge.", joined), [])
+
     def test_it_blocks_a_draft_and_only_warns_on_an_answer(self):
         # #736: the owner's choice. An answer has no line to confirm, so it would have no way past.
         facts = ("- Best Paper finalist, ICRA 2024",)

@@ -127,9 +127,10 @@ DRAFTER_VERSION = "3"
 # a draft instead of warning, and a line confirmed as honest passes it as it does a title (#736).
 # 18: a letter that asks for a meeting may say how long, "Could we take 30 minutes to talk", which claims nothing, and
 # a title you told things to or that work went to, "gave project updates to the VP", is someone else's.
+# 19: each thing a sentence says was won is judged, so a true win hides no false one beside it (#840).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "18"  # 18: a letter may say how long a meeting is
+CHECKS_VERSION = "19"  # 19: a true win hides no false one, and more claims are held to your facts
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -6198,12 +6199,37 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], 
     return tuple(lesser.values()), tuple(wins)
 
 
+# Where a sentence goes from one thing won to the next: "Best Paper at IROS 2022 and the 2022 Robotics Hackathon" (#840).
+WON_NEXT = re.compile(r"\s*[,;]\s+(?:(?:and|but|then|also)\s+)?|\s+(?:and|but|then|plus|&|as\s+well\s+as)\s+", re.I)
+# What the next thing opens with when it's won too: a win of its own, or a contest that the verb before it still governs.
+WON_ITEM = re.compile(rf"(?:(?:I|we|also|then|later|of|the|a)\s+){{0,3}}(?:{WIN.pattern})", re.I)
+CONTEST_ITEM = re.compile(rf"(?:of\s+)?(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}", re.I)
+# A verb after the win that governs what follows instead: "for work shown at Automate and the 2022 Robotics Hackathon".
+OTHER_VERB = re.compile(r"\b\w+(?:ed|wn|ing|ilt)\s+(?:at|in|during|for|to|by)\b", re.I)
+
+
+def _things_won(sentence: str) -> list[str]:
+    """Each thing a sentence says was won, as its own words, when it says more than one (#840)."""
+    pieces = WON_NEXT.split(sentence)
+    things: list[str] = []
+    governed = False
+    for i, piece in enumerate(pieces):
+        said = WON_ITEM.match(piece) if i else next(
+            (m for m in WIN.finditer(piece) if not WIN_DENIED.search(piece, max(0, m.start() - 24), m.start())), None)
+        if said or governed and CONTEST_ITEM.match(piece):
+            things.append(piece)
+            governed = not OTHER_VERB.search(piece, said.end() if said else 0)
+        else:
+            governed = False
+    return things if len(pieces) > 1 else []
+
+
 def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[int]] | None = None) -> list[str]:
     """A finding for each win a sentence claims (won, winner, award, prize, first place), or names the honour with
     any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
     a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
-    sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
-    claims a win shares as many. A sentence that says the lesser honour itself or denies the win has none, and a
+    sentence, or one of the things it says was won, shares at least two of the words that name it in the source, or its one
+    word, and no source clause that claims a win shares as many. A sentence that says the lesser honour itself or denies the win has none, and a
     placing below first claims none. rows_out is as in title_errors."""
     lesser, wins = _honours(sources)
     if not lesser:
@@ -6223,30 +6249,33 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
             claimed = (any(not (re.match(r"award|prize", m.group(0), re.I) and m.group(0).lower() != "awarded"
                                 and _honour_sought(sentence, m.start(), m.end())) for m in undenied)
                        or bool(TOOK_CONTEST.search(sentence)))
-            words = set(_event_words(sentence))
-            # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
-            # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
-            years = _event_years(sentence)
-            named = [honour for honour in lesser if not _other_year(years, _marked_years(honour[2]))
-                     and (claimed or honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
-                                                       for m in re.finditer(honour[3], sentence, re.I)))]
-            # Each event in turn, nearest first, by the words no event before it has taken, so a line that claims two
-            # wins has a finding for each: confirming it lets both by (#736).
-            while True:
-                shared, best = 0, None
-                for honour in named:
-                    count = len(words & _named_by(honour[2]))
-                    if count >= min(2, len(_named_by(honour[2]))) and count > shared:
-                        shared, best = count, honour
-                if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
-                                       for won in wins):
-                    break
-                words -= _named_by(best[2])
-                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
-                message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
-                errors.append(message)
-                if rows_out is not None:
-                    rows_out.setdefault(message, set()).add(at)
+            whole_years = _event_years(sentence)
+            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", whole).split())[:160]
+            # The sentence, then each thing it says was won, so a win on record covers only its own (#840).
+            for said in (sentence, *(_things_won(sentence) if claimed else ())):
+                words = set(_event_words(said))
+                # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
+                # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
+                years = _event_years(said) or whole_years
+                named = [honour for honour in lesser if not _other_year(years, _marked_years(honour[2]))
+                         and (claimed or honour[3] and any(not _honour_sought(said, m.start(), m.end())
+                                                           for m in re.finditer(honour[3], said, re.I)))]
+                # Each event in turn, nearest first, by the words no event before it has taken, so a line that claims two
+                # wins has a finding for each: confirming it lets both by (#736).
+                while True:
+                    shared, best = 0, None
+                    for honour in named:
+                        count = len(words & _named_by(honour[2]))
+                        if count >= min(2, len(_named_by(honour[2]))) and count > shared:
+                            shared, best = count, honour
+                    if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
+                                           for won in wins):
+                        break
+                    words -= _named_by(best[2])
+                    message = f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what the record says."
+                    errors.append(message)
+                    if rows_out is not None:
+                        rows_out.setdefault(message, set()).add(at)
     return list(dict.fromkeys(errors))
 
 
