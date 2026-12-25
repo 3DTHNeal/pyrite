@@ -224,7 +224,7 @@ function readyDesk(ctx, job) {
   const postingStep = readyStep(1, "Open the posting", postingOpened,
     h("p", {}, href ? `It's on ${readyHost(href)}. Apply there: Pyrite never submits anything.`
       : "No link on file for this posting. Find it on the employer's own site, and apply there."),
-    openPosting ? h("div", { class: "row" }, openPosting) : null);
+    h("div", { class: "row" }, openPosting, readyGoneButton(ctx, job)));
 
   const wanted = [files.resume, files.letter].filter(Boolean);
   const fileButton = (file, label) => {
@@ -319,9 +319,10 @@ function readyDownDesk(ctx, job) {
   const href = safeHref(job.url);
   return readyCard(job, h("div", { class: "callout bad ready-held" },
     h("strong", {}, "The posting came down"),
-    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Pass moves it to Closed.`),
+    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Posting is gone moves it to Closed without passing on it.`),
     h("div", { class: "row" },
       href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
+      readyGoneButton(ctx, job),
       readyPass(ctx, job))));
 }
 
@@ -397,6 +398,8 @@ function readyGone(ctx, was) {
   const now = !job ? "It's no longer in Pyrite" : `It's now ${jobStatus(job)}${job.status === "needs_fix" ? ", blocked by the assay" : note}`;
   return `${was.company}: ${was.title} left the desk. ${now}${/[.!?…]$/.test(now) ? "" : "."}`;
 }
+
+const readyGoneButton = (ctx, job) => postingGoneButton(job, () => triage(job, "gone", false, "", () => readyNext(ctx, job)));
 
 const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => readyNext(ctx, job));
 

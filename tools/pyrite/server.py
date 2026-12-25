@@ -23,7 +23,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, closing, contextmanager, suppress
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from difflib import SequenceMatcher
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -415,9 +415,7 @@ def _status_before_pass(conn, job_id: int) -> str | None:
     your filters left out was a prospect."""
     if get_job(conn, job_id)["left_out"]:
         return "new"
-    marks = ", ".join("?" * len(STATUSES))
-    kinds = [r[0] for r in conn.execute(
-        f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({marks}) ORDER BY id DESC", (job_id, *STATUSES))]
+    kinds = tracking.decisions(conn, job_id)
     if not kinds or kinds[0] != "passed":
         return None
     # A job found and passed has no status event before the pass.
@@ -427,11 +425,13 @@ def _status_before_pass(conn, job_id: int) -> str | None:
 
 def _closing_notes(conn) -> dict[int, str]:
     """For each closed job, the note on the status change that closed it, by job id: why it was passed, rejected or let
-    go, as given then. The fit reason is the case for applying, which says nothing about why it ended."""
+    go, as given then. The fit reason is the case for applying, which says nothing about why it ended. A board check logs
+    no status when it closes one, only that the posting came down."""
     marks = ", ".join("?" * len(CLOSED_STATUSES))
     rows = conn.execute(
         f"""SELECT e.job_id, e.detail FROM events e JOIN jobs j ON j.id = e.job_id
-            WHERE j.status IN ({marks}) AND e.kind = j.status ORDER BY e.id""", CLOSED_STATUSES)
+            WHERE j.status IN ({marks}) AND (e.kind = j.status OR (j.status = 'closed' AND e.kind = 'posting_down'))
+            ORDER BY e.id""", CLOSED_STATUSES)
     # The latest wins, since a job can close, be reopened and close again.
     notes = {job_id: detail or "" for job_id, detail in rows}
     return notes | {job_id: words.left_out_by(reason) for job_id, reason in
@@ -742,6 +742,26 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     return sorted(orders, key=lambda o: o["rank"])
 
 
+# How many days To do names a ready draft a board check closed.
+DRAFT_CLOSED_DAYS = 3
+
+
+def _draft_closed_orders(conn) -> list[dict[str, Any]]:
+    """The ready drafts a board check closed lately because their posting is gone, so none leaves the ones to send unsaid.
+    The check logs no status when it closes a job, so the last one logged is where the job stood."""
+    since = (datetime.now(UTC) - timedelta(days=DRAFT_CLOSED_DAYS)).isoformat(timespec="seconds")
+    marks = ", ".join("?" * len(STATUSES))
+    rows = [row for row in conn.execute(
+        f"""SELECT id, company, title FROM jobs WHERE status = 'closed' AND applied_at IS NULL AND posting_closed_at IS NOT NULL
+            AND closed_out_at >= ? AND (SELECT kind FROM events WHERE job_id = jobs.id AND kind IN ({marks}, 'posting_down')
+                                        ORDER BY id DESC LIMIT 1) = 'posting_down'
+            ORDER BY closed_out_at DESC, id""", (since, *STATUSES)).fetchall() if tracking.decisions(conn, row["id"])[:1] == ["ready"]]
+    return [{"rank": TODO_FIX, "kind": "Draft closed", "job_id": row["id"], "text": f"{row['company']}: {row['title']}",
+             "own": "Its posting is gone.",
+             "detail": "Its posting is gone, so this ready draft is in Closed now. It comes back by itself if the posting does, or use Reopen."}
+            for row in rows]
+
+
 # What every item of a kind has in common, said once over the group when there's more than one. Each item in a group
 # then shows its `own` words, where it has them, so the shared sentence isn't read again on every line.
 INBOX_CAUSES = {
@@ -761,6 +781,8 @@ INBOX_CAUSES = {
     "Blocked": ("Drafts that failed the assay. Open one to see what blocked it and fix it now; otherwise the next run tries "
                 "each again, up to its limit, but never one you edited by hand."),
     "Posting down": "Postings you applied to that have come down.",
+    "Draft closed": ("Ready drafts whose posting is gone, so the board check moved them to Closed. Each comes back by itself if its "
+                     "posting does, or use Reopen."),
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
     "New listing": "Posted in the last few days and never reposted, best first.",
@@ -1259,7 +1281,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + _round_orders(conn, preps, live, date.fromisoformat(today)),
+                    + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
@@ -1590,7 +1612,7 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 
 
 # The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
-UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage")
+UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1815,6 +1837,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if before is None:
             raise ValueError("Only a job you passed on before sending it can be put back. Use Reopen instead.")
         set_status(conn, job_id, before, "Pass undone", follow_up)
+    elif action == "posting_gone":
+        tracking.posting_gone(conn, job_id, note)
     elif action == "gap_seen":
         log_event(conn, job_id, gaps.SEEN, "You kept this draft as it is after answering a gap it lists.")
     elif action == "seen":

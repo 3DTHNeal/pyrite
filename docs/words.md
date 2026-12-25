@@ -63,4 +63,4 @@ What each word on the dashboard means. The mining ones come from the name: pyrit
 | **Ghosted** | You applied and never heard back |
 | **Withdrew** | You took yourself out after applying |
 | **Accepted** | You took the offer |
-| **Posting closed** | The employer took the posting down before you applied |
+| **Posting closed** | The employer took the posting down before you applied, or its link is dead |

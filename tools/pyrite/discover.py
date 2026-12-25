@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, checks, deadline, nearby, net, quality, sources, store, words
+from . import backup, checks, deadline, link, nearby, net, quality, sources, store, tracking, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -58,11 +58,28 @@ DEFAULT_GHOST_AFTER_DOWN_DAYS = 14
 # How a pass set because a posting's deadline went by starts, so Undo pass sticks: the sweep passes on a job once.
 AUTO_PASSED = "Passed automatically: its deadline"
 # Jobs a passed deadline can still pass on: anything not yet sent.
-NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
+NOT_SENT = tracking.NOT_SENT
 # How the sweep notes putting a closed prospect back, so a rescore can tell that from a status you set.
 BACK_UP = "The posting is back up"
 # Jobs the sweep closes when their posting comes down, and puts back as they were if it comes back.
-CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
+CLOSED_BY_SWEEP = NOT_SENT
+# The longest a check spends asking links whether their postings are still up, in minutes, and how many of one site's go
+# without an answer, one after another, before it leaves the rest of that site's for the next check.
+LINK_MINUTES = 10
+LINK_MISSES = 3
+# And how much longer it may spend asking again the ones that said their page is gone, so running out of time never
+# leaves a dead link standing.
+LINK_MINUTES_AGAIN = 2
+# Days a job closed for a dead link is still asked about, in case the site was only having a bad morning. One its board
+# still lists is asked about for as long as it does.
+LINK_ASKED_AGAIN_DAYS = 14
+# Who can say a listing's page is gone.
+GONE_BY = (store.BY_YOU, store.BY_LINK)
+# How many of a board's jobs have to say their page is gone, every one asked about, before that says something about the
+# site instead: a careers page that was moved or broke. With fewer, the links of a few more postings the board lists are
+# asked, and any of those that works says the site is well.
+WHOLE_SITE = 3
+OTHERS_ASKED = 2
 # When pans began judging places by name alone because the Census list that measures miles from home was missing. The
 # postings they left out for their place are judged again once it's here.
 PLACES_MISSING_SINCE = "places_missing_since"
@@ -683,7 +700,12 @@ MARGIN_MINUTES = 6
 
 
 def _as_read(items: list[Any], read: Callable[[Any], dict[str, Any]], until: float) -> Iterator[dict[str, Any]]:
-    """What `read` makes of each board, as each finishes, until `until`, when the ones still being read are given up on.
+    """What `read` makes of each board, as each finishes."""
+    return _as_finished(items, read, until)
+
+
+def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until: float) -> Iterator[dict[Any, Any]]:
+    """What `read` makes of each item, as each finishes, until `until`, when the ones still being read are given up on.
     A read that never ends is left behind on a thread that doesn't keep the process from ending, as a pool's would (#820)."""
     waiting: queue.SimpleQueue[Any] = queue.SimpleQueue()
     done: queue.SimpleQueue[Any] = queue.SimpleQueue()
@@ -768,7 +790,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         open_ids: dict[str, list[str]] = {}
         for row in conn.execute(
             "SELECT listings.source_key, listings.source_id FROM listings JOIN jobs ON jobs.id = listings.job_id "
-            f"WHERE listings.closed_at IS NULL AND jobs.posting_closed_at IS NULL AND {WATCHED}", ACTIVE
+            f"WHERE listings.closed_at IS NULL AND jobs.posting_closed_at IS NULL AND listings.gone_by IS NOT ? AND {WATCHED}",
+            (store.KEPT, *ACTIVE)
         ):
             open_ids.setdefault(row["source_key"], []).append(row["source_id"])
 
@@ -780,7 +803,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                  # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
                  # met for the first time, and the ones an earlier check left out and this one passed over.
                  "left_out": {},
-                 "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
+                 "closed": 0, "links_gone": 0, "drafts_closed": [], "reposted": 0, "redated": 0, "new_ids": []}
         if rescored:
             stats["rescored"] = rescored
         if unmeasured:
@@ -824,10 +847,13 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             if result["error"]:
                 continue
             try:
-                _close_missing(conn, result, started)
+                _close_missing(conn, result, cfg, started)
                 conn.commit()
             except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
+        if not only:
+            _close_left_ready(conn, stats)
+            _check_links(conn, saved, stats, started, run_id, min(deadline, net.clock() + LINK_MINUTES * 60))
         _settle(conn, cfg, pan["watched"], started, stats)
 
         stats["expired"] = len(settle_expired(conn, cfg=cfg))
@@ -1313,14 +1339,12 @@ def _count_repost(conn, job_id: int, ts: str, detail: str, stats: dict[str, Any]
 
 def _status_before_closing(conn, job_id: int) -> str | None:
     """Where a closed job stood before the sweep closed it, or None if you closed it yourself. The sweep logs no status
-    when it closes a job, so the last status logged is where the job stood, and a prospect may have none."""
-    last = conn.execute(
-        f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1",
-        (job_id, *STATUSES),
-    ).fetchone()
-    if last and last["kind"] == "closed":
+    when it closes a job, so the last status logged is where the job stood, and a prospect may have none. Closing one
+    because its posting is gone isn't a decision about the job, so it stood where it did before that."""
+    last = next(iter(tracking.decisions(conn, job_id)), None)
+    if last == "closed":
         return None
-    return last["kind"] if last and last["kind"] in CLOSED_BY_SWEEP else "new"
+    return last if last in CLOSED_BY_SWEEP else "new"
 
 
 def _reopen_if_closed(conn, job, ts: str) -> None:
@@ -1330,6 +1354,8 @@ def _reopen_if_closed(conn, job, ts: str) -> None:
         status = _status_before_closing(conn, job["id"])
         if status is None:
             return
+        if status == "ready" and (json.loads(job["check_result"] or "null") or {}).get("ok") is False:
+            status = "needs_fix"  # Checked again while it was closed, and blocked. Ready means the draft passes.
         conn.execute(
             "UPDATE jobs SET status = ?, status_changed_at = ?, closed_out_at = NULL WHERE id = ?", (status, ts, job["id"])
         )
@@ -1344,13 +1370,26 @@ def _mark_seen(conn, key: str, source_id: str, ts: str, cfg: dict[str, Any], sta
     job_id = _job_id_for_listing(conn, key, source_id)
     if job_id is None:
         return
+    was = conn.execute("SELECT closed_at, gone_by FROM listings WHERE source_key = ? AND source_id = ?", (key, source_id)).fetchone()
+    if was and was["gone_by"] in GONE_BY:
+        # Its page is gone though the board lists it. Only one the board dropped for a while and lists again is news.
+        conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
+        return
     conn.execute("UPDATE listings SET last_seen = ?, closed_at = NULL WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     job = get_job(conn, job_id)
-    if job["posting_closed_at"]:
-        if quiet_days_since(job["posting_closed_at"]) >= cfg["freshness"]["came_back_after_days"]:
-            _count_repost(conn, job_id, ts, "The same listing came back after being taken down", stats)
+    # A job can also be down for another of its listings, while this one never was.
+    other_down = was and not was["closed_at"] and conn.execute("SELECT 1 FROM listings WHERE job_id = ? AND closed_at IS NOT NULL", (job_id,)).fetchone()
+    came_back = job["posting_closed_at"] and not other_down
+    if came_back and quiet_days_since(job["posting_closed_at"]) >= cfg["freshness"]["came_back_after_days"]:
+        _count_repost(conn, job_id, ts, "The same listing came back after being taken down", stats)
+    _up_again(conn, job, ts)
+
+
+def _up_again(conn, job, ts: str) -> None:
+    """A job one of whose listings is up."""
+    if job["posting_closed_at"] or job["status"] == "closed":  # Undo of a Reopen can close one with nothing marked down.
         _reopen_if_closed(conn, job, ts)
-    conn.execute("UPDATE jobs SET last_seen = ?, posting_closed_at = NULL WHERE id = ?", (ts, job_id))
+    conn.execute("UPDATE jobs SET last_seen = ?, posting_closed_at = NULL WHERE id = ?", (ts, job["id"]))
 
 
 def _note_redates(conn, result: dict[str, Any], cfg: dict[str, Any], ts: str, stats: dict[str, Any]) -> None:
@@ -1441,7 +1480,12 @@ def _requisition_twin(conn, key: str, posting):
 # posting with the same title is then a new opening, so it becomes a job of its own. Linked to the old one, or counted
 # as its repost, it would take the old status and never reach the queue. A board's own jobs still keep their status
 # across reposts, so a posting you passed on stays passed when it comes back.
-_ADDED_AND_OVER = "source_key IN ('seed', 'manual') AND status NOT IN (" + ",".join(f"'{status}'" for status in ACTIVE) + ")"
+# One a board check closed because its page was gone isn't over: a board that lists it is where it's up.
+_ADDED = "source_key IN ('seed', 'manual')"
+_PAGE_GONE = ("(status = 'closed' AND applied_at IS NULL AND EXISTS (SELECT 1 FROM listings WHERE job_id = jobs.id AND gone_by IN "
+              f"('{store.BY_YOU}', '{store.BY_LINK}')))")
+_IN_PLAY = "(status IN (" + ",".join(f"'{status}'" for status in ACTIVE) + f") OR {_PAGE_GONE})"
+_ADDED_AND_OVER = f"{_ADDED} AND NOT {_IN_PLAY}"
 
 
 def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
@@ -1452,10 +1496,13 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
     added without its place or a remote listing, it's linked only once it has passed the filters (`passes`). With
     `passes` None, only a match by town links, which is how a board's listing in the job's own city is linked first."""
     for row in conn.execute(
-        f"SELECT * FROM jobs WHERE company = ? AND source_key IN ('seed', 'manual') AND status IN ({','.join('?' * len(ACTIVE))})",
-        (posting.company, *ACTIVE),
+        f"SELECT * FROM jobs WHERE company = ? AND {_ADDED} AND {_IN_PLAY}", (posting.company,)
     ).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
+            continue
+        # One closed for a dead page may be another opening's title by now, so its text has to agree, or it has to be recent.
+        if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
+                                              else (row["closed_out_at"] or "") >= _days_ago(LINK_ASKED_AGAIN_DAYS)):
             continue
         placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
         if not (nearby.same_town(row["location"], posting.location) if placed else passes):
@@ -1484,6 +1531,10 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
         fingerprint = dedupe_key(posting.company, posting.title, posting.description)
         board_text = None if not row["description"] or _same_text(posting.description, row["description"]) else posting.description
         conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
+    if row["status"] == "closed":
+        # Its own link is dead, or it wouldn't have been closed, so the board's is the one to open.
+        conn.execute("UPDATE jobs SET url = COALESCE(NULLIF(?, ''), url) WHERE id = ?", (posting.url, row["id"]))
+        _up_again(conn, get_job(conn, row["id"]), ts)
     _fill_in(conn, get_job(conn, row["id"]), cfg)
 
 
@@ -1569,7 +1620,10 @@ def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, starte
         return False
     record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     if listed:
-        conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
+        if job["posting_closed_at"]:
+            _up_again(conn, job, ts)  # As when an employer moves to another board, whose first look counts no reposts.
+        else:
+            conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
         return True
 
     # The job now follows its newest listing, so "posting down" reflects the one that's live.
@@ -1890,7 +1944,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     stats["new_ids"].append(cursor.lastrowid)
 
 
-def _close_missing(conn, result, started: str) -> None:
+def _close_missing(conn, result, cfg: dict[str, Any], started: str) -> None:
     """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say. They're down as of
     when the pan began, so one it saw on another board, before it got to this, isn't older than one it missed."""
     key = result["source_key"]
@@ -1900,6 +1954,11 @@ def _close_missing(conn, result, started: str) -> None:
         # An empty feed is more likely an outage or a moved board than every job closing at once.
         if not result["seen"]:
             return
+        # One whose page was gone while the board still listed it is off the board too by now, so listed anew, it's back.
+        # A shorter gap is probably a board hiccup, as for a repost.
+        dropped = _days_ago(cfg["freshness"]["came_back_after_days"])
+        conn.execute("UPDATE listings SET gone_by = NULL WHERE source_key = ? AND last_seen < ? AND last_seen <= ? AND closed_at IS NOT NULL",
+                     (key, started, dropped))
     else:
         # Only what the board itself confirmed is gone. That was asked before saving began.
         confirmed = set(result.get("closed", []))
@@ -1918,6 +1977,9 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
             if any(row["closed_at"] is None and row["source_key"] in watched for row in listings):
                 _follow(conn, get_job(conn, job_id), listings, cfg, watched, started)
             # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last.
+            elif (any(row["gone_by"] == store.KEPT and not row["closed_at"] for row in listings)
+                    and max(row["closed_at"] or "" for row in listings) <= (get_job(conn, job_id)["status_changed_at"] or "")):
+                pass  # You put the job back after its page was gone, and nothing has come down since.
             elif max(row["closed_at"] or "" for row in listings) > max((row["last_seen"] for row in listings if not row["closed_at"]), default=""):
                 _close(conn, get_job(conn, job_id), stats)
             conn.commit()
@@ -1938,11 +2000,231 @@ def _close(conn, job, stats: dict[str, Any]) -> None:
     if job["posting_closed_at"] or (job["status"] not in ACTIVE and not job["left_out"]):
         return
     ts = now()
+    dead = conn.execute("SELECT 1 FROM listings WHERE source_key = ? AND source_id = ? AND gone_by = ?",
+                        (job["source_key"], job["source_id"], store.BY_LINK)).fetchone()
     conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (ts, job["id"]))
-    log_event(conn, job["id"], "posting_down", "No longer listed on the company's site")
-    stats["closed"] += not job["left_out"]
-    if job["status"] in CLOSED_BY_SWEEP:
-        conn.execute("UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?", (ts, ts, job["id"]))
+    log_event(conn, job["id"], "posting_down", tracking.LINK_GONE if dead else "No longer listed on the company's site")
+    stats["links_gone" if dead else "closed"] += not job["left_out"]
+    _close_unsent(conn, job, ts, stats)
+
+
+def _close_unsent(conn, job, ts: str, stats: dict[str, Any]) -> None:
+    """Close a job whose posting is gone, if it's one you haven't sent. No status is logged, so that a posting that comes
+    back puts it where it stood (_status_before_closing). A ready draft is named, since it was next to send."""
+    if job["status"] not in CLOSED_BY_SWEEP or job["applied_at"]:
+        return
+    conn.execute("UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?", (ts, ts, job["id"]))
+    if job["status"] == "ready":
+        stats["drafts_closed"].append({"id": job["id"], "company": job["company"], "title": job["title"]})
+
+
+def _close_left_ready(conn, stats: dict[str, Any]) -> None:
+    """Close each ready draft whose posting an older version marked down and left in Ready. One with a status since, as
+    when you reopened it, stays where you put it."""
+    for job in conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND posting_closed_at IS NOT NULL").fetchall():
+        try:
+            last = conn.execute(f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}, 'posting_down') "
+                                "ORDER BY id DESC LIMIT 1", (job["id"], *STATUSES)).fetchone()
+            if last and last["kind"] == "posting_down":
+                _close_unsent(conn, job, now(), stats)
+            conn.commit()
+        except Exception:  # Left to the next sweep, which looks again.
+            conn.rollback()
+
+
+def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], started: str, run_id: int, deadline: float) -> None:
+    """Ask the link of each job you haven't sent whether its page is still there, and mark the listing gone when the site
+    says it isn't: the only way to tell for a job you added, for one on a board that's no longer watched, or for one a
+    board goes on listing. What that makes of the job is _settle's to say, as for a listing its board took down: with
+    another still up the job follows that, once that one's own link has been asked too, and with none it closes. A job
+    closed for a dead page is asked about for a while longer, and is back where it was once the page is.
+
+    A posting this check met for the first time isn't asked about, nor one Workday just answered for."""
+    answered = {(result["source_key"], source_id) for result in saved for source_id in result.get("live", [])}
+    urls = {(result["source_key"], source_id): url for result in saved if not result["error"]
+            for source_id, (url, _) in result.get("links", {}).items()}
+    marks = ",".join("?" * len(CLOSED_BY_SWEEP))
+    jobs = conn.execute(f"SELECT * FROM jobs WHERE applied_at IS NULL AND first_seen < ? AND ((status IN ({marks}) AND posting_closed_at IS NULL) "
+                        f"OR (status = 'closed' AND posting_closed_at IS NOT NULL))", (started, *CLOSED_BY_SWEEP)).fetchall()
+    listed = _listings(conn, "SELECT id FROM jobs WHERE applied_at IS NULL")
+    conn.commit()  # Nothing holds the database while the sites are asked.
+
+    def asking(job, row) -> dict[str, Any]:
+        """A listing to ask about: where the job has it, and where its board does, which is another place once the
+        employer's site has moved, or when you gave the link yourself."""
+        key = (row["source_key"], row["source_id"]) if row else (job["source_key"], job["source_id"])
+        follows = key == (job["source_key"], job["source_id"])
+        at = urls.get(key) or (row["url"] if row else "") or ""
+        return {"job": job, "key": key, "row": row, "url": (job["url"] if follows else at) or at, "board_url": at, "follows": follows,
+                "seen": bool(row and row["last_seen"] >= started)}
+
+    def up(row) -> bool:
+        return row["closed_at"] is None and (row["source_key"], row["source_id"]) not in answered
+
+    since = _days_ago(LINK_ASKED_AGAIN_DAYS)
+    first, others = [], {}
+    for job in jobs:
+        rows = listed.get(job["id"], [])
+        own = next((row for row in rows if (row["source_key"], row["source_id"]) == (job["source_key"], job["source_id"])), None)
+        if job["status"] == "closed":
+            # And any other listing not known to be down, as one on a board you've stopped watching.
+            first += [asking(job, row) for row in rows if (row["gone_by"] in GONE_BY and (row["last_seen"] >= started or row["closed_at"] >= since))
+                      or (row["closed_at"] is None and job["posting_closed_at"] >= since)]
+            continue
+        rest = [asking(job, row) for row in rows if row is not own and up(row)]
+        if own is None or up(own):
+            first.append(asking(job, own))
+            others[job["id"]] = rest
+        elif own["closed_at"]:
+            first += rest  # The one it followed is down, so it's about to follow one of these.
+    first.sort(key=lambda ask: _by_chance(run_id, ask["url"]))
+    found = _ask_listings(first, deadline)
+    more = [ask for asked, answer in found if answer == link.GONE for ask in others.get(asked["job"]["id"], ())]
+    found += _ask_listings(more, deadline)
+
+    doubted = _whole_sites(found, urls, saved, run_id, deadline)
+    if doubted:
+        stats["links_doubted"] = sorted({result["company"] for result in saved if result["source_key"] in doubted})
+    for asked, answer in found:
+        if answer == link.GONE and asked["key"][0] in doubted and _lately_listed(asked):
+            continue
+        try:
+            _take_answer(conn, asked, answer, started)
+            conn.commit()
+        except Exception:  # Left to the next sweep, which asks again.
+            conn.rollback()
+
+
+def _days_ago(days: float) -> str:
+    return (datetime.fromisoformat(now()) - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def _lately_listed(asked: dict[str, Any]) -> bool:
+    """Whether a listing's board had it lately. One it hasn't had for longer than a closed job is asked about, as on a
+    board that has stayed empty or broken, is gone as far as anyone knows, so its link is taken at its word."""
+    return bool(asked["row"] and asked["row"]["last_seen"] >= _days_ago(LINK_ASKED_AGAIN_DAYS))
+
+
+def _by_chance(run_id: int, url: str) -> str:
+    """What puts links in another order each check, so whatever one has no time for, or a slow site keeps it from, isn't
+    always the same."""
+    return hashlib.sha256(f"{run_id} {url}".encode(errors="replace")).hexdigest()
+
+
+def _whole_sites(found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, str], str], saved: list[dict[str, Any]],
+                 run_id: int, deadline: float) -> set[str]:
+    """The boards whose every link asked about is dead for what looks like the site's own reasons."""
+    answers: dict[str, list[bool]] = {}
+    for asked, answer in found:
+        if answer and asked["job"]["status"] != "closed" and _lately_listed(asked):
+            answers.setdefault(asked["key"][0], []).append(answer == link.GONE)
+    read = {result["source_key"] for result in saved if not result.get("live")}  # Workday has just answered for one that's up.
+    dead = {key: len(gone) for key, gone in answers.items() if all(gone) and key in read}
+    had = {asked["url"] for asked, _ in found} | {asked["board_url"] for asked, _ in found}
+    more = {key: sorted((url for (at, _), url in urls.items() if at == key and url and url not in had), key=lambda url: _by_chance(run_id, url))[:OTHERS_ASKED]
+            for key in dead}
+    said = _ask_links([url for asked in more.values() for url in asked], deadline + LINK_MINUTES_AGAIN * 60) if dead else {}
+    doubted = set()
+    for key, count in dead.items():
+        others = [said[url] for url in more[key] if said.get(url)]
+        if all(answer == link.GONE for answer in others) and (others or count >= WHOLE_SITE):
+            doubted.add(key)
+    return doubted
+
+
+def _take_answer(conn, asked: dict[str, Any], answer: str, started: str) -> None:
+    """Mark a listing as its link answered. A job you've sent, moved, or given another link while it was being asked is
+    left as you have it."""
+    job, row, listing = asked["job"], asked["row"], asked["key"]
+    now_at = conn.execute("SELECT * FROM jobs WHERE id = ?", (job["id"],)).fetchone()
+    if now_at is None or any(now_at[key] != job[key] for key in ("status", "url", "source_key", "source_id", "applied_at")):
+        return
+    if asked.get("moved"):
+        conn.execute("UPDATE listings SET url = ? WHERE source_key = ? AND source_id = ?", (asked["board_url"], *listing))
+        if asked["follows"]:
+            conn.execute("UPDATE jobs SET url = ? WHERE id = ?", (asked["board_url"], job["id"]))
+    gone_by, at = (row["gone_by"] if row else None), "WHERE source_key = ? AND source_id = ?"
+    if gone_by == store.KEPT:
+        if answer == link.UP:  # As you said, so from here on its link is taken at its word again.
+            conn.execute(f"UPDATE listings SET gone_by = NULL {at}", listing)
+    elif answer == link.GONE:
+        if gone_by != store.BY_LINK:
+            tracking.mark_gone(conn, {**dict(job), "source_key": listing[0], "source_id": listing[1]}, store.BY_LINK, started)
+    elif gone_by == store.BY_LINK:
+        # A closed posting's link often leads to the whole board, so that isn't its page being back unless the board lists it.
+        if answer == link.UP or (answer == link.MOVED and asked["seen"]):
+            conn.execute(f"UPDATE listings SET gone_by = NULL, closed_at = NULL {at}", listing)
+            if asked["follows"]:
+                _up_again(conn, now_at, now())
+            else:
+                _follow_link(conn, now_at, row)
+    elif answer == link.UP and row and not gone_by and not asked["follows"]:
+        _follow_link(conn, now_at, row)
+
+
+def _follow_link(conn, job, row) -> None:
+    """Have a job whose own listing is down follow another whose link was found up, on a board you've stopped watching: on
+    one you watch, _settle does it."""
+    ts = now()
+    conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, row["source_key"], row["source_id"]))
+    own = conn.execute("SELECT closed_at FROM listings WHERE source_key = ? AND source_id = ?", (job["source_key"], job["source_id"])).fetchone()
+    if not (own and own["closed_at"]):
+        return
+    _up_again(conn, job, ts)
+    job = get_job(conn, job["id"])
+    if row["url"] and job["status"] in NOT_SENT:
+        _move(conn, job, {**{name: row[name] or "" for name in FOLLOWED if name != "location"}, "location": row["location"] or job["location"]})
+
+
+def _ask_listings(asked: list[dict[str, Any]], deadline: float) -> list[tuple[dict[str, Any], str]]:
+    """Each listing with what its link answers. One that's gone is asked about again at its board's own link, where that's
+    another one, and again once the other links have been, so it's gone only when the site has said so twice."""
+    answers = _ask_links([ask["url"] for ask in asked], deadline)
+    moved = [ask for ask in asked if answers.get(ask["url"]) == link.GONE and ask["board_url"] not in ("", ask["url"])]
+    answers |= _ask_links([ask["board_url"] for ask in moved], deadline)
+    ends = {id(ask): ask["url"] for ask in asked}
+    for ask in moved:
+        there = answers.get(ask["board_url"], "")
+        ask["moved"] = there in (link.UP, link.MOVED) or (not there and ask["seen"])
+        ends[id(ask)] = ask["board_url"]
+    gone = [url for url in ends.values() if answers.get(url) == link.GONE]
+    again = _ask_links(gone, deadline + LINK_MINUTES_AGAIN * 60)
+    answers |= {url: again.get(url, "") for url in gone}
+    return [(ask, answers.get(ends[id(ask)], "")) for ask in asked]
+
+
+def _ask_links(urls: Iterable[str], deadline: float) -> dict[str, str]:
+    """What each link answers. A few sites are asked at a time and each one's links one after another, so no site is
+    hurried."""
+    sites: dict[str, list[str]] = {}
+    for url in dict.fromkeys(url for url in urls if url):
+        sites.setdefault(_site(url), []).append(url)
+    found: dict[str, str] = {}
+    for site in _as_finished(list(sites.values()), lambda asked: _ask_site(asked, deadline), deadline + link.TIMEOUT):
+        found |= site
+    return found
+
+
+def _site(url: str) -> str:
+    try:
+        return urlparse(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _ask_site(urls: list[str], deadline: float) -> dict[str, str]:
+    """What the links on one site answer. One that has stopped answering is left for the next check."""
+    found: dict[str, str] = {}
+    misses = 0
+    for url in urls:
+        if misses >= LINK_MISSES or net.clock() > deadline:
+            break
+        try:
+            found[url] = link.answer(url)
+        except Exception:  # Whatever a site sent, it's no reason to stop the check.
+            found[url] = ""
+        misses = 0 if found[url] else misses + 1
+    return found
 
 
 def best_listing(job, listings, cfg: dict[str, Any], watched: set[str]) -> dict[str, Any]:
