@@ -42,7 +42,7 @@
 
 ### 2026-12-24 A save dropped the edit made while it was on its way
 
-- **Symptom:** the product owner's cycle: text typed in a Profile section between pressing Save and the answer was gone.
+- **Symptom:** text typed in a Profile section between pressing Save and the answer was gone.
 - **Cause:** the answer draws the section again from the files, and only the button was off meanwhile.
 - **Rule:** proposed: **What an answer will replace takes no edits until it's in.** Test each save with a slow answer.
 

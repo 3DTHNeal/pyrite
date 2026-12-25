@@ -24,6 +24,6 @@
 
 ### 2026-12-24 A wish was taken for a deed
 
-- **Symptom:** the product owner told the gaps chat "I wish I had run X" and got the fact "Ran X", unmarked, which Accept all would take.
+- **Symptom:** told "I wish I had run X", the gaps chat gave the fact "Ran X", unmarked, which Accept all would take.
 - **Cause:** the check looked for words that deny, and anything it had no word for counted as done.
 - **Rule:** Where a wrong yes does harm, ask what shows a thing was done, not only what shows it wasn't, and test it with wordings the patterns weren't written from. Patterns that passed 506 wordings of their own let 44 of 122 new ones through, so the step that matters stays the person's.
