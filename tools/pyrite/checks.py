@@ -134,9 +134,14 @@ DRAFTER_VERSION = "3"
 # 20: a number your sources give only in a date is worth a look, and a number they give in words is theirs (#905).
 # 21: an answer is read with its question: a yes that names nothing of yours, to a plain question about a tool your sources
 # don't name, claims the tool, and so does the tool's name in lowercase (#925).
+# 22: a draft's pass covers the company and title it was checked for (#782); an answer that claims the employer's product or
+# the job's skill in three more shapes blocks (#850), as does a first after a lower placing (#734), and one opening with the
+# job's own town doesn't (#910); an employer's short name is read to where the sentence goes on (#899); a resume line that
+# only says what you lack (#927), what's still "expected" by a month gone by (#880), and a range's or a bracket's count your
+# sources give only in a date (#915) are worth a look.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "21"  # 21: an answer is read with its question
+CHECKS_VERSION = "22"  # 22: a pass covers the job's company and title
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
