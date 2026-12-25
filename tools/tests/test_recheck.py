@@ -46,7 +46,7 @@ class Ready(Base):
         return job
 
     def folder(self, job: int) -> Path:
-        return WORKSPACE / store.get_job(self.conn, job)["app_folder"]
+        return store.ROOT / store.get_job(self.conn, job)["app_folder"]
 
     def edit(self, old: str, new: str, minutes_ago: float = 5) -> None:
         """facts.md changed in a text editor, that long ago, with the line endings it had."""
