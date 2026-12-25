@@ -1134,14 +1134,16 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["build_trouble"] = build_trouble(job)
 
     applied = [j for j in jobs if j["applied_at"]]
-    heard = [j for j in applied if j["response_at"]]
+    # An interview is an answer too, whether or not you pressed anything for it (#897).
+    talked = interviews.interviewed(conn, booked=True)
+    heard = [j for j in applied if j["response_at"] or j["id"] in talked]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
     answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
-    replied = [j for j in heard if j["id"] in answered or j["interview_at"] or j["offer_at"]]
+    replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
         (datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days
-        for j in replied
+        for j in replied if interviews.reply_known(j)
     ]
     this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
     radar = [j for j in jobs if j["status"] == "new"]
@@ -1178,7 +1180,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
-        "interviews": len(interviews.interviewed(conn, booked=True) & {j["id"] for j in live}),
+        "interviews": len(talked & {j["id"] for j in live}),
         "offers": sum(bool(j["offer_at"]) for j in live),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),

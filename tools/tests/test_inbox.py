@@ -1973,7 +1973,9 @@ class MailScan(MailBase):
         made_up = exported("hr@contoso.com", "Offer", id="18c9")
         result, run, runs, pause = self.run_with_starts((json.dumps([made_up]), *self.GMAIL_UP, [real]))
         self.assertEqual(result["state"], "error")
-        self.assertIn("matched what Gmail's search returned", result["message"])
+        self.assertIn("The one message Claude listed didn't match what Gmail's search returned", result["message"])
+        result, *_ = self.run_with_starts((json.dumps([made_up, {**made_up, "id": "18ca"}]), *self.GMAIL_UP, [real]))
+        self.assertIn("None of the 2 messages Claude listed matched what Gmail's search returned", result["message"])
         self.assertEqual(runs[-1], 0)
 
     def test_text_is_kept_only_where_gmail_returned_it_for_that_very_message(self):

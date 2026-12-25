@@ -323,7 +323,7 @@ def history(jobs: list[dict[str, Any]], industry: dict[str, Any], mentions_neede
         "remote": kinds.get("remote", 0),
         "employers": Counter(job["company"] for job in recent).most_common(6),
         "applied": len(applied),
-        "replied": sum(1 for job in applied if job.get("replied")),
+        "replied": sum(1 for job in applied if job.get("replied") or job.get("interviewed")),
         "interviews": sum(1 for job in applied if job.get("interviewed")),
         "offers": sum(1 for job in applied if job.get("offer_at")),
     }
@@ -332,7 +332,7 @@ def history(jobs: list[dict[str, Any]], industry: dict[str, Any], mentions_neede
 SEEN_COLUMNS = ("id", "company", "title", "description", "location_kind", "first_seen", "posting_closed_at",
                 "applied_at", "response_at", "interview_at", "offer_at")
 # Replied the way the dashboard's Reply rate counts it: heard back, and that answer was a reply, an interview or an
-# offer. A rejection is hearing back too, but it isn't a reply.
+# offer. A rejection is hearing back too, but it isn't a reply. `history` counts a job with an interview as one too.
 REPLIED = """(response_at IS NOT NULL AND (interview_at IS NOT NULL OR offer_at IS NOT NULL OR id IN
               (SELECT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')))) AS replied"""
 

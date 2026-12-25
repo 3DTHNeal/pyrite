@@ -8,3 +8,5 @@
 - An invitation a recruiter forwards from a colleague is read and shown. Only the line typed above it was. Your own letter, forwarded, still isn't taken for an answer.
 - An earlier message quoted under a reply, in mail whose lines came through with an empty line between each, is no longer read as part of the reply. It could be your own letter.
 - A job outside your area no longer goes ahead of the ones near home because it closes soon: its deadline moves it past others outside your area. The one or two with the best scores are now judged in each daily run while any wait, so a really good one far away is found within days.
+- An interview you add to an application counts in the reply rate, there and on **Industries**, without pressing **Interviewing** first.
+- The median days to a reply leaves out earlier applications you added, whose reply has no day on record. Each counted as answered the day it was sent.

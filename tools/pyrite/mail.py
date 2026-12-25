@@ -1209,8 +1209,9 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         if items and not kept:
             # Every message failing points at the run or a change in what Gmail returns, not at one email.
             claude_code.mark_failed(conn, answer)
-            return _fail(conn, f"None of the {len(items)} messages Claude listed matched what Gmail's search returned, "
-                               "by id and sender, so none were used.")
+            return _fail(conn, ("The one message Claude listed didn't match" if len(items) == 1 else
+                                f"None of the {len(items)} messages Claude listed matched") + " what Gmail's search returned, "
+                               "by id and sender, so nothing was used.")
         left_out = len(items) - len(kept)
         items, unproven = ground(kept, results, reads or [])
         texts, refused = read_texts(reads or [])
