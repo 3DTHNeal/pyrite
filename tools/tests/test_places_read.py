@@ -2,6 +2,7 @@
 and a job you'd relocate for says so once (#762, #763). The Census list is the few places below."""
 import unittest
 import unittest.mock as mock
+from pathlib import Path
 
 import support
 from support import Base
@@ -77,10 +78,16 @@ class EachTownWithItsOwnState(Read):
 class Workplace(Read):
     """#763: a board's own words for where the work is done."""
     KINDS = (("remote", ("remote", "Fully Remote", "100% remote", "Remote - US", "Remote Eligible", "Work from home", "Virtual", "Telecommute",
-                         "Remote or hybrid", "fully_remote")),
-             ("hybrid", ("Hybrid", "Hybrid remote", "Partially remote", "50% remote", "Remote 2 days a week", "Occasionally remote")),
+                         "Remote or hybrid", "fully_remote",
+                         # Travel, moving and visas aren't where the work is (#907).
+                         "Remote, up to 10% travel", "Remote with occasional travel", "Remote - no relocation", "Remote - no visa sponsorship",
+                         "remote; not hybrid", "Remote (10-15% travel)", "Remote, travel up to 25%", "Remote? Yes")),
+             ("hybrid", ("Hybrid", "Hybrid remote", "Partially remote", "50% remote", "Remote 2 days a week", "Occasionally remote",
+                         "Onsite with remote flexibility", "On-site with some remote", "Hybrid, 25% travel", "Hybrid, no relocation", "Remote, 2 days in office",
+                         "10% remote, 20% travel")),
              ("onsite", ("Not remote", "Non-Remote", "Non-remote posting", "No remote work", "Remote: No", "On-site", "OnSite", "In office",
-                         "Not eligible for remote", "Remote ineligible")),
+                         "Not eligible for remote", "Remote ineligible",
+                         "Remote? No", "Onsite, no travel", "On-site with visa sponsorship", "Not remote, no relocation")),
              ("", ("", "Flexible", "Unspecified", "Full time")))
 
     def test_each_wording(self):
@@ -101,6 +108,101 @@ class Workplace(Read):
         for said in ("Not remote", "Hybrid", ""):
             with self.subTest(said):
                 self.assertNotEqual(read(said), ["fetched"])
+
+
+class RemoteInAState(Read):
+    """#907: the same limit read two ways by word order."""
+    LIMITED = ("Remote, CT", "Connecticut, Remote", "US, WI, Remote", "Remote in CT", "Remote in Connecticut", "CT, Remote", "US-WI-Remote",
+               "United States, Wisconsin, Remote", "Connecticut - Remote", "Remote TX", "Connecticut, Remote | Remote in CT")
+    OPEN = ("Ohio, Remote", "US, OH, Remote", "Remote in OH", "Remote in Ohio", "OH, Remote", "Connecticut, Remote | Ohio, Remote", "Remote in the US",
+            "Remote (US)", "US, Remote", "Remote - US", "New York, Remote", "New York, NY, Remote", "Austin, TX, Remote", "Washington, Remote",
+            "REMOTE OR HYBRID", "Remote or hybrid", "Remote - US (CA preferred)", "US | CT, Remote", "Remote", "Remote in New York")
+
+    def test_the_state_may_come_first(self):
+        for settings in (HOME, {"home": "Columbus, OH"}):
+            self.table("out", self.LIMITED, **settings)
+            self.table("remote", self.OPEN, **settings)
+
+    def test_your_state_is_known_by_the_places_you_list_too(self):
+        self.table("out", self.LIMITED, places=["Columbus, OH"])
+        for place in ("Ohio, Remote", "US, OH, Remote", "Remote in OH"):
+            with self.subTest(place):
+                self.assertNotEqual(self.kind(place, places=["Columbus, OH"]), "out")
+
+    def test_with_no_state_known_it_stays_open(self):
+        self.table("remote", ("Connecticut, Remote", "US, WI, Remote", "Remote in CT"))
+
+
+class ATownInYourArea(WithPlaces):
+    """#907: "Westerville, OH" was local to Columbus and "Westerville" was out."""
+    places = PLACES + ("OH\tWesterville city\t40.1262\t-82.9200\t12.6\nOH\tGrove City city\t39.8659\t-83.0691\t17.0\n"
+                       "OH\tDublin city\t40.1118\t-83.1477\t24.8\nPA\tGrove City borough\t41.1579\t-80.0887\t2.7\n"
+                       "OH\tDelaware city\t40.2860\t-83.0751\t19.0\nNY\tRochester city\t43.1699\t-77.6169\t35.8\n")
+    kind, table = Read.kind, Read.table
+
+    def test_its_kept_as_unclear_and_any_other_bare_town_stays_out(self):
+        for settings in (HOME, {"places": ["Columbus, OH"], "area_miles": 15}):
+            self.table("unknown", ("Westerville", "Grove City", "Worthington", "Westerville Office", "Grove City | Columbus", "Austin, TX | Westerville", "Westerville | Boston, MA"), **settings)
+            # "Dublin" is better known abroad, "Delaware" says a state, and Cleveland is out of reach.
+            self.table("out", ("Cleveland", "Boston", "Dublin", "Delaware", "Westerville, PA"), **settings)
+            self.table("local", ("Westerville, OH", "Grove City, OH"), **settings)
+        self.table("out", ("Westerville", "Grove City"), places=["Columbus, OH"], area_miles=0)
+        self.table("out", ("Westerville",), home="Columbus, OH")
+
+    def test_what_the_posting_says_decides_it_too(self):
+        cfg = config(**HOME)
+        for said, want in (("Our Grove City, PA mill.", "out"), ("Our Grove City (Pennsylvania) mill.", "out"), ("Our Grove City, Ohio plant.", "unknown")):
+            with self.subTest(said):
+                self.assertEqual(score.classify_location("Grove City", "", cfg, said), want)
+        # "Boston, New York" is two cities, and "Rochester, New York" one, by the towns the list has in the state.
+        for town, said, want in (("Rochester", "our Rochester, New York office", "out"), ("Boston", "Offices in Boston, New York.", "unknown")):
+            with self.subTest(said):
+                self.assertEqual(score.classify_location(town, "", config(places=[{"Rochester": "Rochester, MN", "Boston": "Boston, MA"}[town]]), said), want)
+        self.assertTrue(score.names_your_town("Grove City", cfg["location"]))
+        self.assertTrue(score.maybe_local("unknown", "Grove City", cfg))
+
+    def test_before_the_list_is_here_only_your_own_town_counts(self):
+        with mock.patch.object(nearby, "folder", lambda: Path("no-such-folder")):
+            self.table("out", ("Westerville", "Grove City"), **HOME)
+            self.table("unknown", ("Columbus",), **HOME)
+
+
+class KeptAnywhereAbroad(Read):
+    """#881: an industry kept anywhere kept a job in "Haifa", as only a short list of cities was read as abroad."""
+    ABROAD = ("Haifa", "Hamburg", "Lyon", "Eindhoven", "Hamburg Office", "Lyon | Hamburg", "Malm\u00f6", "S\u00e3o Paulo", "Tel Aviv-Yafo", "Stuttgart, Germany",
+              "Dublin, Ireland", "Paris, France", "Toronto", "Hybrid - Haifa", "Munich, BY, DE")
+    MAYBE = ("Dublin", "Paris", "London Office", "Dublin | Paris", "Berlin")
+    HERE = ("Omaha, NE", "Omaha", "Hamburg, NY", "Hamburg, Erie County, NY", "Hamburg, United States", "Lyon, MS", "Dublin, OH", "Paris, Texas", "New Berlin",
+            "Geneva", "Milan", "Cambridge")
+
+    def anywhere(self, **more):
+        return {**config(**HOME), "promote": {"cities": [], "industry": [{"name": "Robots", "companies": ["Tessellate Robotics"], "anywhere": True}]}, **more}
+
+    def test_each_town(self):
+        cfg = self.anywhere()
+        for want, rows in ((False, self.ABROAD), (True, self.MAYBE + self.HERE)):
+            for place in rows:
+                with self.subTest(place):
+                    self.assertEqual(bool(score.kept_anywhere("Tessellate Robotics", "Robot engineer", place, cfg)), want)
+                    self.assertEqual(score.may_be_abroad(place, cfg), place in self.MAYBE)
+        # It holds for a remote role as well, and with no Census list.
+        self.table("out", ("Remote - Hamburg", "Lyon (Remote)"), **HOME)
+        with mock.patch.object(nearby, "folder", lambda: Path("no-such-folder")):
+            self.assertEqual([bool(score.kept_anywhere("Tessellate Robotics", "x", place, cfg)) for place in ("Haifa", "Dublin")], [False, True])
+
+    def test_pay_or_a_link_abroad_settles_one_that_may_be(self):
+        cfg = self.anywhere()
+        kept = lambda *said: score.kept_anywhere("Tessellate Robotics", "x", "Dublin", cfg, *said)
+        self.assertEqual(kept("Pay: \u20ac60,000 a year."), [])
+        self.assertEqual(kept("", "https://careers.contoso.co.uk/1"), [])
+        self.assertEqual(kept("Pay: $120,000 a year.", "https://careers.contoso.co.uk/1"), ["Robots"])
+
+    def test_one_that_may_be_abroad_is_marked(self):
+        cfg = self.anywhere()
+        for place, flags in (("Dublin", [score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG]), ("Omaha, NE", [score.ELSEWHERE_FLAG])):
+            with self.subTest(place):
+                kept = score.evaluate("Senior AI Engineer", place, "", GOOD, cfg, "Tessellate Robotics")
+                self.assertEqual((kept.keep, kept.flags), (True, flags))
 
 
 class FarOnlyWhenAllOfItIs(Read):

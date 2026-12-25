@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, myroles, phrases, runnotes, score, store, tomledit, workspace
+from .. import dealbreakers, discover, factsdoc, myroles, phrases, runnotes, score, store, tomledit, workspace
 from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
 
 # The "**Roles so far:**" bullet in run-notes.md, prose about the kinds of role you've gone for.
@@ -555,6 +555,19 @@ def _set_rows(text: str, key: str, rows: list[list[Any]]) -> str:
     return new
 
 
+def _dealbreakers_follow(text: str, cfg: dict[str, Any], was: list[Any], now: list[Any]) -> tuple[str, list[str]]:
+    """search.toml with each flag made a dealbreaker called what its row is called now, since [dealbreakers] knows it by its
+    label (#812), and a note for each whose row was taken off, which then holds nothing back."""
+    ruled_out = list(dealbreakers.rules(cfg)["flags"])
+    called = dealbreakers.flags_renamed(ruled_out, was, now)
+    if called != ruled_out and set(called) != set(ruled_out):
+        text = tomledit.edit_list(text, dealbreakers.TABLE, "flags", remove=[f for f in _strings(_table(cfg, dealbreakers.TABLE).get("flags"))
+                                                                             if f.strip() not in called], add=called)
+    had, have = ({str(row[0]).strip() for row in rows} for rows in (was, now))
+    return text, [f"“{flag}” is one of your dealbreakers, and no flag is called that now, so it holds nothing back. Settings › "
+                  "Dealbreakers has the flags you can tick." for flag in called if flag in had - have]
+
+
 @drafter("roles")
 def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
     out = dict(texts)
@@ -609,6 +622,9 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         if rows != old_rows:
             config = _set_rows(config, key, rows)
             count += len({tuple(r) for r in rows} ^ {tuple(r) for r in old_rows}) or 1
+            if key == "flags":
+                config, followed = _dealbreakers_follow(config, cfg, old_rows, rows)
+                notes += followed
     run = _table(cfg, "run")
     for key, label in SCORE_LIMITS.items():
         # A limit sent back as the file holds it is left alone, though the field wouldn't take it, such as 40.5.

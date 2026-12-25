@@ -8,9 +8,9 @@ import unittest.mock as mock
 from datetime import date
 from pathlib import Path
 
-from support import CFG, Base, ClaudeRun, OnThePage  # Also sets up the throwaway workspace every path points into.
+from support import CFG, WORKSPACE_TODOS, Base, ClaudeRun, OnThePage, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, dealbreakers, pipeline, profile, server, settings, store, words
+from pyrite import daily, dealbreakers, pipeline, profile, score, server, settings, store, words
 
 
 def with_rules(**rules):
@@ -106,6 +106,47 @@ class Rules(unittest.TestCase):
             with self.subTest(title=title, text=text):
                 self.assertEqual(self.check({"title": title, "description": text}, contract=True), [])
 
+    # #817: a contract role in the posting's words, and wordings that share them and aren't one.
+    CONTRACT = ("This is a 12-month contract role.", "12-month contract, with a chance to extend.", "Duration: 6 month contract", "Initial 6 month assignment in Madison.",
+                "This role is a 9-month engagement.", "Our client offers a 12-month contract.", "This is a 6-month contract with our client in Madison.",
+                "This is not a remote role; it is a contract position.", "Not a desk job, but a contract role.", "This is not just a part-time job.",
+                "We do not offer benefits for this contract role.", "Relocation is not available for a contract role.", "No visa sponsorship for a contract role.",
+                "Please note: this is a temporary position, not a permanent one.", "Not a contract role? It is. This is a contract role.",
+                "Employment type: Contract", "You'll manage our vendors. This is a 12-month contract.", "Managed services team. 12-month contract.")
+    NOT_CONTRACT = ("Not a contract role.", "This is not a part-time position.", "You will manage a 12-month engagement with our customers.",
+                    "This isn't a contract role.", "This isn’t a temporary position.", "This is not currently a part-time position.", "There is no temporary position here.",
+                    "This is a permanent job, not a contract role.", "A permanent job rather than a contract role.", "We are not looking for a contract engagement.",
+                    "We never fill this seat with a temporary assignment.", "Not a contract-to-hire role.", "Looking for a contract role? This one is permanent.",
+                    "Led a 6-month contract with a supplier.", "You'll lead a 6 month engagement for each customer.", "Experience running a 12-month assignment abroad.",
+                    "Negotiate a 24-month contract with each supplier.", "You will oversee a temporary assignment of two technicians.")
+
+    def test_a_posting_that_says_it_isnt_a_contract_role_isnt_held_as_one(self):
+        for text in self.CONTRACT:
+            with self.subTest(text):
+                self.assertEqual(self.check({"title": "Firmware Engineer", "description": f"About us. {text} Apply today."}, contract=True), ["contract"])
+        for text in self.NOT_CONTRACT:
+            with self.subTest(text):
+                self.assertEqual(self.check({"title": "Firmware Engineer", "description": f"About us. {text} Apply today."}, contract=True), [])
+        for title in ("Firmware Engineer (not a contract role)", "Firmware Engineer - no contract"):
+            with self.subTest(title):
+                self.assertEqual(self.check({"title": title}, contract=True), [])
+
+    def test_a_contract_role_is_held_with_the_sentence_that_says_so(self):
+        for title, text, said in (("Firmware Engineer", "We build robots. This is a 12-month contract role.\nApply today.", "This is a 12-month contract role."),
+                                  ("Firmware Engineer", "Not a contract role? It is. This is a contract role.", "This is a contract role."),
+                                  ("Firmware Engineer (Contract)", "We build robots.", "Contract")):
+            with self.subTest(text):
+                hits = dealbreakers.check({"title": title, "description": text}, with_rules(contract=True))
+                self.assertEqual([hit["label"] for hit in hits], [f"Contract or part-time: “{said}”"])
+        long = dealbreakers.check({"title": "", "description": "word " * 100 + "in this contract role " + "word " * 100}, with_rules(contract=True))[0]["label"]
+        self.assertIn("this contract role", long)
+        self.assertLess(len(long), 220)
+
+    def test_a_long_posting_is_read_quickly_for_a_contract(self):
+        for line in ("Not a contract role. ", "You will manage a 12-month engagement ", "not a contract role "):
+            with self.subTest(line):
+                assert_linear(self, lambda count, line=line: self.check({"title": "Engineer", "description": line * count}, contract=True), 1500)
+
     def test_a_flag_rules_a_job_out_only_when_you_say_so(self):
         job = {"flags": ["PhD required"]}
         self.assertEqual(self.check(job), [])
@@ -125,6 +166,22 @@ class Rules(unittest.TestCase):
         self.assertEqual(dealbreakers.problems({"dealbreakers": "on"})[0][:14], "[dealbreakers]")
         self.assertIn(found[1], store.config_problems({**CFG, "dealbreakers": raw}))
         self.assertEqual(dealbreakers.on({"dealbreakers": {k: v for k, v in raw.items() if k != "places"}}), [])
+
+    def test_a_flag_no_flag_is_called_is_named_by_the_health_check_and_stops_nothing(self):
+        # #812: a label changed by hand under [scoring] turned its dealbreaker off, and nothing said so.
+        cfg = with_rules(flags=["Clearance", "PhD required", score.ELSEWHERE_FLAG])
+        cfg["scoring"] = {**cfg["scoring"], "flags": [["PhD required", "phd", 10], ["Needs clearance", "clearance", 15]]}
+        self.assertEqual(dealbreakers.unknown_flags(cfg), ["Clearance"])
+        self.assertEqual(dealbreakers.summary(cfg), (True, "Flagged PhD required, Outside your area"))
+        self.assertEqual(dealbreakers.summary({**cfg, "dealbreakers": {"flags": ["Clearance"]}})[0], False)
+        named = [todo for todo in WORKSPACE_TODOS(store.ROOT, cfg) if "Clearance" in todo["what"]]
+        self.assertEqual([(todo["step"], todo["title"]) for todo in named],
+                         [("avoid", "Your dealbreaker “Clearance” holds nothing back, since no flag is called that now.")])
+        # One stale label can't stop the dashboard, a run or a save of anything else.
+        self.assertEqual((dealbreakers.problems(cfg), store.config_problems(cfg)), ([], store.config_problems(CFG)))
+        for odd in ({}, {"dealbreakers": "on"}, {"dealbreakers": {"flags": "x"}}, {"dealbreakers": {"flags": []}, "scoring": {"flags": None}}):
+            with self.subTest(odd):
+                self.assertEqual(dealbreakers.unknown_flags(odd), ["x"] if "x" in str(odd) else [])
 
     def test_the_example_has_its_own_fictional_ones_on(self):
         self.assertEqual(dealbreakers.on(CFG), ["places", "companies", "words"])

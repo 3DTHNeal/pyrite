@@ -438,9 +438,10 @@ class PostingDeadline(unittest.TestCase):
                 self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-01-12")
                 self.assertEqual(deadline.for_job(closing, None, date(2026, 12, 13), place=place, places=yours)["deadline"],
                                  "2027-01-12")
-                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
-        # A place of yours in the US or Canada, or none that matches, leaves it the US way.
-        for place in ("Toronto", "Madison", "Bremen", "Hamburg, NY", "Manchester, NH", "Hamburg | Austin, TX"):
+                # Pyrite knows all but Manchester abroad by name, with no place of yours to say so (#881).
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01" if place == "Manchester" else "2027-01-12")
+        # A place of yours in the US or Canada, or none that matches a town Pyrite doesn't know, leaves it the US way.
+        for place in ("Toronto", "Calgary", "Madison", "Geneva", "Hamburg, NY", "Manchester, NH", "Hamburg | Austin, TX"):
             with self.subTest(place):
                 self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-12-01")
         # The pan's check of a new posting and the sweep read it the same way.

@@ -1,6 +1,7 @@
 """Deadlines that pass on a job or put the decision first, pay against your floor and similar roles, skills asked for
 longer than they've existed, and roles that rarely come up nearby."""
 import json
+import os
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -34,6 +35,17 @@ class Deadlines(unittest.TestCase):
         (folder / "notes.md").write_text("- **Deadline:** accepted at least until November 20, 2026\n", encoding="utf-8")
         info = deadline.for_job("Apply by November 1, 2026.", folder, TODAY)
         self.assertEqual((info["deadline"], info["deadline_firm"], info["days_to_deadline"]), ("2026-11-20", False, 12))
+
+    def test_notes_written_twice_in_the_same_moment_are_read_again(self):
+        folder = store.ROOT / "applications" / self.id().replace(".", "_")  # #902
+        folder.mkdir(parents=True, exist_ok=True)
+        notes, when = folder / "notes.md", None
+        for text, said in (("# Acme\n", None), ("# Acme\n- **Deadline:** November 20, 2026\n", "2026-11-20")):
+            notes.write_text(text, encoding="utf-8")
+            when = when or notes.stat().st_mtime_ns
+            os.utime(notes, ns=(when, when))
+            with self.subTest(said):
+                self.assertEqual(deadline.read_notes(folder)[0], said)
 
     def test_notes_restating_a_floor_date_dont_make_it_firm(self):
         folder = store.ROOT / "applications" / self.id().replace(".", "_")
@@ -569,6 +581,22 @@ class SkillAges(unittest.TestCase):
         found = skillage.asks("5+ years of experience with the Frobnicator platform.", TODAY)
         self.assertEqual([(a.skill.name, a.impossible) for a in found], [("Frobnicator", True)])
         self.assertEqual(skillage.to_research(["10+ years of distributed storage", "3+ years of Quuxify"]), ["quuxify"])
+
+    def test_a_second_write_in_the_same_moment_is_read(self):
+        # #902: the file was known by its time alone, and two writes a moment apart can have the same time.
+        path = skillage.learned_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        asks = "5+ years of experience with the Gizmotron platform."
+        when = None
+        for name, found in (("Something else entirely", []), ("Gizmotron", ["Gizmotron"])):
+            path.write_text(json.dumps({"phrases": {name.lower(): {"kind": "dated", "name": name, "since": "2024-01", "basis": "Released.",
+                                                                    "source": "https://e.org"}}}), encoding="utf-8")
+            when = when or path.stat().st_mtime_ns
+            os.utime(path, ns=(when, when))
+            with self.subTest(name):
+                self.assertEqual([skill.name for skill in skillage.known() if skill.name == "Gizmotron"], found)
+                self.assertEqual(skillage.signals(asks, TODAY)["impossible_asks"], found)
 
     def test_the_prompt_section_says_not_to_count_it(self):
         text = skillage.prompt_section(skillage.signals("8+ years of AI agents.", TODAY))

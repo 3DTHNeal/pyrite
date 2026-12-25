@@ -21,17 +21,23 @@ NO_OPENING_TITLE = re.compile(
     r"|\bdon['’]?t see (?:a|the|your) (?:right )?(?:role|job|position|fit)\b",
     re.I,
 )
-# A posting that says there's no opening behind it. "If we don't currently have an open role" is a hedge, not that.
+# A posting that says there's no opening behind it. "No current openings that match your skills" is about you, and a
+# general application you can send as well is another way in, not this one.
 NO_OPENING_TEXT = re.compile(
-    r"(?<!\bif )(?<!\bif we )\b(?:we )?(?:don['’]?t|do not|doesn['’]?t|does not) (?:currently )?have (?:an? |any )?(?:open|current|active|immediate) "
+    r"\b(?:we )?(?:don['’]?t|do not|doesn['’]?t|does not) (?:currently )?have (?:an? |any )?(?:open|current|active|immediate) "
     r"(?:position|role|opening|vacanc\w*|requisition)s?\b"
-    r"|\bno (?:current|immediate|active) (?:openings?|vacanc\w*)\b"
+    r"|\bno (?:current|immediate|active) (?:openings?|vacanc\w*)\b(?!\s+(?:that|which)\s+(?:\w+\s+)?(?:match|fit|suit|align|meet)\w*\b)"
     r"|\b(?:this|the) (?:posting|position|role|requisition|listing) (?:is )?(?:not (?:for|tied to|attached to|linked to|associated with) "
     r"an? (?:specific|current|open|active|particular) (?:opening|role|position|vacancy|job)"
     r"|(?:is )?for (?:future|potential|upcoming) (?:openings|opportunities|roles|positions|needs|consideration))\b"
-    r"|\bsubmit a general application\b",
+    r"|\b(?:use|apply (?:to|through|via|with)) this (?:posting|position|role|requisition|listing) to submit a general application\b"
+    r"|\bthis (?:posting |position |role |requisition |listing )?is (?:an? |our )(?:(?:general|ongoing|evergreen) )?"
+    r"(?:talent (?:pool|community|network)|general application)\b"
+    r"(?!\s+(?:\w+\s+)?(?:manager|coordinator|partner|lead|specialist|recruiter|director|role|position|job)\b)",
     re.I,
 )
+# The sentence only supposes it: "If you see no current openings", "Even if we don't have an open role for you".
+SUPPOSED = re.compile(r"\b(?:if|when|whenever|where|whether|unless|in case)\b|(?:^|[,;])\s*should\b", re.I)
 # A listing kept up whether or not anyone is being hired for it right now.
 EVERGREEN_TEXT = re.compile(
     r"\b(?:an?|this) [\"“'‘]?evergreen[\"”'’]? (?:role|position|posting|requisition|req|opening|job|listing)\b"
@@ -41,6 +47,15 @@ EVERGREEN_TEXT = re.compile(
     r"|\bthis is a pipeline (?:role|requisition|req|posting)\b",
     re.I,
 )
+# The employer paying a fee, right before "pay" or before the fee: "we pay the registration fee for your license",
+# "Contoso covers every training fee". Asking is still a tell when it's you, or nobody named, who pays.
+EMPLOYER_PAYS = re.compile(
+    r"(?:\b(?i:we|our\s+\w+|the\s+(?:company|employer|client|firm|organi[sz]ation|business|team))(?:['’]ll)?"
+    r"(?:\s+(?:will|would|can|do|also|gladly|happily|always|even|then|fully))*"
+    r"|\b(?!(?i:you|they|applicants|candidates|trainees|recruits|hires|starters|employees|students|interns|contractors|workers"
+    r"|all|everyone|each|both)\b)[A-Z][\w&-]*(?:['’]ll|\s+will)(?:\s+(?:also|gladly|happily|always|even|then|fully))*)\s+$"
+    r"|\b(?i:(?:covers|reimburses|pays)|(?:we|our\s+\w+|company|employer)(?:['’]ll|\s+will)?(?:\s+(?:also|gladly|fully))?\s+(?:cover|reimburse|pay))"
+    r"\s+(?:[\w'’-]+\s+){0,4}$")
 SCAM_TEXT = (
     ("Asks you to pay a fee", re.compile(
         r"\b(?:you (?:will |must |are required to |need to |have to )?pay|pay (?:a|an|the)) (?:\S+ ){0,3}(?:application|training"
@@ -53,21 +68,24 @@ SCAM_TEXT = (
         r"(?:on|via|through|over|using) (?:whats ?app|telegram|signal|wechat)\b"
         r"|\binterview\w* (?:will be |is |are )?(?:held |conducted |done )?(?:on|via|through|over|using) (?:whats ?app|telegram|signal|wechat)\b",
         re.I)),
-    # Only a check sent to you counts. Depositing checks is ordinary work in accounts payable, and a home office stipend is a benefit.
+    # Only a check sent to you counts. Depositing checks is ordinary work in accounts payable, and a check you get for a
+    # referral or a home office is a benefit, unless you're to deposit it or spend it.
     ("Sends you a check to deposit", re.compile(
         r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)"
-        r"|you(?:['’]ll| will) (?:receive|get) a (?:check|cheque) (?:to|for|that you)\b)",
+        r"|you(?:['’]ll| will) (?:receive|get) a (?:check|cheque) (?=(?:to|for|that you)\b)"
+        r"(?=[^.!?\n]{0,120}\b(?:(?<!direct )deposit|cash|purchase|buy|wire|forward|transfer)))",
         re.I)),
 )
 # Postings warn about scams in the same words: "we will never charge an application fee". Those aren't tells.
 DENIAL = re.compile(r"\b(?:never|not|no|without|nor)\b|n['’]t\b", re.I)
 
 
-def _says(pattern: re.Pattern[str], text: str) -> bool:
-    """Whether the text says it, rather than saying it never would."""
+def _says(pattern: re.Pattern[str], text: str, unless: tuple[re.Pattern[str], ...] = (DENIAL, EMPLOYER_PAYS), reach: int = 60) -> bool:
+    """Whether the text says it, rather than saying it never would, or something else `unless` finds in the sentence
+    up to there."""
     for match in pattern.finditer(text):
-        sentence = re.split(r"[.!?\n]", text[max(0, match.start() - 60):match.start()])[-1]
-        if not DENIAL.search(sentence):
+        sentence = re.split(r"[.!?\n]", text[max(0, match.start() - reach):match.start()])[-1]
+        if not any(other.search(sentence) for other in unless):
             return True
     return False
 
@@ -77,7 +95,7 @@ def not_an_opening(title: str, description: str) -> str:
     """Why the posting is no opening, in plain words, or nothing. Cached: the dashboard asks on every refresh."""
     if NO_OPENING_TITLE.search(title or ""):
         return "the title names no particular job"
-    if NO_OPENING_TEXT.search(description or ""):
+    if _says(NO_OPENING_TEXT, description or "", (SUPPOSED,), 200):
         return "the posting says there's no opening behind it"
     return ""
 

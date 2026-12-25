@@ -63,6 +63,32 @@ CONTRACT_TEXT = re.compile(
     r"|\b(?:w-?2|1099|c2c|corp[- ]to[- ]corp)\s+(?:contract|only|basis|position|role)\b",
     re.I)
 
+# What makes such words say the role isn't one, read in the words just before them in their part of the sentence: a denial
+# of them, not of something else a contract role does without ("no visa sponsorship for a contract role"), or work done
+# on one, as in "You will manage a 12-month engagement" (#817). "This contract role" is one whatever is denied of it.
+_DENIED = re.compile(
+    r"(?:\bno(?:\s+(?:current|longer))?|(?:\b(?:not|never|nor|without|rather than|instead of)|n['’]t)(?!\s+(?:just|only|merely|simply)\b)"
+    r"(?:\s+(?!(?:available|offered|provided|included|paid|eligible|covered|possible)\b)[\w'’-]+){0,6})\s*$", re.I)
+_WORK_ON = re.compile(
+    r"\b(?:manag(?:e|es|ed|ing)|lead(?:s|ing)?|led|deliver(?:s|ed|ing)?|run(?:s|ning)?|ran|overs(?:ee|ees|aw|eeing)|support(?:s|ed|ing)?"
+    r"|supervis(?:e|es|ed|ing)|negotiat(?:e|es|ed|ing)|execut(?:e|es|ed|ing)|coordinat(?:e|es|ed|ing)|administ(?:er|ers|ered|ering)"
+    r"|w[io]n(?:s|ning)?|sell(?:s|ing)?|sold|scop(?:e|es|ed|ing)|staff(?:s|ed|ing))(?:\s+[\w'’-]+){0,3}\s*$", re.I)
+_PART_ENDS = re.compile(r"[.!?;:,\n]|\bbut\b", re.I)
+
+
+def _contract_said(title: str, body: str) -> re.Match[str] | None:
+    """What says a job is a contract or part-time role: its title, or the first of the posting's words for one that
+    aren't denied, asked as a question, or about work done on somebody else's contract."""
+    for pattern, text in ((CONTRACT_TITLE, title), (CONTRACT_TEXT, f"{title}\n{body}")):
+        for found in pattern.finditer(text):
+            before = _PART_ENDS.split(text[max(0, found.start() - 80):found.start()])[-1]
+            asked = text[found.end():found.end() + 1] == "?"
+            sure = re.match(r"(?:this|the)\b", found.group(0), re.I) and not re.search(r"\bnot\s*$", before, re.I)
+            if sure or not (asked or _DENIED.search(before) or _WORK_ON.search(before)):
+                return found
+    return None
+
+
 # What a new [dealbreakers] says above itself, when a save from the page is the first to write one.
 HEADER = (
     "# What you'd rather not apply to. A job with one of these stays in Prospects, marked Dealbreaker with why, but the",
@@ -148,9 +174,11 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
         hits.append({"rule": "min_pay", "label": f"Pays at most {pay.money(job['pay_high'], currency)}, under your "
                                                  f"{pay.money(floor, currency)}"})
     if found["contract"]:
-        said_so = CONTRACT_TITLE.search(title) or CONTRACT_TEXT.search(text)
+        said_so = _contract_said(title, body)
         if said_so:
-            hits.append({"rule": "contract", "label": f"Contract or part-time: {_quoted(said_so.group(0))}"})
+            # The whole sentence, as a flag's quote is, so a wrong hold is easy to see (#817). A title is there to read.
+            quote = _quoted(said_so.group(0)) if said_so.re is CONTRACT_TITLE else f"“{score._sentence(said_so)}”"
+            hits.append({"rule": "contract", "label": f"Contract or part-time: {quote}"})
     if found["flags"]:
         flagged = [flag for flag in job.get("flags") or [] if flag in found["flags"]]
         if flagged:
@@ -217,6 +245,43 @@ def flag_labels(cfg: dict[str, Any]) -> list[str]:
     """The labels of the [scoring] flags, which can each be made a dealbreaker."""
     return [str(entry[0]) for entry in (cfg.get("scoring") or {}).get("flags") or []
             if isinstance(entry, list) and entry and isinstance(entry[0], str)]
+
+
+def unknown_flags(cfg: dict[str, Any]) -> list[str]:
+    """The flags made a dealbreaker that no flag under [scoring] is called, as when one's label was changed by hand, so
+    they hold nothing back (#812). Not one of `problems`, which stop the dashboard and every save until they're fixed."""
+    known = {*flag_labels(cfg), score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG}
+    return [flag for flag in rules(cfg)["flags"] if flag not in known]
+
+
+def flags_renamed(ruled_out: list[str], was: list[Any], now: list[Any]) -> list[str]:
+    """The flags made a dealbreaker, as they're called after the rows under [scoring] go from `was` to `now` on the page,
+    each [label, pattern, points]. A row there is changed or taken off where it stands and a new one goes at the end, so
+    the rows are matched in order: each to one with its label or its pattern, and one with neither to the row between the
+    same two neighbours. So two labels swapped take their dealbreakers with them. One whose row is gone keeps its label,
+    since a row taken off and another added at the end isn't a new name for it."""
+    old, new = ([[str(row[0]).strip(), str(row[1])] for row in rows if isinstance(row, list) and len(row) > 1] for rows in (was, now))
+    alike = [[sum(a == b for a, b in zip(one, other, strict=True)) for other in new] for one in old]
+    best = [[0] * (len(new) + 1) for _ in range(len(old) + 1)]
+    for i in reversed(range(len(old))):
+        for j in reversed(range(len(new))):
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + alike[i][j])
+    pairs, i, j = {-1: -1}, 0, 0
+    while i < len(old) and j < len(new):
+        if alike[i][j] and best[i][j] == best[i + 1][j + 1] + alike[i][j]:
+            last = max(pairs)
+            if i - last == j - pairs[last]:
+                pairs.update({last + step: pairs[last] + step for step in range(1, i - last)})
+            pairs[i] = j
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    called: list[str] = []
+    for label in ruled_out:
+        called += [new[j][0] for i, j in pairs.items() if i >= 0 and old[i][0] == label] or [label]
+    return list(dict.fromkeys(called))
 
 
 def offered(cfg: dict[str, Any]) -> list[str]:
@@ -418,8 +483,11 @@ def summary(cfg: dict[str, Any]) -> tuple[bool, str]:
         said.append(f"pay under {pay.money(found['min_pay'], pay.settings(cfg)['currency'])}")
     if found["contract"]:
         said.append("contract and part-time roles")
-    if found["flags"]:
-        said.append(f"flagged {', '.join(found['flags'])}")
+    # One no flag is called now holds nothing back, so it isn't said to. The health check names it (#812).
+    unknown = unknown_flags(cfg)
+    flags = [flag for flag in found["flags"] if flag not in unknown]
+    if flags:
+        said.append(f"flagged {', '.join(flags)}")
     if not said:
         return False, "None set: every job your filters keep can be judged and tailored"
     text = ", ".join(said)
