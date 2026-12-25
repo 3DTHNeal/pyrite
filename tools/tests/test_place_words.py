@@ -3,12 +3,11 @@ call, and what only the posting names still blocks an answer (#871, #872)."""
 import re
 import shutil
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 import support
-from support import CFG, LETTER, RESUME, SOURCES
+from support import CFG, LETTER, RESUME, SOURCES, assert_linear
 
 import test_title_corpus as corpus
 from pyrite import answers, checks
@@ -157,12 +156,8 @@ class WhereTheJobIs(unittest.TestCase):
 
     def test_a_long_row_takes_no_longer_a_word(self):
         """Read near, not back: twice the row is about twice the time."""
-        def took(times):
-            row = "I live an hour from Duluth every every every week and " * times
-            begun = time.perf_counter()
-            checks.set_aside_places(row, DULUTH)
-            return time.perf_counter() - begun
-        self.assertLess(min(took(800) for _ in range(3)), 10 * min(took(200) for _ in range(3)) + 0.05)
+        row = "I live an hour from Duluth every every every week and "
+        assert_linear(self, lambda size: checks.set_aside_places((row * (size // len(row) + 1))[:size], DULUTH), 200 * len(row))
 
     def test_an_answer_and_a_letter_may_say_where_the_job_is(self):
         for text, location in self.KNOWN:

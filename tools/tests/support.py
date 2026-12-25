@@ -317,8 +317,9 @@ def page_code() -> str:
     return "\n".join(page_scripts().values())
 
 
-# How much CPU time each timing covers: four ticks of the clock Windows counts it with, which moves 64 times a second.
-TIMED_SECONDS = 0.06
+# How much CPU time each timing covers. Windows counts it with a clock that moves 64 times a second, so 16 ticks of it
+# there: with four, one tick either way was a quarter of the time, and a sound read could look like eight times.
+TIMED_SECONDS = 0.25 if os.name == "nt" else 0.06
 
 
 def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
