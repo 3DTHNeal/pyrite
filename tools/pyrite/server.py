@@ -1372,7 +1372,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
     for job in jobs:
         # The company it's listed under on Companies, and whether that has lately shown it's interested.
-        job["company_key"] = outcomes.company_key(job["company"])
+        job["company_key"] = companies.listed_as(job["company"])
         job["they_want"] = job["company_key"] in context.keen
     return {
         "jobs": jobs,

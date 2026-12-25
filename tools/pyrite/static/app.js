@@ -1984,8 +1984,9 @@ function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
-  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815).
-  const rows = all.filter((j) => (!outcome || (j.left_out ? "left_out" : j.status) === outcome)
+  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815). One that came with
+  // encouragement is a rejection too, so it's under both.
+  const rows = all.filter((j) => (!outcome || (outcome === "encouraged" ? j.encouraged && j.status === "rejected" : (j.left_out ? "left_out" : j.status) === outcome))
     && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
