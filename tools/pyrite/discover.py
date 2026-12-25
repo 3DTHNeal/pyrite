@@ -847,7 +847,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             if result["error"]:
                 continue
             try:
-                _close_missing(conn, result, cfg, started, now())
+                _close_missing(conn, result, cfg, started)
                 conn.commit()
             except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
@@ -1944,8 +1944,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     stats["new_ids"].append(cursor.lastrowid)
 
 
-def _close_missing(conn, result, cfg: dict[str, Any], started: str, ts: str) -> None:
-    """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say."""
+def _close_missing(conn, result, cfg: dict[str, Any], started: str) -> None:
+    """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say. They're down as of
+    when the pan began, so one it saw on another board, before it got to this, isn't older than one it missed."""
     key = result["source_key"]
     gone = [row["source_id"] for row in conn.execute(
         "SELECT source_id FROM listings WHERE source_key = ? AND last_seen < ? AND closed_at IS NULL", (key, started))]
@@ -1963,7 +1964,7 @@ def _close_missing(conn, result, cfg: dict[str, Any], started: str, ts: str) -> 
         confirmed = set(result.get("closed", []))
         gone = [source_id for source_id in gone if source_id in confirmed]
     conn.executemany("UPDATE listings SET closed_at = ? WHERE source_key = ? AND source_id = ?",
-                     [(ts, key, source_id) for source_id in gone])
+                     [(started, key, source_id) for source_id in gone])
 
 
 def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: dict[str, Any]) -> None:
@@ -2088,7 +2089,7 @@ def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], start
         if answer == link.GONE and asked["key"][0] in doubted and _lately_listed(asked):
             continue
         try:
-            _take_answer(conn, asked, answer)
+            _take_answer(conn, asked, answer, started)
             conn.commit()
         except Exception:  # Left to the next sweep, which asks again.
             conn.rollback()
@@ -2131,7 +2132,7 @@ def _whole_sites(found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, 
     return doubted
 
 
-def _take_answer(conn, asked: dict[str, Any], answer: str) -> None:
+def _take_answer(conn, asked: dict[str, Any], answer: str, started: str) -> None:
     """Mark a listing as its link answered. A job you've sent, moved, or given another link while it was being asked is
     left as you have it."""
     job, row, listing = asked["job"], asked["row"], asked["key"]
@@ -2148,7 +2149,7 @@ def _take_answer(conn, asked: dict[str, Any], answer: str) -> None:
             conn.execute(f"UPDATE listings SET gone_by = NULL {at}", listing)
     elif answer == link.GONE:
         if gone_by != store.BY_LINK:
-            tracking.mark_gone(conn, {**dict(job), "source_key": listing[0], "source_id": listing[1]}, store.BY_LINK)
+            tracking.mark_gone(conn, {**dict(job), "source_key": listing[0], "source_id": listing[1]}, store.BY_LINK, started)
     elif gone_by == store.BY_LINK:
         # A closed posting's link often leads to the whole board, so that isn't its page being back unless the board lists it.
         if answer == link.UP or (answer == link.MOVED and asked["seen"]):

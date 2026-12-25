@@ -12,3 +12,4 @@
 
 - A Workday posting that was taken down was never seen to be gone, since Workday answers those as if they were private. Its job closes, and an application you sent for one shows **Posting down**.
 - **Undo** of a **Reopen** no longer keeps a job closed for good when its posting is still up.
+- A job listed on two boards could close after you stopped watching one of them, when the other had dropped it in an earlier check that took more than a second.

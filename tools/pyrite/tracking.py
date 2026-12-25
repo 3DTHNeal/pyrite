@@ -362,10 +362,10 @@ def posting_gone(conn, job_id: int, note: str = "") -> None:
     conn.execute("UPDATE jobs SET posting_closed_at = COALESCE(posting_closed_at, ?) WHERE id = ?", (now(), job_id))
 
 
-def mark_gone(conn, job, by: str) -> None:
-    """Mark the listing a job follows as gone, on the word of `by`. One you added has none until then, since no board
-    lists it."""
-    ts, listing = now(), (job["source_key"], job["source_id"])
+def mark_gone(conn, job, by: str, at: str = "") -> None:
+    """Mark the listing a job follows as gone, on the word of `by`, as of `at` or now. One you added has none
+    until then, since no board lists it."""
+    ts, listing = at or now(), (job["source_key"], job["source_id"])
     store.record_listing(conn, job["id"], *listing, job["location"] or "", job["posted_at"], job["first_seen"], job["url"], job["workplace"])
     conn.execute("UPDATE listings SET gone_by = ?, closed_at = COALESCE(closed_at, ?) WHERE source_key = ? AND source_id = ? AND job_id = ?",
                  (by, ts, *listing, job["id"]))

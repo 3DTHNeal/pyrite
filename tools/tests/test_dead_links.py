@@ -240,10 +240,10 @@ class DeadLinks(Checked):
             self.links[f"https://x.test/{sid}"] = link.GONE
         marked = tracking.mark_gone
 
-        def mark(conn, job, by):
+        def mark(conn, job, by, at=""):
             if job["source_id"] == "a":
                 raise sqlite3.OperationalError("database is locked")
-            marked(conn, job, by)
+            marked(conn, job, by, at)
         with mock.patch.object(tracking, "mark_gone", side_effect=mark):
             self.check(self.other())
         self.assertEqual((self.job("a")["status"], self.job("b")["status"]), ("new", "closed"))
