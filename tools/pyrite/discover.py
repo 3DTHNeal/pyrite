@@ -606,23 +606,40 @@ def _near(place: str, cfg: dict[str, Any]) -> bool:
     return bool(scoring.whereabouts(scoring.classify_location(place, "", cfg), place, cfg, scoring.kept_for_city(place, cfg)))
 
 
-def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:
-    """Ask Workday about each tracked posting its search left out. Returns the paths that are gone, and those still up.
+def _on_site(spec: dict[str, Any], url: str | None) -> bool | None:
+    """Whether a posting's link is on the Workday site being read, or None when it doesn't say. A company can have several
+    sites, and one says nothing of a posting that's on another (#796)."""
+    try:
+        found = board_from_url(url or "")
+    except ValueError:
+        return None
+    if found["kind"] != "workday":
+        return None
+    return all(str(found[part]).casefold() == str(there).casefold() for part, there in (
+        ("key", spec["tenant"]), ("wd", spec["wd"]), ("site", spec["site"])))
+
+
+def _probe_workday(spec: dict[str, Any], open_links: dict[str, str | None], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:
+    """Ask Workday about each tracked posting its search left out, but one whose own link is on another site: as after the
+    site you watch was changed, when the new one has none of the old one's. Returns the paths that are gone, and those
+    still up. One whose link doesn't say where it was found can only be up.
 
     This runs with the other network calls, before anything is saved, so a slow board never
     holds the database. A posting it couldn't ask about is in neither list and stays as it was.
     """
     closed: list[str] = []
     live: list[str] = []
-    for path in open_ids:
-        if path in hits or net.clock() > deadline:
+    for path, url in open_links.items():
+        if path in hits or net.clock() > deadline or (here := _on_site(spec, url)) is False:
             continue
         try:
             gone = sources.is_workday_closed(spec, path)
         except Exception:  # A probe that fails leaves the job as it was.
             continue
-        if gone is not None:
-            (closed if gone else live).append(path)
+        if gone is False:
+            live.append(path)
+        elif gone and here:
+            closed.append(path)
     return closed, live
 
 
@@ -634,7 +651,7 @@ def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
     kind, ident, spec = item
     return {"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "postings": [], "seen": [], "dates": {},
             "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}, "missed": {},
-            "nothing": False}
+            "nothing": False, "moved": []}
 
 
 def _came_down(err: Exception) -> bool:
@@ -668,7 +685,7 @@ def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]
 
 
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
-               open_ids: list[str] | None = None, textless: Iterable[str] = ()) -> dict[str, Any]:
+               open_links: dict[str, str | None] | None = None, textless: Iterable[str] = ()) -> dict[str, Any]:
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
     # One entry written the wrong way fails only its own source, saying how to write it.
@@ -723,7 +740,10 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 else:
                     take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
             result["missed"] = _missed(unread, fits)
-            result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
+            result["closed"], result["live"] = _probe_workday(spec, open_links or {}, hits, deadline)
+            # Listed or up on this site, so it's asked about here from now on, wherever it was found.
+            result["moved"] = [path for path, url in (open_links or {}).items()
+                               if (path in hits or path in result["live"]) and not _on_site(spec, url)]
             result["nothing"] = bool((near_you or searches.get("queries")) and result["near_whole"] and not hits and not result["live"])
             site = sources.workday_base(spec)[1]
             result["links"] = {path: (f"{site}{path}", sources.plain_text(str((hits.get(path) or {}).get("remoteType") or "")).lower())
@@ -866,13 +886,13 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
         # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
-        open_ids: dict[str, list[str]] = {}
+        open_links: dict[str, dict[str, str | None]] = {}
         for row in conn.execute(
-            "SELECT listings.source_key, listings.source_id FROM listings JOIN jobs ON jobs.id = listings.job_id "
+            "SELECT listings.source_key, listings.source_id, listings.url FROM listings JOIN jobs ON jobs.id = listings.job_id "
             f"WHERE listings.closed_at IS NULL AND jobs.posting_closed_at IS NULL AND listings.gone_by IS NOT ? AND {WATCHED}",
             (store.KEPT, *ACTIVE)
         ):
-            open_ids.setdefault(row["source_key"], []).append(row["source_id"])
+            open_links.setdefault(row["source_key"], {})[row["source_id"]] = row["url"]
 
         items = boards
 
@@ -899,7 +919,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
 
         def read(item: tuple[str, str, Any]) -> dict[str, Any]:
             key = f"{item[0]}:{item[1]}"
-            return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_ids.get(key, []),
+            return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_links.get(key, {}),
                               textless.get(key, ()))
 
         for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60):
@@ -1320,7 +1340,8 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     for source_id in result.get("live", []):
         conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
         conn.execute("UPDATE jobs SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
-    # One recorded before each listing kept its own link has it from here on (#749).
+    # One recorded before each listing kept its own link has it from here on (#749), and so has one found on another site.
+    conn.executemany("UPDATE listings SET url = NULL WHERE source_key = ? AND source_id = ?", [(key, path) for path in result.get("moved", [])])
     conn.executemany("UPDATE listings SET url = ?, workplace = COALESCE(workplace, ?) WHERE source_key = ? AND source_id = ? AND url IS NULL",
                      [(*link, key, source_id) for source_id, link in result.get("links", {}).items()])
     _note_redates(conn, result, cfg, ts, stats)
