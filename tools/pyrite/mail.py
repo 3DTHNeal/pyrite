@@ -767,7 +767,13 @@ SHOWN_ADDRESS = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})", re.I)
 
 
 def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
-    """Why this message looks like a job scam, in plain words. Empty means nothing stood out.
+    """Why this message looks like a job scam, in plain words. Empty means nothing stood out."""
+    strong, weak = _signs(item, companies)
+    return strong + weak if strong or len(weak) >= 2 else []
+
+
+def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
+    """The strong and the weak signs of a job scam in this message.
 
     Only mail about hiring, or mail that names a known company, is looked at, and an order, a return or an account code
     from a company you also applied to is none of a scam's business. One strong sign is enough to warn; weaker ones need
@@ -782,7 +788,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
     named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
     if not hiring and (not named or inbox.SHOP_SUBJECT.search(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
-        return []
+        return [], []
     signed: list[str] = []
     for core in _signed_for(item.text) if hiring else []:
         known = next((name for name in companies if inbox._compact(name) == inbox._compact(core)), None)
@@ -895,7 +901,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
         elif inbox._within(host, FREE_HOSTS) and not verified:
             weak.append(f"Links to {host}, where anyone can put up a page for free")
 
-    return strong + weak if strong or len(weak) >= 2 else []
+    return strong, weak
 
 
 def _job_named(item: Item, jobs: list[sqlite3.Row]) -> int | None:
@@ -1125,14 +1131,15 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
     # connector's search can leave out the dots before the @, so each counts without them too.
     contacts = {company: known | {f"{local.replace('.', '')}@{domain}" for local, _, domain in (address.rpartition("@") for address in known)}
                 for company, known in interviews.addresses(conn).items()}
-    found = inbox.record_matches(conn, jobs, items, cfg, contacts)
+    companies = known_companies(conn, cfg)
+    found = inbox.record_matches(conn, jobs, items, cfg, contacts, scam=lambda item: isinstance(item, Item) and bool(assess(item, companies)))
     # Only one new to a timeline counts, since one there already is seen, and Gmail may refuse the same one every time.
     unread = len({item.message_id for item in items if item.message_id in refused} & {hit["message_id"] for hit in found})
     if unread:
         trouble = " ".join(part for part in (trouble, (
             "Gmail didn't give the text of a message that may be a reply. It's on Waiting to hear without it." if unread == 1 else
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
-    alerts = record_alerts(conn, items, jobs, known_companies(conn, cfg))
+    alerts = record_alerts(conn, items, jobs, companies)
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
     if not trouble:
         mail_was_read_back(conn, back)
@@ -1222,7 +1229,9 @@ def check(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     """The sweep's mail step: Gmail through Claude Code if search.toml asks for it, otherwise IMAP."""
     if cfg.get("inbox", {}).get("source", "imap") == SOURCE:
         return run(conn, cfg)
-    return inbox.run(conn, cfg)
+    companies = known_companies(conn, cfg)
+    # A strong sign only, since no warning says what was left out.
+    return inbox.run(conn, cfg, scam=lambda message: bool(_signs(Item(**vars(message)), companies)[0]))
 
 
 def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
