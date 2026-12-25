@@ -168,6 +168,19 @@ DEFAULT_FIX_ATTEMPTS = 6
 # Event kinds for mail that might be a reply. Neither one changes a job's status.
 REPLY_DETECTED = "reply_detected"
 REPLY_DISMISSED = "reply_dismissed"
+# How the two statuses the board check sets on a sent application are noted, by which they're told from yours: the
+# start of the line that marks one ghosted, and the whole of the one that puts it back once its posting is up again.
+AUTO_GHOSTED = "The posting came down"
+AUTO_WAITING = "The posting is back up, so this is waiting to hear again"
+# The same, asked of a row of events. A status the board check set says nothing about mail, so it never settles a reply
+# (#747).
+BY_BOARD_CHECK = (f"((kind = 'ghosted' AND detail LIKE '{AUTO_GHOSTED} on %nothing came back in %') "
+                  f"OR (kind = 'applied' AND detail = '{AUTO_WAITING}'))")
+# How Reopen notes its status. It logs nothing the mail said, so it settles none either: on a job marked ghosted with an
+# invitation waiting, it's the first button there.
+REOPENED = "Reopened"
+# A status line neither you nor the mail had a say in, which settles no mail. One with no detail is a plain status.
+SETTLES_NOTHING = f"COALESCE({BY_BOARD_CHECK} OR kind = 'applied' AND detail = '{REOPENED}', 0)"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
@@ -661,7 +674,12 @@ def load_config() -> dict[str, Any]:
 
 
 class Unusable(sqlite3.DatabaseError):
-    """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
+    """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words. `put_back` says
+    whether putting back a copy is the way out, which the page then opens on (#797)."""
+
+    def __init__(self, said: str, put_back: bool = False):
+        super().__init__(said)
+        self.put_back = put_back
 
 
 class Newer(Unusable):
@@ -680,6 +698,64 @@ def busy(err: BaseException) -> bool:
     """Whether SQLite said the database is in use, rather than wrong: worth trying again, and never a reason to move it."""
     code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
     return isinstance(err, sqlite3.Error) and (code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(err))
+
+
+def damaged(err: BaseException) -> bool:
+    """Whether SQLite said the file isn't a whole database, which a copy put back mends."""
+    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
+    return isinstance(err, sqlite3.Error) and code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+# Where a copy is put back, for each message whose way out it is.
+WHERE_PUT_BACK = "under Profile › Workspace and backup, or with `pyrite restore`"
+
+
+def damaged_said(err: BaseException, path: Path | None = None) -> str:
+    """Where the file is comes last, since the page's top line may have room only for the rest."""
+    return (f"Pyrite can't use its database: {err}. If the file is damaged, put back your latest backup of it {WHERE_PUT_BACK}. "
+            f"The file is {path or DB_PATH}.")
+
+
+def _workspace_of(path: Path) -> Path | None:
+    """The workspace whose own database this is, or None for the demo's and any file elsewhere."""
+    if (path.parent.name, path.name) != ("data", "pyrite.db"):
+        return None
+    root = path.absolute().parents[1]
+    return None if root.resolve() == EXAMPLE_ROOT else root
+
+
+def lost(path: Path | None = None) -> str:
+    """What to say when a workspace had a database and it's gone, or was left empty, or "" when there's one, or never was.
+
+    An empty database looks exactly like a lost one: the search starts over, and the copies made of it each day push out
+    the good ones (#753). So one is only started where nothing says there was one before: a copy of it here or in the
+    second folder, one Put back set aside, what SQLite hadn't written into it yet, or what you sent, which only I applied
+    keeps."""
+    path = path or DB_PATH
+    try:
+        if path.stat().st_size:
+            return ""
+        empty = True
+    except FileNotFoundError:
+        empty = False
+    except OSError:  # It can't be looked at, which SQLite says better.
+        return ""
+    root = _workspace_of(path)
+    if root is None:
+        return ""
+    from . import backup, secondcopy  # Here, since they're built on this module.
+
+    said, was = f"Pyrite's database {'is empty' if empty else 'is missing'}.", f"This workspace had one: {path}. Nothing was changed."
+    if backup.copies(root) or secondcopy.has_one(root):
+        return f"{said} Put back a copy {WHERE_PUT_BACK}. {was}"
+    aside = max((found.name for found in path.parent.glob("pyrite-broken-*.db")), default="")
+    # Not a -journal, which another process may have open as it makes a new workspace's.
+    unwritten = path.with_name(f"{path.name}-wal")
+    if not (aside or (unwritten.is_file() and unwritten.stat().st_size) or next((root / "applications").glob(f"*/{SENT_FOLDER}"), None)):
+        return ""
+    return (f"{said} There's no copy in data/backups to put back, so look for the file where this computer keeps what was deleted, or "
+            "what an antivirus took, and put it there again."
+            + (f" data/{aside} is the last one that was set aside." if aside else "") + f" {was}")
 
 
 def busy_said(path: Path | None = None) -> str:
@@ -736,8 +812,10 @@ def _use_wal(conn) -> None:
 def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connection:
     """The database, opened to read and write, once it's brought up to date with this code. One that newer code has
     moved on raises Newer. `newer_ok` opens that one too, for what must work even then: updating Pyrite, and putting a
-    copy back."""
+    copy back. A new workspace's is made, but never in place of one that was lost, which raises Unusable (#753)."""
     path = path or DB_PATH
+    if gone := lost(path):
+        raise Unusable(gone, put_back=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not os.access(path, os.W_OK):
         # It opens, and the first change fails halfway through a command. Every run writes, so say so before any starts.
@@ -761,8 +839,7 @@ def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connect
             raise  # Busy rather than broken, and the caller decides whether to wait.
         if disk_full(err, path):
             raise Unusable(full_said(path)) from err
-        raise Unusable(f"Pyrite can't use its database, {path}: {err}. If the file is damaged, put back your latest backup "
-                       "of it. Nothing was changed.") from err
+        raise Unusable(f"{damaged_said(err, path)} Nothing was changed.", put_back=damaged(err)) from err
     return conn
 
 
@@ -906,13 +983,30 @@ def _add_companies(conn) -> None:
         conn.execute(statement)
 
 
+def _add_left_out(conn) -> None:
+    """Why your filters leave a prospect out, while they do: "title", "location" and so on, as discover.judge gives it. Its
+    status is then "passed", and nothing calls it one you passed on (#815). And what a job's own board listings each
+    said, so the job can be worked out from the ones still up (#749): the listing's link, its workplace, when it came
+    down, and when its text was last asked for, for one stored with none (#750). The listing a job follows has its link
+    and workplace from the job. The rest fill in as the boards are read."""
+    for table, column in (("jobs", "left_out"), ("listings", "url"), ("listings", "workplace"), ("listings", "closed_at"),
+                          ("listings", "read_at")):
+        if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    # A subquery each, since a join in an UPDATE needs a newer SQLite than some Pythons come with.
+    follows = "FROM jobs WHERE id = listings.job_id AND source_key = listings.source_key AND source_id = listings.source_id"
+    conn.execute(f"UPDATE listings SET url = (SELECT url {follows}), workplace = (SELECT workplace {follows}), "
+                 f"closed_at = (SELECT posting_closed_at {follows}) WHERE EXISTS (SELECT 1 {follows})")
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
-MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions), (2, _add_companies))
+MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 2
+DB_VERSION = 3
 
 
 def version(conn) -> int:
@@ -939,7 +1033,7 @@ def _migrate(conn, path: Path | None = None) -> None:
             conn.rollback()
             raise
     if found > DB_VERSION:
-        raise Newer(_newer_said(path or DB_PATH, found))
+        raise Newer(_newer_said(path or DB_PATH, found), put_back=_code_on_disk() < found)
 
 
 def _copy_first(conn, path: Path) -> None:
@@ -947,8 +1041,8 @@ def _copy_first(conn, path: Path) -> None:
     While it can't be made, they don't run. Called with the database held for writing, which still lets it be read: the
     copy has every write before them, and of two processes one makes it. A new database, the demo's, and one that isn't
     where a workspace keeps its own have none."""
-    root = path.absolute().parents[1]
-    if (path.parent.name, path.name) != ("data", "pyrite.db") or root.resolve() == EXAMPLE_ROOT:
+    root = _workspace_of(path)
+    if root is None:
         return
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone() is None:
         return
@@ -972,9 +1066,10 @@ def _copy_first(conn, path: Path) -> None:
         elif isinstance(err, OSError):
             why = f"{folder} couldn't be used: {err.strerror or type(err).__name__}."
         else:
-            why = str(err) if err.__cause__ else f"{err} `pyrite restore` lists them."  # Damaged.
+            why = str(err) if err.__cause__ else f"{err} That's done {WHERE_PUT_BACK}."  # Damaged.
         raise Unusable("Pyrite was updated and has to change its database to match. It copies the database first, and couldn't, "
-                       f"so the change waits. {why} The database is {path}. Nothing was changed.") from err
+                       f"so the change waits. {why} The database is {path}. Nothing was changed.",
+                       put_back=isinstance(err, ValueError) and err.__cause__ is None) from err
 
 
 def _code_on_disk() -> int:
@@ -991,9 +1086,9 @@ def _newer_said(path: Path, found: int) -> str:
         return ("Pyrite needs a restart: it was updated while this was running, and its database with it. Press Restart "
                 "to update, or Update available, at the top of the dashboard, or run `pyrite stop` and then "
                 "`pyrite open`. Nothing was changed.")
-    return (f"A newer Pyrite has used this database, {path}, and this copy is too old to read it safely. Update this "
-            f"copy: run `git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before: "
-            "`pyrite restore` lists them. Nothing was changed.")
+    return ("A newer Pyrite has used this database, and this copy is too old to read it safely. Update this copy: run "
+            f"`git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before, {WHERE_PUT_BACK}. "
+            f"The database is {path}. Nothing was changed.")
 
 
 # Early versions cut a triage reason at 300 characters, often through a word and with nothing to say so.
@@ -1117,9 +1212,7 @@ def _note_made(folder: Path, files: dict[str, str]) -> None:
     made = _made(folder)
     for name, print_ in files.items():
         made[name] = sorted({*made.get(name, []), print_})
-    fresh = folder / f"{MADE}.new"
-    fresh.write_text(json.dumps(made), encoding="utf-8")
-    os.replace(fresh, folder / MADE)
+    util.write_atomic(folder / MADE, json.dumps(made))
 
 
 def _yours(folder: Path, held: dict[str, str]) -> list[str]:
@@ -1259,6 +1352,14 @@ def _differing(here: dict[str, Path], held: dict[str, str]) -> list[str]:
     return [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
 
 
+def another_sent(folder: Path) -> bool:
+    """Whether sent/ holds a copy that isn't the draft in the folder, so only the person knows which was sent."""
+    try:
+        return bool(_differing(_documents(folder), _held(folder)))
+    except OSError:
+        return False
+
+
 def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None = None) -> dict[str, str]:
     """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show, by the rule above.
 
@@ -1349,6 +1450,9 @@ def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict
             for path in sent_copies(folder):
                 if path.name not in prints:
                     shutil.copyfile(path, staging / path.name)  # Not a document, but not this code's to delete.
+        for path in staging.iterdir():  # On the disk before the database says what was sent (#824).
+            util.flush_file(path)
+        util.flush_folder(staging)
         _note_made(folder, {name: print_ for name, print_ in prints.items() if held.get(name) != print_})
         was = _aside_name(folder) if other else folder / f".{SENT_FOLDER}-replaced"
         if sent.exists():
@@ -1359,6 +1463,7 @@ def _copy_in(conn, job_id: int, folder: Path, files: dict[str, Path], held: dict
             if was.exists():
                 os.replace(was, sent)
             raise
+        util.flush_folder(folder)
     except BaseException:
         if staging.is_dir():
             _remove_folder(staging)
@@ -1466,12 +1571,21 @@ def acknowledge_sent_changes(conn, job_id: int) -> list[str]:
     return changed
 
 
-def record_listing(conn, job_id: int, source_key: str, source_id: str, location: str, posted_at: str | None, ts: str) -> None:
+def record_listing(conn, job_id: int, source_key: str, source_id: str, location: str, posted_at: str | None, ts: str,
+                   url: str | None = None, workplace: str | None = None) -> None:
+    """Keep what a board says of one listing of a job, which discover.best_listing works the job out from."""
     conn.execute(
-        """INSERT OR IGNORE INTO listings (source_key, source_id, job_id, location, first_seen, last_seen, posted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (source_key, source_id, job_id, location, ts, ts, posted_at),
+        """INSERT OR IGNORE INTO listings (source_key, source_id, job_id, location, first_seen, last_seen, posted_at, url, workplace)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (source_key, source_id, job_id, location, ts, ts, posted_at, url, workplace),
     )
+
+
+def places_listed(conn, job) -> str:
+    """Every place a job is or was listed in, its own first, a line each: what a draft may name as where the job is, so one
+    judged before the job followed another listing is judged the same after (#749)."""
+    rows = conn.execute("SELECT location FROM listings WHERE job_id = ? ORDER BY first_seen, source_key, source_id", (job["id"],))
+    return "\n".join(dict.fromkeys(place for place in (job["location"], *(row["location"] for row in rows)) if place))
 
 
 # The highest number a removed job had. jobs.id isn't AUTOINCREMENT, so without this the next job would take the number
@@ -1533,23 +1647,68 @@ def undone_milestones(was: str, status: str) -> list[str]:
     return [stamp for stamp, stage in MILESTONES if back_to < ACTIVE.index(stage) <= back_from]
 
 
-def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None) -> None:
-    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. Applied
-    is dated today, or the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
+def noon(day: date) -> str:
+    """The stamp of a day known without its time. Noon UTC falls on that same calendar day across the US; where it
+    doesn't, such as in New Zealand, it's noon there."""
+    stamp = f"{day.isoformat()}T12:00:00+00:00"
+    return stamp if local_day(stamp) == day else datetime(day.year, day.month, day.day, 12).astimezone(UTC).isoformat(timespec="seconds")
+
+
+# The day the next mail check reads back to, however lately mail was read: an application recorded days after it was sent
+# may have been answered in mail an earlier check passed over, with nothing on record to match it to (#770).
+MAIL_READ_BACK = "mail_read_back"
+MAIL_BACK_DAYS = 90
+
+
+def read_mail_back(conn, day: date) -> None:
+    today = local_day(now())
+    day = max(day, today - timedelta(days=MAIL_BACK_DAYS))
+    held = mail_read_back(conn)
+    if day < today and (held is None or day < held):
+        set_meta(conn, MAIL_READ_BACK, day.isoformat())
+
+
+def mail_read_back(conn) -> date | None:
+    try:
+        return date.fromisoformat(get_meta(conn, MAIL_READ_BACK) or "")
+    except ValueError:
+        return None
+
+
+def mail_was_read_back(conn, to: date | None) -> None:
+    """A check that read back `to` this day is done. A day asked for since it began stays for the next."""
+    if to and mail_read_back(conn) == to:
+        conn.execute("DELETE FROM meta WHERE key = ?", (MAIL_READ_BACK,))
+
+
+def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None,
+               on: date | None = None) -> None:
+    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
+    dated `on`, the day you say it happened (#770), or else today; for applied, or else the day Pyrite kept the copy in
+    sent/ when that copy is what's recorded (#721)."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
-    ts = kept.astimezone(UTC).isoformat(timespec="seconds") if kept else now()
-    fields: dict[str, Any] = {"status": status, "status_changed_at": ts}
+    ts, today = now(), local_day(now())
+    day = on or (kept.date() if kept else today)
+    if kept and day == kept.date():
+        ts = kept.astimezone(UTC).isoformat(timespec="seconds")
+    elif day != today:
+        ts = noon(day)
+        # A draft was ready before it was sent, so on that same day the timeline has them in that order.
+        if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
+            ts = max(ts, job["ready_at"])
+    # Whatever sets a status, it's no longer one only your filters left out (#815).
+    fields: dict[str, Any] = {"status": status, "status_changed_at": ts, "left_out": None}
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
     if status == "applied":
         fields["applied_at"] = job["applied_at"] or ts
         fields["next_action"] = "Follow up"
-        fields["next_action_date"] = (kept.date() + timedelta(days=follow_up_days)).isoformat() if kept else today_plus(follow_up_days)
+        fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
         fields["response_at"] = job["response_at"] or ts
         if job["next_action"] == "Follow up":
@@ -1574,14 +1733,16 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
-    if kept:
+    if day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
+        if status == "applied":
+            read_mail_back(conn, day)
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
             freeze_sent(conn, job_id, keep=keep)
         except WhichSent as err:
-            err.day = kept.date().isoformat() if kept else ""
+            err.day = kept.date().isoformat() if kept and not on else ""
             raise
         except OSError as err:
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
@@ -1593,7 +1754,8 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
     """Record reaching out about a sent application, on the day `on` (today if empty), to whoever `to` names.
 
     While the automatic follow-up reminder still stands, it moves to `follow_up_days` after the later of the application
-    and this, so it comes a week after you last made contact. A next step you set yourself is left alone.
+    and this, so it comes a week after you last made contact. So does the step of a round that's over, which stood in for
+    it (#894). A next step you set yourself is left alone, and so is a round's still to come.
     """
     job = get_job(conn, job_id)
     if not job["applied_at"] or job["status"] not in ACTIVE:
@@ -1605,17 +1767,19 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError("Give the day as YYYY-MM-DD.") from None
     if day > today:
         raise ValueError("That day hasn't come yet. Log reaching out once you have.")
-    from .tracking import oldest_day  # tracking imports this module
+    from . import interviews  # interviews and tracking import this module
+    from .tracking import oldest_day
     # The floor the day applied has (#343): a year mistyped in the date box, such as 1900, isn't a day anyone wrote.
     if day < (oldest := oldest_day(today)):
         raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
                          f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
     detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
-    if job["status"] == "applied" and job["next_action"] == "Follow up":
+    passed = job_id in interviews.round_steps(conn) and interviews.standing(conn)[job_id][0] != "ahead"
+    if job["status"] == "applied" and (job["next_action"] == "Follow up" or passed):
         applied = datetime.fromisoformat(job["applied_at"]).astimezone().date()
         remind = (max(applied, day) + timedelta(days=follow_up_days)).isoformat()
-        conn.execute("UPDATE jobs SET next_action_date = ? WHERE id = ?", (remind, job_id))
+        conn.execute("UPDATE jobs SET next_action = 'Follow up', next_action_date = ? WHERE id = ?", (remind, job_id))
     log_event(conn, job_id, REACHED_OUT, detail)
 
 
@@ -1624,29 +1788,65 @@ def outreach(conn) -> set[int]:
     return {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind = ?", (REACHED_OUT,))}
 
 
-def possible_replies(conn) -> dict[int, dict[str, Any]]:
-    """Detected mail you haven't dealt with yet, by job. Any status update or a dismissal settles it."""
-    settled = (*STATUSES, REPLY_DISMISSED)
-    marks = ", ".join("?" * len(settled))
+def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
+    """Detected mail you haven't dealt with yet, by job, the one to show first leading: mail that reads as an answer, then
+    mail that reads as nothing, each newest first, so a shop's statement never hides a rejection (#861).
+
+    A status you log settles all the mail before it, and one the board check or Reopen sets none of it. A dismissal
+    settles the one message its line names, and one that names none, as every one did before #861, all the mail before
+    it."""
     rows = conn.execute(
-        f"""SELECT job_id, detail FROM events AS e
-            WHERE kind = ? AND id > COALESCE(
-                (SELECT MAX(id) FROM events WHERE job_id = e.job_id AND kind IN ({marks})), 0)
+        f"""SELECT job_id, kind, detail FROM events
+            WHERE kind IN ({", ".join("?" * (len(STATUSES) + 2))}) AND job_id IN (SELECT job_id FROM events WHERE kind = ?)
+              AND NOT {SETTLES_NOTHING}
             ORDER BY id""",
-        (REPLY_DETECTED, *settled),
+        (REPLY_DETECTED, REPLY_DISMISSED, *STATUSES, REPLY_DETECTED),
     ).fetchall()
-    flags: dict[int, dict[str, Any]] = {}
+    waiting: dict[int, dict[str, bool]] = {}  # Each job's mail so far, and whether it still waits.
     for row in rows:
-        flag = flags.setdefault(row["job_id"], {"detail": row["detail"], "count": 0})
-        flag["count"] += 1
-        # The latest by the date its line ends with, since a mail check may read an older message after a newer one.
-        if row["detail"].rpartition("| Date: ")[2] >= flag["detail"].rpartition("| Date: ")[2]:
-            flag["detail"] = row["detail"]
-    # The latest message's kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
-    for flag in flags.values():
-        mail = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (flag["detail"],)).fetchone()
-        flag["kind"], flag["excerpt"] = (mail["kind"] or "", mail["excerpt"] or "") if mail else ("", "")
-    return flags
+        mail = waiting.setdefault(row["job_id"], {})
+        if row["kind"] == REPLY_DETECTED:
+            mail[row["detail"]] = True
+        elif row["kind"] == REPLY_DISMISSED and row["detail"] in mail:
+            mail[row["detail"]] = False
+        else:
+            mail.update(dict.fromkeys(mail, False))
+    found: dict[int, list[dict[str, Any]]] = {}
+    for job_id, mail in waiting.items():
+        for detail in reversed([line for line, still in mail.items() if still]):
+            # Its kind and text, where they were kept. The sender wrote the text, so it's shown as text only.
+            kept = conn.execute("SELECT kind, excerpt FROM reply_mail WHERE detail = ?", (detail,)).fetchone()
+            found.setdefault(job_id, []).append({"detail": detail, "kind": (kept["kind"] or "") if kept else "",
+                                                 "excerpt": (kept["excerpt"] or "") if kept else ""})
+    for messages in found.values():
+        # By the date its line ends with, since a mail check may read an older message after a newer one.
+        messages.sort(key=lambda message: (bool(message["kind"]), message["detail"].rpartition("| Date: ")[2]), reverse=True)
+    return found
+
+
+def possible_replies(conn) -> dict[int, dict[str, Any]]:
+    """The mail to show on each job with some you haven't dealt with yet, and how many wait there."""
+    return {job_id: {**messages[0], "count": len(messages)} for job_id, messages in open_replies(conn).items()}
+
+
+def dismiss_reply(conn, job_id: int, detail: str | None = None) -> None:
+    """Settle one message on a job, by its timeline line: the one the page showed, or the one shown now if it names none.
+    One settled already is left as it is, as when a second tab presses what the first did."""
+    waiting = [message["detail"] for message in open_replies(conn).get(job_id, [])]
+    if detail is None:
+        detail = waiting[0] if waiting else ""
+    elif not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ? AND detail = ?", (job_id, REPLY_DETECTED, detail)).fetchone():
+        raise ValueError("That mail isn't on this job.")
+    if detail in waiting:
+        log_event(conn, job_id, REPLY_DISMISSED, detail)
+
+
+def ghosted_by_board_check(conn, job_id: int) -> bool:
+    """Whether the status a job stands at is the board check's own call that it was ghosted, not one of yours."""
+    last = conn.execute(
+        f"""SELECT kind, {BY_BOARD_CHECK} AS automatic FROM events
+            WHERE job_id = ? AND kind IN ({', '.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1""", (job_id, *STATUSES)).fetchone()
+    return bool(last and last["kind"] == "ghosted" and last["automatic"])
 
 
 def fix_attempts(conn) -> dict[int, int]:
@@ -1692,6 +1892,9 @@ FINDINGS_KEPT = 500
 # What a "polished" event says when the pass it made failed and the draft that passed before it was put back, so the
 # block it logged was of a draft thrown away, and no try of the one that's back.
 PUT_BACK = "that passed is back"
+# How a "ready" event ends when it was an update to the fact check, or a fact you added, that let a blocked draft pass as
+# it stood (#895): no try at the draft passed, so passed_after() counts none.
+AS_IT_STOOD = "The draft itself didn't change."
 
 
 def findings_of(detail: str) -> list[str]:
@@ -1711,15 +1914,19 @@ def passed_after(conn, job_id: int) -> dict[str, Any] | None:
     Only real tries count: the drafts written towards this pass. A block of a pass made to clear warnings, which was
     thrown away and the draft that passed put back, isn't one. Nor is a draft that passed before it was blocked again,
     by a recheck, an edit or a change to the fact bank: that pass is no Nth try, and the block may be of a draft that's
-    gone, so nothing is said."""
+    gone, so nothing is said. One the fact check itself stopped blocking passed as it stood, on no try at all."""
     rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix', 'polished') "
                         "ORDER BY id", (job_id,)).fetchall()
+    if any((row["detail"] or "").endswith(AS_IT_STOOD) for row in rows[-1:]):
+        return None
     seen: list[tuple[str, str]] = []
     for row in rows:
         if row["kind"] != "polished":
             seen.append((row["kind"], row["detail"] or ""))
-        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-2:]] == ["needs_fix", "ready"]:
-            del seen[-2:]  # The pass's own block, and the draft that passed put back.
+        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-3:]] == ["ready", "needs_fix", "ready"]:
+            # The pass's own block, and the draft that passed put back. With no pass before them, as when the run was killed
+            # before the pass was judged, they're the tries that led to this one (#898).
+            del seen[-2:]
     if not seen or seen[-1][0] != "ready":
         return None
     blocked = []

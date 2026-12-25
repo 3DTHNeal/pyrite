@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -218,8 +219,8 @@ def started(repo: Path = CODE_ROOT) -> str | None:
 def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
     """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None.
 
-    A running dashboard keeps the Python it started with, so after a `git pull`, a scheduled update or another branch
-    checked out in the code folder, it runs the old code while its pages are read from the new files, until it restarts.
+    A running dashboard keeps the Python and the page it started with, so after a `git pull`, a scheduled update or
+    another branch checked out in the code folder, it runs the old code until it restarts.
     Only the folder is read: GitHub isn't asked."""
     started = _started.get(str(repo))
     if not started:
@@ -232,12 +233,13 @@ def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
         return None
 
 
-def apply(repo: Path = CODE_ROOT, demo: bool = False, python: str = sys.executable, switch: bool = False) -> dict[str, Any]:
+def apply(repo: Path = CODE_ROOT, demo: bool = False, python: str = sys.executable, switch: bool = False,
+          last: Callable[[], None] = lambda: None) -> dict[str, Any]:
     """Move this copy forward to GitHub's main, and install the packages again if tools/requirements.txt changed.
 
     A copy on main is fast-forwarded. One on another branch, or on none, with nothing GitHub's main lacks is switched
     to main, which is moved forward first, but only when `switch` says whoever asked was told so. The branch it was on
-    is kept.
+    is kept. `last` is asked just before the code moves, after GitHub has answered, and raises ValueError to stop it.
 
     Raises ValueError, with why, when there's nothing to update to or it can't be done safely. Returns what changed:
     the commits it moved from and to, how many, whether it switched and the branch it was on, and what installing the
@@ -255,6 +257,7 @@ def apply(repo: Path = CODE_ROOT, demo: bool = False, python: str = sys.executab
         if found["switch"] and not switch:
             raise ValueError(f"Pyrite's code folder isn't on {BRANCH} any more, so updating it now means switching it to "
                              f"{BRANCH}. Open Update available again to see what that does.")
+        last()
         try:
             changed = _git(repo, "diff", "--name-only", "HEAD", LATEST).splitlines()
             if not found["switch"]:

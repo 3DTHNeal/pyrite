@@ -1,10 +1,11 @@
 """Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, a tailoring batch, a
-generic resume, the AI usage review, or a check of drafts again.
+generic resume, the AI usage review, a check of drafts again, or a rescore.
 
 Each runs in its own process, one of each kind at a time, and reports its progress through the
 `tasks` table so the dashboard can show it. The Claude run, the tailoring batch, a generic resume
 and the AI usage review all have Claude write, so only one of those goes at a time. A check of drafts (recheck.py)
-takes turns with the two that write applications.
+takes turns with the two that write applications, unless Pyrite started it by itself. A rescore is done where it was asked
+for, in a few seconds, and goes beside no other run.
 """
 import hashlib
 import json
@@ -12,8 +13,8 @@ import os
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,8 +23,13 @@ from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
 SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
+# The check of ready drafts that Pyrite starts by itself (recheck.by_itself), which builds nothing. It waits for no run and
+# no run waits for it, and an update, a restart or Put back stops it (recheck_aside), so it's never what's "going" (#813).
+RECHECK = "recheck"
+# Your filters applied again to the prospects, by `pyrite rescore` or Rescore now (#815). A board check's own is part of it.
+RESCORE = "rescore"
 LABELS = {SWEEP: "board check", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
-          CHECK: "check of your drafts"}
+          CHECK: "check of your drafts", RECHECK: "check of your ready drafts", RESCORE: "rescore"}
 WRITERS = (CLAUDE, TAILOR, GENERIC, AI_USAGE)  # all have Claude write, so they take turns
 # The writers that write from your fact bank, so can't start while it's the example's or blank. The AI usage review
 # writes from the evidence alone, and writes under profile/, so it only takes turns with them.
@@ -36,7 +42,7 @@ DRAFTERS = (CLAUDE, TAILOR, CHECK)  # all write or judge the drafts under applic
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
 STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES, AI_USAGE: STEP_MINUTES,
-                 CHECK: STEP_MINUTES}
+                 CHECK: STEP_MINUTES, RECHECK: STEP_MINUTES, RESCORE: STEP_MINUTES}
 # How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
@@ -46,6 +52,7 @@ WAIT_SECONDS = 30
 PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
+REFUSED = "run_refused"
 CHECK_STOPPED = "It was stopped before it finished."
 
 
@@ -185,9 +192,9 @@ def _scheduled_sweep_running(conn) -> bool:
 
 
 def going(conn) -> str | None:
-    """The run going now, by its label, or None. A pan the timer started counts too."""
+    """The run going now, by its label, or None. A pan the timer started counts too, and a RECHECK never does."""
     for kind, run in latest(conn).items():
-        if run["state"] == "running":
+        if run["state"] == "running" and kind != RECHECK:
             return LABELS.get(kind, kind)
     return LABELS[SWEEP] if _scheduled_sweep_running(conn) else None
 
@@ -208,6 +215,8 @@ def _config() -> dict[str, Any]:
 def not_ready(kind: str) -> str | None:
     """Why this kind of run can't start in this workspace at all, whatever else is going on. The dashboard disables
     the run's button with this as its reason, rather than asking to spend your Claude plan and then refusing."""
+    if kind == RESCORE:
+        return "This is the demo, so its prospects can't be scored again." if store.IS_EXAMPLE else None
     if IS_EXAMPLE:
         if kind == SWEEP:
             return "The demo doesn't read real job boards. In your own workspace, this reads them and checks your mail."
@@ -215,7 +224,7 @@ def not_ready(kind: str) -> str | None:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
         if kind == GENERIC:
             return "The demo doesn't run Claude. In your own workspace, this writes a generic resume."
-        if kind == CHECK:
+        if kind in (CHECK, RECHECK):
             return "The demo doesn't rebuild documents."
         if kind == AI_USAGE:
             return "The demo doesn't run Claude. In your own workspace, this reviews how you use AI from the evidence you gather."
@@ -239,7 +248,10 @@ def not_ready(kind: str) -> str | None:
 
 def _turns_with(kind: str) -> list[str]:
     """The kinds of run this one never goes beside, in the order they're looked for."""
-    return [other for other in LABELS if other != kind and any(kind in group and other in group for group in (WRITERS, DRAFTERS))]
+    if kind == RECHECK:
+        return []  # It waits for no run, and no run waits for it.
+    return [other for other in LABELS if other not in (kind, RECHECK)
+            and (RESCORE in (kind, other) or any(kind in group and other in group for group in (WRITERS, DRAFTERS)))]
 
 
 def refusal(conn, kind: str) -> str | None:
@@ -249,12 +261,20 @@ def refusal(conn, kind: str) -> str | None:
     why = not_ready(kind)
     if why:
         return why
+    if kind == RESCORE:
+        from . import inuse  # Here, since it reaches the runs on one job, and through them this module.
+
+        busy = inuse.going(conn)
+        if busy:
+            return f"{busy}, and a rescore could leave out a prospect it's working on. Rescore once it's done."
     running ={name for name, run in latest(conn).items() if run["state"] == "running"}
     if kind in running or (kind == SWEEP and _scheduled_sweep_running(conn)):
         return f"A {LABELS[kind]} is already going."
+    if kind == RECHECK and held_aside(conn):
+        return "Pyrite is being updated or restarted, or a backup is being put back. Your ready drafts are checked after it."
     for other in _turns_with(kind):
         if other in running:
-            if CHECK in (kind, other):
+            if CHECK in (kind, other) or other == RESCORE:
                 return f"A {LABELS[other]} is already going. {'Check these again' if kind == CHECK else 'Start this'} once it's done."
             if {kind, other} - {CLAUDE, TAILOR}:
                 return (f"A {LABELS[other]} is already going, and only one run that has Claude write goes at a time. "
@@ -410,18 +430,33 @@ def _wait_turn(conn, kind: str, say) -> str | None:
         time.sleep(WAIT_SECONDS)
 
 
+def refused_while(conn, kind: str, task_id: int) -> str | None:
+    """When another run of its kind was last refused because this one was going, or None."""
+    which, _, at = (store.get_meta(conn, f"{REFUSED}:{kind}") or "").partition(" ")
+    return at if which == str(task_id) else None
+
+
 def record_refusal(conn, kind: str, why: str) -> None:
     """Show a run that couldn't start as one that failed, saying why, so a scheduled run that didn't happen isn't
-    missed. Not while one of its kind is going, which the record would hide, and never in the demo."""
-    if IS_EXAMPLE or kind not in LABELS or latest(conn).get(kind, {}).get("state") == "running":
+    missed. While one of its kind is going, which the record would hide, only that it was refused is kept, for health to
+    say of that one (#820). Never in the demo."""
+    if IS_EXAMPLE or kind not in LABELS:
         return
-    ts = now()
+    ts, same = now(), latest(conn).get(kind, {})
+    if same.get("state") == "running":
+        store.set_meta(conn, f"{REFUSED}:{kind}", f"{same['id']} {ts}")
+        conn.commit()
+        return
     conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 0, ?)",
                  (kind, ts, ts, ts, why[:1500]))
     conn.commit()
     cfg = _config()
     notices.after_task(conn, cfg, kind, ok=False)  # As for a run that failed, if you've asked to be told.
     _watch(conn, cfg)
+
+
+class Refused(ValueError):
+    """A run that can't start now. `str()` says why, and nothing was changed."""
 
 
 def begin(conn, kind: str, args: str | None = None, here: bool = False) -> int:
@@ -433,7 +468,7 @@ def begin(conn, kind: str, args: str | None = None, here: bool = False) -> int:
     problem = refusal(conn, kind)
     if problem:
         conn.rollback()
-        raise ValueError(problem)
+        raise Refused(problem)
     ts = now()
     task_id = conn.execute(
         "INSERT INTO tasks (kind, started_at, updated_at, detail, args, pid, pid_started) VALUES (?, ?, ?, 'Starting', ?, ?, ?)",
@@ -455,6 +490,87 @@ def _finish(conn, task_id: int, ok: bool, detail: str, problem: dict[str, Any] |
     conn.commit()
 
 
+def end_all(conn) -> None:
+    """End every run that a copy of the database, about to be put back, says is going: none is, and what each did after the
+    copy was made isn't in it (#798). Each keeps its start, which today's schedule goes by, and is cleared, so it isn't
+    shown, told of or counted as one that failed. An older Pyrite's copy may lack the column, which connect() would add."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    if columns:
+        if "cleared_at" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN cleared_at TEXT")
+        conn.execute("UPDATE tasks SET finished_at = updated_at, ok = 0, cleared_at = updated_at, detail = ? WHERE finished_at IS NULL",
+                     ("It was going when this copy of the database was made.",))
+    if conn.execute("PRAGMA table_info(meta)").fetchone():
+        conn.execute("DELETE FROM meta WHERE key LIKE ?", (ASIDE + "%",))  # Of the Put back that saved this copy first.
+    if conn.execute("PRAGMA table_info(runs)").fetchone():
+        conn.execute("UPDATE runs SET finished_at = started_at, stats = ? WHERE finished_at IS NULL", (discover.CUT_SHORT,))
+    conn.commit()
+
+
+# While an update, a restart or Put back needs the check of ready drafts (RECHECK) out of its way, it says so in `meta` under
+# this, with its process, so one that was stopped holds nothing off.
+ASIDE = "recheck_aside:"
+# How long it waits for the check to end: longer than checking any one draft takes. And how long for the database to say so.
+ASIDE_SECONDS = 10.0
+ASIDE_WRITE_SECONDS = 2
+
+
+def held_aside(conn) -> bool:
+    """Whether something needs the check of ready drafts to stop, and none to start."""
+    for (value,) in conn.execute("SELECT value FROM meta WHERE key LIKE ?", (ASIDE + "%",)):
+        with suppress(ValueError, TypeError, KeyError):
+            note = json.loads(value)
+            if launch.process_started(int(note["pid"])) == note["pid_started"] and _minutes_since(note["since"]) < STEP_MINUTES:
+                return True
+    return False
+
+
+def _recheck_there(conn) -> bool:
+    """Whether the latest check of ready drafts still has its process: it's going, or has just said how it went."""
+    row = conn.execute("SELECT * FROM tasks WHERE kind = ? ORDER BY id DESC LIMIT 1", (RECHECK,)).fetchone()
+    if not row or row["pid"] == str(os.getpid()):
+        return False
+    if not row["finished_at"]:
+        return not _died(row)
+    return bool(row["pid"] and row["pid_started"]) and launch.process_started(int(row["pid"])) == row["pid_started"]
+
+
+@contextmanager
+def recheck_aside(conn) -> Iterator[None]:
+    """Have the check of ready drafts stop at the draft it's on, and none start, while the block runs. The block starts once
+    its process has gone. Raises ValueError, to say to the person, for one that doesn't stop. What it left is checked
+    afterwards (recheck.by_itself)."""
+    pid = os.getpid()
+    key = f"{ASIDE}{pid}:{time.monotonic_ns()}"
+    wait = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute(f"PRAGMA busy_timeout = {ASIDE_WRITE_SECONDS * 1000}")
+    noted = False
+    try:
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                     (key, json.dumps({"pid": pid, "pid_started": launch.process_started(pid), "since": now()})))
+        conn.commit()
+        noted = True
+    except sqlite3.OperationalError as err:
+        conn.rollback()
+        # Held by another write, so no check can start either, and what the block does says so for itself if it matters.
+        if not store.busy(err):
+            raise
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {wait}")
+    try:
+        until = time.monotonic() + ASIDE_SECONDS
+        while _recheck_there(conn):
+            if time.monotonic() > until:
+                raise ValueError("Your ready drafts are still being checked again. Try again in a minute.")
+            time.sleep(0.1)
+        yield
+    finally:
+        if noted:
+            with suppress(sqlite3.Error):
+                conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+                conn.commit()
+
+
 def start(conn, kind: str, args: str | None = None) -> None:
     """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. `args` is a
     generic resume's lean, checked against your record before anything starts, or which drafts to check (recheck.py)."""
@@ -463,7 +579,9 @@ def start(conn, kind: str, args: str | None = None) -> None:
 
         generic.leaning(args)  # Raises ValueError for a lean that isn't there.
         args = args or ""
-    elif kind != CHECK:
+    elif kind == RESCORE:
+        raise ValueError("Rescore now is under Roles you want and Where you'll work, on the Profile tab.")
+    elif kind not in (CHECK, RECHECK):
         args = None
     problem = refusal(conn, kind)
     if problem:
@@ -482,8 +600,51 @@ def start(conn, kind: str, args: str | None = None) -> None:
         raise ValueError(f"Couldn't start the {LABELS[kind]}: {err}") from err
 
 
+@contextmanager
+def _here(conn, kind: str) -> Iterator[list[str]]:
+    """Claim a run and do it in the block, in this process, so it's going for as long as it takes and none starts beside
+    it that shouldn't. The block adds what the run did, in a line. One that fails or is stopped says so."""
+    task_id = begin(conn, kind, here=True)
+    said: list[str] = []
+    try:
+        yield said
+    except BaseException as err:
+        with suppress(sqlite3.Error):
+            conn.rollback()
+            _finish(conn, task_id, False, _why(err) if isinstance(err, Exception) else CHECK_STOPPED)
+        raise
+    _finish(conn, task_id, True, " ".join(said))
+
+
+def discover_now(conn, cfg: dict[str, Any], read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """`pyrite discover`: the board check without the mail, as a run. Raises Refused, naming it, while any run is going."""
+    busy = going(conn)
+    if busy:
+        raise Refused(f"A {busy} is going, so the boards weren't read. Try again once it's done.")
+    with _here(conn, SWEEP) as said:
+        stats = read()
+        said.append(words.discover(stats, []).replace("\n", " "))
+    return stats
+
+
+def rescore(conn, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Apply your filters again to the prospects, for `pyrite rescore` and Rescore now alike (#815): refused, naming it,
+    while any run is going, and only once the database has a copy in data/backups. Returns what discover.rescore did,
+    with the copy as `backup`."""
+    with _here(conn, RESCORE) as said:
+        try:
+            copy = discover.copy_first(conn, "")
+        except (OSError, ValueError, sqlite3.Error) as err:
+            why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+            raise Refused(f"The database couldn't be copied first, so nothing was scored again: {why.rstrip('.')}.") from err
+        done = discover.rescore(conn, cfg)
+        said.append(words.rescore(done).replace("\n", " "))
+    return {**done, "backup": copy}
+
+
 def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     progress(conn, task_id, "Reading the job boards")
+    started = now()
     stats = discover.run(conn=conn, cfg=cfg)
     said = (f"{stats['postings']:,} postings read across {words.plural(stats['sources'], 'source')}, {stats['new']} new"
             + (f", {stats['failed']} failing" if stats["failed"] else "") + ".")
@@ -510,6 +671,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     except Exception as err:  # Trouble reading mail never fails a sweep. It shows on the Sources tab instead.
         conn.rollback()
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
+    # Last, so the mail just read is seen first, and whether or not it could be read: To do has named the day.
+    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     notices.mail_found(cfg, result)
     notices.closing(conn, cfg)
     return f"{said} {mail.summary(result)}"
@@ -567,6 +730,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             from . import recheck
 
             said = recheck.run(conn, cfg, lambda text: progress(conn, task_id, text), row["args"])
+        elif kind == RECHECK:
+            from . import recheck
+
+            said = recheck.run_by_itself(conn, cfg, lambda text: progress(conn, task_id, text), task_id)
         else:
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
@@ -588,13 +755,13 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         return False
     except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
         conn.rollback()
-        _finish(conn, task_id, False, CHECK_STOPPED if kind == CHECK else STOPPED)
+        _finish(conn, task_id, False, CHECK_STOPPED if kind in (CHECK, RECHECK) else STOPPED)
         raise
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
         _after_pan(conn, cfg)
-    else:
+    elif kind != RECHECK:  # An update may be waiting for this one to end.
         _watch(conn, cfg)
     return True
 

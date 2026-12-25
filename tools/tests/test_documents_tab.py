@@ -8,7 +8,7 @@ import unittest.mock as mock
 import support
 from support import CFG, LETTER, RESUME, WORKSPACE
 
-from pyrite import checks, refresh, store, tasks
+from pyrite import checks, claude_code, refresh, server, store, tasks
 from test_job_panel import HONEST, WARNED, Panel, node
 
 assert support  # imported first, for the throwaway workspace
@@ -96,7 +96,9 @@ class ReadItThenSendIt(Documents):
         # "the assay changed after this draft passed", with a small letter, was the first thing seen after an update (#705).
         with mock.patch.object(checks, "CHECKER_VERSION", "1.0.0 + pyrite 1"):
             self.assertTrue(self.draft(RESUME)["ok"])
-        said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .callout").first.inner_text())
+        with mock.patch.object(claude_code, "spawn_worker") as worker:  # Opening the page has it checked again (#813).
+            said = self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .callout").first.inner_text())
+        worker.assert_called_once()
         self.assertIn("The assay was updated since it passed this. Check it again before you send it.", said)
 
     def test_a_job_with_no_draft_has_nothing_to_unfold(self):
@@ -566,6 +568,34 @@ class ReadEachThrough(Documents):
         self.conn.execute("UPDATE jobs SET url = '' WHERE id = ?", (self.job,))
         self.assertTrue(self.draft(RESUME)["ok"])
         self.assertEqual(self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .send-it").count()), 0)
+
+    def test_what_a_stretch_lacks_and_the_list_come_before_the_way_to_send_it(self):
+        # To do's Send opens here, so neither was seen on the way most drafts go (#773).
+        self.sendable(".pdf")
+        advice = {"gap": "Your record has no people management.", "unsupported": ["People management"],
+                  "lead_with": ["Hired 4 engineers"], "worth": "Worth one try.", "held": [], "held_back": False}
+        both = "() => ['documents', 'overview'].map((tab) => document.querySelector(`#job-panel-${tab} .checklist`)?.textContent)"
+
+        def look(page, _dialogs):
+            tab = page.locator("#job-panel-documents")
+            return tab.inner_text().lower(), page.evaluate(both), tab.locator(".stretch-advice").count(), self.shown(page)[1]
+        with mock.patch.object(server.stretch, "advice", return_value=advice):
+            said, (here, overview), stretches, buttons = self.panel(look)
+        order = [said.index(words.lower()) for words in (
+            "What this stretch is missing", advice["gap"], "“People management”. Don't claim it", "Before you send", *CFG["dashboard"]["before_send"], self.SEND)]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual((here, stretches), (overview, 1), "the same list Overview has")
+        self.assertNotIn("worth one try.", said, "the rest stays on Overview")
+        self.assertEqual(buttons, ["Edit", "Open posting", "Resume (.pdf)", "Cover letter (.pdf)"], "no new control")
+        with mock.patch.object(server.stretch, "advice", return_value=None):
+            said, (here, overview), stretches, _ = self.panel(look)
+        self.assertEqual((here, stretches), (overview, 0))
+        self.assertIn("before you send", said)
+
+    def test_a_draft_with_no_link_still_shows_the_list(self):
+        self.conn.execute("UPDATE jobs SET url = '' WHERE id = ?", (self.job,))
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertEqual(self.panel(lambda page, _dialogs: page.locator("#job-panel-documents .checklist").count()), 1)
 
     def test_i_applied_is_the_one_gold_button(self):
         self.conn.execute("UPDATE jobs SET url = 'https://example.com/jobs/1' WHERE id = ?", (self.job,))

@@ -257,7 +257,7 @@ function companyParts(c) {
   return parts;
 }
 
-const jobOutcome = (job) => (job.encouraged && job.status === "rejected" ? "Rejected, but encouraged" : CLOSED_LABELS[job.status]);
+const jobOutcome = (job) => (job.encouraged && job.status === "rejected" ? "Rejected, but encouraged" : job.left_out ? "Left out" : CLOSED_LABELS[job.status]);
 
 function companyJob(job, ids, bits) {
   return h("li", { class: `company-job${job.status === "new" && !job.seen && !job.posting_closed_at ? " unseen" : ""}`, "data-id": job.id },
@@ -292,10 +292,10 @@ function renderCompany(c) {
   if (!c) return void fill(root);
   const parts = companyParts(c);
   const goneKey = `${c.key}|gone`;
-  const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed or taken down (${parts.gone.length})`));
+  const gone = h("details", { class: "company-gone", open: companyOpened.has(goneKey) }, h("summary", {}, `Passed${parts.gone.some((job) => job.left_out) ? ", left out" : ""} or taken down (${parts.gone.length})`));
   const drawGone = () => { if (gone.open && gone.children.length === 1) gone.append(goneList()); };
   const goneList = () => h("ul", { class: "company-jobs" }, parts.gone.map((job) => companyJob(job, parts.gone.map((j) => j.id),
-    [job.status === "new" ? "Posting came down" : CLOSED_LABELS[job.status], shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
+    [job.status === "new" ? "Posting came down" : jobOutcome(job), shortDate(job.closed_out_at || job.posting_closed_at || job.status_changed_at), clip(closingNote(job), TABLE_REASON)])));
   gone.addEventListener("toggle", () => {
     if (gone.open) companyOpened.add(goneKey);
     else companyOpened.delete(goneKey);
@@ -313,7 +313,7 @@ function renderCompany(c) {
     companyPart(c, "play", "In play", parts.play, (job) => [job.status === "needs_fix" ? "Blocked by the fact check" : statusName(job.status),
       job.applied_at ? `applied ${shortDate(job.applied_at)}` : "", job.next_action ? clip(`next: ${job.next_action}${job.next_action_date ? `, ${shortDate(job.next_action_date)}` : ""}`, TABLE_REASON) : ""]),
     companyPart(c, "before", "Applied before", parts.before, (job) => [h("span", { class: "company-outcome" }, jobOutcome(job)), `applied ${shortDate(job.applied_at)}`,
-      job.interview_at ? "interviewed" : "", job.closed_out_at ? `closed ${shortDate(job.closed_out_at)}` : "", clip(closingNote(job), TABLE_REASON)]),
+      job.interview_at ? "interviewed" : "", job.closed_out_at && closedOn(job) ? `closed ${closedOn(job)}` : "", clip(closingNote(job), TABLE_REASON)]),
     parts.gone.length ? gone : null));
   markOpenJob();
 }
@@ -325,6 +325,7 @@ function renderCompany(c) {
 async function companySay(body, draft = "", saves = []) {
   const answer = await api("/api/company", body);
   forgetDraft(draft, saves);
+  SIGN_FORMS.forEach((name) => forgetFold(draft, name));
   await refresh();
   if (openJobId) await redrawKeeping(openJobId);
   return answer;
@@ -399,7 +400,10 @@ const companySignBoxes = (kind) => ({
   note: h("input", { placeholder: "Who, or what they said (optional)", "aria-label": "Note on the sign", maxlength: String(LIMITS.note) }),
 });
 
-// What you type is kept through a redraw, as the panel's other boxes are.
+// The form's folds, on the company's page and in a job's panel.
+const SIGN_FORMS = ["sign", "sign in a panel"];
+
+// What you type is kept through a redraw, as the panel's other boxes are, and the form stays open.
 function companySignForm(c, job) {
   const id = `company:${c.key}`;
   // The same first choice wherever the form is, since what's typed in one is in the other.
@@ -422,11 +426,12 @@ function companySignForm(c, job) {
   boxes.note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) add.click(); });
   const cancel = h("button", { class: "btn small", type: "button", onclick: () => {
     forgetDraft(id, Object.keys(boxes));
+    SIGN_FORMS.forEach((name) => forgetFold(id, name));
     const fresh = companySignForm(c, job);
     fold.replaceWith(fresh);
     fresh.querySelector("summary").focus();
   } }, "Cancel");
-  const fold = h("details", { class: "add-sign", open: begun }, h("summary", {}, c.signs.length ? "Add another sign" : "They're interested in me"),
+  const fold = keptFold(id, SIGN_FORMS[job ? 1 : 0], { class: "add-sign", open: begun }, c.signs.length ? "Add another sign" : "They're interested in me",
     h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note, h("div", { class: "row" }, add, cancel), error));
   return fold;
 }

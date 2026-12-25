@@ -1120,13 +1120,13 @@ class DiscoveryMatching(Discovery):
         new = self.conn.execute("SELECT * FROM jobs WHERE id != ?", (old,)).fetchone()
         self.assertEqual((new["source_id"], new["status"]), ("77", "new"))
 
-    def test_rescore_drops_only_untouched_postings_that_now_fail(self):
+    def test_rescore_leaves_out_only_untouched_postings_that_now_fail(self):
         stub_feed(None, [self.posting("1"), self.posting("2", title="Staff Embedded Engineer", desc="embedded c++ python robot firmware hardware two")])
         self.sweep()
         ids = {r["source_id"]: r["id"] for r in self.conn.execute("SELECT id, source_id FROM jobs")}
         store.set_status(self.conn, ids["2"], "applied")
         self.conn.execute("UPDATE jobs SET location = 'Berlin, Germany' WHERE id IN (?, ?)", (ids["1"], ids["2"]))
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0,
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0, "back": 0,
                                                                  "removed": ["Acme: Principal Firmware Engineer (location)"]})
         self.assertEqual(store.get_job(self.conn, ids["2"])["status"], "applied")
 
@@ -1137,7 +1137,7 @@ class DiscoveryMatching(Discovery):
         untitled = self.add(source_key="manual", source_id="m2", company="Initech", title="Test Technician", location="Madison, WI")
         sent = self.add(source_key="manual", source_id="m3", company="Initech", title="Firmware Lead", status="applied", score=0,
                         description="")
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "removed": []})
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "back": 0, "removed": []})
         row = store.get_job(self.conn, added)
         self.assertGreater(row["score"], 25)
         self.assertEqual((row["track"], row["location_kind"]), ("Embedded, controls and simulation", "elsewhere"))
@@ -1161,13 +1161,13 @@ class DiscoveryMatching(Discovery):
         result = discover.rescore(self.conn, self.cfg)
         self.assertEqual((result["kept"], result["dropped"], result["held"]), (0, 2, 1))
         self.assertEqual(store.get_job(self.conn, ids["1"])["status"], "new")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual([store.get_job(self.conn, ids[sid])["left_out"] for sid in ("1", "2", "3")], [None, "location", "location"])
         for field, value in (("notes", "Ask about the team"), ("next_action", "Read up on them"), ("priority", 1), ("fit", "good")):
             with self.subTest(field):
                 self.assertTrue(discover.acted_on(self.conn, {**dict(store.get_job(self.conn, ids["1"])), "id": -1, field: value}))
         self.assertFalse(discover.acted_on(self.conn, {**dict(store.get_job(self.conn, ids["1"])), "id": -1}))
 
-    def test_dropping_a_prospect_keeps_its_claude_runs_and_mail_warnings(self):
+    def test_leaving_out_a_prospect_keeps_its_claude_runs_and_mail_warnings(self):
         stub_feed(None, [self.posting("1")])
         self.sweep()
         job = self.conn.execute("SELECT id FROM jobs").fetchone()[0]
@@ -1175,8 +1175,8 @@ class DiscoveryMatching(Discovery):
         self.conn.execute("INSERT INTO mail_alerts (message_id, ts, job_id) VALUES ('m1', ?, ?)", (store.now(), job))
         self.conn.execute("UPDATE jobs SET location = 'Berlin, Germany'")
         self.assertEqual(discover.rescore(self.conn, self.cfg)["dropped"], 1)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*), MAX(job_id) FROM claude_runs").fetchone()[:], (1, None))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*), MAX(job_id) FROM mail_alerts").fetchone()[:], (1, None))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*), MAX(job_id) FROM claude_runs").fetchone()[:], (1, job))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*), MAX(job_id) FROM mail_alerts").fetchone()[:], (1, job))
 
 
 class ScoringVersion(Discovery):
@@ -1223,9 +1223,9 @@ class ScoringVersion(Discovery):
         discover.rescore(self.conn, self.cfg)
         self.assertEqual(store.scoring_version(self.conn), score.VERSION)
 
-    def test_summary_names_what_was_dropped(self):
+    def test_summary_names_what_was_left_out(self):
         said = discover.rescore_summary({"kept": 1, "dropped": 2, "held": 1, "removed": ["Acme: Lead (location)", "Acme: Head (score)"]})
-        self.assertEqual(said, "Scoring changed in this version, so 1 prospect got new scores. Dropped 2 prospects that no longer pass: "
+        self.assertEqual(said, "Scoring changed in this version, so 1 prospect got new scores. Left out 2 prospects that no longer pass: "
                                "Acme: Lead (location); Acme: Head (score). Kept 1 prospect you've acted on that no longer pass.")
         many = discover.rescore_summary({"kept": 0, "dropped": 3, "removed": ["a", "b", "c"]}, names=2)
         self.assertIn("a; b; 1 more.", many)
@@ -1381,20 +1381,20 @@ class Reposts(Discovery):
         self.assertEqual((stats["redated"], self.job()["redates"]), (1, 1))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'redated'").fetchone()[0], 1)
 
-    def test_a_posting_with_no_text_is_the_same_job_as_its_twin_with_none(self):
-        # With nothing to compare, the same company and title with the same (empty) opening text is one job.
+    def test_a_posting_with_no_text_is_never_the_same_job_as_its_twin_with_none(self):
+        # With nothing to compare, nothing says the same company and title is one job, and a wrong join can't be undone (#750).
         with mock.patch.object(sources, "greenhouse_detail", side_effect=lambda board, company, job_id: self.posting(job_id, desc="")):
             self.first_sweep(self.posting("1", desc=""))
             stub_feed(None, [self.posting("2", desc="")])
             stats = self.sweep()
-        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+        self.assertEqual((stats["new"], stats["reposted"]), (1, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 2)
 
-    def test_rescore_can_still_drop_a_job_with_listings(self):
+    def test_rescore_leaves_out_a_job_with_its_listings_kept(self):
         self.first_sweep(self.posting("1"))
         self.conn.execute("UPDATE jobs SET location = 'Berlin, Germany'")
         self.assertEqual(discover.rescore(self.conn, self.cfg)["dropped"], 1)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0], 1)
 
     def test_linked_application_gets_a_score_and_can_be_seen_reposting(self):
         job = self.add(source_key="seed", source_id="a", title="Principal Firmware Engineer", location="Madison, WI", status="ready", first_seen="2026-01-01T00:00:00+00:00")
@@ -1417,8 +1417,8 @@ class BoardHiccups(Discovery):
         sources.FEEDS["lever"] = lambda board, company: self.on_lever
         self.order = ["greenhouse:acme", "lever:acme"]
         # Boards are saved as they finish, so a test sets the order they finish in.
-        patcher = mock.patch.object(discover, "as_completed",
-                                    lambda futures: sorted(futures, key=lambda f: self.order.index(f.result()["source_key"])))
+        patcher = mock.patch.object(discover, "_as_read", lambda items, read, until: sorted(
+            map(read, items), key=lambda result: self.order.index(result["source_key"])))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1756,7 +1756,9 @@ class Promotion(unittest.TestCase):
     def test_each_list_counts_once_at_its_best_match(self):
         view = self.view(location="Eagleton | Hill Valley | Sunnydale")
         self.assertEqual(view["rank"], 70)
-        self.assertEqual(len(view["promoted"]), 3)
+        # It names the one whose points count (#864), here the first on the list of two with the most, both named by the
+        # posting. The rest are for Settings' counts.
+        self.assertEqual((view["promoted"], view["promoted_too"]), (["Hill Valley"], ["Eagleton", "Sunnydale"]))
         both = self.view(title="Robotics Lead, Medical Devices")
         self.assertEqual(both["rank"], 70)
 
@@ -2088,7 +2090,7 @@ class SweepRobustness(Discovery):
         def flaky(request, timeout=None):
             calls.append(1)
             raise ConnectionResetError("reset")
-        with mock.patch.object(sources.urllib.request, "urlopen", side_effect=flaky), mock.patch.object(sources.time, "sleep"):
+        with mock.patch.object(sources.net, "_open", side_effect=flaky), mock.patch.object(sources.time, "sleep"):
             with self.assertRaises(ConnectionResetError):
                 sources._request("https://x.test", retries=2)
         self.assertEqual(len(calls), 3)

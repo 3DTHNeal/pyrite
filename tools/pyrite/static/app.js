@@ -384,8 +384,10 @@ const HEARD_BACK = { reply: "responded", interview: "interviewing", offer: "offe
 // Where an action moves a job, when the page can tell before the server's next state: "" when it can't or it stays.
 function movesTo(job, body) {
   if (body.action === "status") return body.status;
-  if (body.action === "heard_back") return HEARD_BACK[body.kind] || "";
+  // Another reply on a job that heard back already leaves it where it is.
+  if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
+  if (body.action === "reopen" && job.status === "accepted") return "offer";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
 }
@@ -398,7 +400,36 @@ async function jobAction(id, body) {
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
+  else settleNow(id, body);
   return answer;
+}
+
+// What else the page can tell once the server has done it, with the job where it was: a draft kept as it is after a gap
+// you answered, and a note sent today, which answers a follow-up that was due and moves the reminder on, as
+// store.log_outreach does.
+function settleNow(id, body) {
+  const job = state && state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  if (body.action === "gap_seen") {
+    job.rework = null;
+    offTodo((o) => o.job_id === id && o.kind === "Rework");
+    for (const o of [...state.orders, ...(state.inbox || []).flatMap((group) => group.orders)]) {
+      if (o.job_id !== id || typeof o.rework !== "string") continue;
+      ["detail", "own"].forEach((words) => { if (o[words]) o[words] = o[words].replace(o.rework, "").trim(); });
+      o.rework = null;
+    }
+  } else if (body.action === "reached_out" && (!body.date || body.date === localToday()) && job.status === "applied"
+    && job.chase === "due" && job.next_action === "Follow up") {
+    Object.assign(job, { reached_out: true, chase: "", step_due: false, next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
+    offTodo((o) => o.job_id === id && o.kind === "Follow up");
+  } else return;
+  render();
+}
+
+// Takes items off To do, in the list and in the groups it's laid out in.
+function offTodo(gone) {
+  state.orders = state.orders.filter((o) => !gone(o));
+  if (state.inbox) state.inbox = state.inbox.map((group) => ({ ...group, orders: group.orders.filter((o) => !gone(o)) })).filter((group) => group.orders.length);
 }
 
 // I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
@@ -438,12 +469,22 @@ function askWhichSent(id, files, keptOn) {
 // The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
 const ACTIVE = ["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer"];
 
+// Each job as it was when you closed it here, by job.
+const wholeRows = new Map();
+
 // A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
 // it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
 // offer you take is the one the Offer page wraps up after. The next state brings the rest.
 function moveNow(id, status) {
   const job = state && state.jobs.find((j) => j.id === id);
   if (!job || job.status === status) return;
+  // The state has a closed job never sent as a short row, which no other view can draw (#801). Undo puts back the row it
+  // was here. One closed before the page loaded waits where it is for the next state.
+  if (job.short && ACTIVE.includes(status)) {
+    if (!wholeRows.has(id)) return;
+    delete job.short;
+    Object.assign(job, wholeRows.get(id));
+  } else if (!job.short && !ACTIVE.includes(status)) wholeRows.set(id, { ...job });
   const now = new Date().toISOString();
   const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
   const open = ACTIVE.includes(status);
@@ -455,13 +496,15 @@ function moveNow(id, status) {
   if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
   if (status === "interviewing") job.interview_at = job.interview_at || now;
   if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
-  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now,
-    follow_up_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now, chase: "",
+    step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
-  state.orders = state.orders.filter((item) => item.job_id !== id);
+  else if (state.taken === id) state.taken = null;
+  offTodo((item) => item.job_id === id);
   for (const stage of state.funnel) {
     const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;
     if (statuses) stage.count = state.jobs.filter((j) => statuses.includes(j.status)).length;
+    if (stage.stage === "Prospects" && state.stats) state.stats.to_triage = stage.count;  // The rail's.
   }
   render();
 }
@@ -607,9 +650,9 @@ function renderSweep() {
     // A save that widened a filter brings back what it now lets in, which this check read again.
     if (run.stats.read_untitled) parts.push(`${plural(run.stats.read_untitled, "posting")} left out before Pyrite kept titles ${run.stats.read_untitled === 1 ? "was" : "were"} read again, so today's filters judged ${run.stats.read_untitled === 1 ? "it" : "them"}.`);
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
-    // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
+    // A sweep after an update that changed scoring rescores prospects first. What that left out is named, and is under Closed.
     const r = run.stats.rescored;
-    if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} dropped: ${r.removed.join("; ")}` : ""}.`);
+    if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""}.`);
   } else {
     parts.push("The boards haven't been checked yet.");
   }
@@ -728,7 +771,7 @@ function drawBriefing() {
   // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
   // "nowJudged". It's in that line, since at the start of the next one it shows.
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
-  return fill($("briefing"), lost, h("details", { class: "stale-report" },
+  return refillFold($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
 }
@@ -737,10 +780,15 @@ function drawBriefing() {
 // the server's to check in turn, so closing the page doesn't stop it (#571).
 let recheckProgress = "";
 
-// How far a check of drafts has got, from this page, another one or lines added to facts.md in an editor, or "".
+// The runs that check drafts: Check all, and the one Pyrite starts by itself after an update to the check or lines added to
+// facts.md.
+const CHECKS = ["check", "recheck"];
+
+// How far a check of drafts has got, from this page, another one or by itself, or "".
 function checkingNow() {
-  const run = state && state.tasks && state.tasks.check;
-  if (!run || run.state !== "running") return recheckProgress;
+  const tasks = (state && state.tasks) || {};
+  const run = CHECKS.map((kind) => tasks[kind]).find((task) => task && task.state === "running");
+  if (!run) return recheckProgress;
   return run.detail.startsWith("Checking") ? run.detail : "Checking…";
 }
 
@@ -760,17 +808,20 @@ async function recheckAll(ids) {
 
 // What the last check of drafts came to, over the list its drafts are in or left, for as long as a run's result shows.
 function renderCheckSaid() {
-  const run = (state.tasks || {}).check;
-  const recent = run && run.finished_at && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
+  const tasks = state.tasks || {};
+  const ended = CHECKS.filter((kind) => tasks[kind] && tasks[kind].finished_at && tasks[kind].state !== "cleared");
+  const kind = ended.sort((a, b) => toDate(tasks[b].finished_at) - toDate(tasks[a].finished_at))[0];
+  const run = tasks[kind];
+  const recent = run && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
   $("check-said").hidden = !recent;
-  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid("check", run) : run.detail;
+  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid(kind, run) : run.detail;
 }
 
 // A draft flagged after you answered a gap it lists: keep it as it is.
 async function gapSeen(id, button) {
   button.disabled = true;
   try {
-    await api(`/api/job/${id}/action`, { action: "gap_seen" });
+    await jobAction(id, { action: "gap_seen" });
     await refresh();
   } catch (err) {
     button.disabled = false;
@@ -786,7 +837,7 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then strong fits before good and stretch, then priority.`;
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then postings that look live, then strong fits before good and stretch, then priority. One that's closed to where you live goes last.`;
 
 // How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
 function closeDeadline() {
@@ -845,6 +896,8 @@ async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
   // One to send asks you to read its draft, so it opens on that (#711).
   if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
+  // An interview with no day opens at the form that asks for it (#754).
+  if (o.focus === "round") return void await askRoundDay(o.job_id, sluiceIds, true);
   // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
   if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
@@ -853,6 +906,16 @@ async function openOrder(o, sluiceIds) {
     if (summary) {
       summary.scrollIntoView({ block: "start" });
       summary.focus();
+    }
+    return;
+  }
+  // A next step opens at its box, and an offer's answer day at the button that opens its terms (#754).
+  const sets = opened && { step: "#next-step input", terms: "#offer-terms button" }[o.focus];
+  if (sets) {
+    const box = $("drawer").querySelector(sets);
+    if (box) {
+      box.scrollIntoView({ block: "center" });
+      box.focus({ preventScroll: true });
     }
     return;
   }
@@ -882,7 +945,7 @@ async function openOrder(o, sluiceIds) {
 }
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
-const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || "", o.alert_id || "", o.tab || ""].join("|");
+const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|");
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -947,13 +1010,15 @@ function renderOrders() {
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
         h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
-          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
+          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null,
+          o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
-      o.mail_text ? mailFold(o.mail_text) : null,
+      o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
-      o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
+      (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
+        title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
@@ -1229,8 +1294,6 @@ function historyPills(job) {
 
 // A thing to settle before applying, as its short label. The job's panel has the whole reason.
 const blockerLabel = (job, blocker) => (job.blocker_labels || {})[blocker] || blocker;
-const blockerPill = (job) => ((job.blockers || []).length
-  ? pill("bad", "Check first", `From the notes, before you apply:\n- ${job.blockers.map((b) => blockerLabel(job, b)).join("\n- ")}`) : null);
 
 // Where your dealbreakers are set, as a link for a sentence.
 const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
@@ -1265,7 +1328,9 @@ function dealbreakerPill(job) {
     : pill("bad", "Dealbreaker", `Your dealbreakers keep the daily run from judging or tailoring it:\n${lines}\n\n${dealbreakerOverride(job)} overrides them.`);
 }
 
-const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
+// Red is for what Pyrite works out itself. What a draft's notes say to settle first is under Before you apply, not a tag
+// here: nearly every draft has something, and which of it is serious is yours to say (#868).
+const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), ...historyPills(job)].filter(Boolean);
 
 // What each number measures, said once for the card, its title and the job panel (#554).
 const SCORE_MEANS = "Score: how well the posting matches what you asked for in Roles you want, out of 100.";
@@ -1285,8 +1350,10 @@ const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of t
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
 
-// The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
-const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
+// The posting's own sentence behind a flag, quoted, or the place it gives for Outside your area. Nothing when it has none.
+const OUTSIDE = "Outside your area";
+const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”`
+  : flag === OUTSIDE && job.location ? `The posting gives its place as “${clip(job.location, CARD_REASON)}”.` : undefined);
 
 // A warning when it costs points or is a dealbreaker of yours, as the server says, or has no points to go by, as Outside
 // your area. One that adds is good news, and one at 0 is grey: it says something and leaves what to make of it to you.
@@ -1294,14 +1361,15 @@ function flagTone(job, flag) {
   const points = (job.flag_points || {})[flag] ?? 1;
   return points > 0 || (job.flag_warns || []).includes(flag) ? "warn" : points < 0 ? "good" : "muted";
 }
-const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+const flagPills = (job, flags = job.flags || []) => flags.map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+const outsidePills = (job) => flagPills(job, (job.flags || []).filter((flag) => flag === OUTSIDE));
 
 // What happens next to a job under Being tailored, in To do's words (#575). It's said once on its card, the column
 // counts its cards by it, and the stage's page goes by the same. A job past the next run's share waits for a later one,
 // and all of them are only in line when a run writes none. In the order the column counts them.
 const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Held back", "Left to you",
   "Stopped retrying", "Deadline passed"];
-const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", stuck: "Stopped retrying",
+const TAILOR_SKIPPED = { dealbreaker: "Held back", edited: "Left to you", build: "Left to you", check: "In line", stuck: "Stopped retrying",
   expired: "Deadline passed" };
 // What Tailor this one first is called on a job with no line to be first in: one your dealbreakers or its passed deadline
 // hold back, which it has written anyway. A panel's own record has no place in line, so it's read from the state's.
@@ -1323,6 +1391,10 @@ function tailorNextCounts(jobs) {
   const counts = TAILOR_NEXT.map((next) => [next, said.filter((one) => one === next).length]).filter(([, count]) => count);
   return counts.map(([next, count], i) => [i ? " · " : "", h("span", { class: "nowrap" }, `${next} ${count}`)]);
 }
+
+// A step whose day has come. The one an interview left behind on an application still unanswered is a follow-up again.
+const stepDuePill = (job) => (job.step_due
+  ? pill("warn", job.next_action === "Follow up" || (job.chase === "due" && job.round_step) ? "Follow up" : "Next step due", job.next_action || null) : null);
 
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
@@ -1346,8 +1418,9 @@ function cardMeta(job) {
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", job.changed_said));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${noLongerMatch(job.changed_after_sending)} the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
-  if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
-  if (job.quiet) meta.push(pill("warn", "Gone quiet"));
+  const due = stepDuePill(job);
+  if (due) meta.push(due);
+  if (job.chase === "quiet") meta.push(pill("warn", "Gone quiet"));
   if (job.reached_out && sent) meta.push(pill("info", "Reached out"));
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
@@ -1759,7 +1832,8 @@ function renderRadar() {
         h("td", {}, clamped(j.company)),
         // In a narrow frame the track, the signals and the age fold in under the title, so the pinned buttons never
         // cover them. Only one copy of each shows at a time.
-        h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.seen ? null : "You haven't opened this one yet" }, j.title),
+        h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.title }, j.title),
+          j.seen ? null : h("span", { class: "visually-hidden" }, "Not opened yet"),
           h("span", { class: "fold-track muted" }, [j.track, managesTag(j)].filter(Boolean).join(" · ")),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),
@@ -1882,11 +1956,16 @@ const CLOSED_LABELS = { accepted: "Accepted", rejected: "Rejected", ghosted: "Gh
 // Why a job closed, as noted when it did. A pass with no note of its own falls back to the fit reason, which is often why.
 const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.fit_reason || "" : "");
 
+// The day a job closed. An earlier application added with its outcome has only the day it was sent on record, and its
+// closing is stamped with that, so then it isn't known (interviews.closing_known).
+const closedOn = (job) => (job.closed_out_at && job.closed_out_at === job.applied_at ? "" : shortDate(job.closed_out_at || job.status_changed_at));
+
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
-  const rows = all.filter((j) => (!outcome || j.status === outcome)
+  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815).
+  const rows = all.filter((j) => (!outcome || (j.left_out ? "left_out" : j.status) === outcome)
     && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
@@ -1899,7 +1978,7 @@ function renderArchive() {
         h("td", { class: "nowrap" }, jobOutcome(j)), h("td", {}, clamped(j.company)),
         h("td", {}, h("button", { class: "linkish clamp", type: "button" }, j.title)),
         h("td", { class: "nowrap" }, j.applied_at ? shortDate(j.applied_at) : "No"),
-        h("td", { class: "nowrap" }, shortDate(j.closed_out_at || j.status_changed_at)),
+        h("td", { class: "nowrap" }, closedOn(j) || "Not known"),
         h("td", { title: note.length > TABLE_REASON ? note : null }, clip(note, TABLE_REASON)));
     })
       : h("tr", {}, emptyState("tarnished", all.length ? "None match." : "Nothing closed yet.", "td", { colspan: 6 }))));
@@ -2058,7 +2137,7 @@ const settingsStatusBoxes = {};
 
 const settingsLines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 const settingsNumber = (input) => (input.value.trim() === "" ? null : Number(input.value));
-const onRadar = (name) => (state ? state.jobs.filter((j) => j.status === "new" && j.promoted.includes(name)).length : 0);
+const onRadar = (name) => (state ? state.jobs.filter((j) => j.status === "new" && (j.promoted.includes(name) || (j.promoted_too || []).includes(name))).length : 0);
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -3037,6 +3116,7 @@ const RUNS = {
   tailor: { button: "run-tailor", idle: "Tailor these now", busy: "Tailoring…", name: "Tailoring batch" },
   // Check all has its button on To do and on Ready to send, which draw it themselves.
   check: { busy: "Checking your drafts…", name: "Check of your drafts" },
+  recheck: { busy: "Checking your drafts…", name: "Check of your ready drafts" },
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
@@ -3125,7 +3205,8 @@ function renderRuns() {
         : h("details", {}, h("summary", {}, "What the batch did"), h("p", {}, task.problem.detail)));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
-      if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
+      // One with no problem is a run that a copy of the database, put back, was made during (#798): nothing to say.
+      if (task.problem && Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
         lines.push(h("span", {}, `${run.name} stopped ${ago(ended)} for a change to profile/ you said was yours.`));
       }
     } else if (Date.now() - toDate(ended).getTime() < RUN_RESULT_SHOWN_FOR) {
@@ -3349,9 +3430,9 @@ function runEnded(kind, task, focusWas) {
     return;
   }
   if (task.state !== "done") return;
-  if (kind === "check") {
+  if (CHECKS.includes(kind)) {
     // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
-    if ($("view-todo").hidden) toast(task.detail);
+    if ($("view-todo").hidden) toastInTurn(task.detail);
     else announce(task.detail);
     return;
   }
@@ -3361,7 +3442,7 @@ function runEnded(kind, task, focusWas) {
   else {
     const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
     announce(said || `${run.name} finished: ${task.detail}`);
-    if (said) toast(said, null, false);
+    if (said) toastInTurn(said, false);
   }
   if (!focusWas) return;
   const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
@@ -3419,7 +3500,34 @@ function focusWhenDrawn(selector, ms = 15000) {
   setTimeout(look, 0);
 }
 
-function render() {
+// Whether a refresh the page made by itself left a view as it was, for you to finish with it.
+let drawOwed = false;
+let pressing = false;  // Whether the mouse, or a finger, is down.
+
+// The view on show while text on it is selected, or something in it is being pressed: drawn again, it would drop the
+// selection, or lose the press.
+function viewInHand() {
+  const view = document.querySelector(".view:not([hidden])");
+  const picked = document.getSelection();
+  return view && (pressing || (picked && !picked.isCollapsed && picked.getRangeAt(0).intersectsNode(view))) ? view.id : "";
+}
+
+function drawIfOwed() {
+  if (drawOwed && !viewInHand()) render();
+}
+document.addEventListener("selectionchange", drawIfOwed);
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+// Once its click has been, which comes right after.
+["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(() => {
+  pressing = false;
+  drawIfOwed();
+}), true));
+
+// `byItself` is for a refresh nobody pressed for, which waits for the view in your hands. The rest of the page is drawn.
+function render(byItself = false) {
+  const inHand = byItself ? viewInHand() : "";
+  drawOwed = Boolean(inHand);
+  const draw = (view, ...parts) => { if (view !== inHand) parts.forEach((part) => part()); };
   const focusWas = focusAtRun();
   $("demo-tag").hidden = !state.demo;
   renderLetterKeys();
@@ -3431,16 +3539,14 @@ function render() {
   renderHealth();
   renderSpendWeek();
   renderStatus();
-  renderKpis();
-  renderCheckSaid();
-  renderOrders();
+  draw("view-todo", renderKpis, renderCheckSaid, renderOrders);
   renderRail();
-  renderBoard();
-  renderStage();
-  renderRadar();
-  renderCompanies();
-  renderArchive();
-  renderSources();
+  draw("view-pipeline", renderBoard);
+  draw("view-stage", renderStage);
+  draw("view-radar", renderRadar);
+  draw("view-companies", renderCompanies);
+  draw("view-archive", renderArchive);
+  draw("view-sources", renderSources);
   sayWhatEnded(focusWas);
 }
 
@@ -3459,15 +3565,40 @@ function renderTitle() {
 // latest, which takes several seconds after a restart. Without storage the page waits for the server, as it always did.
 const LAST_STATE = "pyrite.last-state";
 
+// The jobs with each field's name written once and not again in every row, which is over half of what they take. A few
+// thousand fit in the 5 million characters a browser keeps for a page (#801). Rows are packed with those of the same fields.
+function packJobs(jobs) {
+  const shapes = new Map();
+  const rows = jobs.map((job) => {
+    const keys = Object.keys(job);
+    const name = keys.join();
+    if (!shapes.has(name)) shapes.set(name, { at: shapes.size, keys });
+    return [shapes.get(name).at, ...Object.values(job)];
+  });
+  return { shapes: [...shapes.values()].map((shape) => shape.keys), rows };
+}
+
+const unpackJobs = ({ shapes, rows }) => rows.map(([at, ...values]) => Object.fromEntries(shapes[at].map((key, i) => [key, values[i]])));
+
 function keepState() {
   try {
-    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state }));
-  } catch (err) { /* Full or turned off: the next load waits for the server instead. */ }
+    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
+  } catch (err) {
+    // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
+    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+  }
+}
+
+function keptState() {
+  const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+  // One an older Pyrite kept has its jobs as they came.
+  if (kept && kept.state && kept.state.jobs && kept.state.jobs.rows) kept.state.jobs = unpackJobs(kept.state.jobs);
+  return kept;
 }
 
 function showKept() {
   try {
-    const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+    const kept = keptState();
     if (!kept || !kept.state || !kept.at) return;
     state = kept.state;
     keptAt = kept.at;
@@ -3510,19 +3641,23 @@ function followRestart(fresh) {
   return true;
 }
 
-async function refresh() {
+let shownPutBack = false;
+
+async function refresh(byItself = false) {
   const asked = ++stateAsked;
   const changes = changesMade;
+  stateSkipped = false;
   try {
     const fresh = await api("/api/state");
     // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
     // is on its way. Either says what was there before.
     if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
+    if (changes < changesMade && refreshComing) return void (stateSkipped = true);
     stateDrawn = asked;
     state = fresh;
     keptAt = null;
     if (followRestart(state)) return;
-    render();
+    render(byItself);
     keepState();
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
@@ -3533,6 +3668,11 @@ async function refresh() {
     renderStatus(said);
     // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
     if (err.data && err.data.newer) checkUpdate();
+    // With nothing to draw until a copy of the database is put back, the page opens where that's done, once (#797).
+    if (err.data && err.data.put_back && (!state || keptAt) && !shownPutBack) {
+      shownPutBack = true;
+      location.hash = "#profile/workspace";
+    }
   }
 }
 
@@ -3540,16 +3680,18 @@ async function refresh() {
 // its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
 // assay passed a draft that was blocked by then.
 async function look() {
-  await refresh();
+  await refresh(true);
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
   // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
-  if (job && (panelSays(job) !== panelDrawn.says || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
+  if (job && (panelMoved(job) || (focusOnOpen && focusOnOpen.id === id))) await redrawKeeping(id);
 }
 
 // What the open panel was drawn with, kept by openJob().
 let panelDrawn = { says: "", verdict: "" };
 const panelSays = (job) => JSON.stringify([job.status, job.verdict || "", job.changed_since_check || []]);
+// A short row says only where its job stands (#801).
+const panelMoved = (job) => (job.short ? JSON.parse(panelDrawn.says || "[]")[0] !== job.status : panelSays(job) !== panelDrawn.says);
 
 // ---- Job drawer ----
 
@@ -3636,14 +3778,49 @@ function forgetDraft(id, fields) {
   if (!Object.keys(draft).length) drafts.delete(id);
 }
 
-// `saves` names the draft fields this action stores, which are dropped once it succeeds.
-async function act(id, body, saves = []) {
-  await holdButtons($("drawer"), async () => {
+// `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
+// as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
+async function act(id, body, saves = [], shown = null) {
+  await thenRefresh(() => holdButtons($("drawer"), async () => {
     await jobAction(id, body);
     forgetDraft(id, saves);
-    await refresh();
-    await openJob(id);
-  });
+    const drawn = await openJob(id);
+    if (shown && drawn) shown();
+    return true;
+  }));
+}
+
+// Does `work`, which saves something, draws the panel with it and answers whether it did, then reads the state again. One
+// asked for before the save that comes in while the panel is still on its way is left out: it would put back a posting
+// you've just passed on, until the next one.
+let refreshComing = 0;
+let stateSkipped = false;
+async function thenRefresh(work) {
+  refreshComing += 1;
+  let done = false;
+  try {
+    done = await work();
+  } finally {
+    refreshComing -= 1;
+    if (!done && stateSkipped) refresh();
+  }
+  if (done) await refreshBehind();
+}
+
+// What a job's panel takes from the page's state and not from the job's own answer.
+function panelLeansOn(id) {
+  const job = state.jobs.find((j) => j.id === id);
+  return job ? JSON.stringify([firstInLine(job), job.queue_skip, state.taken, fromEmployer(job).length]) : "";
+}
+
+// Reads the state again behind a panel already drawn, which is drawn again only where that says something else now, such
+// as the job's place in line.
+async function refreshBehind() {
+  const id = openJobId;
+  const was = id && panelLeansOn(id);
+  await refresh();
+  const job = id && openJobId === id && state.jobs.find((j) => j.id === id);
+  if (job && (panelMoved(job) || panelLeansOn(id) !== was)) await redrawKeeping(id);
 }
 
 async function dismissAlert(id) {
@@ -3726,7 +3903,7 @@ async function recheck(job) {
 // A check's end, shown for a moment and said once.
 function sayChecked(said) {
   announce(said);
-  toast(said, null, false);
+  toastInTurn(said, false);
 }
 
 // What a check found, for a job that was at `was` before it, read from its own record, which has the verdict's box.
@@ -4031,26 +4208,46 @@ function actionButtons(job, noteEl) {
       return [state.taken && state.taken !== job.id ? null
         : h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
         button("Withdraw or decline", status("withdrawn"))].filter(Boolean);
-    default:
-      return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
+    default: {
+      const back = job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary");
+      // Nobody passed on it, so what the button does needs saying (#815).
+      if (job.can_unpass && job.left_out) back.title = "Puts it back and keeps it there, whatever your filters say.";
+      return [back];
+    }
   }
 }
 
 // Every status button but Pass, which has its own, offers Undo for ten seconds after, as Pass does.
 async function moveWithUndo(job, body) {
+  const asks = asksRoundDay(body);
+  if (asks) askRoundNext(job.id);
+  let told = false;
+  const tell = (now) => {
+    told = true;
+    if (!now) return;
+    const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
+      : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+    toast(said, () => undoMove(job.id));
+  };
   try {
-    await act(job.id, body, ["update"]);
+    // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
+    await act(job.id, body, ["update"], () => { if (openJobId === job.id) tell(JSON.parse(panelDrawn.says || "[]")[0]); });
   } catch (err) {
+    if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
     if (openJobId !== job.id) return void toast(`${job.company}: ${err.message}`);
     panelRefused("That didn't go through", err.message);
     return;
   }
-  const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
-  if (!now) return;
-  const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
-    : `${job.company}: ${job.title} is now ${statusName(now)}.`;
-  toast(said, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+  if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
+}
+
+// Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
+async function undoMove(id) {
+  await api(`/api/job/${id}/action`, { action: "undo" });
+  if (roundAsked !== id) return;
+  roundAsked = null;
+  forgetDraft(id, ROUND_BOXES);
 }
 
 // After a refusal since the page was behind, such as a draft blocked meanwhile: what it's behind on, on the page and in
@@ -4087,9 +4284,10 @@ async function removeJob(job) {
   toast(`Removed ${job.company}: ${job.title}.`);
 }
 
-// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out.
-const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
-  ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
+// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out. One
+// you've sent has the day it went as well (#770).
+const EDIT_FIELDS = [["applied_on", "Applied on", "date"], ["company", "Company", "input"], ["title", "Title", "input"],
+  ["location", "Location", "input"], ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
 
 // What's typed in it is kept as a note's is, so the panel drawn again, as Save notes does, or opened again has it (#783).
 const editDrafts = EDIT_FIELDS.map(([key]) => `edit-${key}`);
@@ -4098,12 +4296,13 @@ const editBegun = (id) => editDrafts.some((field) => field in (drafts.get(id) ||
 function showEditForm(job, again = false) {
   const box = $("drawer").querySelector(".edit-form");
   if (!box) return;
-  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable)
-    || (key === "description" && job.text_editable);
+  const allowed = (key) => (key === "applied_on" ? Boolean(job.applied_at) : job.added_by_you || key === "closes_on"
+    || (key === "comp" && job.pay_editable) || (key === "description" && job.text_editable));
   const inputs = {};
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
     const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
+    if (key === "applied_on") el.max = localToday();
     el.value = value;  // As the box holds it, which may differ from the job's own, as line endings do.
     const held = el.value;
     keepDraft(job.id, `edit-${key}`, el, held);
@@ -4125,18 +4324,22 @@ function showEditForm(job, again = false) {
       return;
     }
     error.textContent = "";
+    const early = changed.applied_on && (job.sent_files || []).length ? beforeFound(job, changed.applied_on) : "";
+    if (early && !window.confirm(early)) return;
     // Each field as the edit of it began, so a change another tab saved since isn't silently replaced.
     const was = Object.fromEntries(Object.keys(changed).map((key) => {
       const base = draftBase(job.id, `edit-${key}`, inputs[key].value);
       return [key, base === inputs[key].value ? inputs[key].saved : base];
     }));
     try {
-      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was }, editDrafts));
+      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was, ...(early ? { anyway: true } : {}) }, editDrafts));
     } catch (err) {
       error.textContent = err.message;
+      return;
     }
+    if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, () => undoMove(job.id));
   };
-  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
+  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : job.applied_at ? "Edit this application" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
     h("div", { class: "stack" }, fields, gone),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
@@ -4213,7 +4416,7 @@ function appliedQuestion(job) {
   const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
     ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : " today"}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named
@@ -4224,8 +4427,43 @@ function appliedAction(job, note) {
   return { action: "status", status: "applied", note, ...(job.verdict === undefined ? {} : { verdict: job.verdict }), ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
 }
 
-function confirmApplied(job, note) {
-  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, appliedAction(job, note));
+// What to ask before a day from before the posting was found, when there was no draft yet, or "" (#770).
+function beforeFound(job, day) {
+  const found = toDate(job.first_seen);
+  return toDate(day) >= new Date(found.getFullYear(), found.getMonth(), found.getDate()) ? ""
+    : `Pyrite found this posting on ${shortDate(job.first_seen)}. Record that you applied on ${shortDate(day)} anyway?`;
+}
+
+// Asks it, with the day it went filled in: today, or the day of a copy kept in sent/ (#770). Answers what the day adds to
+// the action, which is nothing while it's left as it was, or null for Cancel.
+function askApplied(job) {
+  const start = job.kept_on || localToday();
+  return new Promise((done) => {
+    let answer = null;
+    const day = h("input", { type: "date", max: localToday(), value: start, required: true });
+    const record = (e) => {
+      e.preventDefault();
+      const early = beforeFound(job, day.value);
+      if (early && !window.confirm(early)) return;
+      answer = day.value === start ? {} : { date: day.value, ...(early ? { anyway: true } : {}) };
+      box.close();
+    };
+    const form = h("form", {},
+      h("div", { id: "applied-question" }, appliedQuestion(job).split("\n\n").map((said) => h("p", {}, said))),
+      h("label", {}, "Applied on", day),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", autofocus: true }, "Record it"),
+        h("button", { class: "btn", type: "button", onclick: () => box.close() }, "Cancel")));
+    form.addEventListener("submit", record);
+    const box = h("dialog", { class: "dialog applied-question", "aria-label": "I applied", "aria-describedby": "applied-question" }, form);
+    box.addEventListener("close", () => { box.remove(); done(answer); });
+    document.body.append(box);
+    box.showModal();
+  });
+}
+
+async function confirmApplied(job, note) {
+  const day = await askApplied(job);
+  if (day) moveWithUndo(job, { ...appliedAction(job, note), ...day });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -4265,6 +4503,7 @@ function toast(text, undo, heard = true) {
     }
     await refresh();
     if (openJobId) await openJob(openJobId);
+    if (box.hidden) toastDone();
     announce(`Undone: ${text}`);
     const title = openJobId ? $("drawer").querySelector(".drawer-title h2") : null;
     if (title) {
@@ -4276,7 +4515,23 @@ function toast(text, undo, heard = true) {
   toastClear();
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
+  toastTimer = setTimeout(toastDone, 10000);
+}
+
+// What a run said when it ended while a message with Undo was on show, in order.
+const toastsWaiting = [];
+
+function toastDone() {
+  $("toast").hidden = true;
+  if (toastsWaiting.length) toast(...toastsWaiting.shift());
+}
+
+// A message nobody just pressed for, such as a run's end. It never takes the place of one with Undo, which has its whole
+// ten seconds: it shows once that one goes.
+function toastInTurn(text, heard = true) {
+  const box = $("toast");
+  if (!box.hidden && box.querySelector("button")) toastsWaiting.push([text, null, heard]);
+  else toast(text, null, heard);
 }
 
 // ---- Saying what finished, for a screen reader (#576, #577, #578) ----
@@ -4313,20 +4568,50 @@ function nextInList(id) {
   return at < 0 ? null : nav[at + 1] ?? nav[at - 1] ?? null;
 }
 
+// ---- One press, one thing ----
+// What a press takes off a list has something else in its place before a double-click's second click comes, which would
+// act on a job nobody read. So a click that follows another in the same spot counts only on what that one was on, whatever
+// the page has drawn there since. The panel's Previous and Next are the exception: they're for stepping quickly. And Enter
+// held down on a button presses it once.
+let pressedOn = null;  // What the first of a run of clicks was on, once it has clicked.
+
+function pressable(el) {
+  const on = el.closest("button, a, summary, label, input, select, textarea, tr") || el;
+  // A label's click is its box's too.
+  return on.closest("label") || (on.labels && on.labels[0]) || on;
+}
+
+document.addEventListener("mousedown", (e) => { if (e.detail < 2) pressedOn = null; }, true);
+document.addEventListener("click", (e) => {
+  const on = pressable(e.target);
+  if (e.detail > 1 && pressedOn && on !== pressedOn && !on.closest("#drawer .nav")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  } else pressedOn = on;
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.repeat && e.key === "Enter" && e.target.closest("button, a, summary")) e.preventDefault();
+}, true);
+
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
-async function triage(job, action, fromPanel, note = "") {
+// `left` is called as soon as the job has moved, for a page whose place it was in.
+async function triage(job, action, fromPanel, note = "", left = null) {
   if (triaging.has(job.id)) return;
   triaging.add(job.id);
-  try {
-    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note));
-  } finally {
-    triaging.delete(job.id);
-  }
+  await thenRefresh(async () => {
+    try {
+      return await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
+    } finally {
+      triaging.delete(job.id);
+    }
+  });
 }
 
-async function triageNow(job, action, fromPanel, note) {
+// Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
+
+async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
   const next = fromPanel && navAdvance ? nextInList(job.id) : null;
   // Where Undo puts it back to at once, as the server does.
@@ -4335,7 +4620,7 @@ async function triageNow(job, action, fromPanel, note) {
     await jobAction(job.id, body);
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
-    return;
+    return false;
   }
   forgetDraft(job.id, ["update"]);
   if (action === "pass") {
@@ -4348,14 +4633,15 @@ async function triageNow(job, action, fromPanel, note) {
     toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
       ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
   }
+  if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
-  await refresh();
-  if (!fromPanel) return;
+  if (!fromPanel) return true;
   // From Prospects or To do it moves on, since triage is what those lists are for. Anywhere else, such as the
   // Pipeline, the panel stays on this job and shows where it went.
   if (!navAdvance) await openJob(job.id);
   else if (next) await openJob(next);
   else closeDrawer();
+  return true;
 }
 
 // What could stop this application, gathered where you can't miss it: the deadline, what the posting says that you've said
@@ -4430,7 +4716,7 @@ function offerTermsBlock(job) {
   const label = job.status === "offer" ? (rows.length ? "Change them on the Offer page" : "Write them down on the Offer page")
     : job.status === "accepted" && state.taken === job.id ? "Open the Offer page" : "";
   const go = label ? h("button", { class: "btn", type: "button", onclick: () => { closeDrawer(); showTab("pipeline/offer"); } }, label) : null;
-  return h("div", {}, h("h3", {}, job.status === "accepted" ? "The offer you took" : "The offer"),
+  return h("div", { id: "offer-terms" }, h("h3", {}, job.status === "accepted" ? "The offer you took" : "The offer"),
     rows.length ? h("dl", { class: "facts" }, rows.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))
       : h("p", { class: "muted" }, "Its terms aren't written down yet: the base pay, any bonus and equity, the start date and when they need an answer."),
     go ? h("div", { class: "row" }, go) : null);
@@ -4517,19 +4803,25 @@ function applyRow(job, href, rest = true) {
 }
 
 // Where Documents ends a draft to send: what To do's Send asks for once it's read (#728), with Overview's buttons. All are
-// plain, so I applied stays the one gold button.
+// plain, so I applied stays the one gold button. What a stretch lacks and the list to go through come first, since most
+// sends never open Overview (#773).
 function sendBlock(job, href) {
   const text = job.draft_text || {};
   if (job.status !== "ready" || job.refreshing || job.posting_closed_at || (job.changed_since_check || []).length
     || !(text.resume || text.letter) || (editingDrafts.has(job.id) && job.can_edit)) return null;
   const buttons = applyRow(job, href, false);
-  if (!buttons.querySelector("a")) return null;
-  return h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
-    h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
+  const advice = job.stretch_advice;
+  return h("div", { class: "stack" },
+    advice && (advice.gap || advice.unsupported.length) ? h("div", { class: "stretch-advice" }, stretchGap(advice)) : null,
+    beforeSendBlock(job),
+    buttons.querySelector("a") ? h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
+      h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything.")) : null);
 }
 
-// The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
+// The folds you've opened or shut, by job, or whatever else they're about, and name, so the page drawn again has them as
+// you left them.
 const foldsMoved = new Map();
+const forgetFold = (id, name) => foldsMoved.delete(`${id} ${name}`);
 function keptFold(id, name, props, label, ...children) {
   const { open = false, ...attrs } = props;
   const key = `${id} ${name}`;
@@ -4582,20 +4874,26 @@ function rankBlock(job) {
 const HELD_SAID = { gap: "about the gap", worth: "about whether it's worth the try" };
 const heldSaid = (held) => (held || []).map((name) => HELD_SAID[name]).filter(Boolean).join(" and ") || "about the gap";
 
+const quotedFact = (line) => `“${line}”`;
+
 function stretchBlock(job) {
   const advice = job.stretch_advice;
   if (!advice) return null;
-  const quote = (line) => `“${line}”`;
-  return h("div", { class: "stretch-advice" }, h("h3", {}, "What this stretch is missing"),
-    advice.gap ? h("p", {}, advice.gap) : null,
-    advice.unsupported.length ? h("p", {}, h("strong", {}, "Your fact bank lists it as unsupported"),
-      `: ${advice.unsupported.map(quote).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null,
+  return h("div", { class: "stretch-advice" }, stretchGap(advice),
     advice.lead_with.length ? h("div", {}, h("p", {}, h("strong", {}, "Lines of your fact bank to lead with"), ", word for word:"),
-      h("ul", {}, advice.lead_with.map((line) => h("li", {}, quote(line))))) : null,
+      h("ul", {}, advice.lead_with.map((line) => h("li", {}, quotedFact(line))))) : null,
     advice.worth && NOT_SENT.includes(job.status) ? h("p", {}, h("strong", {}, "Worth the try?"), ` ${advice.worth}`) : null,
     h("p", { class: "muted" }, "From Claude's judging run. The quoted lines are in your fact bank as written, and anything "
       + "Claude wrote here passed the same fact checks as a draft." + (advice.held_back
       ? ` What it wrote ${heldSaid(advice.held)} didn't pass them, so it isn't shown.` : "")));
+}
+
+// What a stretch lacks and what not to claim, on Overview and where Documents ends (#773).
+function stretchGap(advice) {
+  return [h("h3", {}, "What this stretch is missing"),
+    advice.gap ? h("p", {}, advice.gap) : null,
+    advice.unsupported.length ? h("p", {}, h("strong", {}, "Your fact bank lists it as unsupported"),
+      `: ${advice.unsupported.map(quotedFact).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null];
 }
 
 function beforeSendBlock(job) {
@@ -4621,9 +4919,9 @@ function navBar(id) {
 const MAIL_TEXT_NOTE = "The start of the email, as plain text. Links show only the site they go to, and can't be opened from here.";
 const mailText = (text) => h("blockquote", { class: "mail-text" }, text);
 
-// Folded in the to-do list, so the list stays short until you want to read one.
-function mailFold(text) {
-  return h("details", { class: "mail-fold" }, h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+// Folded in the to-do list, so the list stays short until you want to read one. `key` is its item's.
+function mailFold(key, text) {
+  return keptFold(key, "mail", { class: "mail-fold" }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
 }
 
 // What a possible reply looks like, from plain rules on its subject and text. A receipt is left out before it gets here.
@@ -4641,17 +4939,26 @@ function replyDetailShown(line) {
   return found[1] + when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
 }
 
+// Dismiss settles only the message shown, which it names, so the next one then shows (#861).
+const dismissReply = (job) => ({ action: "dismiss_reply", reply: job.possible_reply.detail });
+
 function replyBlock(job) {
   const reply = job.possible_reply;
   if (!reply) return null;
-  const more = reply.count > 1 ? ` This is the latest of ${reply.count} messages: the timeline has the rest.` : "";
+  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
-  // The one step the text points to, beside Dismiss. The status buttons below still offer every other.
-  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing"].includes(job.status) 
-    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn")]
-    : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
+  // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
+  // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
+  // may come in words that get no label (#846).
+  const ghosted = job.status === "ghosted";
+  const either = ghosted || !reply.kind && reply.interviewed && ["applied", "responded", "interviewing"].includes(job.status);
+  const quick = reply.kind === "rejection" && ["applied", "responded", "interviewing", "ghosted"].includes(job.status)
+    ? [log("Log the rejection", "rejected"), log(ENCOURAGED_LABEL, "rejected", { encouraged: true }, "btn"),
+      ghosted ? log("Log the reply", "reply", {}, "btn") : null]
+    : either ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
+      : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
@@ -4659,7 +4966,7 @@ function replyBlock(job) {
     h("p", {}, `An automatic match on the sender and company${looks ? ", and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `Read the email, then update the status if it's real.${more}`),
     h("div", { class: "row reply-actions" }, quick, h("button", { class: "btn", type: "button",
-      onclick: () => tryAct(job.id, { action: "dismiss_reply" }) }, "Dismiss")));
+      onclick: () => tryAct(job.id, dismissReply(job)) }, "Dismiss")));
 }
 
 // Each number and term a finding lists, with the line of the draft it's on, as a quoted claim already shows its own
@@ -5006,8 +5313,9 @@ function othersChecked(rechecked) {
   if (!rechecked || !rechecked.checked) return "";
   const dropped = (rechecked.dropped || []).length;
   const checked = rechecked.checked === 1 ? "Your other ready draft was checked again with it too" : `Your other ${rechecked.checked} ready drafts were checked again with it too`;
-  if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.`;
-  return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.`;
+  const rest = rechecked.left ? ` ${rechecked.left} more ${rechecked.left === 1 ? "follows" : "follow"}.` : "";
+  if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.${rest}`;
+  return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.${rest}`;
 }
 
 // A box focus goes to when a check ends: a group named by its first line, so a screen reader says what it is. The result
@@ -5649,7 +5957,7 @@ async function watchRefresh(id) {
   try {
     const job = await api(`/api/job/${id}`);
     if (!working(job)) {
-      await refresh();
+      await refresh(true);
       if (openJobId === id) await openJob(id);
       return;
     }
@@ -5742,6 +6050,7 @@ let panelAsked = 0;
 // machine it opened the panel again, and took the address with it.
 async function openJob(id, list, advance = false, still = () => true) {
   const again = openJobId === id;
+  if (roundAsked !== id) roundAsked = null;
   if (!again) panelAsked += 1;
   const asked = panelAsked;
   const dropped = () => asked !== panelAsked || (again && openJobId !== id);
@@ -5795,8 +6104,8 @@ async function openJob(id, list, advance = false, still = () => true) {
   const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
-  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : statusName(job.status);
-  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : jobStatus(job);
+  const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
     ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
@@ -5829,7 +6138,7 @@ async function openJob(id, list, advance = false, still = () => true) {
       stretchBlock(job),
       rankBlock(job),
       job.employer ? companyInterest(job.employer, job) : null,
-      h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+      h("div", { id: "next-step" }, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
@@ -5872,7 +6181,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     ],
     activity: [
       h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+        h("time", {}, eventWhen(e, dayCounts)), eventName(e), e.detail ? h("span", { class: "detail" }, ["reply_detected", "reply_dismissed"].includes(e.kind) ? replyDetailShown(e.detail) : e.detail) : null)))),
     ],
   };
 
@@ -5986,8 +6295,28 @@ function roundMover(job, r) {
   return { button, form };
 }
 
+// The job whose Add a round form is open to ask its interview's day: Interview was just logged, or To do's Set a day
+// opened it. The move is on record already, so Not yet, or closing the panel, only puts the question away (#867).
+let roundAsked = null;
+const ROUND_BOXES = ["roundDay", "roundTime", "roundKind", "roundWho"];
+const asksRoundDay = (body) => body.action === "heard_back" && body.kind === "interview";
+
+// The panel asks it the next time it draws this job, on Overview, where the form is.
+function askRoundNext(id) {
+  roundAsked = id;
+  drawerTab = "overview";
+  focusOnOpen = { id, selector: ".add-round input[type=date]" };
+}
+
+async function askRoundDay(id, list, advance) {
+  askRoundNext(id);
+  return openJob(id, list, advance);
+}
+
 function roundsBlock(job) {
   if (!job.applied_at) return null;
+  // Another answer since, such as Rejected, here or in another tab, puts the question away.
+  const asked = roundAsked === job.id && job.status === "interviewing";
   const kinds = job.round_kinds || {};
   const list = (job.rounds || []).map((r) => {
     const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
@@ -5998,7 +6327,7 @@ function roundsBlock(job) {
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     const { button: move, form: mover } = roundMover(job, r);
-    return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
+    return h("li", { class: "round", "data-round": r.id, "data-undone-with-move": r.id === job.undo_takes_round ? "yes" : null, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
@@ -6013,8 +6342,9 @@ function roundsBlock(job) {
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
   const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
   const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
+  if (asked) kind.value = "other";  // Not said yet, so it isn't put down as the first kind on the list.
   const roundError = h("p", { class: "error", role: "alert" });
-  const boxes = { roundDay: day, roundTime: time, roundKind: kind, roundWho: who };
+  const boxes = Object.fromEntries(ROUND_BOXES.map((field, i) => [field, [day, time, kind, who][i]]));
   const begun = keepForm(job.id, boxes);
   // A day box left empty, or holding a part of a date, gives no value: said in the box's own terms, with focus on it,
   // rather than as the server's YYYY-MM-DD (#577). Once added, the new round is said and takes focus.
@@ -6030,9 +6360,11 @@ function roundsBlock(job) {
       const [, number] = field.match(/^round(\d+)/) || [];
       return number && !had.has(Number(number));
     }));
+    roundAsked = null;
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
     if (!added) {
+      if (asked) roundAsked = job.id;
       $("drawer").querySelector(".add-round input[type=date]")?.focus();
       return;
     }
@@ -6040,14 +6372,26 @@ function roundsBlock(job) {
     if (!round) return;
     round.scrollIntoView({ block: "nearest" });
     round.focus();
-    announce(`Round added: ${[...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ")}.`);
+    const said = [...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ");
+    // Given right after Interview, it's part of that move, which Undo takes back whole, so both are named.
+    if (round.dataset.undoneWithMove) toast(`${job.company}: moved to ${statusName("interviewing")} and added ${said}.`, () => undoMove(job.id));
+    announce(`Round added: ${said}.`);
   };
+  const usual = "The next one becomes the next step, unless you wrote your own.";
+  const hint = h("p", { class: "muted" }, asked ? "When is it? Only the day is needed." : usual);
+  const notYet = asked ? h("button", { class: "btn small", type: "button", onclick: () => {
+    roundAsked = null;
+    forgetDraft(job.id, ROUND_BOXES);
+    [day.value, time.value, kind.selectedIndex, who.value] = ["", "", 0, ""];
+    [hint.textContent, roundError.textContent, notYet.hidden, adding.open] = [usual, "", true, false];
+    adding.querySelector("summary").focus();
+  } }, "Not yet") : null;
+  const adding = h("details", { class: "add-round", "aria-label": "Add a round", open: begun || asked }, h("summary", {}, "Add a round"),
+    h("div", { class: "stack" }, hint, h("div", { class: "row" }, day, time, kind), who,
+      h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round"), notYet), roundError));
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next one becomes the next step, unless you wrote your own."),
-        h("div", { class: "row" }, day, time, kind), who,
-        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
+    adding);
 }
 
 function peopleBlock(job) {
@@ -6176,7 +6520,7 @@ function drawerKeys(e) {
     e.preventDefault();
     return;
   }
-  if (key !== "p" && key !== "t") return;
+  if ((key !== "p" && key !== "t") || e.repeat) return;
   const job = state.jobs.find((j) => j.id === openJobId);
   // Only before anything is written: a ready draft is passed on with the button, never a stray key.
   if (!job || !["new", "shortlisted", "needs_fix"].includes(job.status)) return;
@@ -6232,6 +6576,8 @@ const statusName = (status) => {
   if (column) return column.title;
   return status === "new" ? "Prospect" : capitalized(String(status || "").replaceAll("_", " "));
 };
+const LEFT_OUT = "Left out by your filters";
+const jobStatus = (job) => (job.left_out ? LEFT_OUT : statusName(job.status));
 
 // What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
 // When an entry of the timeline was: its day, and its time where that day has others, so a run's tries aren't read as part
@@ -6267,7 +6613,7 @@ function paletteEntries() {
   (state.companies || []).forEach((c) => entries.push({ kind: "Company", label: c.name, where: `Companies, ${plural(c.jobs, "job")}`, go: () => companyGo(c.key) }));
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
-    kind: "Job", label: `${job.company}: ${job.title}`, where: statusName(job.status), also: `${job.status} ${job.location || ""}`,
+    kind: "Job", label: `${job.company}: ${job.title}`, where: jobStatus(job), also: `${job.status} ${job.location || ""}`,
     job: job.id, go: () => openJob(job.id) }));
   return entries;
 }
@@ -6344,6 +6690,7 @@ function pageBehind() {
 }
 
 function closeDrawer() {
+  roundAsked = null;
   panelAsked += 1;
   openJobId = null;
   focusOnOpen = null;
@@ -6355,662 +6702,6 @@ function closeDrawer() {
   hashBeforeJob = "";
   // Back to what opened it, or to the job where it is now (focus.js).
   focusKeep();
-}
-
-// ---- Industries ----
-// What Pyrite has seen, the official numbers and Claude's sourced outlook, for each industry under [promote].
-
-let industryData = null;
-let industriesLoading = false;
-let industriesWatch = null;
-const industriesOpen = new Set();
-
-const quarterName = (q) => (q ? q.replace("Q", " Q") : "");
-const money = (n) => (n ? `$${n.toLocaleString()}` : "–");
-
-function percent(n) {
-  if (n === null || n === undefined) return h("span", { class: "muted" }, "–");
-  const tone = n > 0 ? "up" : n < 0 ? "down" : "";
-  return h("span", { class: tone }, `${n > 0 ? "+" : ""}${n.toFixed(1)}%`);
-}
-
-async function loadIndustries() {
-  if (industriesLoading) return;
-  industriesLoading = true;
-  if (!industryData) fill($("industries-view"), h("p", { class: "muted" }, "Reading the official numbers. The first time takes a few seconds."));
-  try {
-    industryData = await api("/api/industries");
-    renderIndustries();
-    $("industries-error").textContent = "";
-  } catch (err) {
-    $("industries-error").textContent = err.message;
-  } finally {
-    industriesLoading = false;
-  }
-  // While an outlook is being written, look again now and then, until it's done or you've moved to another tab.
-  clearTimeout(industriesWatch);
-  if (industryData && industryData.industries.some((i) => i.outlook.state === "running")) {
-    industriesWatch = setTimeout(() => { if (!$("view-industries").hidden) loadIndustries(); }, 8000);
-  }
-}
-
-function seenPart(industry, since) {
-  const s = industry.seen;
-  const tile = (value, label, sub) => h("div", { class: "kpi" },
-    h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
-  const days = since ? Math.floor((Date.now() - toDate(since).getTime()) / 864e5) : null;
-  return [
-    h("h3", { class: "info-heading" }, "In your search"),
-    h("div", { class: "info-tiles" },
-      tile(s.recent, "Postings in 90 days", [`${s.by_month[0]} in the last 30 days`, s.share !== null ? `${s.share}% of all kept` : ""].filter(Boolean).join(", ")),
-      tile(s.open, "Still listed", "Not yet taken down by the employer"),
-      tile(`${s.local} / ${s.remote}`, "Local / remote", "Of the last 90 days"),
-      tile(s.applied, "Applied", s.applied ? `${s.replied} replied, ${s.interviews} interviewed${s.offers ? `, ${s.offers} offered` : ""}` : "None yet")),
-    s.employers.length ? h("div", { class: "info-row" }, h("span", { class: "muted" }, "Posting most:"),
-      s.employers.map(([name, count]) => pill("info", count > 1 ? `${name} ×${count}` : name, `${plural(count, "posting")} in the last 90 days`))) : null,
-    h("p", { class: "info-note" }, "Postings that passed your filters and count as this industry, judged the way your preferred industries are.",
-      days !== null && days < 90 ? ` Pyrite has only been watching since ${shortDate(since)}, so the 90 days aren't full yet.` : ""),
-  ];
-}
-
-function officialRow(area) {
-  const name = h("td", {}, area.name);
-  if (area.error) return h("tr", {}, name, h("td", { class: "gap", colspan: "7" }, area.error));
-  const workplaces = area.estabs === undefined ? h("td", { class: "num gap" }, "–")
-    : h("td", { class: "num" }, area.estabs.toLocaleString(),
-      area.estabs_change ? h("span", { class: area.estabs_change > 0 ? "up" : "down" }, ` ${area.estabs_change > 0 ? "+" : ""}${area.estabs_change}`) : null);
-  if (area.jobs === undefined || area.jobs === null) {
-    return h("tr", {}, name, h("td", {}, quarterName(area.quarter)),
-      h("td", { class: "gap", colspan: "2" }, area.withheld && area.withheld.length ? "Withheld" : "Not on record"),
-      workplaces,
-      h("td", { class: "gap", colspan: "3" }, area.withheld && area.withheld.length
-        ? "Jobs and pay are withheld here, since they would reveal individual employers. Workplace counts are still published."
-        : "None of these codes has a published figure here."));
-  }
-  return h("tr", {},
-    name,
-    h("td", {}, quarterName(area.quarter)),
-    h("td", { class: "num" }, area.jobs.toLocaleString()),
-    h("td", { class: "num" }, percent(area.jobs_change_pct)),
-    workplaces,
-    h("td", { class: "num" }, money(area.weekly_pay), " ", percent(area.pay_change_pct)),
-    h("td", { class: "num" }, area.pay_vs_all ? `${area.pay_vs_all}%` : "–"),
-    h("td", { class: "num" }, area.concentration ? area.concentration.toFixed(2) : "–"));
-}
-
-function officialPart(industry, about) {
-  const heading = h("h3", { class: "info-heading" }, "Official numbers");
-  if (!industry.codes.length) {
-    return [heading, h("p", { class: "muted" }, "Add this industry's codes (NAICS) under Settings, in Cities and industries, to see official employment, pay and growth here. ",
-      h("a", { href: "https://www.census.gov/naics/", target: "_blank", rel: "noopener" }, "Look up codes at census.gov"), ".")];
-  }
-  if (!industry.official.length) return null;  // Not downloaded, which the top of the page says once.
-  const partial = industry.official.filter((a) => a.jobs !== undefined && a.jobs !== null && ((a.withheld || []).length || (a.absent || []).length));
-  return [
-    heading,
-    h("p", { class: "info-codes" }, "Counts ", industry.codes.map((c, i) => [i ? "; " : "", h("span", { class: "code" }, c.code), c.title ? ` ${c.title}` : ""])),
-    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-      h("thead", {}, h("tr", {},
-        h("th", {}, "Area"), h("th", {}, "Quarter"),
-        h("th", { class: "num", title: "Private-sector jobs in the last month of the quarter" }, "Jobs"),
-        h("th", { class: "num", title: "Change in jobs from the same month a year before" }, "Over a year"),
-        h("th", { class: "num", title: "Establishments: each work site counts once, so one employer can have several. The signed number is the change over a year." }, "Workplaces"),
-        h("th", { class: "num", title: "Average weekly pay, and its change over a year. A first quarter includes annual bonuses." }, "Weekly pay"),
-        h("th", { class: "num", title: "This industry's average pay as a share of the average for all private jobs in the same area" }, "Vs all jobs"),
-        h("th", { class: "num", title: "Location quotient: above 1 means this industry is a bigger share of jobs here than across the country" }, "Concentration"))),
-      h("tbody", {}, industry.official.map(officialRow)))),
-    partial.map((a) => h("p", { class: "info-note" }, `${a.name}: ${[
-      (a.withheld || []).length ? `${a.withheld.join(", ")} withheld to protect individual employers` : "",
-      (a.absent || []).length ? `no ${a.absent.join(", ")} employers on record` : "",
-    ].filter(Boolean).join("; ")}, so the figures above leave them out.`)),
-    industry.official.filter((a) => a.note).map((a) => h("p", { class: "info-note" }, `${a.name}: ${a.note}`)),
-    h("p", { class: "info-note" }, "Private employers only, from the BLS ",
-      h("a", { href: about, target: "_blank", rel: "noopener" }, "Quarterly Census of Employment and Wages"),
-      ", which counts nearly every job from employers' unemployment insurance filings. It runs five to six months behind, and a metro area's industry detail comes out later than a state's. Industry codes are broad, so a code can include work well outside what you mean by the industry."),
-  ];
-}
-
-function outlookPart(industry) {
-  const o = industry.outlook;
-  const running = o.state === "running";
-  const report = o.report;
-  const error = h("p", { class: "error", role: "alert" });
-  const start = h("button", { class: "btn", type: "button", disabled: running || inDemo(), title: demoTitle(), onclick: async () => {
-    start.disabled = true;
-    try {
-      await api("/api/industries/outlook", { name: industry.name });
-      await loadIndustries();
-    } catch (err) {
-      error.textContent = err.message;
-      start.disabled = false;
-    }
-  } }, running ? "Researching…" : report ? "Research again" : "Research with Claude");
-  let line;
-  if (running) line = `Searching the web, started ${ago(o.started_at)}. This takes a few minutes.`;
-  else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " The outlook below is the one before it." : ""}`);
-  else if (report) line = `Researched ${ago(report.generated_at)}${report.area ? ` for ${[report.area.metro, report.area.state, report.area.country].filter(Boolean).join(", ")}` : ""}.`;
-  else line = `Claude searches the web for this industry's news where you live, and every point links its source. Each run uses your Claude plan for a few minutes. ${spendShort("outlook")}`;
-  if (!running && !report && o.state !== "failed") line = [line, " ", sendsLine("outlook")];
-  const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
-  const cite = (n) => {
-    const source = sources.get(n);
-    const href = source && safeHref(source.url);
-    return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
-  };
-  const dropped = report ? report.dropped.points : 0;
-  return h("div", { class: "outlook" },
-    h("h3", { class: "info-heading" }, "Outlook"),
-    h("div", { class: "outlook-head" }, start, h("span", { class: "muted" }, line)),
-    error,
-    report ? [
-      report.sections.map((section) => [
-        h("h4", {}, section.heading),
-        h("ul", {}, section.points.map((point) => h("li", {}, point.text,
-          point.scope ? pill("muted", point.scope, "Which area this point is about") : null,
-          point.sources.map(cite)))),
-      ]),
-      h("details", { class: "outlook-sources" }, h("summary", {}, `Sources (${report.sources.length})`),
-        h("ol", {}, report.sources.map((s) => h("li", { value: String(s.n) },
-          safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title,
-          [s.publisher, s.date].filter(Boolean).length ? h("span", { class: "muted" }, ` · ${[s.publisher, s.date].filter(Boolean).join(", ")}`) : null)))),
-      h("p", { class: "info-note" }, "Written by Claude from a web search. Pyrite kept only points whose sources came up in that search",
-        dropped ? `, and dropped ${plural(dropped, "point")} that didn't` : "",
-        ". It can't tell whether a page says what a point claims, so open the source before relying on it."),
-    ] : null);
-}
-
-function industrySummary(industry) {
-  const s = industry.seen;
-  const local = industry.official.find((a) => a.jobs_change_pct !== undefined && a.jobs_change_pct !== null);
-  const o = industry.outlook;
-  return [
-    plural(s.recent, "posting") + " in 90 days",
-    local ? `${local.name.replace(/ MSA$/, "")} jobs ${local.jobs_change_pct > 0 ? "+" : ""}${local.jobs_change_pct.toFixed(1)}% over a year` : null,
-    o.state === "running" ? "Researching…" : o.report ? `Outlook from ${shortDate(o.report.generated_at)}` : null,
-  ].filter(Boolean).join(" · ");
-}
-
-// Where the Industries tab's numbers are for, each place said as its own, since a metro's name has a comma in it:
-// " in Springfield, IL, in Illinois and in the United States". Empty when there's none.
-function industriesPlace(m) {
-  const places = [m.metro, m.state, m.us ? "the United States" : null].filter(Boolean).map((place) => `in ${place}`);
-  if (!places.length) return "";
-  return ` ${places.length > 1 ? `${places.slice(0, -1).join(", ")} and ${places[places.length - 1]}` : places[0]}`;
-}
-
-function renderIndustries() {
-  const data = industryData;
-  const view = $("industries-view");
-  if (!data.industries.length) {
-    return fill(view, h("p", { class: "muted" }, "You don't follow any industries yet. Add them under Settings, in Cities and industries, and they'll show here."));
-  }
-  const m = data.market;
-  const place = industriesPlace(m);
-  fill(view,
-    h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, `How each industry you follow is doing${place}: what Pyrite has seen, the official employment numbers, and an outlook Claude researches when you ask.`),
-      h("button", { class: "btn", type: "button", onclick: loadIndustries }, "Reload")),
-    data.problems.map((problem) => h("p", { class: "alert" }, problem)),
-    m.us && !m.metro && !m.state ? h("p", { class: "muted" }, "To see local numbers beside the national ones, add your state and metro area under [market] in profile/search.toml.") : null,
-    data.industries.map((industry, index) => {
-      const root = h("details", { class: "panel industry", open: industriesOpen.has(industry.name) || (!industriesOpen.size && index === 0) },
-        h("summary", {}, h("span", { class: "industry-name" }, industry.name), h("span", { class: "muted" }, industrySummary(industry))),
-        seenPart(industry, data.watching_since),
-        officialPart(industry, data.about),
-        outlookPart(industry));
-      if (root.open) industriesOpen.add(industry.name);
-      root.addEventListener("toggle", () => { if (root.open) industriesOpen.add(industry.name); else industriesOpen.delete(industry.name); });
-      return root;
-    }));
-}
-
-// ---- Work search ----
-// Work search for unemployment benefits: each week against your state's rule, from what Pyrite counts by itself and
-// what you log, with the rule and Claude's sourced lookup of it. Pyrite never files anything with the state.
-
-let workData = null;
-let workReading = null; // The read of the tab on its way, so a later one waits for it and is drawn last.
-let workChanging = null; // The activity you're changing, as it was, for when the weeks no longer list it.
-let workWatch = null;
-// The activity you're changing in the form, or null while it logs a new one, and the one you just took off.
-let workEditing = null;
-let workRemoved = null;
-const workOpen = new Set();
-// Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
-let workRuleOpen = false;
-
-// `watching` is a look at how a lookup is going. It draws nothing while you're in a date box, whose half-typed date no
-// redraw can put back, and looks again later.
-async function readWorkSearch(watching) {
-  if (!workData) fill($("worksearch-view"), h("p", { class: "muted" }, "Counting your weeks."));
-  let waits = false;
-  try {
-    const fresh = await api("/api/work-search");
-    waits = watching && document.activeElement !== null && document.activeElement.matches("#worksearch-view input[type=date]");
-    if (!waits) {
-      workData = fresh;
-      renderWorkSearch();
-      $("worksearch-error").textContent = "";
-    }
-  } catch (err) {
-    $("worksearch-error").textContent = err.message;
-  }
-  // While the rule is being looked up, look again now and then, until it's done or you've moved to another tab.
-  clearTimeout(workWatch);
-  if (waits || (workData && workData.research.state === "running")) {
-    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) workRead(true); }, 8000);
-  }
-}
-
-// One read at a time: a change's own waits for one asked for before it, whose answer hasn't the change in it.
-async function workRead(watching) {
-  while (workReading) await workReading;
-  workReading = readWorkSearch(watching);
-  try {
-    await workReading;
-  } finally {
-    workReading = null;
-  }
-}
-
-async function loadWorkSearch() {
-  await workRead(false);
-}
-
-// What's typed in its two forms stays as they're drawn again, as when you come back to the tab or while a rule is looked
-// up (#783). An activity you're changing has its own, so it isn't mixed up with one you're logging.
-const workLogKey = () => (workEditing ? `work-log-${workEditing}` : "work-log");
-function forgetForm(id) {
-  drafts.delete(id);
-  draftBases.delete(id);
-}
-
-// The rule's version as the edit of it began, so one saved elsewhere since isn't silently replaced.
-let workRuleFrom = null;
-
-// After a change on the tab, the tab and the rest of the page, since the rail's count and To do's items read the rule
-// and the log too.
-async function workSearchChanged() {
-  await Promise.all([loadWorkSearch(), refresh()]);
-}
-
-const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
-const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
-
-// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what
-// the rule asks, "6 of 5" would read as a mistake, so it says "6 activities (5 needed)", as worksearch.week_line does.
-function weekLine(w) {
-  // Without the first day of a claim, a week is a count: "3 of 3" would call it met, which no week is yet (#553).
-  if (!w.judged) return activities(w.count);
-  const part = (count, needed, what) => (count > needed ? `${count} ${what} (${needed} needed)` : `${count} of ${needed} ${what}`);
-  const done = !w.needed ? activities(w.count) : w.count > w.needed ? `${activities(w.count)} (${w.needed} needed)` : `${w.count} of ${activities(w.needed)}`;
-  return done + (w.contacts_needed ? `, ${part(w.contacts, w.contacts_needed, "with employers")}` : "")
-    + (w.others_needed ? `, ${part(w.others, w.others_needed, "not with employers")}` : "");
-}
-
-// How the rule splits the week's activities: ", 2 of them with employers and 1 not".
-function ruleMix(contacts, others) {
-  if (contacts && others) return `, ${contacts} of them with employers and ${others} not`;
-  if (contacts) return `, ${contacts} of them with employers`;
-  return others ? `, ${others} of them not with an employer` : "";
-}
-
-function weekPill(w) {
-  if (w.current && !w.judged) return pill("info", "This week");
-  if (w.current) return pill(w.met ? "good" : "info", w.met ? "Met" : "This week", w.met ? "This week meets the rule already" : `${plural(w.days_left, "day")} left`);
-  if (!w.judged) return null;  // Not until the first day of your claim is set.
-  return w.met ? pill("good", "Met") : pill("warn", "Short", "Short of what the rule asks. If you did more, log it.");
-}
-
-// Until the first day of a claim is set, a week is counted but not held to the rule (#553): nothing says how many more
-// it needs or that today is its last day, since it may be a week no one claimed, or the search may have no claim at all.
-function workTiles(data) {
-  const w = data.weeks[0];
-  const judged = w.judged;
-  const tile = (value, label, sub) => h("div", { class: "kpi" },
-    h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
-  const unjudged = w.needed ? "Held to the rule once your claim's first day is set" : "No weekly number set";
-  return h("div", { class: "info-tiles" },
-    tile(judged ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week",
-      judged ? (w.short ? `${w.short} more to meet the rule` : w.met ? "Meets the rule" : "Enough, but not of the kinds it asks") : unjudged),
-    tile(judged && w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
-    judged && w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
-    judged ? tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day") : null,
-    tile(String(data.totals.activities), "On record", data.rule.per_week && data.rule.claim_start
-      ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
-}
-
-// Jobs moved to Interviewing with no round on record. An interview counts on its round's day, so these count nothing
-// until the round is added, which beats counting the day the button was pressed, in what may be the wrong week.
-function workUndated(data) {
-  const jobs = data.undated || [];
-  if (!jobs.length) return null;
-  return h("div", { class: "callout", id: "work-undated" },
-    h("p", {}, jobs.length === 1 ? "An interview with no day on record isn't counted yet." : `${jobs.length} interviews with no day on record aren't counted yet.`,
-      " An interview counts on its round's day, once that day has come. Add the round on the job, or log the interview below if you'd rather."),
-    h("ul", {}, jobs.map((job) => h("li", {},
-      h("button", { class: "linkish", type: "button", title: "Open the job to add its round", onclick: () => openJob(job.job_id) }, `Job ${job.job_id}`),
-      ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
-}
-
-// The rule the weeks are counted against, as you can set it by hand.
-function workRulePanel(data) {
-  const r = data.rule;
-  const saved = r.per_week !== null && Boolean(r.claim_start);
-  const fold = (open) => {
-    workRuleOpen = open;
-    renderWorkSearch();
-    (open ? $("work-rule-panel").querySelector("select:enabled, button:enabled") : $("work-rule-change"))?.focus();
-  };
-  // Open while a lookup runs, and after it for what it found.
-  const looking = data.research.state === "running";
-  if (looking) workRuleOpen = true;
-  if (saved && !workRuleOpen && !drafts.has("work-rule")) return workRuleLine(data, () => fold(true));
-  const off = !data.editable;
-  const error = h("p", { class: "error", role: "alert" });
-  const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
-  const state = h("select", { disabled: off, "aria-label": "State" },
-    h("option", { value: "" }, "Not set"), data.states.map((name) => h("option", { value: name, selected: name === r.state }, name)));
-  const perWeek = number(r.per_week, "Activities a week");
-  const contacts = number(r.employer_contacts || null, "Contacts with employers a week");
-  const others = number(r.other_activities || null, "Activities not with employers a week");
-  const starts = h("select", { disabled: off, "aria-label": "The week starts on" },
-    data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
-  const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
-  const field = (label, input, hint) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input, hint ? h("span", { class: "muted hint" }, hint) : null);
-  const save = h("button", { class: "btn primary", type: "button", disabled: off, title: off ? "The demo can't save the rule" : null, onclick: async () => {
-    save.disabled = true;
-    error.textContent = "";
-    const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
-    try {
-      await sendForm($("work-rule-panel"), async () => {
-        await api("/api/work-search/rule", { version: workRuleFrom, state: state.value, per_week: whole(perWeek),
-          employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
-        forgetForm("work-rule");
-        workRuleOpen = false;
-        await workSearchChanged();
-      });
-      $("work-rule-change")?.focus();
-    } catch (err) {
-      save.disabled = false;
-      if (err.status !== 409) {
-        error.textContent = err.message;
-        return;
-      }
-      // Changed elsewhere since: the rule as it is now is drawn over what you typed, which a second save would put in.
-      workRuleFrom = null;
-      await workSearchChanged();
-      $("worksearch-error").textContent = "Your state's rule was changed somewhere else, so nothing was saved. The rule as it is now is shown, with what you typed still in the boxes. Save again to use yours, or Cancel to keep it.";
-      $("worksearch-error").scrollIntoView({ block: "nearest" });
-    }
-  } }, "Save the rule");
-  keepForm("work-rule", { state, perWeek, contacts, others, starts, claim });
-  const typed = drafts.has("work-rule");
-  if (saved && !workRuleOpen && !typed) return workRuleLine(data, () => fold(true)); // Saved as typed since, elsewhere.
-  if (workRuleFrom === null || !typed) workRuleFrom = data.version;
-  const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
-  const source = r.source && safeHref(r.source);
-  return h("div", { class: "panel", id: "work-rule-panel" },
-    h("h2", {}, "Your state's rule"),
-    r.per_week === null
-      ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
-      : h("p", {}, h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
-        `, in weeks that start on ${capitalized(r.week_starts)}`, r.state ? ` in ${r.state}` : "", ".",
-        source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
-          r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
-    h("p", { class: "muted" }, r.claim_start ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
-      : "Set the first day of your claim, and the weeks are counted from it, with a to-do item when one is running short."),
-    h("div", { class: "work-form" },
-      field("State", state, from ? `Now ${r.state}, ${from}` : null),
-      field("Activities a week", perWeek),
-      field("With employers", contacts, "How many must be contacts with employers. Blank if none in particular."),
-      field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
-      field("Week starts on", starts),
-      field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save, (saved && !looking) || typed ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm("work-rule"); fold(false); } }, "Cancel") : null), error,
-    workResearch(data));
-}
-
-// The same rule on one line, so what you use each week comes first.
-function workRuleLine(data, change) {
-  const r = data.rule;
-  const ends = data.weekdays[(data.weekdays.indexOf(r.week_starts) + 6) % 7];
-  return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
-    h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
-    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
-    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
-}
-
-// Claude's lookup of the rule, with every point linked to the page it came from.
-function workResearch(data) {
-  const o = data.research;
-  const running = o.state === "running";
-  const report = o.report;
-  const wanted = data.rule.state;
-  const error = h("p", { class: "error", role: "alert" });
-  const start = h("button", { class: "btn", type: "button", disabled: running || !wanted || inDemo(), title: inDemo() ? DEMO_NO_RUNS : !wanted ? "Pick your state first" : null,
-    onclick: async () => {
-      start.disabled = true;
-      try {
-        await api("/api/work-search/research", { state: wanted });
-        await workSearchChanged();
-      } catch (err) {
-        error.textContent = err.message;
-        start.disabled = false;
-      }
-    } }, running ? "Looking up…" : `Look up ${wanted || "your state"}'s rule with Claude`);
-  let line;
-  if (running) line = `Searching the web for ${o.for}'s rule, started ${ago(o.started_at)}. This takes a few minutes.`;
-  else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " What's below is from the one before it." : ""}`);
-  else if (report) line = `Looked up for ${report.state} ${ago(report.generated_at)}. Open the sources before you rely on it.`;
-  else line = `Claude reads your state's unemployment pages and brings back the weekly rule, with every point linked to its source. It uses your Claude plan for a few minutes, and is told only the state's name. ${spendShort("worksearch")}`;
-  if (!running && !report && o.state !== "failed") line = [line, " ", sendsLine("worksearch")];
-  const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
-  const cite = (n) => {
-    const source = sources.get(n);
-    const href = source && safeHref(source.url);
-    return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
-  };
-  const found = report && report.rule;
-  const use = found && found.sources.length ? h("button", { class: "btn primary", type: "button", disabled: !data.editable, onclick: async () => {
-    use.disabled = true;
-    try {
-      const first = sources.get(found.sources[0]);
-      await api("/api/work-search/rule", { version: data.version, state: report.state, per_week: found.per_week ?? "",
-        employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
-        week_starts: found.week_starts || "", source: first ? first.url : "",
-        checked: String(report.generated_at).slice(0, 10) });
-      // The first day of your claim is yours to set, so one you've typed stays to be saved.
-      forgetDraft("work-rule", ["state", "perWeek", "contacts", "others", "starts"]);
-      workRuleFrom = null;
-      await workSearchChanged();
-    } catch (err) {
-      error.textContent = err.message;
-      use.disabled = false;
-    }
-  } }, "Use this rule") : null;
-  const ruleLine = found && found.sources.length ? h("p", { class: "work-found" },
-    h("strong", {}, found.per_week === null ? "No set number a week" : `${activities(found.per_week)} a week`),
-    ruleMix(found.employer_contacts, found.other_activities),
-    found.week_starts ? `, weeks starting ${capitalized(found.week_starts)}` : "", ". ", found.sources.map(cite), " ", use)
-    : report ? h("p", { class: "muted" }, "No weekly number came with a source Claude had opened, so none was kept. The points below may say why.") : null;
-  return h("div", { class: "outlook" },
-    h("h3", { class: "info-heading" }, "Look it up"),
-    h("div", { class: "outlook-head" }, start, h("span", { class: "muted" }, line)),
-    error,
-    report ? [
-      ruleLine,
-      report.sections.map((section) => [h("h4", {}, section.heading),
-        h("ul", {}, section.points.map((point) => h("li", {}, point.text, " ", point.sources.map(cite))))]),
-      h("details", { class: "outlook-sources" }, h("summary", {}, `Sources (${report.sources.length})`),
-        h("ol", {}, report.sources.map((s) => h("li", { value: String(s.n) },
-          safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title,
-          [s.publisher, s.date].filter(Boolean).length ? h("span", { class: "muted" }, ` · ${[s.publisher, s.date].filter(Boolean).join(", ")}`) : null)))),
-      h("p", { class: "info-note" }, "Written by Claude from a web search. Pyrite kept only what cites a page that search came across. It can't tell whether a page says what a point claims, and rules change, so check the state's own page, and ask the state if anything is unclear."),
-    ] : null);
-}
-
-// Log an activity Pyrite can't see, or change one you logged.
-function workLogPanel(data) {
-  const off = !data.editable;
-  // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
-  const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
-  const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
-  const error = h("p", { class: "error", role: "alert" });
-  const said = h("p", { class: "muted", "aria-live": "polite" });
-  const text = (value, label, max, attrs = {}) => h("input", { type: "text", value, maxlength: String(max), disabled: off, "aria-label": label, ...attrs });
-  const day = h("input", { type: "date", value: item.day, max: data.today, disabled: off, "aria-label": "When" });
-  const kind = h("select", { disabled: off, "aria-label": "What you did" },
-    data.kinds.map((k) => h("option", { value: k.id, selected: k.id === item.kind }, k.label)));
-  const employer = text(item.employer, "Employer or event", 150);
-  const position = text(item.position, "Position", 150);
-  const method = text(item.method, "How", 40, { list: "work-methods" });
-  const contact = text(item.contact, "Contact", 300, { placeholder: "A name, an address, a phone number or a link" });
-  const result = text(item.result, "Result", 200, { placeholder: "e.g. Waiting to hear" });
-  const note = h("textarea", { rows: "2", maxlength: "1000", disabled: off, "aria-label": "Notes" }, item.note);
-  const key = editing ? workLogKey() : "work-log";
-  keepForm(key, { day, kind, employer, position, method, contact, result, note });
-  const field = (label, input) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input);
-  const submit = h("button", { class: "btn primary", type: "submit", disabled: off, title: off ? "The demo can't log activities" : null }, editing ? "Save changes" : "Log it");
-  const save = async (e) => {
-    e.preventDefault();
-    submit.disabled = true;
-    error.textContent = "";
-    try {
-      const answer = await sendForm(form, async () => {
-        const logged = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
-          employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
-        forgetForm(key);
-        workEditing = null;
-        await workSearchChanged();
-        return logged;
-      });
-      if (form.isConnected) {  // It's saved, but the list couldn't be read again, which says so above.
-        renderWorkSearch();
-        $("worksearch-error").textContent += " What you just saved is on the record, though it isn't shown yet.";
-      }
-      if (answer.note) $("worksearch-error").textContent = answer.note;
-    } catch (err) {
-      error.textContent = err.message;
-      submit.disabled = false;
-    }
-  };
-  // A listener, not an onsubmit attribute: h() turns only onclick into one, and the page's policy blocks inline handlers.
-  const form = h("form", { class: "work-log" },
-  h("datalist", { id: "work-methods" }, data.methods.map((m) => h("option", { value: m }))),
-  h("div", { class: "work-form" }, field("When", day), field("What you did", kind), field("Employer or event", employer),
-    field("Position", position), field("How", method), field("Contact", contact), field("Result", result)),
-  field("Notes", note),
-  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm(key); workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
-  error, said);
-  form.addEventListener("submit", save);
-  return h("div", { class: "panel", id: "work-log-panel" },
-    h("h2", {}, editing ? "Change an activity" : "Log an activity"),
-    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a skills test, a job fair, a workshop at a job center, a post on a professional site. Applications you mark I applied, notes you log with Reached out and interview rounds, once their day has come, count by themselves."),
-    form);
-}
-
-function workRow(item, data) {
-  const off = !data.editable;
-  const small = (label, onclick, title) => h("button", { class: "btn small", type: "button", disabled: off, title, onclick }, label);
-  const takeOff = (title) => small("Take off", async () => {
-    try {
-      await api("/api/work-search/remove", { id: item.id });
-      forgetForm(`work-log-${item.id}`);
-      if (workEditing === item.id) workEditing = null;
-      workRemoved = item;
-      await workSearchChanged();
-    } catch (err) {
-      $("worksearch-error").textContent = err.message;
-    }
-  }, title);
-  const job = item.source === "pyrite"
-    ? h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`)
-    : null;
-  // One of Pyrite's own comes from its job, and the job is the place to put a status right. Take off is for what
-  // the job can't undo, such as an application marked sent by mistake.
-  const from = job
-    ? (off ? job : h("span", { class: "row-actions-inline" }, job,
-      takeOff("Take it off the record, such as an application marked sent by mistake. The job stays as it is. You can put it back")))
-    : off ? h("span", { class: "muted", title: "Logged on this tab" }, "You")
-    : h("span", { class: "row-actions-inline" },
-      small("Change", () => {
-        if (workEditing && workEditing !== item.id && drafts.has(workLogKey())) {
-          if (!window.confirm("Change this one instead? What you typed for the other activity and haven't saved will be lost.")) return;
-          forgetForm(workLogKey());
-        }
-        workEditing = item.id;
-        workChanging = item;
-        renderWorkSearch();
-        $("work-log-panel").scrollIntoView({ block: "start" });
-      }),
-      takeOff("Take it off the record. You can put it back"));
-  const link = safeHref(item.contact);
-  return h("tr", {},
-    h("td", { class: "nowrap" }, dayName(item.day)),
-    h("td", {}, item.label, item.with_employer ? null : h("span", { class: "muted", title: "Not a contact with an employer" }, " ·")),
-    h("td", {}, clamped(item.employer)),
-    h("td", {}, clamped(item.position)),
-    h("td", {}, item.method),
-    h("td", {}, link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", title: link }, "Posting") : clamped(item.contact)),
-    h("td", {}, item.result, item.note ? h("span", { class: "muted", title: item.note }, item.result ? " · note" : "Note") : null),
-    h("td", { class: "nowrap" }, from));
-}
-
-function workWeek(week, data) {
-  const key = week.start;
-  const open = workOpen.has(key) || (!workOpen.size && week.current) || Boolean(workEditing && week.activities.some((a) => a.id === workEditing));
-  const root = h("details", { class: "panel work-week", open },
-    h("summary", {}, h("span", { class: "industry-name" }, weekRange(week)), h("span", { class: "muted" }, weekLine(week)), weekPill(week)),
-    week.activities.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
-      h("thead", {}, h("tr", {}, ["When", "Activity", "Employer or event", "Position", "How", "Contact", "Result", "From"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, week.activities.map((item) => workRow(item, data)))))
-      : h("p", { class: "muted" }, week.current ? "Nothing yet this week." : "Nothing on record this week."));
-  root.addEventListener("toggle", () => { if (root.open) workOpen.add(key); else workOpen.delete(key); });
-  return root;
-}
-
-// Work search switched off (#553), as a new workspace starts: what it's for and where to turn it on. Nothing logged was
-// deleted, so it's all here again once it's on.
-function workOff() {
-  return h("div", { class: "settings-intro" },
-    h("p", {}, "Work search is off. It keeps the weekly record most states ask of people claiming unemployment benefits, and counts each week against the state's rule."),
-    h("p", { class: "muted" }, "If you're claiming, turn it on in Settings. Anything logged before it was switched off is kept."),
-    h("button", { class: "btn primary", type: "button", onclick: () => showTab("settings/work_search") }, "Open Settings › Work search"));
-}
-
-function renderWorkSearch() {
-  const data = workData;
-  if (data.on === false) return fill($("worksearch-view"), workOff());
-  const had = document.activeElement && document.activeElement.closest("#worksearch-view .work-field") ? document.activeElement : null;
-  const caret = had && had.matches("input[type=text], textarea") ? [had.selectionStart, had.selectionEnd] : null;
-  const undo = workRemoved ? h("p", { class: "info-note" }, `Took off “${workRemoved.label}” on ${dayName(workRemoved.day)}. `,
-    h("button", { class: "btn small", type: "button", onclick: async () => {
-      try {
-        await api("/api/work-search/remove", { id: workRemoved.id, undo: true });
-        workRemoved = null;
-        await workSearchChanged();
-      } catch (err) {
-        $("worksearch-error").textContent = err.message;
-      }
-    } }, "Undo")) : null;
-  fill($("worksearch-view"),
-    h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, "Pyrite counts what it already knows and you log the rest. It never files anything with the state."),
-      h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
-    undo,
-    workTiles(data),
-    workUndated(data),
-    workRulePanel(data),
-    workLogPanel(data),
-    h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),
-    data.weeks.map((week) => workWeek(week, data)));
-  // Drawn again while you're typing, you go on where you were.
-  const same = had && $("worksearch-view").querySelector(`${had.tagName.toLowerCase()}[aria-label="${CSS.escape(had.getAttribute("aria-label"))}"]`);
-  if (same) {
-    same.focus({ preventScroll: true });
-    if (caret) same.setSelectionRange(...caret);
-  }
 }
 
 // ---- Help ----
@@ -7495,7 +7186,7 @@ $("add-form").addEventListener("submit", async (e) => {
 // Update available: shown when GitHub's main has code this copy of Pyrite lacks. The server asks GitHub at most once
 // an hour, so asking it often costs nothing. Restart to update: shown instead when Pyrite's code folder has changed
 // since the dashboard started, such as by `git pull`, and there's no update to do from here, which would restart it
-// anyway. A running dashboard keeps the Python it started with, while its pages are read from the folder.
+// anyway. A running dashboard keeps the code and the page it started with.
 let updateInfo = null;
 const UPDATED = "pyrite-updated";  // What an update said, kept across the reload onto the new code.
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
@@ -7538,7 +7229,7 @@ function showRestart(info) {
   const { from, to, why_not: whyNot } = info.moved;
   $("update-title").textContent = "Restart Pyrite";
   $("update-summary").textContent = `Pyrite's code folder changed from ${from} to ${to} after the dashboard started, so the `
-    + `dashboard still runs ${from}, and some of its pages may not work until it restarts.`;
+    + `dashboard still runs ${from} until it restarts.`;
   fill($("update-changes"));
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.

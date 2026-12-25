@@ -34,6 +34,8 @@ SAME_HOSTS = {"job-boards.greenhouse.io": "boards.greenhouse.io"}
 _WORKDAY = re.compile(r"(?:^|\.)(?:myworkdayjobs|myworkdaysite)\.com$")
 WORKDAY_TRACKING = {"source", "src"}
 _LOCALE = re.compile(r"^/[a-z]{2}(?:[-_][a-z]{2})?(?=/)", re.I)
+# What a posting's apply page adds to its path, /<board>/<posting>, where it's a page of its own.
+APPLY_PAGES = {"jobs.lever.co": "apply", "jobs.eu.lever.co": "apply", "jobs.ashbyhq.com": "application"}
 
 
 def _tracking(name: str, host: str = "") -> bool:
@@ -41,16 +43,33 @@ def _tracking(name: str, host: str = "") -> bool:
     return name.startswith("utm_") or name in TRACKING_PARAMS or (name in WORKDAY_TRACKING and bool(_WORKDAY.search(host)))
 
 
+def workday_posting(path: str) -> str:
+    """A Workday path without what the posting's apply page adds to it: /apply, then maybe how, as /apply/applyManually,
+    after the posting's own part, which ends in an underscore and its number, so a place or a title called Apply isn't
+    one."""
+    steps = path.split("/")
+    at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
+    return "/".join(steps[:at])
+
+
 def _path(parts) -> str:
-    """A link's path as two copies of it share: without a trailing slash, nor a Workday locale."""
-    path = parts.path.rstrip("/")
-    return _LOCALE.sub("", path) if _WORKDAY.search(parts.hostname or "") else path
+    """A link's path as two copies of it share: without a trailing slash, a Workday locale, or what the posting's apply
+    page adds to it (#866)."""
+    path, host = parts.path.rstrip("/"), parts.hostname or ""
+    if _WORKDAY.search(host):
+        return _LOCALE.sub("", workday_posting(path))
+    steps = path.split("/")
+    return "/".join(steps[:3]) if len(steps) == 4 and steps[3] == APPLY_PAGES.get(host) else path
 
 
-def _same_posting(url: str) -> str:
-    """A link in the form two copies of it share: no fragment, no trailing slash, the host in lower case, no tracking
-    parameter, with the rest in order, and no locale in a Workday path."""
-    parts = urlparse(url.strip())
+def same_posting(url: str) -> str:
+    """A link in the form every copy of it shares: no fragment, no trailing slash, the host in lower case, no tracking
+    parameter, with the rest in order, no locale in a Workday path, and the posting's page for its apply page. "" for
+    text that's no link."""
+    try:
+        parts = urlparse(url.strip())
+    except ValueError:  # Half an address, as "https://[x/".
+        return ""
     if not parts.netloc:
         return ""
     host = parts.netloc.lower()
@@ -61,22 +80,23 @@ def _same_posting(url: str) -> str:
 
 def tracked_by_url(conn, url: str):
     """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
-    wanted = _same_posting(safe_url(url))
+    wanted = same_posting(safe_url(url))
     if not wanted:
         return None
     # Only links with the same path can be the same posting, so only those are read in full.
     path = _path(urlparse(safe_url(url)))
     rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
                         "ORDER BY id", (path,)).fetchall()
-    return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
+    return next((row for row in rows if same_posting(row["url"]) == wanted), None)
 
 
 def tracked_by_role(conn, company: str, title: str):
-    """The newest job already tracked with this company and title, in any status, or None. Titles are compared as the
+    """The newest job already tracked with this company and title, in any status, or None. One your filters left out
+    isn't one you've dealt with, so it doesn't count. Titles are compared as the
     sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
     otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
     wanted = discover.norm_title(title)
-    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) ORDER BY id DESC",
+    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) AND left_out IS NULL ORDER BY id DESC",
                         (company.strip(),)).fetchall()
     return next((row for row in rows if discover.norm_title(row["title"]) == wanted), None)
 
@@ -105,6 +125,9 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     url = safe_url(url)
     known = tracked_by_url(conn, url)
     if known:
+        if store.get_job(conn, known["id"])["left_out"]:
+            # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
+            store.set_status(conn, known["id"], "new", "Added by you")
         return known["id"]
     text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
     source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]

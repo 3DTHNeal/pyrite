@@ -75,7 +75,7 @@ profileStep("workspace", {
         about.database.exists
           ? h("p", {}, `data/pyrite.db is ${profileSize(about.database.bytes)}, last changed ${profileDay(about.database.changed)}. `
             + "It holds every job, what happened to it and what passed the fact check, and it can't be made again from anything else.")
-          : h("p", { class: "muted" }, "There's no data/pyrite.db yet. The first board check or dashboard start makes it."),
+          : h("p", { class: "muted" }, about.database.lost || "There's no data/pyrite.db yet. The first board check or dashboard start makes it."),
         kept.copies.length
           ? h("ol", { class: "profile-copies" }, kept.copies.map((copy) => h("li", {},
             h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)}${copy.daily ? " · made by the board check" : copy.auto ? " · made by Pyrite before a change" : ""} · ${kept.folder}/${copy.name} `),

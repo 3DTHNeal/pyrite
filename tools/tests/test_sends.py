@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from support import CFG, MODEL, ClaudeRun
+from support import CFG, MODEL, ClaudeRun, page_scripts
 
 from pyrite import answers, daily, generic, guide, outreach, prep, refresh, sends, server, spend, store, tasks
 
@@ -71,7 +71,7 @@ class TheMailCheck(ClaudeRun):
 
     def test_held_to_the_prompt(self):
         from pyrite import mail
-        text = mail.prompt({"COMPANY-MARK": {"company-mark.example"}}, datetime.now(UTC))
+        text = mail.prompt({"COMPANY-MARK": {"company-mark.example"}}, mail.search_query(datetime.now(UTC)))
         self.assertIn("COMPANY-MARK", text)
         self.assertIn("company-mark.example", text)
         self.assertIn("the names of the companies you've applied to", sends.SENDS["mail"])
@@ -238,8 +238,6 @@ class HeldToThePrompt(ClaudeRun):
 
 
 class OnThePage(unittest.TestCase):
-    STATIC = server.STATIC
-
     def test_the_state_carries_the_sentences(self):
         conn = store.connect(Path(self.enterContext(tempfile.TemporaryDirectory())) / "t.db")
         self.addCleanup(conn.close)
@@ -258,28 +256,22 @@ class OnThePage(unittest.TestCase):
 
     def test_every_question_that_spends_also_says_what_it_sends(self):
         # Wherever a question carries a run's estimate, it carries what that run sends, after it (#574).
-        files = [self.STATIC / "app.js", *sorted((self.STATIC / "stages").glob("*.js")), *sorted((self.STATIC / "profile").glob("*.js")),
-                 self.STATIC / "profile.js"]
         seen = 0
-        for path in files:
-            text = path.read_text(encoding="utf-8")
+        for name, text in page_scripts().items():
             for found in re.finditer(r"spendSaid\(([^)]+)\)", text):
                 if text[:found.start()].rstrip().endswith("function"):
                     continue
                 seen += 1
-                with self.subTest(file=path.name, key=found.group(1)):
+                with self.subTest(file=name, key=found.group(1)):
                     self.assertIn(f"sendsSaid({found.group(1)})", text[found.end():found.end() + 40])
         self.assertGreaterEqual(seen, 7)
 
     def test_every_button_that_asks_nothing_says_what_it_sends_beside_it(self):
-        files = [self.STATIC / "app.js", *sorted((self.STATIC / "stages").glob("*.js")), *sorted((self.STATIC / "profile").glob("*.js")),
-                 self.STATIC / "profile.js"]
-        for path in files:
-            text = path.read_text(encoding="utf-8")
+        for name, text in page_scripts().items():
             for found in re.finditer(r"spendShort\(([^)]+)\)", text):
                 if text[:found.start()].rstrip().endswith("function"):
                     continue
-                with self.subTest(file=path.name, key=found.group(1)):
+                with self.subTest(file=name, key=found.group(1)):
                     near = text[found.start() - 300:found.end() + 300]
                     self.assertIn(f"sendsLine({found.group(1)})", near)
 

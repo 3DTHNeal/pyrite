@@ -15,7 +15,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base, ClaudeRun
 
-from pyrite import checks, cli, drafts, pipeline, server, store, words
+from pyrite import aiusage, checks, cli, drafts, keepdraft, pipeline, server, store, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -289,6 +289,15 @@ class PassedOnARetry(ClaudeRun):
                              ("ready", "Tailored and passed the assay"), ("polished", put_back))
         self.assertEqual(found, {"blocked": 1, "first": FIRST, "findings": [FIRST]})
 
+    def test_a_killed_polish_says_nothing_of_its_own_and_the_tries_before_it_still_count(self):
+        # Killed before it was judged, the pass logged no block: the pair before its line is the real one (#898).
+        for stopped in ("the draft", "the rewrite"):
+            with self.subTest(stopped):
+                self.conn.execute("DELETE FROM events WHERE job_id = ?", (self.job,))
+                line = keepdraft.stopped_clearing(stopped.partition(" ")[2])
+                found = self.history(("needs_fix", FIRST), ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"), line)
+                self.assertEqual(found, {"blocked": 2, "first": FIRST, "findings": [FIRST]})
+
     def test_every_finding_of_the_first_try_is_kept_each_whole(self):
         # A quoted line may hold "; " and a capital: the split is between findings, never inside a quote (#524).
         quoted = "Resume makes an unsupported claim: '- Led the bench; Built the rig.'"
@@ -464,6 +473,50 @@ class BlockedJob(ClaudeRun):
             self.blocked(BLOCKED_RESUME + "\n- Firmware lead on the bench rig.\n")
             self.todo()
             self.assertEqual(read.call_count, 1)
+
+    def test_opening_a_blocked_job_reads_its_lines_once(self):
+        # Reading them checks the draft again, line by line, so a job opened twice waited for it twice (#792).
+        self.blocked(BLOCKED_RESUME)
+        with mock.patch.object(drafts, "confirmable", wraps=drafts.confirmable) as read:
+            first = self.detail()["confirmable"]
+            self.assertTrue(first["resume"])
+            self.assertEqual(self.detail()["confirmable"], first)
+            self.todo()
+            self.assertEqual(read.call_count, 1)
+
+    def test_a_job_opened_again_reads_its_lines_again_once_what_they_are_read_from_changes(self):
+        # The panel offers these to confirm, so none may be from before a change to anything the check reads (#792).
+        self.blocked(BLOCKED_RESUME)
+        folder = store.ROOT / store.get_job(self.conn, self.job)["app_folder"]
+        facts = store.ROOT / checks.FACTS_FILE
+        review = store.ROOT / aiusage.FOLDER / aiusage.HIDDEN
+        cfg = {**CFG, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], r"\bbench rig\b"]}}
+        without_facts = {**CFG, "guard": {**CFG["guard"], "approved_sources": [
+            rel for rel in CFG["guard"]["approved_sources"] if rel != checks.FACTS_FILE]}}
+
+        def append(path, text):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as file:
+                file.write(text)
+
+        def sql(column, value):
+            self.conn.execute(f"UPDATE jobs SET {column} = ? WHERE id = ?", (value, self.job))
+            self.conn.commit()
+        for change, make, using in (
+                ("nothing", lambda: None, CFG), ("the draft", lambda: append(folder / "resume.md", "\n- Ran it.\n"), CFG),
+                ("the facts", lambda: append(facts, "\n- Wrote a test.\n"), CFG), ("a rule", lambda: None, cfg),
+                ("the posting", lambda: sql("description", "Another posting."), cfg),
+                ("the title", lambda: sql("title", "Another Title"), cfg),
+                ("the AI usage review", lambda: append(review, "[]"), cfg),
+                ("the sources", lambda: None, without_facts),
+                ("facts that aren't a source", lambda: append(facts, "\n- Wrote two tests.\n"), without_facts)):
+            with self.subTest(change), mock.patch.object(drafts, "confirmable", wraps=drafts.confirmable) as read:
+                if change == "nothing":
+                    self.detail()
+                    read.reset_mock()
+                make()
+                server.job_detail(self.conn, self.job, using)
+                self.assertEqual(read.call_count, 0 if change == "nothing" else 1)
 
     def test_a_draft_line_build_failure_is_fixed_by_a_rewrite_not_check_again(self):
         error = "Build failed: resume.md: A role line has at most three parts: '### A | B | C | D'"

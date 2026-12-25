@@ -72,15 +72,17 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
 
 @_quietly
 def mail_found(cfg: dict[str, Any], result: dict[str, Any]) -> None:
-    """After a mail check: how many possible replies and scams it found, if any."""
-    if not enabled(cfg, "mail") or result.get("state") != "ok":
+    """After a mail check: how many possible replies and scams it found, if any. One that failed partway still tells what
+    it found, since the next check won't find it again, and says that it read only part."""
+    if not enabled(cfg, "mail"):
         return
     replies, scams = len(result.get("found") or []), len(result.get("alerts") or [])
     if not replies and not scams:
         return
     parts = ([_count(replies, "possible reply", "possible replies")] if replies else []) \
         + ([_count(scams, "possible scam", "possible scams")] if scams else [])
-    _send("Pyrite: mail to look at", f"{' and '.join(parts)} in your mail. {OPEN}")
+    part = "" if result.get("state") == "ok" else ", though only part of it could be read"
+    _send("Pyrite: mail to look at", f"{' and '.join(parts)} in your mail{part}. {OPEN}")
 
 
 @_quietly

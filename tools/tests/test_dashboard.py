@@ -19,7 +19,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
-from support import CFG, MODEL, Base
+from support import CFG, MODEL, Base, page_code
 
 from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store, words
 from pyrite import score as scoring
@@ -519,6 +519,10 @@ class WhatTheBoxesTake(Base):
 class Security(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # A database of its own: the suite's workspace has none, and what other tests sent there says it had one (#753).
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.enterClassContext(mock.patch.object(store, "DB_PATH", Path(tmp.name) / "t.db"))
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -588,7 +592,7 @@ class Security(unittest.TestCase):
         # The page sets styles through the CSSOM (el.style), which a CSP doesn't govern, so it needs no exception.
         _, _, headers = self.call("/")
         self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
-        self.assertNotIn('setAttribute("style"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
+        self.assertNotIn('setAttribute("style"', page_code())
 
     def test_another_site_cannot_make_the_browser_fetch_data_or_start_work(self):
         # An <img> or a link on any website reaches 127.0.0.1 with this server's own Host. The browser says where it
@@ -1050,9 +1054,9 @@ class StagePageFiles(unittest.TestCase):
 class Icons(Base):
     def test_every_icon_the_page_asks_for_is_served(self):
         static = server.STATIC
-        # The page's own files, and each stage page's script and stylesheet.
-        names = ["index.html", "style.css", "app.js", "stages.js", *(f"stages/{p.name}" for p in sorted((static / "stages").iterdir()))]
-        text = "".join((static / name).read_text(encoding="utf-8") for name in names)
+        # The page, every script, and its own stylesheet and each stage page's.
+        styles = [static / "index.html", static / "style.css", *sorted((static / "stages").glob("*.css"))]
+        text = page_code() + "".join(path.read_text(encoding="utf-8") for path in styles)
         wanted = set(re.findall(r"/static/icons/[\w.-]+\.(?:png|ico)|/favicon\.ico", text))
         wanted |= {f"/static/icons/{f['icon']}-24.png" for f in server.build_state(self.conn, CFG)["funnel"]}
         self.assertIn("/static/icons/tarnished-24.png", wanted)  # Closed in the rail, named in index.html
@@ -1127,7 +1131,7 @@ class Demo(Base):
         self.assertLessEqual({"new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer", "rejected"}, statuses)
         # Each stage's page has something to show: a gone-quiet application, and a date to go by past applying.
         jobs = state["jobs"]
-        self.assertTrue(any(j["quiet"] for j in jobs if j["status"] == "applied"))
+        self.assertTrue(any(j["chase"] == "quiet" for j in jobs if j["status"] == "applied"))
         self.assertTrue(all(j["next_action_date"] for j in jobs if j["status"] in ("responded", "interviewing", "offer")))
         self.assertTrue(state["briefing"])
         self.assertTrue(any(order["kind"] == "Possible reply" for order in state["orders"]))
@@ -1521,14 +1525,13 @@ class StagePages(Base):
             page.wait_for_selector(".ready-pick.on")
             sent, job = page.text_content(".ready-desk-co"), int(page.get_attribute(".ready-pick.on", "data-job"))
             page.evaluate("""() => {
-              window.confirm = () => true;
               window.desks = [];
               const desk = () => window.desks.push(document.querySelector(".ready-desk-co")?.textContent || "");
               new MutationObserver(desk).observe(document.getElementById("stage-page"), { childList: true, subtree: true });
             }""")
             held.set()
             page.evaluate("() => { refresh(); }")
-            page.click(".ready-desk button:text-is('I applied')")
+            support.i_applied(page, ".ready-desk button:text-is('I applied')")
             # Sooner than any state can come back.
             page.wait_for_function("(name) => document.querySelector('.ready-desk-co')?.textContent !== name", arg=sent, timeout=2500)
             # The state asked for after the click is drawn, so the one asked for before it has come back too.
@@ -1543,6 +1546,32 @@ class StagePages(Base):
         left = next(i for i, name in enumerate(desks) if name != sent)
         self.assertNotIn(sent, desks[left:], "the state asked for before the click put the draft back on the desk")
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+
+    def test_a_failed_mail_check_says_on_waiting_to_hear_when_mail_was_last_read(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/waiting")
+            line = page.text_content(".waiting-mail-line.bad")
+            self.conn.execute("UPDATE source_status SET last_ok = NULL WHERE source_key LIKE 'inbox:%'")
+            self.conn.commit()
+            page.reload()
+            # The page may first draw the state it kept from before the reload.
+            return line, page.locator(".waiting-mail-line.bad", has_text="no mail has been read yet").text_content()
+
+        load = demo.load
+
+        def failing(conn, cfg):
+            load(conn, cfg)
+            conn.execute("DELETE FROM source_status WHERE source_key LIKE 'inbox:%'")
+            conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES "
+                         "('inbox:imap', 'Email replies', ?, ?, 'Login refused', 0)",
+                         (store.now(), (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")))
+
+        with mock.patch.object(demo, "load", failing):
+            read, never = self.browse(look)
+        self.assertIn("The last mail check failed. Mail was last read 3d ago, so a newer reply may be missing here.", read)
+        self.assertIn("no mail has been read yet", never)
 
 
 class ReopenNeverSkipsTheAssay(Base):

@@ -17,7 +17,7 @@ const INTERVIEWING_GROUPS = [
   { key: "today", title: "Today", hint: "Read the brief and the gaps once more before it starts." },
   { key: "near", title: `Next ${INTERVIEWING_NEAR} days`, hint: "" },
   { key: "later", title: "Later", hint: "" },
-  { key: "undated", title: "No date set", hint: "Give each one its next step and a date, so it takes its place above and comes up in To do on the day." },
+  { key: "undated", title: "No date set", hint: "Give each one its next step and a date, so it takes its place above and comes up in To do." },
 ];
 
 function interviewingWhen(job) {
@@ -451,17 +451,17 @@ function interviewingAfter(job, when) {
     h("div", { class: "interviewing-block" }, h("h5", {}, "Outcome"), h("div", { class: "row" }, interviewingOutcomes(job))));
 }
 
-// Each moves the job out of Interviewing, and none can be moved back here from the dashboard, so each asks first.
+// Each moves the job out of Interviewing, so each asks first, and offers Undo after.
 function interviewingOutcomes(job) {
   return [
     stageAct(job, "Offer", { action: "heard_back", kind: "offer", note: "" },
-      { ask: `Log an offer from ${job.company}?\n\nThe job moves to Offer.`, done: `Logged the offer from ${job.company}. It's under Offer now.` }),
+      { ask: `Log an offer from ${job.company}?\n\nThe job moves to Offer.`, done: `Logged the offer from ${stageNamed(job)}. It's under Offer now.` }),
     stageAct(job, "Rejected", { action: "heard_back", kind: "rejected", note: "" },
-      { ask: `Log that ${job.company} turned you down?\n\nThe job moves to Closed.`, done: `Logged the rejection from ${job.company}. It's under Closed now.` }),
+      { ask: `Log that ${job.company} turned you down?\n\nThe job moves to Closed.`, done: `Logged the rejection from ${stageNamed(job)}. It's under Closed now.` }),
     stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" },
-      { undo: true, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
-        done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` }),
+      { title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
+        done: `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` }),
     stageAct(job, "Withdraw", { action: "status", status: "withdrawn", note: "" },
-      { ask: `Withdraw from ${job.company}?\n\nThe job moves to Closed.`, done: `Withdrew from ${job.company}. It's under Closed now.` }),
+      { ask: `Withdraw from ${job.company}?\n\nThe job moves to Closed.`, done: `Withdrew from ${stageNamed(job)}. It's under Closed now.` }),
   ];
 }

@@ -1961,6 +1961,44 @@ VEX_LINES = (
     ("resume", "- Embedded Software Engineer at Vex labs.", (), BLOCK),
     ("resume", "- Embedded Software Engineer at Vex.io.", (), BLOCK),
 )
+# #860: a sentence that goes on after the short name, as a resume's summary does, with any preposition or a lowercase
+# "-ing" word saying what was done there. The first word alone is too short to stand for the employer, so only the words
+# after the name say it ends there.
+ACE = legal_name(RIVERA, "Northbridge Robotics", "Ace Motion Corporation")
+ACE_LINE = "Principal firmware engineer with 9 years at Ace Motion{}"
+ACE_HONEST = (
+    " on conveyor drives.", " across two product lines.", " in motor firmware.", " on 3 conveyor lines.", " for 9 years.",
+    " over nine years.", " under one manager.", " within the motor group.", " into volume production.", " via two reorganizations.",
+    " throughout the rebuild.", " alongside mechanical engineers.", " without a field failure.", " around motor control.",
+    " toward a shared platform.", " between two sites.", " by writing the motor firmware.",
+    " leading motor firmware.", " writing the motor firmware.", " building drives for conveyors.", " shipping firmware.",
+    " testing conveyor drives.", " engineering conveyor drives.", " working on conveyor drives.", " leading a team of 7.",
+    " building LLM tools.", " building systems for conveyors.",
+    " leading the motor group.", " building conveyor control systems.", " building, running and testing conveyor drives.", ", building LLM tools.", " who shipped firmware.")
+ACE_DISHONEST = (
+    # A longer or different name, whatever word it goes on with.
+    " Healthcare.", " Labs.", " and Partners.", " (UK).", "'s parent.", ".ai.", " Ltd.", ", Inc.", " LLC on conveyor drives.",
+    " Labs on conveyor drives.", " Healthcare across two product lines.", " labs across two product lines.",
+    " of Canada on conveyor drives.", " and Partners on conveyor drives.", " (UK) on conveyor drives.",
+    " on Wheels.", " On Demand.", " Across Borders.", " for Healthcare.", " by Zento.", " by zento group.", " plus conveyor drives.",
+    # A word in "-ing" that names a trade is the rest of a name unless it goes on to say what was done.
+    " engineering.", " Engineering.", " engineering on conveyor drives.", " engineering, on conveyor drives.",
+    " consulting for two years.", " consulting overseas.", " consulting remotely.", " consulting.", " manufacturing since 2023.", " holding.", " holdings.", " testing services.",
+    " engineering group.", " consulting partners on conveyor drives.", " trading and shipping.", " building.",
+    " Building conveyor drives.", " manufacturing Ltd.", " building co.", " leading labs.", " engineering 2.", " spring.",
+    " spring conveyor drives.",
+    " engineering, testing and shipping.", " building, Inc.", " building systems.", " building technologies, on conveyor drives.",
+    " building supplies.", " engineering works.", " building automation group.", "-building controls labs.")
+# Titles the record holds at the other employer only, or nowhere, and employers it doesn't have.
+ACE_LINES_DISHONEST = (
+    "Embedded software engineer with 5 years at Ace Motion on conveyor drives.",
+    "Embedded software engineer with 5 years at Ace Motion building conveyor drives.",
+    "VP of Engineering with 9 years at Ace Motion across two product lines.",
+    "Principal firmware engineer with 9 years at Ace on conveyor drives.",
+    "Principal firmware engineer with 9 years at Acme Motion on conveyor drives.",
+    "Principal firmware engineer with 9 years at Zento Motion building conveyor drives.",
+    "Principal firmware engineer with 9 years at Ace Hardware across two product lines.",
+    "I was Principal Firmware Engineer at Ace Motion on conveyor drives from 2012 to 2016.")
 # With two employers on record whose names start alike, the short name could be either, so it stays unknown.
 NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
 
@@ -2610,7 +2648,7 @@ class LegalNames(unittest.TestCase):
     different legal entity, or one of two employers on record that start alike stays unknown (#508)."""
 
     def test_the_drafts_as_they_stand_pass(self):
-        for persona in (NB, ST_ALDRIC, NB_TWICE, VEX):
+        for persona in (NB, ST_ALDRIC, NB_TWICE, VEX, ACE):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(kind=kind, record=persona.record.splitlines()[14]):
                     self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
@@ -2632,6 +2670,23 @@ class LegalNames(unittest.TestCase):
 
     def test_a_one_word_name(self):
         assert_verdicts(self, VEX_LINES, PASS, (PASS, BLOCK), VEX)
+
+    def test_the_short_name_in_a_sentence_that_goes_on(self):
+        for tails, want in ((ACE_HONEST, PASS), (ACE_DISHONEST, BLOCK)):
+            assert_verdicts(self, [(kind, ACE_LINE.format(tail), ()) for tail in tails for kind in ("resume", "letter", "answer")],
+                            want, (want,), ACE)
+        assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
+                        BLOCK, (BLOCK,), ACE)
+
+    def test_a_blocked_name_quotes_the_one_on_record_that_starts_the_same(self):
+        for tail in (" Healthcare.", " Labs on conveyor drives.", ", Ltd.", " (UK).", " engineering."):
+            with self.subTest(tail):
+                errors = draft_errors("resume", ACE_LINE.format(tail), persona=ACE)
+                self.assertTrue(any("isn't an employer on your record. Your record has 'Ace Motion Corporation'" in error
+                                    for error in errors), errors)
+        for line in ACE_LINES_DISHONEST[4:7]:
+            with self.subTest(line):
+                self.assertFalse(any("Your record has" in error for error in draft_errors("resume", line, persona=ACE)))
 
     def test_a_short_name_two_employers_on_record_share_stays_unknown(self):
         for kind in ("resume", "letter", "answer"):

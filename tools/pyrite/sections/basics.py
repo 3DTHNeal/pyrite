@@ -65,7 +65,7 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
         if found:
             doc.set_line(found[0], contact)
         elif contact_section := doc.section("contact"):
-            doc.insert(contact_section.start + 1, [contact])
+            doc.insert(doc.row_of(contact_section.start).end, [contact])
         else:
             sections = doc.sections()
             doc.insert(sections[0].start if sections else len(doc.lines), ["## Contact", contact, ""])

@@ -17,8 +17,8 @@ import re
 from datetime import date
 from typing import Any
 
-from . import pay
-from .store import TODO_DUE, get_job, log_event, set_status
+from . import interviews, pay
+from .store import TODO_DUE, TODO_ROUND, TODO_URGENT, get_job, log_event, set_status
 
 ACCEPTED = "accepted"
 # The next step an offer's answer-by date sets, as "Follow up" is the one applying sets. One you write yourself stays.
@@ -162,6 +162,40 @@ def follow_answer(conn, job_id: int, before: str | None = None) -> None:
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (ANSWER_STEP, answer, job_id))
     elif not answer and step == ANSWER_STEP and step_date and step_date == before:
         conn.execute("UPDATE jobs SET next_action = '', next_action_date = NULL WHERE id = ?", (job_id,))
+
+
+def _day_of(raw: Any) -> date | None:
+    try:
+        return date.fromisoformat(raw or "")
+    except (TypeError, ValueError):
+        return None
+
+
+def answer_day(job: dict[str, Any]) -> date | None:
+    """The day an offer needs your answer by, from its terms, as the state has them. Its next step can hold that day too, and
+    one you moved nearer yourself counts. None for a job that isn't an offer still open, or has no day written down."""
+    day = _day_of((job["offer_terms"] or {}).get("answer_by")) if job["status"] == "offer" else None
+    step = _day_of(job["next_action_date"]) if job["next_action"] == ANSWER_STEP else None
+    return min(day, step) if day and step else day
+
+
+def only_answer(job: dict[str, Any]) -> bool:
+    """Whether an offer's answer-by day is all it has coming besides its rounds: no next step of your own with a day."""
+    return bool(answer_day(job)) and (job["next_action"] == ANSWER_STEP or not job["next_action_date"] or job["round_step"])
+
+
+def answer_orders(jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """A to-do item for each offer's answer-by day, whatever else is booked with that employer (#894): Upcoming within a
+    week, urgent the day before, and Act now from the day itself until you answer. It opens at the offer's terms."""
+    found = []
+    for job in jobs:
+        day = answer_day(job)
+        if day is None or (ahead := (day - today).days) > interviews.UPCOMING_DAYS:
+            continue
+        found.append({"rank": TODO_URGENT if ahead <= 1 else TODO_ROUND, "kind": "Upcoming" if ahead > 0 else "Act now", "job_id": job["id"],
+                      "text": f"{job['company']}: {job['title']}", "detail": f"{interviews.day_words(day, today)}. {ANSWER_STEP}.",
+                      "drawer": "overview", "focus": "terms"})
+    return found
 
 
 def save(conn, job_id: int, raw: Any, cfg: dict[str, Any]) -> dict[str, Any] | None:

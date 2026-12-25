@@ -213,6 +213,11 @@ def _begun(root: Path, folder: str, now: datetime) -> dict[str, Any]:
     return state
 
 
+def has_one(root: Path) -> bool:
+    """Whether a copy of this workspace's database ever reached a second folder, by what's kept here."""
+    return bool(_state(root).get("at"))
+
+
 def about(root: Path, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the Workspace section shows of the second folder: which it is, when the newest copy there was made, when the
     newest with a whole zip was, and why the last try failed, if it did. Reads only what's kept here, never the folder, which may not answer."""
@@ -418,7 +423,7 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
     for kind, most in (("", backup.KEEP), ("-daily", backup.KEEP_DAILY)):
         names = sorted((match[0] for match in (backup.NAME.fullmatch(found.name) for found in place.iterdir())
                         if match and (f"-{match[2]}" if match[2] else "") == kind), reverse=True)
-        for old in names[most:]:
+        for old in backup.given_way(place, names, most):
             with suppress(OSError):
                 (place / old).unlink()
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}

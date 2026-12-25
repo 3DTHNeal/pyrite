@@ -10,11 +10,13 @@ has its text read, so the dashboard can show its start and say whether it looks
 like a rejection, a receipt or a response. Everything a sender wrote is made plain
 text by `mailtext` before it's kept, shown as text only, and cleared after a while.
 """
+import dataclasses
 import email
 import email.policy
 import getpass
 import hashlib
 import imaplib
+import io
 import json
 import os
 import re
@@ -31,10 +33,23 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import hosts, interviews, mailtext
+from . import hosts, interviews, mailtext, net
 from .hosts import within as _within
+from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, get_meta, log_event, now, set_meta
+from .store import (
+    ACTIVE,
+    REPLY_DETECTED,
+    SETTLES_NOTHING,
+    STATUSES,
+    get_meta,
+    ghosted_by_board_check,
+    log_event,
+    mail_read_back,
+    mail_was_read_back,
+    now,
+    set_meta,
+)
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -51,7 +66,8 @@ FOLDER_META = "inbox_folders"
 # What the last good check read: the receipts among it, which aren't on any timeline and so would be read again at
 # every check, and where it stopped (`Place`).
 READ_META = "inbox_read"
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 60  # For each read.
+WITHIN_SECONDS = 600  # For one look at the mailbox in all, however steadily its server sends (#820).
 DEFAULT_LOOKBACK_DAYS = 14
 BATCH_SIZE = 200
 # Messages whose headers are read in each folder a check reads. With more, half of these go to the newest and half to
@@ -92,6 +108,14 @@ RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
 # A receipt comes by itself, moments after an application goes in. This much room allows for an application logged here
 # a day before or after it was sent. Later mail in a receipt's words may be a rejection in words the rules don't know.
 RECEIPT_WINDOW = timedelta(days=2)
+FREE_MAIL = (
+    "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
+    "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
+    "pm.me", "proton.me", "protonmail.com", "rocketmail.com", "tuta.io", "tutanota.com", "web.de", "yahoo.com", "yandex.com",
+    "ymail.com", "zoho.com", "zohomail.com",
+)
+# Providers with a domain in many countries, such as yahoo.co.uk, hotmail.fr and gmx.at, known by their own name.
+FREE_MAIL_PROVIDERS = ("aol", "gmail", "gmx", "googlemail", "hotmail", "live", "outlook", "protonmail", "yahoo", "yandex", "ymail")
 # An employer that also sells to the public sends its shop's mail from the same domain. An order is never a reply.
 SHOP_SUBJECT = re.compile(
     r"\b(your ([\w.&'-]+ )?(order|package|delivery|shipment|purchase|receipt|invoice|subscription|return)|order (confirmation|confirmed|"
@@ -144,15 +168,15 @@ class Message:
 
     @property
     def text(self) -> str:
-        return f"{self.snippet}\n{self.body}".strip()
+        return f"{mailtext.FORWARD_MARK.split(self.snippet, maxsplit=1)[0]}\n{self.body}".strip()
 
     def mark(self) -> str:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
         return hashlib.sha256(f"{self.address}\n{self.subject}\n{self.date.isoformat()}".encode("utf-8", "replace")).hexdigest()[:20]
 
-    def kind(self) -> str:
+    def kind(self, interviewed: bool = False) -> str:
         """Whether it looks like a rejection, a receipt or a response, or "" if there's too little to tell."""
-        return mailtext.reply_kind(self.subject, self.text)
+        return mailtext.reply_kind(self.subject, self.text, interviewed)
 
     def excerpt(self) -> str:
         """The start of its text as the dashboard shows it."""
@@ -233,9 +257,37 @@ def load_credentials(path: Path) -> Credentials:
     return Credentials(user, password, host, port, values.get("IMAP_FOLDER", ""))
 
 
+class Mailbox(imaplib.IMAP4_SSL):
+    """A mail server's connection that raises net.TooSlow once `ends` is past, so one that sends a byte now and then can't
+    hold a board check. IMAP4's `read` and `readline` are the two ways it reads, which its documentation says to override."""
+    LINE = 1_000_000  # As imaplib's own.
+
+    def __init__(self, *args, ends: float, **kwargs) -> None:
+        self._ends = ends
+        super().__init__(*args, **kwargs)
+
+    def open(self, host: str = "", port: int | None = 993, timeout: float | None = None) -> None:
+        super().open(host, port or 993, timeout)
+        self._paced = io.BufferedReader(net.Paced(self.sock.makefile("rb", buffering=0), self.sock, self._ends))
+
+    def read(self, size: int) -> bytes:
+        return self._paced.read(size)
+
+    def readline(self) -> bytes:
+        line = self._paced.readline(self.LINE + 1)
+        if len(line) > self.LINE:
+            raise self.error(f"got more than {self.LINE} bytes")
+        return line
+
+    def shutdown(self) -> None:
+        self._paced.close()
+        super().shutdown()
+
+
 def open_client(creds: Credentials):
     # imaplib doesn't verify certificates unless given a context, and this carries a password.
-    return imaplib.IMAP4_SSL(creds.host, creds.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    return Mailbox(creds.host, creds.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS,
+                   ends=net.ends_in(WITHIN_SECONDS))
 
 
 def _clean(text, limit: int) -> str:
@@ -268,6 +320,19 @@ def registrable(host: str) -> str:
     labels = host.lower().rstrip(".").split(".")
     keep = 3 if ".".join(labels[-2:]) in TWO_PART_SUFFIXES else 2
     return ".".join(labels[-keep:])
+
+
+def _provider(domain: str) -> str:
+    """A mail domain's own name, without its country: yahoo for yahoo.com, yahoo.co.uk and yahoo.com.ar alike."""
+    labels = domain.lower().split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "ne", "net", "or", "org"):
+        labels = labels[:-1]
+    return labels[-2] if len(labels) >= 2 else ""
+
+
+def free_mail(domain: str) -> bool:
+    """Whether anyone can make an address at this domain for free."""
+    return registrable(domain) in FREE_MAIL or _provider(domain) in FREE_MAIL_PROVIDERS
 
 
 @lru_cache(maxsize=4096)
@@ -331,14 +396,23 @@ def _as_utc(iso: str) -> datetime:
 
 def _cutoff(job) -> datetime:
     """Mail older than your last update on a job has already been accounted for."""
-    return max(_as_utc(stamp) for stamp in (job["applied_at"], job["status_changed_at"]) if stamp)
+    return max(_as_utc(stamp) for stamp in (job["applied_at"], job["updated_by_you"]) if stamp)
 
 
 def tracked_jobs(conn) -> list[sqlite3.Row]:
-    marks = ", ".join("?" * len(ACTIVE))
-    return conn.execute(
-        f"SELECT * FROM jobs WHERE applied_at IS NOT NULL AND status IN ({marks})", ACTIVE,
-    ).fetchall()
+    """The applications mail is read for: the ones still going, and the ones the board check marked ghosted, since a
+    posting often comes down when the interviews begin (#747). Each with `updated_by_you`, when you last moved it: a
+    status the board check set isn't an update of yours, and nor is Reopen (#897), so mail from before either still counts."""
+    active, statuses = (", ".join("?" * len(kinds)) for kinds in (ACTIVE, STATUSES))
+    rows = conn.execute(
+        f"""SELECT *, CASE WHEN COALESCE((SELECT {SETTLES_NOTHING} FROM events WHERE job_id = jobs.id AND kind IN ({statuses})
+                                          ORDER BY id DESC LIMIT 1), 0)
+                      THEN (SELECT ts FROM events WHERE job_id = jobs.id AND kind IN ({statuses}) AND NOT {SETTLES_NOTHING}
+                            ORDER BY id DESC LIMIT 1)
+                      ELSE status_changed_at END AS updated_by_you
+            FROM jobs WHERE applied_at IS NOT NULL AND (status IN ({active}) OR status = 'ghosted')""",
+        (*STATUSES, *STATUSES, *ACTIVE)).fetchall()
+    return [job for job in rows if job["status"] != "ghosted" or ghosted_by_board_check(conn, job["id"])]
 
 
 def _select(client, folder: str) -> bool:
@@ -434,9 +508,21 @@ def read_messages(client, uids: list[bytes], own_address: str) -> list[Message]:
     return messages
 
 
-def text_of(raw: bytes) -> str:
-    """The plain text of a raw message, or its HTML made plain where it has no plain part. "" when neither can be read,
-    as with one cut off in the middle of its encoding."""
+def colleague(sender: str, own: str = "") -> Callable[[str], bool]:
+    """Whether whoever wrote a message `sender` forwards is on the sender's side: the sender, or someone at the same
+    company's domain. `own` is the mailbox's address, which never is. Anyone may have an address at a free mail domain or
+    a hiring system's, so there only the sender's own counts."""
+    domain = sender.rpartition("@")[2]
+    shared = free_mail(domain) or _within(domain, ATS_DOMAINS)
+
+    def ours(writer: str) -> bool:
+        return writer != own and (writer == sender or not shared and registrable(writer.rpartition("@")[2]) == registrable(domain))
+    return ours
+
+
+def text_of(raw: bytes, subject: str = "", ours: Callable[[str], bool] | None = None) -> str:
+    """The plain text of a raw message, with one it forwards from a colleague (`mailtext.body_text`), or its HTML made
+    plain where it has no plain part. "" when neither can be read, as with one cut off in the middle of its encoding."""
     try:
         parsed = email.message_from_bytes(raw, policy=email.policy.default)
         part = parsed.get_body(preferencelist=("plain", "html"))
@@ -446,10 +532,10 @@ def text_of(raw: bytes) -> str:
         html = part.get_content_subtype() == "html"
     except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
         return ""
-    return mailtext.body_text(content, html=html) if isinstance(content, str) else ""
+    return mailtext.body_text(content, html=html, subject=subject, colleague=ours) if isinstance(content, str) else ""
 
 
-def read_bodies(client, messages: list[Message]) -> list[Message]:
+def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]:
     """Read the start of each message's text, one at a time so each answer is known to be its own. The newest to arrive
     come first, up to MAX_BODIES. Returns the rest, which nothing should be made of until they're read."""
     newest = sorted((message for message in messages if message.uid), key=lambda message: int(message.uid), reverse=True)
@@ -458,7 +544,7 @@ def read_bodies(client, messages: list[Message]) -> list[Message]:
         if typ != "OK":
             raise imaplib.IMAP4.error("Reading a message's text failed.")
         raw = next((part[1] for part in data or () if isinstance(part, tuple) and isinstance(part[1], bytes)), b"")
-        message.body = text_of(raw)
+        message.body = text_of(raw, message.subject, colleague(message.address, own))
     return newest[MAX_BODIES:]
 
 
@@ -515,7 +601,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
             reached += [reach] if reach else []
             newest = max([newest, *(message.date for message in found)])
             matches = [message for message in found if wanted(message)]
-            unread = {message.uid for message in read_bodies(client, matches)}
+            unread = {message.uid for message in read_bodies(client, matches, creds.user.lower())}
             left += len(unread)
             messages += [message for message in matches if message.uid not in unread]
         if since is None:
@@ -571,13 +657,45 @@ def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 
+def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The jobs whose whole title a text names. "Senior Data Analyst" doesn't name a Data Analyst too."""
+    words, found = _words(text), set()
+    for title in sorted({_words(job["title"]) for job in jobs}, key=len, reverse=True):
+        if title.strip() and title in words:
+            found.add(title)
+            words = words.replace(title, " | ")
+    return [job for job in jobs if _words(job["title"]) in found]
+
+
 def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
-    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on."""
+    """Of the applications a message's sender could be writing about, the ones whose timelines it goes on. The subject
+    decides, then the text (#845)."""
     matched = [job for job in about if message.date >= _cutoff(job)]
-    named = [job for job in matched if _names_title(message.subject, job["title"])]
-    if matched and not named and _names_another_job(conn, matched, message.subject):
+    if not matched:
         return []
-    return named or matched
+    named = _named_in(message.subject, matched)
+    if not named and _names_another_job(conn, matched, message.subject):
+        return []
+    if named:
+        return named
+    # A check may meet it again before it has read its text, or once the job it was about is answered.
+    have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
+                        (REPLY_DETECTED, message.detail())).fetchall()
+    kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail = ?", (message.detail(),)).fetchone() if have else None
+    ids = {job["id"] for job in matched}
+    in_text = {job["id"] for job in _named_in(message.text or (kept["excerpt"] or "" if kept else ""),
+                                              matched + [job for job in have if job["id"] not in ids])}
+    return [job for job in matched if job["id"] in in_text] if in_text else _live_first(matched, have)
+
+
+def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """Mail that names no title is about the application still going at that employer, not one the board check marked
+    ghosted, maybe months ago (#747). A ghosted one gets it when no other there has it (`have`): once the live one is
+    answered, a check that reads the mail again finds only the ghosted one left."""
+    ids = {job["id"] for job in matched if job["status"] == "ghosted"}
+    others = [job for job in matched if job["id"] not in ids] + have
+    has_it, taken = {job["id"] for job in others}, {company_key(job["company"]) for job in others}
+    return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
 def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
@@ -594,7 +712,8 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
 
     Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
     several applications at one company and its subject names some of their titles, only those get it. A subject that
-    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's about, so they all do.
+    names another job at that company, such as one already closed, goes to none of them. Otherwise there's no telling which it's
+    about, so they all do, but for one marked ghosted beside one still going (_live_first).
 
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone.
@@ -607,31 +726,45 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     for message in messages:
         about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
         targets = _belongs_to(conn, about, message)
-        # Every application there counts, since a receipt a minute older than the one it's for isn't mail about another.
-        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in about)):
+        # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
+        # for isn't mail about another.
+        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about)):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:
             matches.append((message, targets))
+    talked = interviews.interviewed(conn, booked=True) if matches else set()
     forget_old_text(conn)
     found = []
     for message, targets in matches:
         detail = message.detail()
-        kind = "" if message.kind() == mailtext.RECEIPT else message.kind()  # A late one, so there's no telling.
+        # After an interview at any of them, since its one label shows on each (#846).
+        kind = message.kind(any(job["id"] in talked for job in targets))
+        kind = "" if kind == mailtext.RECEIPT else kind  # A late one, so there's no telling.
         for job in targets:
             if detail in seen[job["id"]]:
+                if message.text:
+                    # First recorded without its text, by a check that couldn't read it, so this is what it says.
+                    conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
+                                 (kind, message.excerpt(), detail, _old_text()))
                 continue
             seen[job["id"]].add(detail)
             log_event(conn, job["id"], REPLY_DETECTED, detail)
             conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, ?)",
                          (detail, now(), kind, message.excerpt()))
-            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind})
+            found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind,
+                          "message_id": getattr(message, "message_id", "")})
     return found
+
+
+def _old_text() -> str:
+    """The time before which kept text is cleared."""
+    return (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
 
 
 def forget_old_text(conn) -> None:
     """Clear the text kept from mail read more than `mailtext.KEEP_DAYS` ago. What kind of reply it looked like stays."""
-    cutoff = (datetime.now(UTC) - timedelta(days=mailtext.KEEP_DAYS)).isoformat(timespec="seconds")
+    cutoff = _old_text()
     conn.execute("UPDATE reply_mail SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
     conn.execute("UPDATE mail_alerts SET excerpt = '' WHERE ts < ? AND excerpt != ''", (cutoff,))
 
@@ -701,7 +834,9 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen = _on_timelines(conn, jobs)
-    (known, last), receipts = _last_read(conn), set[str]()
+    (known, last), receipts, back = _last_read(conn), set[str](), mail_read_back(conn)
+    if back and last.start:  # An application recorded late may have been answered before the last check began (#770).
+        last = dataclasses.replace(last, start=min(last.start, back - timedelta(days=1)))
 
     def wanted(message: Message) -> bool:
         """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
@@ -728,6 +863,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         receipts |= known  # One among those not looked at would be read again.
     set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": place.left, "unseen": place.unseen,
                                           "start": place.start and place.start.isoformat(), "mailbox": place.mailbox}))
+    mail_was_read_back(conn, back)
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
     return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left}

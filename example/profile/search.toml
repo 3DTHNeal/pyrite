@@ -275,7 +275,8 @@ flags = [
 # What the assay, Pyrite's fact checker, blocks in a resume or cover letter.
 # It blocks each capitalized name listed under "Do not use" in facts.md by itself, so `forbidden`
 # is for what a name alone won't catch, such as a lowercase term or a name your facts also state.
-# The "Unsupported" section is read only through `unsupported`: each line there needs a pattern.
+# The "Unsupported" section blocks only through `unsupported`: each line there needs a pattern. A claim in a line's own
+# words that no pattern matches is only a warning.
 [guard]
 forbidden = ['Bluebird', 'Falconer', '\bhives?\b', 'SkyLift']
 # Blocked unless the sentence denies it: with one of `disclaimers` before the claim ("I have not

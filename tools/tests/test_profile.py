@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
+from support import page_scripts
 
 from pyrite import backup, doctor, factsdoc, profile, server, settings, store, tomledit, workspace
 
@@ -226,7 +227,7 @@ class FactsDoc(unittest.TestCase):
         doc = factsdoc.Doc(FACTS)
         items = doc.items(doc.section("data platform"))
         self.assertEqual([(i.level, i.text) for i in items],
-                         [(0, "Cut nightly batch time from 6 hours to 2 hours"), (0, "Moved 40 pipelines to Airflow"),
+                         [(0, "Cut nightly batch time from 6 hours to 2 hours on the shared cluster"), (0, "Moved 40 pipelines to Airflow"),
                           (1, "including the billing ones")])
         doc.remove_item(items[0])
         self.assertNotIn("on the shared cluster", doc.render())
@@ -266,7 +267,7 @@ class FactsDoc(unittest.TestCase):
         self.assertEqual(doc.bare(line), "- Hired 3 engineers")
         doc.set_item(doc.items(doc.section("data platform"))[0], "Cut nightly batch time from 6 hours to 90 minutes")
         new = doc.render()
-        self.assertIn("- Cut nightly batch time from 6 hours to 90 minutes\r\n  on the shared cluster\r\n", new)
+        self.assertIn("- Cut nightly batch time from 6 hours to 90 minutes\r\n- Moved 40 pipelines to Airflow\r\n", new)
         self.assertIn("  - including the billing ones\r\n- Hired 3 engineers\r\n\r\n## Do not use", new)
         self.assertNotIn("\n", new.replace("\r\n", ""))
 
@@ -777,10 +778,21 @@ class PageScripts(unittest.TestCase):
         self.assertEqual(loaded[:2], ["/static/focus.js", "/static/profile.js"])
         self.assertEqual(loaded[-1], "/static/app.js")  # app.js starts the page, so everything else loads first.
         self.assertTrue(all(src in server.STATIC_FILES for src in loaded), loaded)
-        sections = {f"/static/profile/{path.name}" for path in (server.STATIC / "profile").glob("*.js")}
-        self.assertLessEqual(sections, set(loaded))
-        self.assertEqual(len(loaded), len(set(loaded)))
-        self.assertNotIn(server.SECTIONS_MARK, page)
+        # Every script there is, so one added to a folder is loaded with no line for it in server.py or index.html.
+        self.assertEqual(sorted(loaded), sorted(f"/static/{name}" for name in page_scripts()))
+        for mark in (server.SECTIONS_MARK, server.STAGES_MARK, server.VIEWS_MARK):
+            self.assertIn(mark, (server.STATIC / "index.html").read_text(encoding="utf-8"))
+            self.assertNotIn(mark, page)
+
+    def test_the_page_is_the_one_there_when_the_dashboard_started(self):
+        # A git pull under a running dashboard changed its page and scripts, but not the Python that answers them (#247).
+        before = {path: self.served(path) for path in ("/", "/static/app.js", "/static/style.css", "/static/icons/mark-16.png")}
+        self.assertEqual(before["/static/app.js"], (server.STATIC / "app.js").read_bytes())
+        self.assertIn(b"<title>Pyrite</title>", before["/"])
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(server, "STATIC", Path(empty)):
+            for path, was in before.items():
+                with self.subTest(path=path):
+                    self.assertEqual(self.served(path), was)
 
     def test_what_needs_you_opens_a_section_set_on_settings_there(self):
         # A finding can name What comes first, whose settings are on the Settings tab, so its button goes the way the
@@ -805,11 +817,14 @@ class PageScripts(unittest.TestCase):
                 self.assertEqual(code.count("asks for a code"), 1)
 
     def test_the_page_served_is_the_one_with_the_section_scripts(self):
+        self.assertEqual(self.served("/"), server.page())
+
+    def served(self, path):
         httpd = server.make_server(0)
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=30) as resp:
-                self.assertEqual(resp.read(), server.page())
+            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}{path}", timeout=30) as resp:
+                return resp.read()
         finally:
             httpd.shutdown()
             httpd.server_close()

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, doctor, interviews, pipeline, prep, server, store, tasks
+from pyrite import daily, demo, doctor, interviews, pipeline, prep, server, store, tasks
 
 
 def spelled(day: date) -> str:
@@ -658,6 +658,124 @@ class InterviewsAboveSetup(Base):
         self.assertEqual([o["rank"] for o in orders], sorted(o["rank"] for o in orders))
 
 
+class AfterTheReply(Base):
+    """#754: a job that heard back is on To do once while it has nothing dated, and once when its next step is within a
+    week, so an offer or an interview never first shows on the day."""
+
+    def setUp(self):
+        super().setUp()
+        self.today = date.today()
+
+    def job(self, status, step="", days=None, **kw):
+        on = None if days is None else (self.today + timedelta(days=days)).isoformat()
+        return self.add(source_id=f"{status}-{len(self.conn.execute('SELECT 1 FROM jobs').fetchall())}", company="Brightwater",
+                        title="Firmware Engineer", status=status, applied_at=store.now(), response_at=store.now(),
+                        next_action=step, next_action_date=on, **kw)
+
+    def items(self, job):
+        return [o for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == job]
+
+    def test_each_stage_after_a_reply_has_one_item_by_when_its_step_is(self):
+        due = {"responded": "Follow up", "interviewing": "Act now", "offer": "Act now"}
+        for status, on_the_day in due.items():
+            for step, days, kinds in (("", None, ["Set a day"]), ("Send references", None, ["Set a day"]),
+                                      ("Send references", -3, [on_the_day]), ("Send references", 0, [on_the_day]),
+                                      ("Send references", 1, ["Upcoming"]), ("Send references", 7, ["Upcoming"]), ("", 4, ["Upcoming"]),
+                                      ("Send references", 8, [])):
+                with self.subTest(status=status, step=step, days=days):
+                    self.assertEqual([o["kind"] for o in self.items(self.job(status, step, days))], kinds)
+
+    def test_other_stages_have_none(self):
+        for status in ("new", "shortlisted", "applied", "rejected", "withdrawn", "ghosted", "accepted"):
+            for days in (None, 3):
+                with self.subTest(status=status, days=days):
+                    kinds = {o["kind"] for o in self.items(self.job(status, "Send references" if days else "", days))}
+                    self.assertFalse(kinds & {"Set a day", "Upcoming"})
+
+    def test_each_says_what_to_write_down_and_opens_where(self):
+        for status, step, focus, said in (
+                ("responded", "", "step", "They wrote back. Write down what you owe them and by when."),
+                ("interviewing", "", "round", "Add the interview's day."),
+                ("offer", "", "terms", "Write down the day they need your answer by."),
+                ("responded", "Send references", "step", "Send references has no day yet."),
+                ("interviewing", "Send references", "round", "Send references has no day yet."),
+                ("offer", "Send references", "step", "Send references has no day yet.")):
+            with self.subTest(status=status, step=step):
+                (item,) = self.items(self.job(status, step))
+                self.assertEqual((item["detail"], item["drawer"], item["focus"]), (said, "overview", focus))
+
+    def test_a_step_coming_up_says_its_day_and_what_it_is(self):
+        (item,) = self.items(self.job("offer", "Answer the offer", 1))
+        self.assertEqual((item["detail"], item["rank"]), ("Tomorrow. Answer the offer.", store.TODO_URGENT))
+        day = self.today + timedelta(days=5)
+        (item,) = self.items(self.job("interviewing", "Panel, with Dana?", 5))
+        self.assertEqual((item["detail"], item["rank"]), (f"{day:%a %b} {day.day}. Panel, with Dana?", store.TODO_ROUND))
+
+    def test_they_come_right_after_send_with_offers_first(self):
+        self.job("responded")
+        self.job("interviewing")
+        self.job("offer")
+        self.add(source_id="r", company="Quill", status="ready", fit="strong", score=80)
+        self.add(source_id="n", company="Kestrel", status="new", description="Firmware for robots. " * 30)
+        orders = server.build_state(self.conn, CFG)["orders"]
+        kinds = [o["kind"] for o in orders]
+        self.assertEqual(kinds[kinds.index("Send"):kinds.index("Send") + 4], ["Send", "Set a day", "Set a day", "Set a day"])
+        self.assertLess(kinds.index("Set a day"), kinds.index("Judge") if "Judge" in kinds else len(kinds))
+        stages = {j["id"]: j["status"] for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual([stages[o["job_id"]] for o in orders if o["kind"] == "Set a day"], ["offer", "interviewing", "responded"])
+
+    def test_a_round_is_the_jobs_one_item_and_once_its_done_with_the_next_is_asked_for(self):
+        for days, notes, kinds in ((3, "", ["Upcoming"]), (12, "", []), (-1, "", ["How it went"]), (-1, "Went well.", ["Set a day"]),
+                                   (-9, "", ["Set a day"])):
+            with self.subTest(days=days, notes=notes):
+                job = self.job("interviewing")
+                day = (self.today + timedelta(days=days)).isoformat()
+                interviews.add_round(self.conn, job, {"at": day, "kind": "onsite", "notes": notes})
+                self.assertEqual([o["kind"] for o in self.items(job)], kinds)
+
+    def test_a_round_booked_covers_a_step_of_your_own_until_its_due(self):
+        for step_days, round_days, kinds in ((None, 3, ["Upcoming"]), (None, 12, []), (2, 5, ["Upcoming"]), (2, 12, ["Upcoming"])):
+            with self.subTest(step=step_days, round=round_days):
+                job = self.job("interviewing", "Send references", step_days)
+                interviews.add_round(self.conn, job, {"at": (self.today + timedelta(days=round_days)).isoformat()})
+                self.assertEqual([o["kind"] for o in self.items(job)], kinds)
+
+    def test_the_step_a_round_that_passed_left_behind_isnt_a_step(self):
+        # Nothing clears a round's step the day after it, so it stood with a day gone by and the job had no item at all.
+        job = self.job("interviewing")
+        interviews.add_round(self.conn, job, {"at": (self.today + timedelta(days=1)).isoformat(), "kind": "technical"})
+        gone = (self.today - timedelta(days=6)).isoformat()
+        self.conn.execute("UPDATE rounds SET at = ?", (gone,))
+        self.conn.execute("UPDATE jobs SET next_action_date = ? WHERE id = ?", (gone, job))
+        (item,) = self.items(job)
+        self.assertEqual((item["kind"], item["detail"]), ("Set a day", "Add the next interview's day."))
+
+    def test_mail_to_read_comes_first(self):
+        job = self.job("interviewing")
+        store.log_event(self.conn, job, store.REPLY_DETECTED, "From a recruiter at Brightwater")
+        self.assertEqual([o["kind"] for o in self.items(job)], ["Possible reply"])
+
+    def test_once_an_offer_is_taken_wrap_up_covers_what_has_no_day(self):
+        replied, dated = self.job("responded"), self.job("interviewing", "Panel", 2)
+        self.job("accepted", closed_out_at=(datetime.now(UTC) + timedelta(minutes=1)).isoformat())
+        self.assertEqual([[o["kind"] for o in self.items(job)] for job in (replied, dated)], [[], ["Upcoming"]])
+
+    def test_the_demo_lists_its_offer_and_its_interview(self):
+        demo.load(self.conn, CFG)
+        state = server.build_state(self.conn, CFG)
+        for status in ("offer", "interviewing"):
+            for job in (j for j in state["jobs"] if j["status"] == status):
+                with self.subTest(status=status, job=job["title"]):
+                    kinds = [o["kind"] for o in state["orders"] if o["job_id"] == job["id"]]
+                    self.assertEqual(len(kinds), 1, kinds)
+                    self.assertIn(kinds[0], ("Upcoming", "Act now", "Set a day"))
+
+    def test_a_day_that_isnt_one_doesnt_stop_the_page(self):
+        job = self.job("offer", "Answer the offer")
+        self.conn.execute("UPDATE jobs SET next_action_date = '2026-02-30' WHERE id = ?", (job,))
+        server.build_state(self.conn, CFG)
+
+
 class Badge(Base):
     """#559: the rail's To do number counts what needs a decision now. Once drafts exist, setup is told apart: a mark of
     its own beside the number, still listed under Finish setup, rather than half the number for a week."""
@@ -708,7 +826,7 @@ class Badge(Base):
         script = (server.STATIC / "app.js").read_text(encoding="utf-8")
         rail = script[script.index("function renderRail("):]
         self.assertIn("todoCounts()", rail)
-        self.assertIn("todoCounts()", script[script.index("function render() {"):])
+        self.assertIn("todoCounts()", script[script.index("\nfunction render("):])
         self.assertIn('id="count-todo-setup"', (server.STATIC / "index.html").read_text(encoding="utf-8"))
 
 

@@ -21,15 +21,14 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, pipeline, runnotes, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
-from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
+from .daily import ATTEMPTS, LOOSENING, ProfileChanged
 
 FOLDER = "applications/generic"
 RECORD = "generic.json"
 KIND = "generic"  # as claude_runs records it
 DRAFTS = ("resume.md", "notes.md")
-INSTRUCTIONS = Path(__file__).parent / "generic.md"
 # Three tries at most, each one Claude run, with room for the builds between them.
 TIME_LIMIT_MINUTES = 60
 COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -63,11 +62,6 @@ def _key(prefix: str, label: str, taken: set[str]) -> str:
     return key
 
 
-def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
-    """The facts under a section, without their ids."""
-    return [text for item in doc.items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
-
-
 def leanings() -> list[dict[str, Any]]:
     """What a generic resume can lean towards, from the candidate's own record, in the order it's written there: each
     section of facts that holds a fact, then each track under Emphasis by track. Each has a key, which stays the same
@@ -75,14 +69,11 @@ def leanings() -> list[dict[str, Any]]:
     their ids, or the track's guidance."""
     found: list[dict[str, Any]] = []
     taken: set[str] = set()
-    doc = factsdoc.Doc(factsdoc.approved(_read("profile/facts.md")))
-    for section in doc.sections():
-        if section.kind != "facts":
-            continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
-        lines = _facts_in(doc, section)
+    # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
+    for title, items in factsdoc.Doc(_read("profile/facts.md")).themes():
+        lines = [text for item in items if (text := factsdoc.split_id(item.text)[0].strip())]
         if lines:
-            found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
-                          "lines": lines})
+            found.append({"key": _key("facts", title, taken), "label": title, "source": "facts", "lines": lines})
     for name, text in runnotes.emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
     review = aiusage.fact_lines(root=store.ROOT)
@@ -138,6 +129,11 @@ def _record(folder: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def _judged(folder: Path) -> str:
+    """The last verdict in a generic resume's record, as text, which another replaces."""
+    return json.dumps((_record(folder) or {}).get("check") or {}, sort_keys=True)
+
+
 def folder_leans_to_ai(folder: Path) -> bool | None:
     """Whether a generic resume's folder leans towards AI, by its lean as it was when the folder was made, as finish()
     reads it: None for a folder that isn't a generic resume's."""
@@ -186,8 +182,7 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
 
 def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[str, Any] | None = None) -> str:
     names = " and ".join(f"`{path}`" for path in files(rel))
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{files}", names).replace("{folder}", rel)
-    text = text.replace("{lean}", _lean_text(lean))  # Last, so nothing in the candidate's own words is filled in.
+    text = prompts.fill("generic.md", files=names, folder=rel, lean=_lean_text(lean))
     text += claude_code.files_section(store.ROOT, rel, DRAFTS)
     # The AI usage review's fact lines, only for a lean towards AI: there's no posting to ask for them.
     towards_ai = lean is not None and leans_to_ai(lean["key"], lean["label"])
@@ -201,22 +196,17 @@ def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[
 
 def _ask(conn, cmd: list[str], text: str, deadline: float) -> str:
     seconds = min(claude_code.ASK_MINUTES * 60, deadline - time.monotonic())
-    try:
-        return claude_code.ask(conn, None, KIND, cmd, text, store.ROOT, seconds, claude_code.ASK_MINUTES)
-    except ClaudeFailed as err:
-        if "auth login" in str(err):
-            raise NotSignedIn(str(err)) from err
-        raise
+    return claude_code.ask(conn, None, KIND, cmd, text, store.ROOT, seconds, claude_code.ASK_MINUTES)
 
 
 def _text(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
 
 
-def _profile_unchanged(before: dict[str, bytes], paths: list[Path], kept: dict[Path, bytes]) -> None:
-    """Raise ProfileChanged, with what the run wrote undone, if anything under profile/ changed while Claude wrote: the
-    draft would be checked against a fact bank the run didn't start with. As daily's, with no job to note it on."""
-    now_there = claude_code.profile_snapshot(store.ROOT)
+def _profile_unchanged(before: dict[str, bytes | None], paths: list[Path], kept: dict[Path, bytes]) -> None:
+    """Raise ProfileChanged, with what the run wrote undone, if what the draft is judged by changed while Claude wrote: it
+    would be checked against a fact bank the run didn't start with. As daily's, with no job to note it on."""
+    now_there = claude_code.profile_snapshot(store.ROOT, like=before)
     changed = claude_code.profile_changes(before, now_there)
     if not changed:
         return
@@ -290,8 +280,8 @@ def write(conn, cfg: dict[str, Any], key: str | None, claude: str, deadline: flo
 
 
 def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, claude: str, deadline: float, say) -> dict[str, Any]:
-    paths = [store.ROOT / path for path in files(rel)]
-    profile = claude_code.profile_snapshot(store.ROOT)
+    folder, paths = store.ROOT / rel, [store.ROOT / path for path in files(rel)]
+    profile = claude_code.profile_snapshot(store.ROOT, ai=bool(folder_leans_to_ai(folder)))
     report: dict[str, Any] = {"ok": False, "errors": [], "warnings": []}
     feedback = ""
     with claude_code.own_folder_only(store.ROOT, rel) as settings:
@@ -299,19 +289,21 @@ def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, cla
         for attempt in range(1, ATTEMPTS + 1):
             if deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
                 break
-            kept = {path: path.read_bytes() for path in paths if path.exists()}
             say(f"writing draft {attempt}")
-            pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
-            _profile_unchanged(profile, paths, kept)
-            say(f"checking draft {attempt}")
-            report = finish(cfg, rel, str(pitch).strip())
+            # The text the last verdict is of stays on disk until this try has one of its own (#779).
+            with keepdraft.writing(conn, folder, DRAFTS, verdict=lambda: _judged(folder), settles=True) as keep:
+                try:
+                    pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
+                except ClaudeFailed:
+                    keep.put_back()
+                    raise
+                keepdraft.writes(folder)
+                _profile_unchanged(profile, paths, keep.was)
+                say(f"checking draft {attempt}")
+                report = finish(cfg, rel, str(pitch).strip())
             if report["ok"] or checks.unfixable(report):
                 break
-            feedback = "\n".join(f"- {error}" for error in report["errors"])
-            unsure = checks.title_warnings(report)
-            if unsure:
-                feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
-                             "title the record holds:\n" + "\n".join(f"- {warning}" for warning in unsure))
+            feedback = findings.feedback(report)
     return {"folder": rel, "lean": lean, "ok": bool(report["ok"]), "errors": report.get("errors") or [],
             "warnings": report.get("warnings") or []}
 
@@ -383,6 +375,7 @@ def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     for folder in parent.iterdir():
         if not folder.is_dir():
             continue
+        keepdraft.mend_generic(folder, _judged(folder))  # A run that was killed may have left it half written.
         record = _record(folder)
         check = (record or {}).get("check") if isinstance((record or {}).get("check"), dict) else {}
         rel = folder.relative_to(store.ROOT).as_posix()

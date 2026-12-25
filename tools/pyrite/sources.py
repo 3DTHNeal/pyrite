@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 from typing import Any, cast
 from xml.parsers import expat
 
-from . import net, pay
+from . import net, pay, score
 
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
@@ -155,6 +155,7 @@ class Posting:
         # rule: no instruction spelled in characters the dashboard never shows.
         for name in ("company", "title", "location", "workplace", "url", "comp"):
             setattr(self, name, strip_invisible(getattr(self, name) or ""))
+        self.workplace = score.workplace_kind(self.workplace)
 
 
 class _Text(HTMLParser):
@@ -397,8 +398,8 @@ def _request_bytes(url: str, payload: dict[str, Any] | None = None, retries: int
     for attempt in range(retries + 1):
         try:
             return net.fetch(url, max_bytes=MAX_FEED_BYTES, timeout=TIMEOUT, data=data, headers=headers).body
-        except net.TooLarge:
-            raise  # Asking again would only read it again.
+        except (net.TooLarge, net.TooSlow):
+            raise  # Asking again would only read it again, and wait as long.
         except urllib.error.HTTPError as err:
             if err.code not in (429, 500, 502, 503, 504) or attempt == retries:
                 raise
@@ -649,7 +650,7 @@ def workday_near(spec: dict[str, Any], wanted: Callable[[str], bool], max_pages:
     found: dict[str, dict[str, Any]] = {}
     applied: dict[str, list[str]] = {}
     for page in range(-1, max_pages):  # The first request is for the list of places.
-        if time.monotonic() > deadline:
+        if net.clock() > deadline:
             return found, False
         try:
             answer = cast(dict[str, Any], _request(f"{api}/jobs", {"limit": 20, "offset": max(page, 0) * 20, "searchText": "",

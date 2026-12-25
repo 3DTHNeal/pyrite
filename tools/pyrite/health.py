@@ -13,6 +13,7 @@ fifteen minutes, and each run when it ends, so the pan and the daily run watch e
 anything else watch too.
 """
 import json
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -47,6 +48,9 @@ PAUSED_BACKUP_DAYS = 9
 # An overdue run is told only once it has been seen overdue this long: a computer that wakes after a run's time starts
 # the missed runs itself within minutes, and a check that ran first would otherwise cry wolf.
 CONFIRM = timedelta(minutes=10)
+# The run going now that had said nothing for its limit at the last look, and when that was first seen, so one is called
+# hung only at a second look: a computer that has just woken finds every run silent since it slept (#820).
+SILENT = "health_silent"
 # How long the answer from the scheduler is kept. Asking can start a process, and the dashboard reports every refresh.
 SCHEDULE_SECONDS = 300
 DISK_WARN = 1024 * 2**20
@@ -159,6 +163,42 @@ def _pause_ended(conn) -> datetime | None:
     return max(ended) if ended else None
 
 
+def _silent(conn, kind: str, task_id: int, now: datetime) -> tuple[str, int, datetime] | None:
+    """The run going now, by a mark that changes once it moves on, its process and when it last said anything, or None
+    unless it has said nothing for longer than any step of its kind takes. A board check says so with each board it reads
+    too."""
+    row = conn.execute("SELECT started_at, updated_at, pid FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    said = row["updated_at"]
+    if kind == tasks.SWEEP:
+        said = max(said, conn.execute("SELECT MAX(last_run) FROM source_status").fetchone()[0] or "")
+    last = _at(said)
+    if last is None or not row["pid"] or now - last <= timedelta(minutes=tasks.STALE_MINUTES[kind]):
+        return None
+    return f"{task_id} {said}", int(row["pid"]), last
+
+
+def _going(conn, check_id: str, label: str, run: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The report on a run going now: hung, at the second look that finds it silent, or in the way of one that was set to
+    start. Pyrite never ends one itself, since a silent run may only be slow."""
+    since = _since(_at(run["started_at"]), now)
+    silent = _silent(conn, RUN_KINDS[check_id], run["id"], now)
+    if silent:
+        mark, pid, last = silent
+        seen = json.loads(store.get_meta(conn, f"{SILENT}:{check_id}") or "{}")
+        first = _at(seen.get("at")) if seen.get("mark") == mark else None
+        if first is not None and now - first >= CONFIRM:
+            end = f"taskkill /T /F /PID {pid}" if os.name == "nt" else f"kill {pid}"
+            return _found(check_id, label, WARN, f"Going since {since}, but it has said nothing since {_since(last, now)}, and the "
+                                                 f"next can't start. If it's stuck, end process {pid}, with {end} in a terminal.", "silent")
+    refused = tasks.refused_while(conn, RUN_KINDS[check_id], run["id"])
+    if refused:
+        found = _found(check_id, label, WARN, f"Going now, since {since}. Another was to start {_when(_at(refused), now)} and "
+                                              "didn't, since this one was going.", "refused")
+    else:
+        found = _found(check_id, label, OK, f"Going now, since {since}.")
+    return {**found, "silent": silent[0]} if silent else found
+
+
 def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused: dict[str, Any] | None) -> dict[str, Any]:
     label = RUN_LABELS[check_id]
     name = "board check" if check_id == "pan" else "daily run"
@@ -170,7 +210,7 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     starts = _starts(conn, check_id)
     last = starts[0] if starts else None
     if latest and latest["state"] == "running":
-        return _found(check_id, label, OK, f"Going now, since {_since(_at(latest['started_at']), now)}.")
+        return _going(conn, check_id, label, latest, now)
     if kind in tasks.waiting(conn):
         return _found(check_id, label, OK, "Waiting its turn to start.")
     # A failed run is judged by itself until something starts after it ended: `pyrite discover` notes its own start a
@@ -372,6 +412,10 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     open_now = _open(conn)
     recovered = []
     for check in found["checks"]:
+        if check.get("silent"):
+            key = f"{SILENT}:{check['id']}"
+            if json.loads(store.get_meta(conn, key) or "{}").get("mark") != check["silent"]:
+                store.set_meta(conn, key, json.dumps({"mark": check["silent"], "at": ts}))
         row = open_now.get(check["id"])
         if check["state"] in (WARN, FAIL):
             if row is None:
@@ -411,6 +455,20 @@ def _join(parts: list[str]) -> str:
 
 def alerts_on(cfg: dict[str, Any]) -> bool:
     return not store.IS_EXAMPLE and (cfg.get("dashboard") or {}).get(SWITCH) is not False
+
+
+def cant_open(run: str) -> None:
+    """Tell of a scheduled run that couldn't use the database, which can keep neither the failure nor that it was told, so
+    each one tells (#797). Never raises."""
+    try:
+        cfg = store.read_config(store.ROOT / "profile" / "search.toml")
+    except (OSError, store.ConfigError):
+        cfg = {}
+    try:
+        if alerts_on(cfg):
+            notify.send("Pyrite needs a look", f"The {run} couldn't use Pyrite's database. {OPEN}")
+    except Exception:
+        pass
 
 
 def _mark(conn, checks: list[dict[str, Any]], ts: str) -> None:

@@ -37,7 +37,7 @@ On a phone's width each posting is a block instead: its title, then company, pla
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed.
 
-When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it.
+When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
 
 Click the status line for the whole story and the two run buttons. It names each failing source, up to three, with what went wrong, and **Open Sources** goes to the rest.
 
@@ -62,7 +62,7 @@ The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md)
 | Ready to send | Nuggets | Drafts that passed the assay and are ready to send |
 | Prospects | | New postings you haven't judged yet |
 | Companies | | The employers interested in you and the ones you're interested in, with what's new and what's been done at each ([Companies](#companies)) |
-| Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
+| Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down, and prospects [your filters left out](profile.md#rescore-now), which **Left out by your filters** shows apart. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
 | Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
 | Fact check | Assay | The checker that decides whether a draft is ready |
@@ -122,7 +122,7 @@ What can't wait leads. In order:
 
 1. A possible scam or reply, an interview today or tomorrow, an interview's or offer's next step, and anything closing within two days.
 2. The drafts to send, the morning's main action.
-3. The rest of the week's interviews under **Upcoming** and the rounds just over under **How it went**.
+3. The rest of the week's interviews, and offers to answer, under **Upcoming**, the rounds just over under **How it went**, and the jobs that heard back with nothing dated under **Set a day**.
 4. Blocked drafts, which one edit can make ready to send today, and what else closes within `decide_days`.
 5. The postings waiting to be judged.
 6. What setup still needs.
@@ -145,7 +145,8 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
-| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear |
+| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
+| **Set a day** | A job that heard back has nothing dated to come: a reply with no next step, an interview with no day, an offer with no day to answer by, or a round that's over with no next one. An interview opens **Add a round** with the day in focus, an offer opens at its terms, and a reply at **Next step**. Once you've taken an offer, **Wrap up** covers these |
 | **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
@@ -153,18 +154,20 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Your call** | A prospect Claude can't judge: it has no text, or Claude answered twice without one clear verdict. Runs leave it to you, so it takes no other posting's place. Paste its text in with **Edit**, under **More**, which scores it again, or read it yourself and use **Tailor a resume next** or **Pass** |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out. Or you imported a resume and haven't yet drafted fact lines from it, written them by hand or said **Not now** ([Starting from the resume you have](documents.md#starting-from-the-resume-you-have)): it opens Import facts with the resume in its box |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
-| **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
+| **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
-| **Rework** | A draft you haven't sent was written before you answered one of its gaps |
-| **Gone quiet** | Nothing heard `quiet_days` after applying: mark it ghosted, or send one last note |
+| **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
+| **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
 | **New listing** | The three best postings from the last 7 days that were never reposted |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
 
 ### The order to send them
 
-In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
+In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then postings that look live, before any marked **Possible ghost** or not seen by the last full board check, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
+
+A draft whose place your settings read as closed to you, such as “Remote - TX” when you live in Wisconsin, goes after all of those, however soon it closes. The place is read afresh each time, so this holds for a draft written before the posting or your settings changed. Any draft outside your area, that one or one you'd move for, is marked **Outside your area** on To do, on its card, in Ready to send and in its panel, with the place as the posting gives it. With **I'll relocate for an onsite role** on under Where you'll work, the mark shows and the order doesn't change.
 
 The first is tagged **Send first**, the draft the field report names. When it has warnings, both say to read them first, as **(read its 1 thing worth a look first)**, and its place stays, since a warning can be a false alarm.
 
@@ -173,12 +176,13 @@ A draft that passed with warnings is tagged **Worth a look** on its Pipeline car
 With two or more, each after the first says what put it behind the one just before it, in one sentence:
 
 - a closer deadline
+- a posting that may not be open
 - a better fit
 - a higher priority
 - a higher Score
 - a longer wait
 
-When a lower Score goes first, it names the point that weighed most, as **After Quill Robotics: both are strong fits, and Robotics is an industry you prefer (priority 80 to 75)**. The sentence is shown whole. On a phone it's cut to two lines, and **Full reason** under it opens the rest.
+When a lower Score goes first, it names the point that weighed most, as **After Quill Robotics: Robotics is an industry you prefer (priority 80 to 75)**. The sentence is shown whole. On a phone it's cut to two lines, and **Full reason** under it opens the rest.
 
 ### A blocked draft on To do
 
@@ -218,7 +222,7 @@ A run that lost only some of its work to Claude has such a line over the rest of
 
 The heading has the stage's icon, its count, a line on what it holds and any button that covers the whole stage, and **Pipeline ›** above it goes back to the board. A job's name opens its panel, whose **J** and **K** then follow the page's order, as **J** and **K** walk the page itself with no panel open.
 
-On a narrow screen a strip of the stages runs under the heading. The page is drawn again each time the dashboard refreshes, keeping where you'd scrolled, and a box you're typing in waits for the next refresh rather than losing its text.
+On a narrow screen a strip of the stages runs under the heading. The page is drawn again each time the dashboard refreshes, keeping where you'd scrolled, and a box you're typing in waits for the next refresh rather than losing its text. On every view, a refresh waits while text you've selected is on it, and leaves the folds you opened open.
 
 ### The Pipeline board
 
@@ -240,7 +244,7 @@ Each card under **Being tailored** says what happens to it next, and the column 
 
 It lists what Claude writes next.
 
-**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
+**In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. One outside your area goes ahead for its deadline only of others outside it. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
 
 **In line** groups them by the run that would reach each, **Next run** first, with its day and time once the daily run is scheduled, as things stand now: postings the run judges that morning join the line by the same rules. Under the line, a note says how many prospects your dealbreakers keep from being judged.
 
@@ -258,29 +262,29 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by priority, then by score.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 
 Drafts whose files or fact bank changed after the assay passed them are listed under **Check again first**, and those whose posting came down under **Posting down**. Click any of them to put it on the desk; the list stays in view as you scroll the desk, and **J**, **K** and **Enter** do the same from the keyboard.
 
-The desk starts with the first in line, under **Send next**, and says why it leads, or where a draft you picked stands in line and what put it after the one ahead, with a link back to the first.
+The desk starts with the first in line, under **Send next**, and says why it leads, or where a draft you picked stands in line and what put it after the one ahead, with a link back to the first. It keeps the draft on it while the page refreshes, even when another becomes first. If that draft stops being ready without you, such as one sent in another window, the page says which it was and what it is now, and shows the next from its name.
 
 On the Pipeline board, a card in line to send shows its **Priority** beside its **Score** when the two differ, and its tooltip has the points between them and what they decided.
 
-Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**.
+Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
 
 A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 
 ### Waiting to hear
 
-It lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step.
+It lists the applications you've sent that haven't heard back, and puts the ones that need you first, grouped as on the to-do list: **Possible reply**, with the start of the mail to read, then **Follow up**, **Posting down**, **Gone quiet** and **Reach out**, each with the button for its step. One with an interview ahead isn't chased, so it's among the rest.
 
 **I followed up**, **I reached out** and **I sent a last note** log a note sent today, as **Reached out** in the job's panel does, which moves the follow-up reminder on.
 
 The rest wait below, oldest first. Each row has a bar from the day you applied to today, with a line each week and a notch where its next step falls. The bar turns orange past the notch once the step is due, and a red notch marks when the posting came down.
 
-**Update status** on any row opens **Got a reply**, **Interview**, **Rejected**, **Ghosted** and **Withdraw**, and **Check mail and boards** at the top looks for replies and postings that came down now.
+**Update status** on any row opens **Got a reply**, **Interview**, **Rejected**, **Ghosted** and **Withdraw**. **Interview**, here, on Replied or in the panel, records the move at once, then opens **Add a round** to ask the day, which may be past. **Not yet** leaves it to To do's **Set a day**, and **Undo** takes back the move and the round together. **Check mail and boards** at the top looks for replies and postings that came down now.
 
 ### Replied
 
@@ -325,7 +329,7 @@ Once you've accepted one, the page shows the offer you took, with its terms and 
 
 The list starts with the companies you've applied to most. Search it by name, keep only those you've sent a number of applications to, or sort by what's new, by last contact or by name. Beside **Companies** in the rail is how many postings you haven't looked at yet at companies one of you is interested in.
 
-Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
+Pick a company and its page shows every job Pyrite has from it, under **What's new**, **In play** and **Applied before**, which says how each ended. Postings you passed on, your filters left out or that came down are folded at the bottom. It also says when the company's own job board isn't watched, since then a new posting there may not show up. The page has an address of its own, such as `#companies/acme`, to bookmark.
 
 ### When a company is interested in you
 
@@ -367,15 +371,17 @@ A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
-Every status button offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
+Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
 
-Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
+Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
+
+A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
 After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. A closed job has **Reopen**.
 
 **Edit** under **More** corrects a posting you added: its company, title, location, link, description, pay and closing date, each change a line in its timeline. The company is what reply detection and the count of applications to an employer go by, so a typo there is worth putting right.
 
-A board's posting takes only what the board left out: a closing date, and pay or its text when the posting gave none. A closing date you set wins over the posting's own words and the notes' **Deadline:** line, and a firm one that passes moves a job you haven't sent to Closed, as a posting's would.
+A board's posting takes only what the board left out: a closing date, and pay or its text when the posting gave none. Any application you sent has the day you applied there too: changing it moves its line in the timeline, its follow-up reminder and its week on the work search record, and **Undo** puts it back. A closing date you set wins over the posting's own words and the notes' **Deadline:** line, and a firm one that passes moves a job you haven't sent to Closed, as a posting's would.
 
 **Remove**, on a posting you added that has no folder, such as one added twice or added as applied by mistake, deletes it, its timeline and its rounds and people after you confirm. One with a folder holds drafts, or the record of what you sent, so it stays: pass on it or withdraw instead.
 
@@ -439,7 +445,7 @@ The rest, in order:
 
 - **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
 - **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF. One that passed, or that you sent, is drawn as it reads, with its headings and bullets, and shown whole. One with something to fix shows the file as written, since what was found names its lines.
-- **Read it? Apply on the employer's site**, under a draft that's ready to send: **Open posting** and the resume and cover letter to upload, as on Overview.
+- **Read it? Apply on the employer's site**, under a draft that's ready to send: what a stretch is missing and the **Before you send** list, then **Open posting** and the resume and cover letter to upload, all as on Overview.
 - **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)). It's folded until you've pasted one.
 - **Interview prep**, once a brief is written: the brief, folded under a line that says when it was written, with what the assay asks you to look at and **Open the file**. One you asked for here shows unfolded, where the run's note was.
 - **Fit and interview notes**, folded: the job's `notes.md` as tailoring wrote it, with its headings, lists, tables and links drawn as such.
@@ -629,10 +635,10 @@ A dashboard started with `pyrite serve` in a terminal stops there and comes back
 check_updates = false
 ```
 
-To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once no board check, Claude run or tailoring batch is going.
+To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once nothing is going: no run, no scheduled run waiting its turn, no rewrite or other Claude work, and no web research. The button, a restart, **Put back** and **Rescore now** wait for the same things, and say which one is in the way.
 
 It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it.
 
 When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved, text typed in a form or a dialog open, so nothing you've typed is lost.
 
-A running dashboard keeps the code it started with, while its pages are read from the code folder. So when that folder changes under it, by `git pull`, a scheduled job of your own that pulls, or another branch checked out, the dashboard runs the old code against the new pages, and some of them may not work. The button at the top then reads **Restart to update**, and **Restart** starts the dashboard again on the code in the folder. When GitHub's `main` is ahead as well, the update is offered instead, since it restarts the dashboard too. This reads only the folder, so it works with `check_updates = false` too. The demo says to start it again instead.
+A running dashboard keeps the code and the page it started with. So when the code folder changes under it, by `git pull`, a scheduled job of your own that pulls, or another branch checked out, the dashboard runs the old code until it restarts. The button at the top then reads **Restart to update**, and **Restart** starts the dashboard again on the code in the folder. When GitHub's `main` is ahead as well, the update is offered instead, since it restarts the dashboard too. This reads only the folder, so it works with `check_updates = false` too. The demo says to start it again instead.

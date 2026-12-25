@@ -205,7 +205,7 @@ div.order:hover { background: transparent; }
 .order-list li { display: flex; align-items: flex-start; gap: 8px; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
-.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming { --tone: var(--warn); }
+.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming, .kind-set-a-day { --tone: var(--warn); }
 .kind-send, .kind-wrap-up { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
@@ -517,6 +517,7 @@ textarea { width: 100%; resize: vertical; }
 .dialog .row { margin-top: 12px; }
 .dialog label + small { display: block; margin-top: 3px; }
 .which-sent li { overflow-wrap: anywhere; }
+.applied-question p + p { margin-top: 8px; }
 /* A radio or checkbox with its words beside it, not stretched across the line as a text box is. */
 .dialog label.choice { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; }
 .dialog label.choice input { width: auto; margin-top: 3px; }
@@ -700,7 +701,7 @@ textarea { width: 100%; resize: vertical; }
 .work-found { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .work-week > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .work-week > summary .industry-name { font-weight: 700; font-size: 14px; }
-#work-undated { margin: 0 0 12px; }
+#work-undated, #work-twice { margin: 0 0 12px; }
 #work-undated ul { margin: 4px 0 0; }
 .work-week[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* Wide enough that words stay whole: a narrow window scrolls the table rather than breaking "Phone" into letters. */

@@ -1,5 +1,6 @@
 """The boards added for #168: SmartRecruiters, Recruitee, Personio, Teamtailor and Workable. Each is read from the
 listing it publishes for the public, from fixtures here, since a test never reaches a real board."""
+import dataclasses
 import tomllib
 import unittest
 import unittest.mock as mock
@@ -293,6 +294,114 @@ class Sweeping(Base):
         detail.assert_called_once_with("acme", "Acme", "1")
         row = self.conn.execute("SELECT description FROM jobs WHERE source_key = 'smartrecruiters:acme'").fetchone()
         self.assertIn("firmware", row["description"])
+
+    WATCH = {kind: {} for kind in ("greenhouse", "lever", "ashby", "workday")} | {"smartrecruiters": {"acme": "Acme"}}
+    TEXT = "firmware embedded c++ python robot hardware"
+
+    def listing(self, sid="1", location="Austin, TX", workplace="remote", desc="", title="Principal Firmware Engineer"):
+        return sources.Posting("smartrecruiters:acme", sid, "Acme", title, location, workplace, f"https://x.test/{sid}", desc)
+
+    def check(self, *listed, texts=None, cfg=CFG):
+        """A board check of these listings, and the postings whose text it asked for."""
+        sources.FEEDS["smartrecruiters"] = lambda board, company: list(listed)
+        by_id = {posting.source_id: posting for posting in listed}
+
+        def read(board, company, sid):
+            if texts is not None and sid not in texts:
+                raise TimeoutError("timed out")
+            return dataclasses.replace(by_id[sid], description=(texts or {}).get(sid, self.TEXT))
+        with mock.patch.object(sources, "smartrecruiters_detail", side_effect=read) as detail:
+            stats = discover.run(conn=self.conn, cfg={**cfg, "watch": self.WATCH})
+        return stats, [call.args[2] for call in detail.call_args_list]
+
+    def stored(self, sid="1", **kw):
+        job = self.add(**{"source_key": "smartrecruiters:acme", "source_id": sid, "title": "Principal Firmware Engineer",
+                          "location": "Austin, TX", "workplace": "remote", "description": "", "score": 51, "location_kind": "remote", **kw})
+        store.record_listing(self.conn, job, "smartrecruiters:acme", sid, "Austin, TX", None, store.now())
+        return job
+
+    def test_a_remote_job_listed_under_a_far_town_is_stored_with_its_text(self):
+        # #750. The Senior one scores under the floor without its text and well over it with it.
+        for title in ("Principal Firmware Engineer", "Senior Firmware Engineer"):
+            with self.subTest(title):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                stats, read = self.check(self.listing(title=title))
+                self.assertEqual((stats["new"], read), (1, ["1"]))
+                row = self.conn.execute("SELECT description, location_kind, score FROM jobs").fetchone()
+                self.assertEqual((row["description"], row["location_kind"]), (self.TEXT, "remote"))
+                self.assertGreater(row["score"], 60)
+
+    def test_one_stored_with_no_text_gets_it_at_the_next_check_and_is_judged_with_it(self):
+        job = self.stored()
+        stats, read = self.check(self.listing())
+        row = store.get_job(self.conn, job)
+        self.assertEqual((stats["new"], read, row["description"]), (0, ["1"], self.TEXT))
+        self.assertGreater(row["score"], 70)
+        self.assertEqual(row["dedupe_key"], discover.dedupe_key("Acme", "Principal Firmware Engineer", self.TEXT))
+        self.assertEqual(self.check(self.listing())[1], [])
+
+    def test_a_text_that_says_its_no_opening_leaves_it_out_unless_you_acted_on_it(self):
+        text = {sid: f"{self.TEXT}. This posting is for future openings." for sid in "12"}
+        ours, theirs = self.stored("1", notes="Asked a friend"), self.stored("2")
+        self.check(self.listing("1"), self.listing("2"), texts=text)
+        self.assertEqual([store.get_job(self.conn, job)["left_out"] for job in (ours, theirs)], [None, "not_open"])
+        self.assertTrue(store.get_job(self.conn, ours)["description"])
+
+    def test_only_jobs_still_in_play_and_still_listed_are_asked_about(self):
+        sent = self.stored("1", status="applied", applied_at=store.now())
+        self.stored("2", status="passed")
+        self.stored("3", posting_closed_at=store.now(), status="closed")
+        self.stored("4")  # Gone from the board, so its text is too.
+        picked = self.stored("5", status="shortlisted", score=51)
+        _, read = self.check(self.listing("1"), self.listing("2"), self.listing("5"))
+        self.assertEqual(read, ["5"])
+        self.assertEqual(store.get_job(self.conn, sent)["description"], "")
+        # One past Prospects keeps the score it was decided on.
+        self.assertEqual((store.get_job(self.conn, picked)["description"], store.get_job(self.conn, picked)["score"]), (self.TEXT, 51))
+
+    def test_a_few_texts_a_day_and_each_gets_its_turn(self):
+        jobs = [str(number) for number in range(1, 6)]
+        for sid in jobs:
+            self.stored(sid)
+        listed = [self.listing(sid) for sid in jobs]
+        day = "2026-12-20"
+        with mock.patch.object(discover, "TEXTS_A_DAY", 2), mock.patch.object(discover, "_today", side_effect=lambda: day):
+            # None can be read today: the board is slow. The next day asks for the others first.
+            first = self.check(*listed, texts={})[1]
+            self.assertEqual(len(first), 2)
+            self.assertEqual(self.check(*listed)[1], [])
+            day = "2026-12-21"
+            second = self.check(*listed)[1]
+            self.assertEqual((len(second), set(first) & set(second)), (2, set()))
+            day = "2026-12-22"
+            self.assertEqual(len(self.check(*listed)[1]), 2)
+            day = "2026-12-23"
+            self.assertEqual(len(self.check(*listed)[1]), 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE description = ''").fetchone()[0], 0)
+
+    def test_one_left_out_for_its_score_with_no_text_is_read_once_more(self):
+        cfg = {**CFG, "run": {**CFG["run"], "min_score": 60}}
+        for sid, reason, workplace in (("1", "score", "remote"), ("2", "score", ""), ("3", "title", "remote"), ("4", "score", "remote")):
+            self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                              "VALUES ('smartrecruiters:acme', ?, ?, '2026-12-01T00:00:00+00:00', 'Acme', ?, 'Austin, TX', ?)",
+                              (sid, reason, "Head Gardener" if sid == "3" else "Senior Firmware Engineer", workplace))
+        store.set_meta(self.conn, discover.LEFT_OUT_SETTINGS, score.settings_used(cfg))
+        listed = [self.listing(sid, title="Senior Firmware Engineer") for sid in "124"]
+        stats, read = self.check(*listed, texts={"4": self.TEXT}, cfg=cfg)
+        self.assertEqual((read, stats["new"], stats["rejected"]["score"]), (["1", "4"], 1, 0))
+        # The first couldn't be read, so it's still left out, and asked for again. Read this time, it stays as it is after.
+        stats, read = self.check(*listed, texts={"1": "A posting with little in it."}, cfg=cfg)
+        self.assertEqual((read, stats["new"], stats["rejected"]["score"]), (["1"], 0, 1))
+        self.assertEqual(self.check(*listed, cfg=cfg)[1], [])
+        left = [row["source_id"] for row in self.conn.execute("SELECT source_id FROM rejected ORDER BY source_id")]
+        self.assertEqual(left, ["1", "2", "3"])
+
+    def test_two_postings_with_no_text_are_two_jobs(self):
+        stats, _ = self.check(self.listing("1", "Madison, WI", ""), self.listing("2", "Remote - US"), texts={"1": "", "2": ""})
+        self.assertEqual((stats["new"], stats["reposted"]), (2, 0))
+        self.assertFalse(discover._same_text("", ""))
+        self.assertFalse(discover._same_text("", self.TEXT))
+        self.assertTrue(discover._same_text(self.TEXT, self.TEXT))
 
     def test_a_candidate_with_no_description_is_kept_or_left_out_never_lost(self):
         # Only Greenhouse and SmartRecruiters have a posting's description to fetch apart from their listing.

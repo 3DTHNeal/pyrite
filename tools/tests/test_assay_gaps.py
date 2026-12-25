@@ -4,6 +4,7 @@ import functools
 import re
 import tomllib
 import unittest
+import unittest.mock as mock
 from collections.abc import Callable
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES, assert_linear
@@ -239,6 +240,108 @@ def letter_titles(sentence, sources=SOURCES):
 def answer_titles(text, sources=SOURCES):
     errors, _ = checks.check_text(text, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
     return title_errors_of(errors)
+
+
+class AnotherNumber(unittest.TestCase):
+    """A short form on record in the singular may be written in the plural, and the other way, and nothing else may that
+    couldn't before (#860)."""
+
+    # (a fact on record, a line of a draft, the term it's blocked for or "")
+    CASES = (
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs for three lines.", ""),
+        ("Programmed PLCs for 3 lines", "- Programmed the PLC for three lines.", ""),
+        ("Wrote PLC-based controls", "- Wrote the PLCs behind the controls.", ""),
+        ("Wired an HMI and a PLC", "- Wired HMI/PLCs for three lines.", ""),
+        ("Wrote firmware", "- Programmed PLCs for three lines.", "PLCs"),
+        ("Wrote firmware", "- Programmed a PLC for three lines.", "PLC"),
+        ("Programmed a PLC for 3 lines", "- Programmed PACs for three lines.", "PACs"),
+        ("Programmed a PLC for 3 lines", "- Programmed PLCs-DCS for three lines.", "PLCs-DCS"),
+        # The same letters in capitals are another name, and so may a plain word's other form be.
+        ("Wrote software for a GP", "- Wrote software for GPS.", "GPS"),
+        ("Mounted GPS on 3 robots", "- Wrote software for a GP.", "GP"),
+        ("Ran each robot on a rail", "- Wrote the tools in Rails.", "Rails"),
+        ("Sized the springs", "- Wrote the tools in Spring.", "Spring"),
+        # A plural of a title may claim it.
+        ("Reported to the VP of Engineering", "- One of two VPs of Engineering.", "VPs"),
+        ("Worked with the TPM", "- One of two TPMs on the launch.", "TPMs"),
+        ("Fitted a window sensor", "- Wrote the tools for Windows.", "Windows"),
+        # Held as a thing used: made or worked on, "-based", before a part of one, or an item under skills.
+        ("Designed, built and debugged four-layer PCBs", "- Laid out the PCB for the drive.", ""),
+        ("Wrote a Python API for 3 teams", "- Wrote APIs for three teams.", ""),
+        ("Wrote PLC ladder logic", "- Programmed PLCs for three lines.", ""),
+        ("Moved GPU-batched runs to the bench", "- Ran the bench on GPUs.", ""),
+        ("Skills: C++, PLC, HMI", "- Programmed PLCs for three lines.", ""),
+        ("**Controls and tools:** motor control, PLC (ladder logic), HMI", "- Wired HMIs for three lines.", ""),
+        # Named, but not as a thing used, so only in the number on record, as before #860.
+        ("Moved the line off its PLC", "- Programmed PLCs for three lines.", "PLCs"),
+        ("Never programmed a PLC", "- Programmed PLCs for three lines.", "PLCs"),
+    )
+    # A person, a title or a licence, whatever its letters: a list of them is never whole.
+    PEOPLE = (
+        ("Reported to the PE", "PEs"), ("Worked with a PMP and a CPA", "PMPs"), ("Worked with a PMP and a CPA", "CPAs"),
+        ("Rode with an EMT", "EMTs"), ("Worked beside the LPN on nights", "LPNs"), ("Holds an MBA", "MBAs"),
+        ("Asked the DBA for a copy", "DBAs"), ("Wrote the guide with an SME", "SMEs"), ("Took notes for the CSM", "CSMs"),
+        ("Supported the AE on 9 accounts", "AEs"), ("Handed leads to an SDR", "SDRs"), ("Passed on calls to a BDR", "BDRs"),
+        ("Shadowed the CNA on the ward", "CNAs"), ("Certified CISSP", "CISSPs"), ("PE license, Wisconsin", "PEs"),
+        ("Trained 4 CNAs", "CNA"), ("Led and hired SDRs", "SDR"), ("Built tools the QAE used", "QAEs"),
+        ("Wrote CISSP exam questions", "CISSPs"), ("Built the BDR team", "BDRs"), ("Built reports for the BDR", "BDRs"),
+        ("Wired the bench and the CPE signed it", "CPEs"), ("Wired the PLC and the CPE signed it", "CPEs"),
+        ("Wrote notes CPE reviewers used", "CPEs"), ("Designed drives with the CPE", "CPEs"),
+        ("Certifications: CISSP, CCNA", "CISSPs"), ("Skills: PMP, PLC", "PMPs"), ("Skills: licensed CPE", "CPEs"),
+        ("Assembled 3 CPEs for the review", "CPE"),
+    )
+
+    def blocked(self, line, sources, cfg=CFG):
+        errors, _ = resume_check(line, sources=sources, cfg=cfg)
+        return ", ".join(error.split(": ", 1)[1].split(".")[0] for error in errors if "names terms not in your approved" in error)
+
+    def test_a_term_on_record_in_either_number(self):
+        for fact, line, term in self.CASES:
+            with self.subTest(line, fact=fact):
+                self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_a_person_a_title_or_a_licence_never_passes_in_another_number(self):
+        for fact, term in self.PEOPLE:
+            line = f"- One of two {term} on the conveyor project." if term.endswith("s") else f"- The {term} on the conveyor project."
+            with self.subTest(fact, line=line):
+                self.assertEqual(self.blocked(line, f"{SOURCES}\n- {fact}\n"), term)
+
+    def test_a_skills_section_holds_things_used(self):
+        sources = f"{SOURCES}\n## Skills\nPLC, HMI\n- CNC mills\n\n## Education\nCISSP, CCNA\n"
+        for line, term in (("- Programmed PLCs for three lines.", ""), ("- One of two CISSPs on the project.", "CISSPs")):
+            with self.subTest(line):
+                self.assertEqual(self.blocked(line, sources), term)
+
+    def test_reading_what_is_used_takes_time_in_step_with_the_text(self):
+        for part in ("Built PLC, wrote and designed a big ", "wired PLC, ", "Skills: PLC, "):
+            with self.subTest(part):
+                assert_linear(self, lambda n, part=part: checks._things_used.__wrapped__("- " + part * n), 2000)
+
+    def test_what_asks_for_approval_agrees(self):
+        # Blocked words leaves out a term that would pass now.
+        with mock.patch.object(checks, "_read_sources", return_value=f"{SOURCES}\n- Programmed a PLC\n"):
+            known = checks.known_terms(CFG)
+        self.assertFalse(checks.still_blocked("PLCs", known))
+        self.assertTrue(checks.still_blocked("DCSs", known))
+
+    def test_the_posting_naming_the_plural_changes_nothing(self):
+        for fact, blocks in (("Programmed a PLC", False), ("Wrote firmware", True)):
+            errors, _ = checks.check_text("- PLCs are what I program.", "answer", CFG, f"{SOURCES}\n- {fact}\n", "Acme", "Engineer",
+                                          posting="You know our PLCs well.")
+            with self.subTest(fact):
+                self.assertEqual(any("PLCs" in error for error in errors), blocks, errors)
+
+    def test_one_you_said_not_to_use_or_claim_still_blocks_in_either_number(self):
+        line, sources = "- Programmed PLCs for three lines.", f"{SOURCES}\n- Programmed a PLC for 3 lines\n"
+        guard = CFG["guard"]
+        for name, change in (("forbidden", [r"\bPLC\b"]), ("unsupported", [r"\bPLC\b"])):
+            with self.subTest(name):
+                cfg = {**CFG, "guard": {**guard, name: [*guard[name], *change]}}
+                self.assertEqual(self.blocked(line, sources, cfg), "PLCs")
+        with self.subTest("Unsupported in the facts"):
+            real = checks.unsupported_text
+            with mock.patch.object(checks, "unsupported_text", lambda *a: real(*a) + "\nPLC ladder logic"):
+                self.assertEqual(self.blocked(line, sources), "PLCs")
 
 
 class TitleOwnership(unittest.TestCase):
@@ -600,6 +703,17 @@ class TitleOwnership(unittest.TestCase):
         for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
             with self.subTest(unit):
                 assert_linear(self, functools.partial(read, unit), 37_500)
+
+    def test_the_titles_on_record_are_read_once_for_a_set_of_sources(self):
+        # Reading them was three quarters of a check, done again for each document of each ready draft (#792).
+        facts = "\n- Held the title of Director of Firmware\n"
+        with mock.patch.object(checks, "_sections_elsewhere", wraps=checks._sections_elsewhere) as read:
+            for sources in (SOURCES + "\n- Wrote it.\n", SOURCES + facts, SOURCES + "\n- Wrote it.\n", SOURCES + facts):
+                resume_check("- Director of Firmware for 3 robot launches.", sources=sources)
+                checks.prose_role_errors(OPENING, CFG, None, sources=sources)
+            self.assertEqual(read.call_count, 2)
+        # Kept, so no caller may add a title to it that the next would take for one on record.
+        self.assertIsInstance(checks.known_titles(SOURCES), frozenset)
 
     def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by

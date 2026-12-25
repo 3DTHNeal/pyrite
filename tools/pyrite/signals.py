@@ -11,9 +11,9 @@ and how rare a role like it is where you live. All plain code, worked out afresh
   Remote roles are never rare by this measure: they compete with the whole country, not your area. It waits until
   Pyrite has been watching long enough to know, and it only knows the boards you watch and the postings your filters
   kept, so it's a nudge to priority, not a verdict.
-- Outside your area: a job kept only because its city or industry is one you'd move for ranks below local and remote ones of
-  the same kind, by `elsewhere_penalty` under [freshness], until triage calls it a strong fit. Moving is a lot to ask,
-  so only a near-perfect role is worth seeing beside the ones near home.
+- Outside your area: a job you'd have to move for, whichever setting kept it, ranks below local and remote ones of the same
+  kind, by `elsewhere_penalty` under [freshness], until triage calls it a strong fit. Moving is a lot to ask, so only a
+  near-perfect role is worth seeing beside the ones near home.
 - Turned down here before (outcomes.py): an employer that turned you down before an interview lately already said no
   to the resume once. A no is let off once the employer shows it's interested, such as by asking for more.
 - Interest (companies.py): an employer that showed it's interested in you, and one you ticked, each add
@@ -63,6 +63,10 @@ class Context:
     # The employers that lately showed they're interested in you, and those you said you're interested in, by the same key.
     keen: frozenset[str] = frozenset()
     ticked: frozenset[str] = frozenset()
+    # When each board last answered with postings, by its source key. An empty answer is likelier an outage.
+    boards: dict[str, str] = field(default_factory=dict)
+    # The place, workplace and link of each listing still up of a draft you haven't sent, by job id.
+    listed: dict[int, list[tuple[str, str, str]]] = field(default_factory=dict)
 
 
 def decide_days(cfg: dict[str, Any]) -> int:
@@ -76,13 +80,18 @@ def _recent(first_seen: str | None, today: date) -> bool:
 
 def context(conn, cfg: dict[str, Any], today: date) -> Context:
     rows = [{**dict(row), "comp": comp_for(dict(row)), "level": pay.level(row["title"], cfg)}
-            for row in conn.execute("SELECT title, track, location_kind, first_seen, comp, description FROM jobs")]
+            for row in conn.execute("SELECT title, track, location_kind, first_seen, comp, description FROM jobs WHERE left_out IS NULL")]
     local = Counter(row["track"] for row in rows if row["location_kind"] == "local" and row["track"] and _recent(row["first_seen"], today))
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
     turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
+    boards = {row[0]: row[1] for row in conn.execute("SELECT source_key, last_ok FROM source_status WHERE last_ok IS NOT NULL AND last_count > 0")}
+    listed: dict[int, list[tuple[str, str, str]]] = {}
+    for row in conn.execute("SELECT job_id, listings.location, listings.workplace, listings.url FROM listings JOIN jobs ON jobs.id = listings.job_id "
+                            "WHERE jobs.status IN ('ready', 'needs_fix') AND jobs.applied_at IS NULL AND listings.closed_at IS NULL"):
+        listed.setdefault(row[0], []).append((row[1] or "", row[2] or "", row[3] or ""))
     return Context(today, pay.peers(rows, pay.settings(cfg)["currency"]), local, watched, decide_days(cfg), counted=True,
-                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn))
+                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn), boards=boards, listed=listed)
 
 
 def alone(cfg: dict[str, Any], today: date) -> Context:
@@ -120,7 +129,7 @@ def rarity(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str, 
 
 
 def elsewhere(job: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    """What being outside your area costs a job kept for its city or industry. Nothing once triage has called it a strong fit,
+    """What being outside your area costs a job, whichever setting kept it. Nothing once triage has called it a strong fit,
     and nothing for one you added yourself, since you chose it."""
     if job.get("location_kind") != score.ELSEWHERE or job.get("source_key") == "manual":
         return {"elsewhere_points": 0, "elsewhere_reason": ""}
@@ -185,8 +194,10 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     reasons += wanted["interest_reasons"]
     points = (money["pay_points"] + rare["rare_points"] + far["elsewhere_points"] + refused["turned_down_points"]
               + wanted["interest_points"] + home["near_points"])
+    # Its board was read since the posting was last seen, and it wasn't there. A board that couldn't be read says nothing.
+    off_its_board = ctx.boards.get(job.get("source_key") or "", "") > (job.get("last_seen") or "")
     return {**found, **skills, **money, **rare, **home, **far, **refused, **wanted, "comp": comp, "signal_points": points,
-            "signal_reasons": reasons}
+            "signal_reasons": reasons, "off_its_board": off_its_board}
 
 
 def apply(job: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +224,7 @@ def markings(job: dict[str, Any]) -> list[str]:
     if job.get("rare"):
         lines.append(f"- Rare near the candidate: {job['rare_reason']}")
     if job.get("location_kind") == score.ELSEWHERE and job.get("source_key") != "manual":
-        lines.append("- Outside the candidate's area: kept only because its city or industry is one the candidate would move for")
+        lines.append("- Outside the candidate's area: taking it would mean a move")
     if job.get("turned_down"):
         lines.append(f"- This employer turned the candidate down {job['turned_down_reason']}")
     return lines

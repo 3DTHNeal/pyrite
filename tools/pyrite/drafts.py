@@ -11,10 +11,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
+from assay import seal
+
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
-from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, sent_copies, shorten
+from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
@@ -274,15 +276,16 @@ WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
 
 
 def hand_edited(conn, job_id: int) -> bool:
-    """Whether the draft still holds an edit you made on the dashboard, so a rewrite, which starts again from the
-    posting and the fact bank, would throw the edit away (#569): a file is still as you saved it (handedit). A save
-    made before saves kept a digest is read by time, against the last Claude run that could have written the draft."""
-    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
-    if not edited:
-        return False
+    """Whether the draft still holds an edit of yours, so a rewrite, which starts again from the posting and the fact
+    bank, would throw the edit away (#569): a file is still as you saved it on the dashboard, or as you left it after a
+    run was stopped (handedit). A save made before saves kept a digest is read by time, against the last Claude run that
+    could have written the draft."""
     kept = handedit.edited(conn, get_job(conn, job_id))
     if kept is not None:
         return bool(kept)
+    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
+    if not edited:
+        return False
     wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
                          (job_id, *WRITERS)).fetchone()[0]
     return wrote is None or edited >= wrote
@@ -393,7 +396,7 @@ def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str
     """To do's words for a blocked draft: what to do first, in the words of its main button, then why (#636). It counts
     the lines as the panel's box does (#625, #686), without the lines it could confirm unless confirming is the fix."""
     if fix == "confirm":
-        offered = [entry for entries in _confirmable_now(conn, job, cfg).values() for entry in entries
+        offered = [entry for entries in confirmable_now(conn, job, cfg).values() for entry in entries
                    if not entry.get("refused") and not entry.get("later")]
         return f"{STEPS[fix].format(lines=_count(len(offered), 'line'))}: {_confirm_why(offered)}"
     view = {**job, "draft_text": texts(job), "confirm_covers": [None] * len((job["check_result"] or {}).get("errors") or [])}
@@ -423,7 +426,7 @@ def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
     view = {**job, "can_refresh": can_refresh, "can_edit": refusal(conn, job) is None, "hand_edited": hand_edited(conn, job["id"]),
             "can_refresh_letter": can_refresh and texts(job)["letter"] is not None, "confirmable": {}}
     if blocked_fix(job) == "confirm":
-        view["confirmable"] = _confirmable_now(conn, job, cfg)
+        view["confirmable"] = confirmable_now(conn, job, cfg)
     return panel_fix(view)
 
 
@@ -432,10 +435,13 @@ def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
 _OFFERED: dict[int, tuple[tuple[Any, ...], dict[str, list[dict[str, Any]]]]] = {}
 
 
-def _confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """confirmable(), read again only when the verdict, the drafts or a source has changed since it was last read."""
-    files = [ROOT / job["app_folder"] / name for name in FILES.values()]
+def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """confirmable(), read again only when something it reads has changed since: the job, its draft or posting, the
+    settings, a source, the facts, or the AI usage review. The state and the job's panel both ask here (#792)."""
+    row = get_job(conn, job["id"])
+    files = [ROOT / (row["app_folder"] or "") / name for name in (*FILES.values(), "posting.md")]
     files += [ROOT / rel for rel in cfg["guard"]["approved_sources"]] + [ROOT / str(cfg["guard"].get("heading_source") or "")]
+    files += [ROOT / checks.FACTS_FILE, *(ROOT / aiusage.FOLDER / name for name in (aiusage.REVIEW, aiusage.EVIDENCE, aiusage.SEAL, aiusage.HIDDEN))]
 
     def stamp(path):
         try:
@@ -443,11 +449,11 @@ def _confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str,
         except OSError:
             return None
         return found.st_mtime_ns, found.st_size
-    key = (str(ROOT), str((job["check_result"] or {}).get("checked_at")), job["company"], job["title"],
-           *(stamp(path) for path in files))
+    read = [row[name] for name in ("status", "applied_at", "app_folder", "company", "title", "description", "source_key", "source_id")]
+    key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *(stamp(path) for path in files))
     kept = _OFFERED.get(job["id"])
     if kept is None or kept[0] != key:
-        kept = (key, confirmable(get_job(conn, job["id"]), cfg))
+        kept = (key, confirmable(row, cfg))
         _OFFERED[job["id"]] = kept
     return kept[1]
 
@@ -527,7 +533,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
-                                titles_at=titles_at)
+                                titles_at=titles_at, location=places_listed(conn, job))
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))

@@ -1,0 +1,274 @@
+"""The day an application was sent: given as I applied is pressed, today unless you say, and put right later in Edit
+(#770). The timeline, the work search week, the follow-up and the mail read for it all go by that day."""
+import json
+import unittest
+from datetime import date, datetime, timedelta
+
+import support
+from support import CFG, OnThePage
+
+from pyrite import inbox, interviews, mail, server, store, tracking, worksearch
+from test_sent_record import Record
+
+
+def ago(days: int) -> str:
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+class Days(Record):
+    """A draft that passed, of a posting found ten days ago."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET first_seen = ?, ready_at = ? WHERE id = ?",
+                          (support.local_noon(ago(10)), support.local_noon(ago(9)), self.job))
+        self.conn.commit()
+
+    def act(self, **body):
+        server.apply_action(self.conn, self.job, body, CFG)
+        self.conn.commit()
+
+    def day(self, key="applied_at"):
+        return store.local_day(self.row()[key]).isoformat() if self.row()[key] else None
+
+    def lines(self, kind):
+        return [store.local_day(row["ts"]).isoformat() for row in
+                self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = ? ORDER BY id", (self.job, kind))]
+
+    def week_of(self, day):
+        """The day the work search record has this application on."""
+        cfg = {**CFG, "work_search": {"claim_start": ago(60)}}
+        return [entry["day"] for week in worksearch.weeks(self.conn, cfg) for entry in week["activities"] if entry["kind"] == "application"]
+
+
+class TheDayGiven(Days):
+    def test_a_draft_sent_three_days_ago_is_on_that_day_everywhere(self):
+        self.assertIsNone(self.press(date=ago(3)))
+        self.assertEqual((self.day(), self.day("status_changed_at"), self.lines("applied")), (ago(3), ago(3), [ago(3)]))
+        self.assertEqual((self.row()["next_action"], self.row()["next_action_date"]), ("Follow up", ago(3 - CFG["run"]["follow_up_days"])))
+        self.assertEqual(server.quiet_days_since(self.row()["applied_at"]), 3)
+        self.assertTrue(json.loads(self.row()["sent_files"]), "the copy is kept all the same")
+        self.assertEqual(self.lines("sent_copy"), [ago(0)], "made today, and it says so")
+        self.assertEqual(self.week_of(ago(3)), [ago(3)])
+        job, = inbox.tracked_jobs(self.conn)
+        replied = datetime.now().astimezone() - timedelta(days=2)
+        self.assertGreater(replied, inbox._cutoff(job), "a reply from two days ago is read for it")
+
+    def test_a_day_left_as_it_was_is_today(self):
+        for given in ({}, {"date": ""}, {"date": ago(0)}):
+            with self.subTest(given):
+                self.assertIsNone(self.press(**given))
+                self.assertLess(datetime.now().astimezone() - datetime.fromisoformat(self.row()["applied_at"]), timedelta(minutes=1))
+                self.act(action="undo")
+
+    def test_days_that_cant_be(self):
+        for given, said in ((ago(-1), "hasn't come yet"), ("1900-01-01", "Check the year"), ("20260102", "YYYY-MM-DD"), ("soon", "YYYY-MM-DD"),
+                            ("2026-02-30", "YYYY-MM-DD"), (["2026-01-02"], "should be text"), (ago(11), "found this posting on")):
+            with self.subTest(given):
+                self.assertIn(said, self.press(date=given) or "")
+                self.assertNothingSent()
+        self.assertIn("hasn't come yet", self.press(date=ago(-1), anyway=True))
+        self.assertIn("found this posting on", self.press(date=ago(11), anyway="yes"))
+
+    def test_a_day_before_it_was_found_goes_in_when_you_say_so(self):
+        self.assertIsNone(self.press(date=ago(10)), "the day it was found is no question")
+        self.act(action="undo")
+        self.assertIsNone(self.press(date=ago(11), anyway=True))
+        self.assertEqual(self.day(), ago(11))
+
+    def test_on_the_day_the_draft_was_ready_it_comes_after_it(self):
+        self.conn.execute("UPDATE jobs SET ready_at = ? WHERE id = ?", (f"{ago(4)}T20:00:00+00:00", self.job))
+        self.conn.commit()
+        self.assertIsNone(self.press(date=store.local_day(f"{ago(4)}T20:00:00+00:00").isoformat()))
+        self.assertGreaterEqual(self.row()["applied_at"], self.row()["ready_at"])
+
+    def test_one_sent_already_isnt_given_another_day_this_way(self):
+        self.assertIsNone(self.press(date=ago(3)))
+        self.act(action="heard_back", kind="reply")
+        self.assertIn("already on record as sent", self.press(date=ago(5)))
+        self.assertEqual(self.day(), ago(3))
+
+    def test_undo_leaves_no_trace_of_the_day(self):
+        before = dict(self.row())
+        self.assertIsNone(self.press(date=ago(3)))
+        self.act(action="undo")
+        after = dict(self.row())
+        self.assertEqual({key: after[key] for key in tracking.UNDO_FIELDS}, {key: before[key] for key in tracking.UNDO_FIELDS})
+        self.assertEqual((self.lines("applied"), self.week_of(ago(3))), ([], []))
+        self.assertNothingSent()
+
+
+class ReadingBack(Days):
+    """Mail that came between sending and recording was passed over by the checks made meanwhile, so the next one reads
+    back to the day given."""
+
+    def gmail(self, days):
+        """The days back the next Gmail check reads, its last good one having been this morning."""
+        self.conn.execute("INSERT OR REPLACE INTO source_status (source_key, company, last_run, last_ok) VALUES ('inbox:gmail', 'Mail', ?, ?)",
+                          (store.now(), store.now()))
+        since = mail.window(self.conn, {"inbox": {"lookback_days": 14}})
+        self.assertAlmostEqual((datetime.now(since.tzinfo) - since).total_seconds() / 86400, days, delta=1.1)
+
+    def test_the_next_check_reads_back_to_the_day_and_once(self):
+        self.press(date=ago(0))
+        self.gmail(2)
+        self.act(action="undo")
+        self.press(date=ago(8))
+        self.gmail(9)
+        back = store.mail_read_back(self.conn)
+        mail.ingest(self.conn, {"inbox": {}}, [], trouble="Some mail wasn't read.", back=back)
+        self.gmail(9)
+        mail.ingest(self.conn, {"inbox": {}}, [], back=back)
+        self.gmail(2)
+
+    def test_a_day_asked_for_during_a_check_waits_for_the_next(self):
+        store.read_mail_back(self.conn, date.today() - timedelta(days=4))
+        began = store.mail_read_back(self.conn)
+        store.read_mail_back(self.conn, date.today() - timedelta(days=8))
+        store.mail_was_read_back(self.conn, began)
+        self.assertEqual(store.mail_read_back(self.conn).isoformat(), ago(8))
+        store.read_mail_back(self.conn, date.today() - timedelta(days=1000))
+        self.assertEqual(store.mail_read_back(self.conn).isoformat(), ago(store.MAIL_BACK_DAYS))
+        store.set_meta(self.conn, store.MAIL_READ_BACK, "nonsense")
+        self.assertIsNone(store.mail_read_back(self.conn))
+
+
+class PutRight(Days):
+    """Edit changes the day on an application sent."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertIsNone(self.press())
+
+    def edit(self, day, **more):
+        self.act(action="edit", fields={"applied_on": day}, **more)
+
+    def test_the_day_and_what_went_by_it_move_together(self):
+        self.edit(ago(3), was={"applied_on": ago(0)})
+        self.assertEqual((self.day(), self.day("status_changed_at"), self.lines("applied")), (ago(3), ago(3), [ago(3)]))
+        self.assertEqual(self.row()["next_action_date"], ago(3 - CFG["run"]["follow_up_days"]))
+        self.assertEqual(self.week_of(ago(3)), [ago(3)])
+        self.assertEqual(store.mail_read_back(self.conn).isoformat(), ago(3))
+        self.assertEqual([row[0] for row in self.conn.execute("SELECT detail FROM events WHERE kind = 'edited'")], [f"Applied on: {ago(0)} → {ago(3)}"])
+        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["applied_on"], ago(3))
+
+    def test_undo_puts_it_all_back(self):
+        before, line = dict(self.row()), self.conn.execute("SELECT ts FROM events WHERE kind = 'applied'").fetchone()[0]
+        self.edit(ago(3))
+        self.act(action="undo")
+        after = dict(self.row())
+        self.assertEqual({key: after[key] for key in tracking.UNDO_FIELDS}, {key: before[key] for key in tracking.UNDO_FIELDS})
+        self.assertEqual(self.conn.execute("SELECT ts FROM events WHERE kind = 'applied'").fetchone()[0], line)
+        self.assertEqual(self.conn.execute("SELECT detail FROM events WHERE kind = 'undone'").fetchone()[0], f"Applied on: {ago(3)} → {ago(0)}, undone")
+
+    def test_an_answer_with_a_day_of_its_own_stays_on_it(self):
+        self.edit(ago(5))
+        self.act(action="heard_back", kind="rejected")
+        self.edit(ago(3))
+        self.assertEqual((self.day(), self.day("response_at"), self.day("closed_out_at"), self.day("status_changed_at")), (ago(3), ago(0), ago(0), ago(0)))
+        self.assertEqual((self.lines("applied"), self.lines("rejected")), ([ago(3)], [ago(0)]))
+
+    def test_an_earlier_applications_outcome_moves_with_its_only_day(self):
+        job = self.add(source_id="old", source_key="manual", company="Brightwater Motion")
+        tracking.record_applied(self.conn, job, ago(40), "")
+        tracking.record_outcome(self.conn, job, "rejected")
+        tracking.edit(self.conn, job, {"applied_on": ago(50)}, CFG)
+        row = store.get_job(self.conn, job)
+        self.assertEqual({key: store.local_day(row[key]).isoformat() for key in ("applied_at", "response_at", "closed_out_at", "status_changed_at")},
+                         dict.fromkeys(("applied_at", "response_at", "closed_out_at", "status_changed_at"), ago(50)))
+        self.assertFalse(interviews.closing_known(row), "still a day that's only when it was sent")
+
+    def test_a_step_of_your_own_stays(self):
+        self.act(action="next_action", text="Call Dana", date=ago(-2))
+        self.edit(ago(3))
+        self.assertEqual((self.row()["next_action"], self.row()["next_action_date"]), ("Call Dana", ago(-2)))
+
+    def test_refusals_change_nothing(self):
+        self.edit(ago(5))
+        self.conn.execute("UPDATE jobs SET response_at = ? WHERE id = ?", (support.local_noon(ago(4)), self.job))
+        self.conn.commit()
+        for day, said in ((ago(-1), "hasn't come yet"), ("", "can't be empty"), (ago(11), "found this posting"), (ago(3), "can't be after the reply"), ("x", "YYYY-MM-DD"), (3, "should be text")):
+            with self.subTest(day), self.assertRaisesRegex(ValueError, said):
+                self.edit(day)
+        with self.assertRaisesRegex(ValueError, "changed after you opened Edit"):
+            self.edit(ago(6), was={"applied_on": ago(0)})
+        self.conn.rollback()
+        self.assertEqual(self.day(), ago(5))
+        self.edit(ago(11), anyway=True)
+        self.assertEqual(self.day(), ago(11))
+
+    def test_with_the_same_day_nothing_is_logged(self):
+        self.edit(ago(0))
+        self.assertEqual(self.lines("edited"), [])
+
+    def test_one_never_sent_has_none(self):
+        job = self.add(source_id="2")
+        with self.assertRaisesRegex(ValueError, "hasn't been sent"):
+            tracking.edit(self.conn, job, {"applied_on": ago(1)}, CFG)
+
+
+class OnThePageItself(OnThePage, Days):
+    def test_today_is_filled_in_and_one_key_records_it(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            page.focus("#drawer button.primary:text-is('I applied')")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("dialog.applied-question[open]")
+            shown = page.input_value("dialog.applied-question input[type=date]")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
+            return shown, dialogs
+        self.assertEqual(self.on_page(look, f"#job-{self.job}"), (ago(0), []))
+        self.assertEqual(self.day(), ago(0))
+
+    def test_a_day_before_from_the_panel_and_the_desk_and_put_right_in_edit(self):
+        for where in ("#drawer .job-actions", ".ready-desk"):
+            with self.subTest(where):
+                def look(page, dialogs, where=where):
+                    page.set_default_timeout(8000)
+                    page.wait_for_selector(where)
+                    support.i_applied(page, f"{where} button:text-is('I applied')", None)
+                    page.fill("dialog.applied-question input[type=date]", ago(3))
+                    page.click("dialog.applied-question button:text-is('Record it')")
+                    page.wait_for_selector("#toast:not([hidden])")
+                    page.wait_for_function("() => stateDrawn === stateAsked")
+                    said = self.day()
+                    page.evaluate(f"openJob({self.job})")
+                    page.wait_for_selector("#drawer button.primary:text-is('Got a reply')")
+                    page.click("#drawer details.more summary")
+                    page.click("#drawer .more-menu button:text-is('Edit')")
+                    box = "#drawer .edit-form label:has-text('Applied on') input"
+                    shown = page.input_value(box)
+                    page.fill(box, ago(12))
+                    page.click("#drawer .edit-form button:text-is('Save changes')")
+                    page.wait_for_selector("#toast:has-text('applied on')")
+                    moved = self.day()
+                    page.click("#toast button:text-is('Undo')")
+                    page.wait_for_function("(day) => document.querySelector('#drawer .edit-form') && state.jobs.some((j) => shortDate(j.applied_at) === shortDate(day))", arg=ago(3))
+                    return said, shown, moved, self.day(), len(dialogs), dialogs[0]
+                *days, asked, question = self.on_page(look, "#pipeline/ready" if where == ".ready-desk" else f"#job-{self.job}")
+                self.assertEqual((days, asked), ([ago(3), ago(3), ago(12), ago(3)], 1))
+                self.assertIn("Pyrite found this posting on", question)
+                self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL, undo = NULL WHERE id = ?", (self.job,))
+                self.conn.commit()
+
+    def test_cancel_records_nothing_and_so_does_no_to_a_day_before_it_was_found(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#drawer .job-number")
+            support.i_applied(page, answer="Cancel")
+            support.i_applied(page, answer=None)
+            page.fill("dialog.applied-question input[type=date]", ago(12))
+            page.click("dialog.applied-question button:text-is('Record it')")
+            still = page.is_visible("dialog.applied-question[open]")
+            page.fill("dialog.applied-question input[type=date]", ago(-1))
+            page.click("dialog.applied-question button:text-is('Record it')")
+            still = still and page.is_visible("dialog.applied-question[open]")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("dialog.applied-question", state="detached")
+            return still, len(dialogs), page.evaluate("() => document.activeElement.textContent")
+        self.assertEqual(self.on_page(look, f"#job-{self.job}", accept=False), (True, 1, "I applied"))
+        self.assertNothingSent()
+
+
+if __name__ == "__main__":
+    unittest.main()

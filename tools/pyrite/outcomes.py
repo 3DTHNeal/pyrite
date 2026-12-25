@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, gaps, score
+from . import claude_code, gaps, interviews, score
 
 TURNED_DOWN_DAYS = 180
 TURNED_DOWN_PENALTY = 10
@@ -67,11 +67,11 @@ def _answered(row) -> date | None:
 def turned_down(conn, today: date, days: int) -> dict[str, list[date]]:
     """The days each employer turned the candidate down before an interview, within the last `days`, by employer."""
     found: dict[str, list[date]] = {}
+    talked = interviews.interviewed(conn)
     for row in conn.execute(
-        """SELECT company, closed_out_at, status_changed_at FROM jobs
-           WHERE status = 'rejected' AND applied_at IS NOT NULL AND interview_at IS NULL"""
+        "SELECT id, company, closed_out_at, status_changed_at FROM jobs WHERE status = 'rejected' AND applied_at IS NOT NULL"
     ):
-        when = _answered(row)
+        when = _answered(row) if row["id"] not in talked else None
         if when and 0 <= (today - when).days <= days:
             found.setdefault(company_key(row["company"]), []).append(when)
     return found
@@ -114,22 +114,28 @@ def history(conn, root: Path, today: date, days: int = TURNED_DOWN_DAYS) -> list
     from . import companies  # Here, since companies names an employer by this module's key.
 
     encouraged = companies.encouraged(conn)
+    talked, rounds = interviews.interviewed(conn), interviews.interview_days(conn)
     turned: list[dict[str, Any]] = []
     heard: list[dict[str, Any]] = []
     for row in conn.execute(
         """SELECT id, company, title, track, app_folder, status, applied_at, response_at, interview_at, closed_out_at, status_changed_at
-           FROM jobs WHERE applied_at IS NOT NULL AND (status IN ('rejected', 'responded', 'interviewing', 'offer', 'accepted') OR interview_at IS NOT NULL)
-           ORDER BY COALESCE(closed_out_at, interview_at, response_at, status_changed_at) DESC"""
+           FROM jobs WHERE applied_at IS NOT NULL ORDER BY COALESCE(closed_out_at, interview_at, response_at, status_changed_at) DESC"""
     ):
-        rejected = row["status"] == "rejected" and not row["interview_at"]
-        when = _answered(row) if rejected else score.parse_date(row["interview_at"] or row["response_at"] or row["status_changed_at"])
+        if row["status"] not in ("rejected", *HEARD) and row["id"] not in talked:
+            continue
+        rejected = row["status"] == "rejected" and row["id"] not in talked
+        stamp = row["interview_at"] or rounds.get(row["id"]) or row["response_at"] or row["status_changed_at"]
+        when = _answered(row) if rejected else score.parse_date(stamp)
         if not when or not 0 <= (today - when).days <= days:
             continue
         sent = score.parse_date(row["applied_at"])
+        # An earlier application's answer is stamped with the day it was sent, which says nothing of when it came.
+        dated = interviews.closing_known(row) if rejected else stamp != row["applied_at"]
         entry = {"company": row["company"], "title": row["title"], "track": row["track"] or "",
                  "answer": "turned down before an interview" if rejected else
-                 "interview" if row["interview_at"] or row["status"] in ("interviewing", "offer", "accepted") else "reply",
-                 "days_to_answer": (when - sent).days if sent else None, "gaps": _gaps(root, row["app_folder"] or ""),
+                 "interview" if row["id"] in talked else "reply",
+                 "days_to_answer": (when - sent).days if sent and dated else None,
+                 "gaps": _gaps(root, row["app_folder"] or ""),
                  "encouraged": row["id"] in encouraged}
         kind = turned if rejected else heard
         if len(kind) < HISTORY_MOST:

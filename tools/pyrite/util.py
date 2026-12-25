@@ -82,26 +82,50 @@ def replace(new: Path | str, path: Path) -> None:
             time.sleep(0.1)
 
 
+def flush_file(path: Path) -> None:
+    """See a file onto the disk before anything counts on it: after a power cut, some systems keep a file's new name with
+    nothing in it, or none of what was just written."""
+    with open(path, "r+b") as file:
+        os.fsync(file.fileno())
+
+
+def flush_folder(folder: Path) -> None:
+    """The same for the names in a folder, where the system allows. Windows has no such call, and sees to it itself."""
+    try:
+        handle = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(handle)
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Write a whole text file or nothing, as write_bytes_atomic does."""
     write_bytes_atomic(path, text.encode("utf-8"))
 
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
-    """Write a whole file or nothing: to a temporary file of its own beside it, then moved over it in one step. A reader
-    never sees half a file, and two writers at once never share a temporary name, so one never moves the other's.
-    The move is replace()'s, which raises Busy when something keeps the file open. The file keeps its permissions; a new one
-    gets what an ordinary write would give it."""
+    """Write a whole file or nothing: to a temporary file of its own beside it, flushed to the disk, then moved over it in
+    one step, so a power cut leaves the one or the other too (#824). A reader never sees half a file, and two writers at
+    once never share a temporary name, so one never moves the other's. The move is replace()'s, which raises Busy when
+    something keeps the file open. The file keeps its permissions; a new one gets what an ordinary write would give it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
         os.chmod(temporary, _mode_for(path))
         replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    flush_folder(path.parent)
 
 
 _METRO_SUFFIX = re.compile(r"\s+(msa|micro\s?sa|metropolitan statistical area|\(metropolitan statistical area\))$")

@@ -407,11 +407,11 @@ class Download(NoList):
     def test_a_missing_year_is_none_and_any_other_failure_says_why(self):
         def refuse(code):
             return urllib.error.HTTPError("https://www2.census.gov/x.zip", code, "x", {}, io.BytesIO(b""))  # type: ignore[arg-type]
-        with mock.patch("urllib.request.urlopen", side_effect=refuse(404)):
+        with mock.patch("pyrite.net._open", side_effect=refuse(404)):
             self.assertIsNone(support.NEARBY_DOWNLOAD("https://www2.census.gov/x.zip"))
-        with mock.patch("urllib.request.urlopen", side_effect=refuse(503)), self.assertRaisesRegex(nearby.Unavailable, "503"):
+        with mock.patch("pyrite.net._open", side_effect=refuse(503)), self.assertRaisesRegex(nearby.Unavailable, "503"):
             support.NEARBY_DOWNLOAD("https://www2.census.gov/x.zip")
-        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("no route")), \
+        with mock.patch("pyrite.net._open", side_effect=urllib.error.URLError("no route")), \
                 self.assertRaisesRegex(nearby.Unavailable, "Couldn't reach"):
             support.NEARBY_DOWNLOAD("https://www2.census.gov/x.zip")
 

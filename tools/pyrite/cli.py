@@ -84,7 +84,17 @@ def cmd_discover(args, conn):
     # A task the schedule set up by hand may run discover as its pan, so a pause holds it too.
     if _held(args, conn, pan=True):
         return
-    stats = discover.run(conn, only=args.only, fresh=args.fresh, max_minutes=args.max_minutes)
+    from . import mail, tasks
+
+    started, cfg = store.now(), load_config()
+    try:
+        with stop_on_signals():
+            stats = tasks.discover_now(conn, cfg, lambda: discover.run(conn, only=args.only, fresh=args.fresh, cfg=cfg,
+                                                                       max_minutes=args.max_minutes))
+    except tasks.Refused as err:
+        sys.exit(str(err))
+    # The dashboard's own board check settles these after it reads mail. This one reads none, so their line says so.
+    stats["ghosted"] = len(discover.settle_gone(conn, cfg, unread=mail.unread_said(conn, cfg, started)))
     new_ids = stats.pop("new_ids")
     if _as_json(args):
         # Inside the JSON, so a script reading stdout gets one document it can parse.
@@ -97,11 +107,19 @@ def cmd_discover(args, conn):
 
 @_with_db
 def cmd_rescore(args, conn):
-    result = discover.rescore(conn)
+    from . import backup, tasks
+
+    try:
+        with stop_on_signals():
+            result = tasks.rescore(conn, load_config())
+    except tasks.Refused as err:
+        sys.exit(str(err))
     if _as_json(args):
         _print_json(result)
     else:
         print(words.rescore(result))
+        if result["backup"]:
+            print(f"The database from before is in {backup.FOLDER.as_posix()}/{result['backup']['name']}.")
 
 
 @_with_db
@@ -117,17 +135,22 @@ def cmd_inbox(args, conn):
     if result["state"] == "not_configured":
         print(f"Reply detection isn't set up, so no mail was checked. {result['message']} See docs/mail.md.")
         return
-    if result["state"] == "error":
-        print(f"Reply detection failed, so no mail was checked. {result['message']}")
-        sys.exit(1)
-    where = f" from {result['folder']}" if result.get("folder") else ""
-    print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")
-    for hit in result["found"]:
-        print(f"Possible reply: {hit['company']} (job {hit['job_id']}), from {hit['sender']}")
-    if result["found"]:
-        print("Nothing was changed. Confirm or dismiss these on the dashboard.")
+    failed, found, alerts = result["state"] == "error", result.get("found") or [], result.get("alerts") or []
+    if failed:
+        print(f"{'Only part of your mail could be read' if found or alerts else 'The mail check failed'}. {result['message']}")
     else:
+        where = f" from {result['folder']}" if result.get("folder") else ""
+        print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")
+    for hit in found:
+        print(f"Possible reply: {hit['company']} (job {hit['job_id']}), from {hit['sender']}")
+    if failed and alerts:
+        print(f"{util.plural(len(alerts), 'possible scam')}, on the dashboard.")
+    if found:
+        print("Nothing was changed. Confirm or dismiss these on the dashboard.")
+    elif not failed:
         print("No new possible replies.")
+    if failed:
+        sys.exit(1)
 
 
 def cmd_sources(args):
@@ -158,6 +181,8 @@ def cmd_queue(args, conn):
         "stopped_retrying": found["stuck"],
         # Left out of this run by your dealbreakers: prospects it won't judge and drafts it won't write, by id.
         "held_back": found["held"],
+        # Blocked drafts an update to the fact check may pass, which the next run checks again before it writes any, by id.
+        "to_check_again": found["unchecked"],
         # Prospects no run can judge, with no text or no clear verdict from Claude twice, by id.
         "left_to_you": [j["id"] for j in found["yours"]],
         "to_triage": [trim(j) for j in found["to_triage"]],
@@ -279,11 +304,11 @@ def cmd_answers(args, conn):
 
     folder = ROOT / (get_job(conn, args.id)["app_folder"] or "")
     if not args.worker and not args.questions:
-        items = answers.load(folder)["questions"] if get_job(conn, args.id)["app_folder"] else []
+        items = answers.questions_of(get_job(conn, args.id))
         if not items:
             sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
-        for item in items:
-            said = item["answer"] if item.get("ok") else f"(left for you to write) {answers.LEFT_TO_YOU}" if item.get("left") \
+        for item, left in zip(items, answers.why_left(items), strict=True):
+            said = item["answer"] if item.get("ok") else f"(left for you to write) {left}" if left \
                 else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
             print(f"## {item['question']}\n\n{said}\n")
             _worth_a_look(item)
@@ -506,10 +531,11 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
+def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled: bool = False) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
-    the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
-    shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
+    the daily run has, it first waits its turn behind a pan or the other writing run. One a timer starts, as `scheduled`
+    says of the board check and the daily run, is shown on the dashboard as failed when it can't start, with why, rather
+    than lost without a word (#289, #820)."""
     from . import tasks
 
     with stop_on_signals(), closing(_open_db()) as conn:
@@ -544,8 +570,9 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
         try:
             task_id = tasks.begin(conn, kind, args, here=True)
         except ValueError as err:
-            if wait:
-                tasks.record_refusal(conn, kind, str(err))
+            if scheduled:
+                with suppress(sqlite3.Error):
+                    tasks.record_refusal(conn, kind, str(err))
             sys.exit(str(err))
         except sqlite3.OperationalError as err:
             if not store.busy(err):
@@ -612,7 +639,7 @@ def cmd_gaps(args):
         sys.exit(f"To answer a gap: {GAP_ANSWERS}")
     if args.action is None:
         # Reading needs no database: the jobs in one only say which applications were sent.
-        with closing(_open_db()) if store.DB_PATH.exists() else _no_db() as conn:
+        with closing(_open_db()) if store.DB_PATH.exists() or store.lost() else _no_db() as conn:
             found = gaps.view(conn)
         least = 1 if args.all else args.min
         shown = found["groups"] if args.all else gaps.questions(found, least)
@@ -704,10 +731,25 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     return True
 
 
+@contextmanager
+def _tells(run: str) -> Iterator[None]:
+    """A scheduled run whose database can't be opened has nowhere to say so but a notification: nobody reads a timer's
+    output, and `cli.main` prints it there."""
+    try:
+        yield
+    except sqlite3.DatabaseError as err:
+        if (isinstance(err, store.Unusable) or store.damaged(err)) and not _on_terminal():
+            from . import health
+
+            health.cant_open(run)
+        raise
+
+
+@_tells("board check")
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
     if not _held(args, pan=True):
-        _run_task("sweep")
+        _run_task("sweep", scheduled=True)
 
 
 def cmd_run(args):
@@ -722,8 +764,9 @@ def cmd_run(args):
         with closing(_open_db()) as conn:
             print(spend.daily_said(conn, load_config()))
         return
-    if not _held(args, limits=True):
-        _run_task("claude", wait=True)
+    with _tells("daily run"):
+        if not _held(args, limits=True):
+            _run_task("claude", wait=True, scheduled=True)
 
 
 def cmd_generic(args):
@@ -887,6 +930,7 @@ def cmd_check(args):
         # name is questioned as a term the sources don't hold.
         with closing(_open_db()) as conn:
             job = get_job(conn, int(args.folder))
+            places = store.places_listed(conn, job)
         if not job["app_folder"]:
             _no_folder(f"Job {args.folder} has no application folder yet, so there's nothing to check. "
                        f"`pyrite folder {args.folder}` makes one.")
@@ -895,7 +939,8 @@ def cmd_check(args):
             _no_folder(f"Job {args.folder}'s folder, {job['app_folder']}, isn't in the workspace any more.")
         names = not company and not job["applied_at"]
         company, title = company or job["company"], title or job["title"]
-        posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"]}
+        posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"],
+                   "location": places}
     else:
         folder = _application_folder(args.folder)
         if not store.IS_EXAMPLE and store.EXAMPLE_ROOT in folder.parents:
@@ -1054,7 +1099,7 @@ def cmd_sent(args, conn):
 
 @_with_db
 def cmd_status(args, conn):
-    from . import refresh
+    from . import answers, refresh
 
     cfg = load_config()
     if args.status == "applied":
@@ -1090,10 +1135,12 @@ def cmd_status(args, conn):
         if len(taking) > 1:
             sys.exit("You can take only one offer. Give the number of the one you took.")
     # One already there is said and left alone, so a second run doesn't log the move again or move its dates.
-    there = {job_id for job_id, job in before.items() if job["status"] == args.status}
+    there = {job_id for job_id, job in before.items() if job["status"] == args.status and not job["left_out"]}
     for job_id in dict.fromkeys(args.id):
         if job_id not in there:
             try:
+                if args.status == "applied":
+                    answers.record_as_shown(before[job_id], args.keep)
                 set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
             except store.WhichSent as err:
                 sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
@@ -1243,7 +1290,22 @@ def cmd_worksearch(args, conn):
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
+    _print_twice(found["twice"])
     _print_undated(found["undated"])
+    _print_called_off(found["called_off"])
+
+
+def _print_twice(pairs: list[list[dict[str, Any]]]) -> None:
+    """Applications counted apart that went to one posting, and how to take one off the record."""
+    if not pairs:
+        return
+    print()
+    for items in pairs:
+        print("One posting, counted as separate applications. If you applied once, take one off, as "
+              f"`pyrite worksearch remove {items[-1]['id']}` does.")
+        for item in items:
+            day = date.fromisoformat(item["day"])
+            print(f"  {day:%b} {day.day}  {words.plain(item['employer'])}, {words.plain(item['position'])}  [job {item['job_id']}, {item['id']}]")
 
 
 def _print_undated(jobs: list[dict[str, Any]]) -> None:
@@ -1255,6 +1317,17 @@ def _print_undated(jobs: list[dict[str, Any]]) -> None:
           "round's day: add the round on the job, or log the interview here.")
     for job in jobs:
         print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
+
+
+def _print_called_off(rounds: list[dict[str, Any]]) -> None:
+    """Rounds dated after their job closed, which aren't counted, and how to count one that was held."""
+    if not rounds:
+        return
+    print()
+    print("Dated after the job closed, so not counted. If one was held, take it off the job and add it again.")
+    for found in rounds:
+        day = date.fromisoformat(found["day"])
+        print(f"  {day:%b} {day.day}  job {found['job_id']}: {words.plain(found['employer'])}, {words.plain(found['position'])}")
 
 
 @_with_db
@@ -1287,6 +1360,8 @@ def cmd_add(args, conn):
             description = found["description"]
             args.location = args.location or found["location"]
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+    tracked = tracked_by_url(conn, args.url) if args.url else None
+    was_out = bool(tracked and get_job(conn, tracked["id"])["left_out"])
     try:
         job_id = add_manual_job(conn, load_config(), args.company, args.title, args.url, args.location, description,
                                 anyway=args.anyway)
@@ -1297,7 +1372,8 @@ def cmd_add(args, conn):
     conn.commit()
     if job_id <= newest:  # It was tracked already, so it came back as it was.
         job = get_job(conn, job_id)
-        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {words.status_name(job['status'])}. Nothing was changed.")
+        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {words.status_name(job['status'])}. "
+              + ("Your filters had left it out, so it's back." if was_out else "Nothing was changed."))
         return
     print(f"Job {job_id}: {args.company.strip()}, {args.title.strip()}. `pyrite folder {job_id}` makes its application folder.")
 
@@ -1414,6 +1490,9 @@ def cmd_restore(args):
     if done["set_aside"]:
         print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
               f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
+        return
+    if not done["saved_first"]:
+        print(f"Put {done['restored']} back as data/pyrite.db, which was missing. Restart the dashboard with `pyrite stop` and `pyrite open`.")
         return
     print(f"Put {done['restored']} back as data/pyrite.db. The database as it was is saved first, as "
           f"{done['saved_first']['name']}, so `pyrite restore {done['saved_first']['name']}` undoes this. "
@@ -2220,6 +2299,10 @@ def main(argv=None):
             sys.exit(store.busy_said())
         if store.disk_full(err):
             sys.exit(store.full_said())
+        raise
+    except sqlite3.DatabaseError as err:  # Its header was whole, so it opened, and what's damaged was read later (#797).
+        if store.damaged(err):
+            sys.exit(store.damaged_said(err))
         raise
     except store.JobNotFound as err:
         # Only a number the user typed gets the one-line answer. A JobNotFound from a command

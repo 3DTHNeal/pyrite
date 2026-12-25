@@ -132,6 +132,16 @@ class Plan:
     def delete(self, start: int, end: int) -> None:
         self.deletes.append((start, end))
 
+    def change(self, changes: tuple[dict[int, str], list[tuple[int, int]]]) -> None:
+        """The lines to set and to take out, as Doc.said() and Doc.retitled() give them."""
+        self.replace.update(changes[0])
+        self.deletes += changes[1]
+
+    def remove(self, doc: factsdoc.Doc, start: int, end: int) -> None:
+        """Take lines out of facts.md, unless that would leave a comment there open."""
+        doc.removable(start, end)
+        self.delete(start, end)
+
     def insert(self, at: int, texts: list[str]) -> None:
         self.inserts.setdefault(at, []).extend(texts)
 
@@ -139,8 +149,11 @@ class Plan:
         for line, text in self.replace.items():
             doc.set_line(line, text)
         # From the bottom up, so each change leaves the lines above it where they were. At one place, a deletion goes
-        # first, so what's inserted there isn't deleted with it.
-        ops = [(start, 1, end) for start, end in self.deletes] + [(at, 0, 0) for at in self.inserts]
+        # first, so what's inserted there isn't deleted with it. A line and one nested under it, taken out together, go once:
+        # the second would take whatever moved up into their place.
+        spans = set(self.deletes)
+        whole = [(start, end) for start, end in spans if not any(a <= start and end <= b for a, b in spans - {(start, end)})]
+        ops = [(start, 1, end) for start, end in whole] + [(at, 0, 0) for at in self.inserts]
         for at, kind, end in sorted(ops, reverse=True):
             if kind:
                 doc.delete(at, end)

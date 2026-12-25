@@ -70,6 +70,22 @@ class AfterMail(Sent):
         self.assertIn("1 possible scam", self.said())
         self.assertNotIn("Contoso", self.said())
 
+    def test_replies_a_check_found_before_it_failed_are_told_as_found_in_part(self):
+        # The next check finds nothing new, so this is the only time they're told.
+        for found, alerts, says in (([{"company": "Contoso"}] * 2, [], "2 possible replies"), ([], [{"company": "Bad"}], "1 possible scam")):
+            with self.subTest(says):
+                self.sent.clear()
+                notices.mail_found(ON, {"state": "error", "message": "Gmail refused Contoso's text", "found": found, "alerts": alerts})
+                self.assertEqual(len(self.sent), 1)
+                self.assertIn(says, self.said())
+                self.assertIn("only part of it could be read", self.said())
+                self.assertNotIn("Contoso", self.said())
+
+    def test_a_check_that_found_nothing_or_never_ran_sends_nothing(self):
+        for result in ({"state": "error", "message": "x", "found": [], "alerts": []}, {"state": "not_configured", "message": "x"}):
+            notices.mail_found(ON, result)
+        self.assertEqual(self.sent, [])
+
     def test_nothing_found_sends_nothing(self):
         notices.mail_found(ON, {"state": "ok", "found": [], "alerts": []})
         notices.mail_found(ON, {"state": "error", "message": "x"})

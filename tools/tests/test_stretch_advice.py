@@ -172,9 +172,8 @@ class Checked(Stretch):
         app = (server.STATIC / "app.js").read_text(encoding="utf-8")
         overview = app[app.index("    overview: ["):app.index("    documents: [")]
         self.assertIn("stretchBlock(job)", overview)
-        block = app[app.index("function stretchBlock("):]
-        block = block[:block.index("\n}\n")]
-        for said in ("job.stretch_advice", "lead_with", "unsupported", "worth", "held_back"):
+        block = app[app.index("function stretchBlock("):app.index("function beforeSendBlock(")]
+        for said in ("stretchGap(advice)", "job.stretch_advice", "lead_with", "unsupported", "worth", "held_back"):
             self.assertIn(said, block)
 
 

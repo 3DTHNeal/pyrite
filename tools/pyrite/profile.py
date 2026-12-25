@@ -8,6 +8,7 @@ the text each one had before is kept in data/history, so any save can be put bac
 import difflib
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import tomllib
@@ -353,10 +354,7 @@ def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
     facts.md, which a pattern only stands behind, or with none, the patterns under [guard] (#373)."""
     from .sections.offlimits import _excluded
 
-    doc = factsdoc.Doc(facts)
-    section = _excluded(doc, kind)
-    lines = len(doc.items(section)) if section else 0
-    return lines or (len(patterns) if isinstance(patterns, list) else 0)
+    return len(_excluded(factsdoc.Doc(facts), kind)[1]) or (len(patterns) if isinstance(patterns, list) else 0)
 
 
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
@@ -731,11 +729,12 @@ def _keep(stamp: str, key: str, text: str, reason: str, step: str | None) -> Non
     folder = _history_dir() / key
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{stamp}{Path(FILES[key]).suffix}"
-    with open(folder / name, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
+    util.write_atomic(folder / name, text)
     with open(_history_dir() / "log.jsonl", "a", encoding="utf-8") as handle:
         entry = {"stamp": stamp, "key": key, "file": name, "reason": reason, **({"step": step} if step else {})}
         handle.write(json.dumps(entry) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())  # On the disk before the save it's of, as the copy is.
     for old in sorted(folder.iterdir())[:-HISTORY_KEEP]:
         old.unlink(missing_ok=True)
 

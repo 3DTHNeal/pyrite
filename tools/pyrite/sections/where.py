@@ -48,7 +48,7 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
     if not town or len(town) > 100 or score.REMOTE.search(town) or not isinstance(cfg.get("location"), dict):
         return None
     try:
-        counted = _place_kind(town, "", cfg) == "local"
+        counted = score.place_kind(town, "", cfg) == "local"
     except (KeyError, TypeError, ValueError, re.error):
         return None  # Settings the filters can't use are named on Needs you, and this waits for them.
     return None if counted else town
@@ -88,17 +88,6 @@ def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
-def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
-                description: str = "", link: str = "") -> str:
-    """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
-    area because it's in a preferred city or an industry kept anywhere."""
-    kind = score.classify_location(location, workplace, cfg, description, link)
-    if kind == "out" and (score.kept_for_city(location, cfg, description, link, workplace)
-                          or (company and score.kept_anywhere(company, title, location, cfg, description, link))):
-        return score.ELSEWHERE
-    return kind
-
-
 def _why_place(location: str, cfg: dict[str, Any]) -> str:
     """Why a place is judged as it is, in words."""
     loc = cfg["location"]
@@ -127,6 +116,9 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
     if cities:
         return (f"It's in or near {_and([f'“{name}”' for name in cities])}, a city you'd move to under Settings › Cities and "
                 f"industries, so a job there is kept when it scores at least {score.moving_score(cfg):g}.")
+    if kind == "unknown" and not score.REMOTE.search(location) and score.placed(location, "", cfg) != score.FAR:
+        return ("It names no place to judge, so it's kept." if score.names_no_town(location, loc) else
+                "It names your town but no state, so it's kept as a place Pyrite isn't sure of.")
     if far is not None and reach is not None and not score.REMOTE.search(location):
         beyond = f"It's {_miles(far)} from home, past your {_miles(reach)}, and isn't one of your places"
         return f"{beyond}, but you'll relocate, so it's kept." if loc.get("accept_relocation") else f"{beyond}."
@@ -137,11 +129,8 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
             return mine
     if kind == "remote":
         return "It reads as a remote role open to you."
-    if kind == "unknown" and not remote and score.names_your_town(location, loc):
-        return "It names your town but no state, so it's kept as a place Pyrite isn't sure of."
     if kind == "unknown":
-        return "It names no place to judge, so it's kept." if not location.strip() or score.MULTI_LOCATION.match(location) \
-            else "It isn't one of your places, but you'll relocate, so it's kept."
+        return "It isn't one of your places, but you'll relocate, so it's kept."
     if remote and loc.get("accept_remote", True):
         return "It reads as a remote role open only somewhere else."
     if remote:
@@ -195,7 +184,7 @@ def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
     cities = (cfg.get("promote") or {}).get("cities") or []
     names = [str(city.get("name") or "").strip() for city in cities
              if isinstance(city, dict) and not score._city_said(city)]
-    return [name for name in dict.fromkeys(names) if name and _place_kind(name, "", cfg) == "out"]
+    return [name for name in dict.fromkeys(names) if name and score.place_kind(name, "", cfg) == "out"]
 
 
 def _where_promoted_note(names: list[str]) -> str:
@@ -223,8 +212,8 @@ def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
     moves = []
     for company, title, location, workplace, description, url in rows:
         args = (location or "", workplace or "")
-        was = _place_kind(*args, before, company or "", title or "", description or "", url or "")
-        will = _place_kind(*args, after, company or "", title or "", description or "", url or "")
+        was = score.place_kind(*args, before, company or "", title or "", description or "", url or "")
+        will = score.place_kind(*args, after, company or "", title or "", description or "", url or "")
         now[was] += 1
         then[will] += 1
         if was != will:
@@ -410,10 +399,10 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     test = _one_line(edits.get("test"), "The location to test")
     tested = None
     if test:
-        tested = {"location": test, "now": _place_kind(test, "", old_cfg), "after": _place_kind(test, "", new_cfg),
+        tested = {"location": test, "now": score.place_kind(test, "", old_cfg), "after": score.place_kind(test, "", new_cfg),
                   "why": _why_place(test, new_cfg),
                   # Beside why and not in it, so adding a first city doesn't have the answer read out again.
-                  "unmeasured": _place_kind(test, "", new_cfg) == "out" and bool(nearby.towns_and_states(test))
+                  "unmeasured": score.place_kind(test, "", new_cfg) == "out" and bool(nearby.towns_and_states(test))
                   and nearby.waiting(new_cfg) and not nearby.unmeasured(new_cfg["location"])}
     return Draft(out, count, notes, {"test": tested, "prospects": prospects, "where": after, "promoted_out": promoted_out,
                                      "left_out": discover.left_out_preview("location", new_cfg, old_cfg)})

@@ -8,7 +8,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
 from assay import factbank
-from pyrite import confirm, factsdoc, gaps, profile, reviewnotes, server, steps, store
+from pyrite import confirm, factsdoc, gaps, profile, prompts, reviewnotes, server, steps, store
 from test_gaps import Workspace, visible
 
 FACT = "Wrote a CAN driver in Rust for the test bench"
@@ -207,7 +207,7 @@ class Kept(Sized):
                 self.draft(answer)
 
     def test_the_drafting_rules_name_each_size(self):
-        text = (Path(gaps.__file__).with_name("tailor.md")).read_text(encoding="utf-8")
+        text = prompts.template("tailor.md")
         for size in (*gaps.SIZES, gaps.NOT_A_GAP):
             with self.subTest(size=size["label"]):
                 self.assertIn(f"*{size['label']}*", text)

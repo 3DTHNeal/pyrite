@@ -6,6 +6,7 @@ and hand back what they wrote in their closing message for the code to save. Tai
 Edit, with rules that let it edit only the application's own drafts and never read or change the private
 parts of the workspace.
 """
+import contextlib
 import functools
 import json
 import os
@@ -18,13 +19,13 @@ import tempfile
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import drafthold, launch, runnotes, whyfailed
+from . import drafthold, launch, runnotes, store, util, whyfailed
 from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -83,7 +84,8 @@ def model_problem(name: str, conn=None) -> str | None:
     try:
         # From an empty folder, so it reads no CLAUDE.md or git history: it needs nothing but the one-word prompt.
         with tempfile.TemporaryDirectory(prefix="pyrite-model-") as nowhere:
-            out = run_process(cmd, input="Reply with the single word OK.", cwd=Path(nowhere), timeout=MODEL_CHECK_SECONDS)
+            with asking("model"):
+                out = run_process(cmd, input="Reply with the single word OK.", cwd=Path(nowhere), timeout=MODEL_CHECK_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None  # Unsure, so the save goes ahead, and a run that can't use it says so.
     message, result = _read_result(out.stdout or out.stderr or "")
@@ -113,6 +115,11 @@ MIN_ASK_SECONDS = 60
 
 class ClaudeFailed(Exception):
     pass
+
+
+class CantGoOn(ClaudeFailed):
+    """Claude stopped for something no later call gets past either, such as a plan's limit or a lost sign-in, so a run
+    asks no more (#781). whyfailed.STOPS lists them."""
 
 
 class OutOfTime(ClaudeFailed):
@@ -358,18 +365,48 @@ def own_folder_only(root: Path, folder: str) -> Iterator[Path]:
         yield path
 
 
-def profile_snapshot(root: Path) -> dict[str, bytes]:
-    """Every file under profile/, by its path in the workspace, so a writing run that changed the fact bank is caught
-    before its draft is checked against it, and can say which files changed and what the change lets drafts say."""
-    folder = root / "profile"
-    if not folder.is_dir():
+SEARCH = "profile/search.toml"
+AI_REVIEW_FILES = tuple(f"profile/ai-usage/{name}" for name in ("evidence.md", "review.md", "seal.json", "hidden.json"))
+
+
+def profile_snapshot(root: Path, ai: bool = False, like: Iterable[str] = ()) -> dict[str, bytes | None]:
+    """What a draft is judged by and written from, by path in the workspace, None for a file that isn't there, so a fact
+    bank that changed while Claude wrote is caught before the draft is checked against it, and the change can be told.
+
+    That's each source a verdict's seal records (checks.source_fingerprints), search.toml for its rules, and what every
+    prompt carries of the profile. `ai` adds the AI usage review, for a draft it's a source for. Any other file there,
+    such as an editor's swap file, says nothing of a draft (#778). `like` is an earlier snapshot, for the same files
+    again. Raises store.UnreadableFile for one that's there and can't be read."""
+    paths = list(like)
+    if not paths:
+        guard = _rules(store.source_bytes(root / SEARCH)).get("guard") or {}
+        sources = [*(guard.get("approved_sources") or ()), guard.get("heading_source")]
+        paths = [SEARCH, *PROFILE_FILES, *(str(path) for path in sources if path), *(AI_REVIEW_FILES if ai else ())]
+    return {path: store.source_bytes(root / path) for path in dict.fromkeys(paths)}
+
+
+def _rules(data: bytes | None) -> dict[str, Any]:
+    """search.toml as it's read, or {} for one that can't be."""
+    try:
+        return store.parse_config((data or b"").decode("utf-8"), SEARCH)
+    except ValueError:  # Not UTF-8, or not TOML: store.ConfigError is one too.
         return {}
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
-def profile_changes(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
-    """The files under profile/ added, removed or changed between two snapshots."""
-    return sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+def _depended_on(path: str, data: bytes | None) -> Any:
+    """What a draft takes from one of a snapshot's files: from search.toml the [guard] rules and your name, from the run
+    notes all but My roles, which only says what to lead with, and the whole of any other."""
+    if path == SEARCH and (cfg := _rules(data)):
+        return cfg.get("guard"), (cfg.get("candidate") or {}).get("name")
+    if path == RUN_NOTES and data is not None:
+        return [line for line in runnotes.for_prompt(data.decode("utf-8", errors="replace")).splitlines() if line.strip()]
+    return data
+
+
+def profile_changes(before: dict[str, bytes | None], after: dict[str, bytes | None]) -> list[str]:
+    """The files of two snapshots in which something a draft depends on changed."""
+    return sorted(path for path in before.keys() | after.keys()
+                  if before.get(path) != after.get(path) and _depended_on(path, before.get(path)) != _depended_on(path, after.get(path)))
 
 
 PROFILE_CHANGED = "profile_changed"  # a writing run's problem when profile/ changed under it
@@ -438,9 +475,9 @@ def documents(answer: str, required: str, optional: tuple[str, ...] = ()) -> tup
 
 
 def save_documents(folder: Path, found: dict[str, str]) -> None:
-    """Write what a run handed back into the job's folder."""
+    """Write what a run handed back into the job's folder, each file whole or not at all."""
     for name, text in found.items():
-        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        util.write_atomic(folder / name, text)
 
 
 def profile_section(root: Path, paths: tuple[str, ...]) -> str:
@@ -464,13 +501,17 @@ def note_process(conn, job_id: int, started: str, pid: int | None = None) -> Non
     conn.commit()
 
 
-def _process_gone(conn, row) -> bool:
-    """Whether the process noted for the run a started event began is gone. A run that noted none may be going."""
+def _process_there(conn, row) -> bool | None:
+    """Whether the process noted for the run a started event began is still there, or None when none was noted, or it
+    couldn't say when it started, so its id may be another's by now."""
     try:
         note = json.loads(get_meta(conn, f"{RUN_PROCESS}{row['job_id']}:{row['kind']}") or "null")
-        return bool(note) and note["event"] == row["id"] and not drafthold._going(note)
+        if not note or note["event"] != row["id"]:
+            return None
+        there = drafthold._going(note)
+        return None if there and not note.get("pid_started") else there
     except (ValueError, TypeError, KeyError):
-        return False
+        return None
 
 
 def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -> dict[int, dict[str, Any]]:
@@ -485,9 +526,12 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     for row in rows:
         state, detail = names[row["kind"]], row["detail"]
         minutes = (datetime.now(UTC) - datetime.fromisoformat(row["ts"])).total_seconds() / 60
-        # Past this a run must have died, for instance when the PC went to sleep, whatever its process says.
-        if state == "running" and (minutes > stale_minutes or _process_gone(conn, row)):
-            state, detail = "failed", stale_detail
+        if state == "running":
+            # Its process says, so one that slept with the PC is still going when it wakes, and may yet write (#794). Only
+            # a run whose process can't be told is taken to have died once its time is up.
+            there = _process_there(conn, row)
+            if there is False or (there is None and minutes > stale_minutes):
+                state, detail = "failed", stale_detail
         found[row["job_id"]] = {"state": state, "at": row["ts"], "detail": detail}
     return found
 
@@ -519,7 +563,9 @@ def detached(argv: list[str]) -> list[str]:
 
 def spawn_worker(*argv: object, cwd: Path) -> int:
     """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through.
-    Returns the process's id."""
+    Returns the process's id. Raises OSError while an update or Put back is changing what it would read."""
+    if held_off:
+        raise OSError(held_off)
     return subprocess.Popen(
         detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"]),
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -694,6 +740,68 @@ def _kill_tree(process: subprocess.Popen[str]) -> None:
     process.kill()
 
 
+def end_left(pid: int, started: str) -> bool:
+    """End a Claude run whose worker was killed outright, which leaves it going on alone. `started` is when it started
+    (launch.process_started), so another program that has its id by now is left alone. Returns whether it's gone."""
+    if launch.process_started(pid) != started:
+        return True
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=30, creationflags=NO_WINDOW)
+        else:
+            os.killpg(pid, signal.SIGKILL)  # run_process() gives each run a session of its own.
+    for _ in range(20):
+        if launch.process_started(pid) != started:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+# The Claude runs this process has going, each with its kind, and why it may start none now, "" for no reason. An update or
+# Put back sets that while it changes what a run would read, up to the restart after it (#794).
+_calls: dict[subprocess.Popen[str], str] = {}
+_kind = threading.local()  # The kind each thread is asking for, which ask() and outlook.ask_web() name.
+held_off = ""
+
+
+def calls() -> list[str]:
+    """The kind of each Claude run this process has going."""
+    return list(_calls.values())
+
+
+def end_calls() -> None:
+    """End every Claude run this process has going, and what each started, as the dashboard stops: nobody would read the
+    answer, and it would go on alone."""
+    for process in list(_calls):
+        if process.poll() is None:  # Else its id may be another program's by now.
+            _kill_tree(process)
+
+
+@contextmanager
+def none_starts(why: str) -> Iterator[None]:
+    """Start no Claude run, and no worker that would make one, in this process while the block runs, each saying `why`."""
+    global held_off
+    before, held_off = held_off, why
+    try:
+        yield
+    finally:
+        held_off = before
+
+
+@contextmanager
+def asking(kind: str) -> Iterator[None]:
+    """Name the Claude run this thread is about to make, for calls()."""
+    _kind.now = kind
+    try:
+        yield
+    finally:
+        _kind.now = ""
+
+
+# What hears the process id of each run as it starts, such as the copy kept of the draft it's about to write (keepdraft).
+on_start: list[Callable[[int], None]] = []
+
+
 class _Starting:
     """A stop asked for while a run is being started, held until there's a process to end. The run is going before Popen
     has handed it back, so an exception raised in between would leave it running with nobody to end it. Signals reach
@@ -728,7 +836,9 @@ starting = _Starting()
 def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
                 env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """subprocess.run with a time limit, except that running out of time ends the whole process tree, not just its top.
-    `env` is added to this process's environment, not put in place of it."""
+    `env` is added to this process's environment, not put in place of it. Raises OSError while none may start."""
+    if held_off:
+        raise OSError(held_off)
     starting.begin()
     try:
         process = subprocess.Popen(
@@ -740,8 +850,11 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
         starting.done()
         raise
     with process:
+        _calls[process] = getattr(_kind, "now", "")
         try:
             starting.done()
+            for hears in on_start:
+                hears(process.pid)
             stdout, stderr = process.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired as err:
             _kill_tree(process)
@@ -756,6 +869,8 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
             # has a session of its own, so it would go on alone, still writing, unless it's ended here.
             _kill_tree(process)
             raise
+        finally:
+            _calls.pop(process, None)
     return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
@@ -769,19 +884,20 @@ def ask(conn, job_id: int | None, kind: str, cmd: list[str], text: str, cwd: Pat
         raise OutOfTime("Time ran out before Claude could be asked again.")
     began = time.monotonic()
     try:
-        out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
+        with asking(kind):
+            out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
     except subprocess.TimeoutExpired as err:
         slow = f"Claude hadn't finished after {limit_minutes} minutes."
         record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)
         raise ClaudeFailed(slow) from err
     except OSError as err:
-        raise ClaudeFailed(f"Couldn't run Claude Code: {err}") from err
+        raise CantGoOn(f"Couldn't run Claude Code: {err}") from err
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
     said = failure(cmd, message or (out.stderr or "").strip(), out.returncode) if failed else ""
     run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed, said=said)
     if failed:
-        raise ClaudeFailed(said)
+        raise (CantGoOn if whyfailed.stops(said) else ClaudeFailed)(said)
     answer = Answer(message)
     answer.run_id = run_id
     answer.init = startup(out.stdout or "")

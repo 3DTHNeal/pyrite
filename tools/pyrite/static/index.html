@@ -203,6 +203,7 @@
         <option value="">Any outcome</option>
         <option value="accepted">Accepted</option>
         <option value="passed">Passed</option>
+        <option value="left_out">Left out by your filters</option>
         <option value="rejected">Rejected</option>
         <option value="ghosted">Ghosted</option>
         <option value="withdrawn">Withdrew</option>
@@ -358,14 +359,15 @@
 </dialog>
 <!-- Where the keyboard is, kept through every redraw. -->
 <script src="/static/focus.js"></script>
-<!-- The Profile tab, then one file per section, then the Pipeline's stage pages, one file per stage, then app.js,
-     which starts the page. The server puts a script tag for every file in static/profile/ and static/stages/ in place
-     of the lines below, so adding a section's or a stage's file adds no line here. -->
+<!-- The Profile tab, then one file per section, then the Pipeline's stage pages, one file per stage, then the views that
+     have a file of their own, then app.js, which starts the page. The server puts a script tag for every file in
+     static/profile/, static/stages/ and static/views/ in place of the lines below, so adding one adds no line here. -->
 <script src="/static/profile.js"></script>
 <!-- profile sections -->
 <script src="/static/companies.js"></script>
 <script src="/static/stages.js"></script>
 <!-- stage pages -->
+<!-- views -->
 <script src="/static/hint.js"></script>
 <script src="/static/app.js"></script>
 </body>
