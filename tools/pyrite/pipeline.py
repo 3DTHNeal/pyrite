@@ -66,7 +66,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
         job["your_town"] = row["location_kind"] == "unknown" and score.names_your_town(
-            row["location"] or "", cfg.get("location") or {}, row["description"] or "", row["url"] or "")
+            row["location"] or "", cfg.get("location") or {}, row["description"] or "", row["url"] or "", row["workplace"] or "")
         job["judge_skip"] = judge_skip(not (row["description"] or "").strip(), unclear.get(row["id"], 0))
         return job
     return ranked

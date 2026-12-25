@@ -98,6 +98,18 @@ class Line(NearBase):
         self.assertEqual(sorted(self.judged(config(triage_per_day=20))), sorted(set(remote) & set(self.judged(config(triage_per_day=20)))))
         self.assertEqual(len(self.judged(config(triage_per_day=20))), 20)
 
+    def test_a_remote_role_in_your_town_isnt_taken_as_near_you(self):
+        # The board says it's remote apart from the place (#851), so neither its pay nor its card is read as your area's.
+        cfg = config(triage_per_day=20)
+        cfg["location"] = {"local": [], "local_exact": [], "places": ["Columbus, OH"], "accept_remote": False, "accept_relocation": True}
+        for workplace, near in (("", True), ("remote", False)):
+            with self.subTest(workplace), mock.patch.object(signals.pay, "judge", wraps=signals.pay.judge) as judge:
+                job = self.post(f"c{workplace}", "unknown", location="Columbus", workplace=workplace, comp="$150,000 - $170,000")
+                self.read(job, cfg)
+                self.assertIs(judge.call_args.args[-1], near)
+                line = pipeline.queue(self.conn, cfg, None)["to_triage"]
+                self.assertIs(next(row for row in line if row["id"] == job)["your_town"], near)
+
     def test_your_town_with_no_state_takes_the_kept_places_local_ones_leave(self):
         # "Madison" alone may be another Madison, so it earns no points, but it isn't left waiting behind every remote one.
         remote = [self.post(f"far{n}", "remote") for n in range(25)]
