@@ -137,7 +137,7 @@ class ReplyMatching(InboxBase):
         result = self.scan(mail("Sam Lee <sam@contoso.com>", "Your application"))
         self.assertEqual(result["state"], "ok")
         self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
-        self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"])
+        self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"])
 
     def test_subdomain_of_the_company_matches(self):
         job = self.applied()
@@ -1102,13 +1102,25 @@ class OneEmailAtATime(InboxBase):
             self.two_in_a_minute(*kept)
             self.assertEqual((self.open_on(jobs), [len(self.replies(job)) for job in jobs]), ([1, 0], [1, 1]))
 
-    def test_two_in_one_minute_on_one_job_are_both_listed(self):
+    def test_two_in_one_minute_on_one_job_are_both_listed_whatever_each_check_sees(self):
+        # A check may see either alone first, such as the one that came before it began.
+        for number, checks in enumerate((((0, 1), (0, 1)), ((0,), (0, 1)), ((1,), (0, 1)), ((0, 1), (1,), (0,)), ((1,), (0,), (0, 1)))):
+            with self.subTest(checks=checks):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+                job = self.applied(title=f"Firmware Engineer {number}")
+                for kept in checks:
+                    self.two_in_a_minute(*kept)
+                texts = [item["mail_text"] for item in self.items()]
+                self.assertEqual((len(texts), len(self.replies(job))), (2, 2))
+                self.assertEqual((sum("interview" in text for text in texts), sum("Unfortunately" in text for text in texts)), (1, 1))
+
+    def test_a_dismissed_one_stays_dismissed_when_another_from_its_minute_comes(self):
         job = self.applied()
-        for _check in range(2):
-            self.scan(*(mail(self.NO_TITLE[0], "Hello", date=f"Fri, 06 Nov 2026 16:30:{second} +0000", body=body)
-                        for second, body in (("05", "First note."), ("25", "Second note."))))
-            self.assertEqual(sorted(item["mail_text"] for item in self.items()), ["First note.", "Second note."])
-        self.assertEqual(len(self.replies(job)), 2)
+        self.two_in_a_minute(1)
+        self.act(job, action="dismiss_reply", reply=self.items()[0]["reply"])
+        self.two_in_a_minute(0, 1)
+        self.assertEqual([item["reply_kind"] for item in self.items()], ["response"])
 
     def test_one_recorded_before_lines_gave_the_second_isnt_listed_again(self):
         jobs = [self.applied(title=title) for title in ("Firmware Lead", "Test Engineer")]
@@ -1775,7 +1787,7 @@ class MailExport(MailBase):
         self.assertEqual(item.links, ("wa.me",))
         self.assertTrue(item.bulk)
         self.assertLessEqual(len(item.text), mailcheck.MAX_TEXT)
-        self.assertEqual(item.detail(), "From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC")
+        self.assertEqual(item.detail(), "From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC")
 
     def test_malformed_entries_are_left_out_and_a_non_list_is_refused(self):
         raw = json.dumps([exported(), exported(from_address="not an address"), exported(date="yesterday"), "junk", 7,
@@ -2051,7 +2063,7 @@ class MailScan(MailBase):
         result = self.scan(exported(from_name="Sam Lee"))
         self.assertEqual(result["state"], "ok")
         self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
-        self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"])
+        self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"])
         self.assertEqual(result["alerts"], [])
 
     def test_a_receipt_is_skipped_unless_its_text_is_an_answer(self):
@@ -2568,7 +2580,7 @@ class GmailsOwnResults(MailBase):
                 self.conn.execute("DELETE FROM reply_mail")
                 result = self.check([({}, self.page(other, self.found("a2", snippet=self.INVITED)))], listed)
                 self.assertEqual(result["state"], "ok")
-                self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"])
+                self.assertEqual(self.replies(job), ["From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"])
                 self.assertEqual(self.kinds(), [""])
         # The next check reads it in full, so then it says what it is, and still once.
         self.check([({}, self.page(self.found("a2", snippet=self.INVITED)))], [exported(id="a2")], [("a2", {"id": "a2", "plaintextBody": self.INVITED})])
@@ -2598,7 +2610,7 @@ class GmailsOwnResults(MailBase):
 
     def test_the_headers_are_gmails_whatever_claude_copied(self):
         job = self.applied()
-        line = "From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30 UTC"
+        line = "From Sam Lee <sam@contoso.com> | Subject: Your application | Date: 2026-11-06 16:30:00 UTC"
         for sender in ({}, {"sender": "Sam Lee <sam@contoso.com>", "addressDisplayNames": None}, {"sender": '"Sam Lee" <sam@contoso.com>'},
                        {"addressDisplayNames": [{"address": "sam@contoso.com", "displayName": "Sam Lee"}]},
                        {"sender": {"name": "Sam Lee", "email": "sam@contoso.com"}}):

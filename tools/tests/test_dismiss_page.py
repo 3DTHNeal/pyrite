@@ -279,6 +279,8 @@ class Dismiss(test_announce.InTheBrowser):
                     page.evaluate("(pause) => { window.at += pause; }", pause)
                     under = page.evaluate("([x, y]) => document.elementFromPoint(x, y).textContent", at)
                     page.mouse.click(*at)
+                    page.evaluate("(pause) => { window.at += pause + 250; }", pause)
+                    page.mouse.click(*at)  # A third, after the time is up since the first.
                     support.settled(page)
                     return under
                 self.assertIn("Log the rejection", self.browse(look, "#todo"))
@@ -326,8 +328,7 @@ class Dismiss(test_announce.InTheBrowser):
             support.settled(page)
             after = page.evaluate(where)
             page.locator("#toast button").focus()
-            page.evaluate("() => { replyPress.at = -Infinity; }")
-            page.keyboard.press("Enter")
+            page.keyboard.press("Enter")  # At once, which isn't a second press of Dismiss.
             page.wait_for_function("() => document.querySelector('#orders').innerText.includes('Message 3')")
             support.settled(page)
             return after, page.evaluate(where)
@@ -379,6 +380,29 @@ class Dismiss(test_announce.InTheBrowser):
                 self.conn.execute("DELETE FROM events")
                 self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
                 self.conn.commit()
+
+    def test_logging_says_what_its_other_emails_leave(self):
+        # Logging settles every email on the job, so one that's still on others is named even where another is shown.
+        first, *_rest = self.shared(*self.THREE)
+        store.log_event(self.conn, first, store.REPLY_DETECTED, LINE.format("Only here", 9))
+        self.conn.commit()
+
+        def look(page):
+            page.click(".job-actions button:text-is('Got a reply')")
+            page.wait_for_function("() => !document.querySelector('#toast').hidden")
+            return page.inner_text("#drawer"), page.inner_text("#toast")
+        _panel, said = self.browse(look, f"#job-{first}")
+        self.assertIn("Another of its emails is still listed for other jobs.", said)
+
+    def test_a_dismiss_is_said_once_to_a_screen_reader(self):
+        self.replied(company="Halcyon Labs")
+        self.replied()
+
+        def look(page):
+            page.locator("#stage-page " + DISMISS).first.click()
+            page.wait_for_function("() => document.querySelector('#said').textContent.includes('Dismissed for')")
+            return page.get_attribute("#toast", "aria-live")
+        self.assertEqual(self.browse(look, "#pipeline/waiting"), "off")
 
     def test_from_the_keyboard_focus_stays_by_the_offer(self):
         job = self.replied("offer")

@@ -5124,11 +5124,13 @@ const REPLY_MORE = (reply) => `One of ${reply.count} messages here. The next sho
 // On a job's own page: the others the same email is on.
 const replyAlso = (reply) => (reply.also && reply.also.length ? replyJobs(reply.detail, reply.also, "The same email is also on:") : null);
 
-// What a press that logs a status leaves: it settles the mail on that job alone, since only you know if it answers the rest.
+// What a press that logs a status leaves: it settles all the mail on that job, and on that job alone, since only you know if it answers the rest.
 function replyStays(job, body) {
   const reply = ["heard_back", "status", "accept"].includes(body.action) && job.possible_reply ? replyShown(job) : null;
-  const also = reply && reply.also ? reply.also.length : 0;
-  return also ? ` The email is still listed for ${plural(also, "other job")}.` : "";
+  if (!reply || !reply.shared) return "";
+  if (reply.shared > 1) return ` ${reply.shared} of its emails are still listed for other jobs.`;
+  const also = (reply.also || []).length;
+  return also ? ` The email is still listed for ${plural(also, "other job")}.` : " Another of its emails is still listed for other jobs.";
 }
 
 // The ways to dismiss an email from a job: on every job it's on, which the page names beside it, or on this one alone.
@@ -5164,20 +5166,34 @@ function replyPresses(job, reply) {
     () => `Dismissed for ${stageNamed(job)}. Still listed for ${plural(also.length, "other job")}.`)];
 }
 
-// A second press at the same spot this soon after a Dismiss is a double click's, or a key held down. What's drawn under
-// it by then is the next message's Dismiss, or worse a button that logs a rejection, so nothing gets it.
+// A second press at the same spot this soon after a Dismiss is a double click's. What's drawn under it by then is the next
+// message's Dismiss, or worse a button that logs a rejection, so nothing gets it. A key presses whatever has focus by then,
+// and one held down goes on pressing, so only another Dismiss refuses a second key, and nothing gets a held one's.
 const REPLY_AGAIN_MS = 700;
 let replyPress = { x: 0, y: 0, at: -Infinity };
+let replyKeyHeld = false;
 const replyGuard = (button, id) => Object.assign(button, { dismisses: id });
-document.addEventListener("click", (event) => {
-  const now = { x: event.clientX, y: event.clientY, at: performance.now() };
-  const again = now.at - replyPress.at < REPLY_AGAIN_MS && Math.hypot(now.x - replyPress.x, now.y - replyPress.y) < 12;
-  const button = event.target.closest ? event.target.closest("button") : null;
-  if (again || (button && button.dismisses)) replyPress = now;
-  if (!again) return;
+const replyRefuse = (event) => {
   event.preventDefault();
   event.stopImmediatePropagation();
+};
+document.addEventListener("click", (event) => {
+  const now = { x: event.clientX, y: event.clientY, at: performance.now() };
+  const button = event.target.closest ? event.target.closest("button") : null;
+  const dismisses = Boolean(button && button.dismisses);
+  const byKey = !event.detail;
+  const again = now.at - replyPress.at < REPLY_AGAIN_MS && Math.hypot(now.x - replyPress.x, now.y - replyPress.y) < 12 && (dismisses || !byKey);
+  if (dismisses && byKey) replyKeyHeld = true;
+  // Pressed on something else it goes on refusing, so a third click never logs anything. On Dismiss it doesn't, for you to
+  // press your way down the list.
+  if (dismisses !== again) replyPress = now;
+  if (again) replyRefuse(event);
 }, { capture: true });
+document.addEventListener("keydown", (event) => {
+  if (!event.repeat) replyKeyHeld = false;
+  else if (replyKeyHeld && ["Enter", " "].includes(event.key)) replyRefuse(event);
+}, { capture: true });
+
 function replyDismiss(job, reply = job && job.possible_reply, cls = "btn small") {
   if (!job || !reply) return null;
   return replyPresses(job, reply).map((press) => replyGuard(stageAct(job, press.label, press.body, { cls, title: press.title, done: press.done, undo: press.undo,

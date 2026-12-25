@@ -506,6 +506,7 @@ def _replies(conn) -> dict[int, dict[str, Any]]:
     def with_others(job_id, message):
         return {**message, "also": [job for job in on[message["detail"]] if job["id"] != job_id]}
     return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id],
+                     "shared": sum(len(on[message["detail"]]) > 1 for message in reply["waiting"]),
                      "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
 
 

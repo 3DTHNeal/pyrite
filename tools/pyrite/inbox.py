@@ -185,8 +185,6 @@ class Message:
     body: str = ""
     # Where an IMAP mailbox keeps it, so its text can be read once it turns out to match.
     uid: str = ""
-    # Whether its line gives the second it was sent, to tell it from another one sent that minute (`_told_apart`).
-    to_the_second: bool = False
 
     @property
     def address(self) -> str:
@@ -208,9 +206,11 @@ class Message:
         """The start of its text as the dashboard shows it."""
         return mailtext.excerpt(self.body or self.snippet)
 
-    def detail(self) -> str:
+    def detail(self, exact: bool = True) -> str:
+        """Its line on a timeline, to the second it was sent. To the minute, two with one subject, such as a yes for one
+        job and a no for another, would be one line: shown as one email, with one text, and dismissed as one."""
         sender = f"{self.name} <{self.address}>" if self.name else self.address
-        when = self.date.astimezone(UTC).strftime(f"%Y-%m-%d %H:%M{':%S' if self.to_the_second else ''} UTC")
+        when = self.date.astimezone(UTC).strftime(f"%Y-%m-%d %H:%M{':%S' if exact else ''} UTC")
         return f"From {sender} | Subject: {self.subject or '(none)'} | Date: {when}"
 
 
@@ -750,9 +750,10 @@ def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite
     if named:
         return named
     # A check may meet it again before it has read its text, or once the job it was about is answered.
-    have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail = ?",
-                        (REPLY_DETECTED, message.detail())).fetchall()
-    kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail = ?", (message.detail(),)).fetchone() if have else None
+    lines = message.detail(), message.detail(exact=False)
+    have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail IN (?, ?)",
+                        (REPLY_DETECTED, *lines)).fetchall()
+    kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail IN (?, ?) ORDER BY detail = ? DESC", (*lines, lines[0])).fetchone() if have else None
     ids = {job["id"] for job in matched}
     in_text = {job["id"] for job in _named_in(message.text or (kept["excerpt"] or "" if kept else ""),
                                               matched + [job for job in have if job["id"] not in ids])}
@@ -769,19 +770,9 @@ def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sql
     return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
-def _told_apart(messages: Sequence[Message]) -> list[Message]:
-    """The messages with a line each. A line goes to the minute, so of several from one sender with one subject in that
-    minute, such as a yes for one job and a no for another, all but the first give the second too. Under one line they'd
-    be shown as one email, with one text, and dismissed as one."""
-    first: dict[str, Message] = {}
-    for message in sorted(messages, key=lambda message: message.date):
-        first.setdefault(message.detail(), message)
-    return [message if message.mark() == first[message.detail()].mark() else dataclasses.replace(message, to_the_second=True) for message in messages]
-
-
 def _lines(message: Message) -> set[str]:
-    """Both lines a message may be on a timeline under, since the one sent before it may be gone from a later check."""
-    return {dataclasses.replace(message, to_the_second=exact).detail() for exact in (False, True)}
+    """The lines a message may be on a timeline under: its own, or one to the minute, as they were all kept once."""
+    return {message.detail(), message.detail(exact=False)}
 
 
 def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
@@ -810,7 +801,7 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     `domains` is `all_domains()`, where the caller has it already. `receipts`, when given, gains the mark of each
     message left out. Everything is matched before anything is written, so the database is never held while it is."""
     domains = all_domains(jobs, cfg, contacts) if domains is None else domains
-    seen, messages = _on_timelines(conn, jobs), _told_apart(messages)
+    seen = _on_timelines(conn, jobs)
     matches = []
     for message in messages:
         about, sure = senders_jobs(jobs, message, domains)
@@ -823,7 +814,6 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         elif targets:
             matches.append((message, targets, sure))
     talked = interviews.interviewed(conn, booked=True) if matches else set()
-    firsts = {(job["id"], message.detail()) for message, targets, _ in matches if not message.to_the_second for job in targets}
     forget_old_text(conn)
     found = []
     for message, targets, sure in matches:
@@ -832,12 +822,11 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         kind = message.kind(any(job["id"] in talked for job in targets))
         kind = "" if kind == mailtext.RECEIPT or not sure else kind  # A late one, or maybe not theirs, so there's no telling.
         for job in targets:
-            # A line to the minute is another message's where that one is about this job too.
-            if any(line in seen[job["id"]] and (line == detail or (job["id"], line) not in firsts) for line in _lines(message)):
+            if had := _lines(message) & seen[job["id"]]:
                 if message.text:
                     # First recorded without its text, by a check that couldn't read it, so this is what it says.
                     conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
-                                 (kind, message.excerpt(), detail, _old_text()))
+                                 (kind, message.excerpt(), detail if detail in had else had.pop(), _old_text()))
                 continue
             seen[job["id"]].add(detail)
             log_event(conn, job["id"], REPLY_DETECTED, detail)

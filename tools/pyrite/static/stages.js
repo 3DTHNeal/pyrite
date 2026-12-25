@@ -149,7 +149,8 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       // Those on show stay off: the page isn't drawn while you type on it, and until it is it can't show what this did.
       pressButtons(job.id, body).forEach((button) => { button.off = true; });
       const said = (typeof done === "function" ? done(answer) : done) + (done ? replyStays(job, body) : "");
-      if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined);
+      // Said by announce() below where focus moves on.
+      if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined, !next || asksRoundDay(body));
       if (left) left();
       if (asksRoundDay(body)) {
         await thenRefresh(async () => {

@@ -920,7 +920,7 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
     found = []
     for item in items:
         reasons = assess(item, companies)
-        key = item.message_id or item.detail()
+        key = item.message_id or item.detail(exact=False)
         if not reasons or key in known:
             continue
         known.add(key)
