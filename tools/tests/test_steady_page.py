@@ -1,0 +1,173 @@
+"""The page holds still under you: one press acts on one thing, what a press did shows as soon as the server has it, and
+what the page does by itself (its refresh each minute, a run's end) takes nothing away that you opened, selected or were
+about to press (the UX engineer's cycle 2). In Chromium, on the suite's workspace. Skips without Playwright.
+
+Nothing here waits on the clock: a slow server is one whose answer the test holds, and the page's own timers are Playwright's."""
+import unittest
+from contextlib import closing
+from datetime import date, timedelta
+
+import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
+
+import test_announce
+from pyrite import gaps, store
+
+assert support
+
+STATUS = "SELECT status FROM jobs WHERE id = ?"
+# The middle of what `selector` finds, where a mouse would press it, scrolled into view.
+MIDDLE = "(el) => { el.scrollIntoView({ block: 'center' }); const box = el.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; }"
+
+
+class Steady(test_announce.InTheBrowser):
+    def jobs(self, status="new", count=4, **kw):
+        names = ("Halcyon", "Kestrel", "Quill", "Pemberton", "Fenwick", "Alder")[:count]
+        ids = [self.add(source_id=f"{status}-{name}", company=name, title="Controls Engineer", status=status, score=90 - at, fit="strong",
+                        first_seen=store.now(), location="Madison, WI", location_kind="local", description="A posting.", **kw)
+               for at, name in enumerate(names)]
+        self.conn.commit()
+        return ids
+
+    def clear(self):
+        for table in ("events", "jobs"):
+            self.conn.execute(f"DELETE FROM {table}")
+
+    def answered_since(self, job):
+        """A gap this draft lists was answered after it was written, which marks it Rework."""
+        self.conn.execute("UPDATE jobs SET app_folder = 'applications/none' WHERE id = ?", (job,))
+        store.log_event(self.conn, job, gaps.ANSWERED, f"{gaps._flagged_for('Team size')}, which this draft's notes list as a gap: seven people. "
+                        "It was written without that, so it may be worth reworking.")
+        self.conn.commit()
+
+    def status(self, job):
+        with closing(store.connect(store.DB_PATH)) as conn:
+            return conn.execute(STATUS, (job,)).fetchone()[0]
+
+    def statuses(self, ids):
+        return [self.status(job) for job in ids]
+
+    @staticmethod
+    def up(page):
+        """The page drawn from the server's own state, not the copy it keeps."""
+        page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt")
+
+    @staticmethod
+    def again(page):
+        """The page's own look at the server, as it does each minute."""
+        page.evaluate("look()")
+
+    @staticmethod
+    def second_click(page, selector, gone):
+        """A double-click on `selector`, whose second press comes once the first has taken `gone` off the page."""
+        x, y = page.locator(selector).first.evaluate(MIDDLE)
+        page.mouse.click(x, y)
+        page.wait_for_selector(gone, state="detached")
+        page.mouse.down(click_count=2)
+        page.mouse.up(click_count=2)
+
+    @staticmethod
+    def held(page):
+        """Holds each answer to /api/state asked for from here on, until the function returned is called."""
+        waiting, open_ = [], []
+
+        def hold(route):
+            if open_:
+                route.continue_()
+            else:
+                waiting.append(route)
+        page.route("**/api/state", hold)
+
+        def go():
+            open_.append(True)
+            for route in waiting:
+                route.continue_()
+        return go
+
+
+class OnePressOneJob(Steady):
+    """A double-click, or Enter held down, acts on what it was pressed on and never on what took its place."""
+
+    def test_a_double_click_in_prospects_acts_on_one(self):
+        for label, moved in (("Pass", "passed"), ("Tailor", "shortlisted")):
+            with self.subTest(label):
+                self.clear()
+                ids = self.jobs()
+
+                def look(page, label=label, ids=ids):
+                    self.up(page)
+                    self.second_click(page, f"#radar tr[data-id='{ids[0]}'] button:text-is('{label}')", f"#radar tr[data-id='{ids[0]}']")
+                    page.wait_for_selector("#toast button:text-is('Undo')")
+                    # A press of its own after it does act.
+                    page.click(f"#radar tr[data-id='{ids[2]}'] button:text-is('{label}')")
+                    page.wait_for_selector(f"#radar tr[data-id='{ids[2]}']", state="detached")
+                    return page.locator("#drawer:visible").count()
+                self.assertEqual(self.browse(look, "#radar"), 0)
+                self.assertEqual(self.statuses(ids), [moved, "new", moved, "new"])
+
+    def test_nor_does_it_pass_the_next_posting_in_the_panel(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.click(f"#radar tr[data-id='{ids[0]}'] .linkish")
+            page.wait_for_selector("#drawer h2")
+            x, y = page.locator("#drawer .job-actions button:text-is('Pass')").evaluate(MIDDLE)
+            page.mouse.click(x, y)
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[1]}')")
+            page.mouse.down(click_count=2)
+            page.mouse.up(click_count=2)
+            # Next, pressed quickly, still steps through the list, though each press draws it again.
+            x, y = page.locator("#drawer .nav button:has-text('Next')").evaluate(MIDDLE)
+            page.mouse.click(x, y)
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[2]}')")
+            page.mouse.down(click_count=2)
+            page.mouse.up(click_count=2)
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[3]}')")
+        self.browse(look, "#radar")
+        self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
+
+    def test_nor_in_the_lists_of_the_stages_and_to_do(self):
+        old = (date.today() - timedelta(days=9)).isoformat() + "T12:00:00+00:00"
+        due = {"applied_at": old, "next_action": "Follow up", "next_action_date": date.today().isoformat()}
+        for where, address, status, more, button in (
+                ("Being tailored", "#pipeline/tailoring", "shortlisted", {}, "Pass"), ("Ready", "#pipeline/ready", "ready", {"ready_at": store.now()}, "Pass"),
+                ("Waiting", "#pipeline/waiting", "applied", due, "I followed up"), ("Replied", "#pipeline/replied", "responded", {"applied_at": old}, "Offer")):
+            with self.subTest(where):
+                self.clear()
+                ids = self.jobs(status, **more)
+
+                def look(page, button=button):
+                    self.up(page)
+                    first = page.locator(f"#stage-page button:text-is('{button}')").first
+                    page.mouse.click(*first.evaluate(MIDDLE))
+                    page.wait_for_selector("#toast:not([hidden])")
+                    page.wait_for_function("() => stateDrawn === stateAsked")
+                    # Wherever the next one is drawn, the second click is on it.
+                    page.mouse.move(*first.evaluate(MIDDLE))
+                    page.mouse.down(click_count=2)
+                    page.mouse.up(click_count=2)
+                    page.evaluate("refresh()")
+                self.browse(look, address)
+                with closing(store.connect(store.DB_PATH)) as conn:
+                    acted = [conn.execute("SELECT COUNT(*) FROM events WHERE job_id = ?", (job,)).fetchone()[0] for job in ids]
+                self.assertEqual(sum(map(bool, acted)), 1, acted)
+
+    def test_enter_held_down_acts_once(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.focus(f"#radar tr[data-id='{ids[0]}'] button:text-is('Pass')")
+            page.keyboard.down("Enter")
+            page.wait_for_selector(f"#radar tr[data-id='{ids[0]}']", state="detached")
+            # The page may put focus on the next row's Pass by itself: the test does, so it's sure to be there.
+            page.focus(f"#radar tr[data-id='{ids[1]}'] button:text-is('Pass')")
+            page.keyboard.down("Enter")  # Playwright marks a key pressed while down as a repeat.
+            page.keyboard.up("Enter")
+            page.evaluate("refresh()")
+        self.browse(look, "#radar")
+        self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4406,6 +4406,31 @@ function nextInList(id) {
   return at < 0 ? null : nav[at + 1] ?? nav[at - 1] ?? null;
 }
 
+// ---- One press, one thing ----
+// What a press takes off a list has something else in its place before a double-click's second click comes, which would
+// act on a job nobody read. So a click that follows another in the same spot counts only on what that one was on, whatever
+// the page has drawn there since. The panel's Previous and Next are the exception: they're for stepping quickly. And Enter
+// held down on a button presses it once.
+let pressedOn = null;  // What the first of a run of clicks was on, once it has clicked.
+
+function pressable(el) {
+  const on = el.closest("button, a, summary, label, input, select, textarea, tr") || el;
+  // A label's click is its box's too.
+  return on.closest("label") || (on.labels && on.labels[0]) || on;
+}
+
+document.addEventListener("mousedown", (e) => { if (e.detail < 2) pressedOn = null; }, true);
+document.addEventListener("click", (e) => {
+  const on = pressable(e.target);
+  if (e.detail > 1 && pressedOn && on !== pressedOn && !on.closest("#drawer .nav")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  } else pressedOn = on;
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.repeat && e.key === "Enter" && e.target.closest("button, a, summary")) e.preventDefault();
+}, true);
+
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
@@ -6317,7 +6342,7 @@ function drawerKeys(e) {
     e.preventDefault();
     return;
   }
-  if (key !== "p" && key !== "t") return;
+  if ((key !== "p" && key !== "t") || e.repeat) return;
   const job = state.jobs.find((j) => j.id === openJobId);
   // Only before anything is written: a ready draft is passed on with the button, never a stray key.
   if (!job || !["new", "shortlisted", "needs_fix"].includes(job.status)) return;
