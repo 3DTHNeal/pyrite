@@ -343,6 +343,16 @@ class ManyProspectsAtOnce(Dated):
         self.assertEqual(done["done"], self.jobs[:3])
         self.assertEqual(store.get_job(self.conn, ready)["status"], "ready", "a draft ready to send is yours to pass on by hand")
 
+    def test_an_employer_is_the_one_companies_lists_however_its_spelled(self):
+        # Every spelling My companies puts under one name, and no other company that shares a word with it.
+        spelled = [self.add(source_id=name, company=name) for name in ("Acme, Inc.", "ACME LLC", "Acmé")]
+        other = self.add(source_id="other", company="Acme Health")
+        listed = [job["id"] for job in server.build_state(self.conn, CFG)["jobs"] if job["company_key"] == "acme"]
+        done = server.bulk_action(self.conn, {"action": "pass", "company": "Acme, Inc."}, CFG)
+        self.assertEqual(done["done"], self.jobs[:3] + spelled)
+        self.assertEqual(sorted(listed), done["done"])
+        self.assertEqual(store.get_job(self.conn, other)["status"], "new")
+
     def test_bad_requests_are_refused(self):
         for body, said in (({"action": "pass"}, "Tick"), ({"action": "pass", "ids": ["1"]}, "Tick"),
                            ({"action": "shred", "ids": [1]}, "Unknown"), ({"action": "pass", "ids": list(range(1000))}, "at once")):

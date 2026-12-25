@@ -406,6 +406,7 @@ class ManyProspects(Browsing):
         job = self.job_at("new")
         company = store.get_job(self.conn, job)["company"]
         twin = server.add_manual_job(self.conn, CFG, company, "Another Role Entirely")
+        spelled = server.add_manual_job(self.conn, CFG, f"{company}, Inc.", "A Third Role")
         self.conn.commit()
 
         def look(browser, base):
@@ -414,13 +415,19 @@ class ManyProspects(Browsing):
             page.goto(f"{base}/#job-{job}")
             page.wait_for_selector("#drawer:not([hidden]) .job-number")
             page.click("#drawer .job-actions summary:text-is('More')")
+            asked.append(page.text_content("#drawer .more-menu button:has-text('Pass on all')"))
             page.click("#drawer .more-menu button:has-text('Pass on all')")
             page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
             return page.text_content("#toast")
 
+        asked: list[str] = []
         said = self.browse(look)
         self.assertIn(f"from {company}", said)
-        self.assertEqual({store.get_job(self.conn, j)["status"] for j in (job, twin)}, {"passed"})
+        self.assertEqual({store.get_job(self.conn, j)["status"] for j in (job, twin, spelled)}, {"passed"})
+        # The button counts what it then passes on.
+        count = self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'passed' AND company IN (?, ?)",
+                                  (company, f"{company}, Inc.")).fetchone()[0]
+        self.assertEqual((asked, f"Passed on {count} postings" in said), ([f"Pass on all {count} from {company}"], True))
 
 
 class AfterTheReply(Browsing):

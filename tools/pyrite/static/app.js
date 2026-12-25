@@ -1900,8 +1900,9 @@ async function manyAtOnce(action, ids, button, company = "") {
   if (openJobId && done.includes(openJobId)) await openJob(openJobId);
 }
 
-// Every prospect and unready draft from the job's employer, for Pass on all of them.
-const fromEmployer = (job) => state.jobs.filter((j) => j.company.trim().toLowerCase() === job.company.trim().toLowerCase()
+// Every prospect and unready draft from the job's employer as Companies lists it, for Pass on all of them. A name with no
+// letters or digits is on no list, so it's matched as it is.
+const fromEmployer = (job) => state.jobs.filter((j) => (job.employer ? j.company_key === job.employer.key : j.company === job.company)
   && ["new", "shortlisted", "needs_fix"].includes(j.status) && !j.applied_at);
 
 // A box you type in, where Escape belongs to the box and not to the panel around it.

@@ -571,11 +571,13 @@ MOST_AT_ONCE = 500
 
 
 def employer_jobs(conn, company: str) -> list[int]:
-    """The jobs from this employer still waiting on a call from you: prospects and drafts not ready, none sent."""
+    """The jobs from this employer, however its name is spelled, still waiting on a call from you: prospects and drafts not
+    ready, none sent."""
+    employer = interviews.employer_key(company)
     marks = ",".join("?" * len(BY_EMPLOYER))
-    return [row[0] for row in conn.execute(
-        f"SELECT id FROM jobs WHERE lower(trim(company)) = lower(trim(?)) AND status IN ({marks}) AND applied_at IS NULL ORDER BY id",
-        (company, *BY_EMPLOYER))]
+    return [row["id"] for row in conn.execute(
+        f"SELECT id, company FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL ORDER BY id", BY_EMPLOYER)
+        if interviews.employer_key(row["company"]) == employer]
 
 
 def why_not(job, action: str) -> str | None:
