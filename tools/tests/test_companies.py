@@ -338,9 +338,12 @@ class OnThePage(Browser):
         def look(page, dialogs):
             self.drawer(page, self.live, "Overview")
             page.click("#drawer details.more > summary")
+            before = page.evaluate("stateDrawn")
             page.click("#drawer .more-menu button:text-is('Rejected, but encouraged')")
             page.wait_for_selector("#drawer .company-signs li")
             said = page.inner_text("#drawer .company-interest")
+            # The panel is drawn again before the rest of the page, whose list is read next.
+            page.wait_for_function("(before) => stateDrawn > before", arg=before)
             page.click("#drawer button:text-is('Close')")
             page.evaluate("location.hash = '#companies'")
             page.wait_for_selector("#view-companies:not([hidden]) .company-detail")
