@@ -1444,7 +1444,7 @@ def cmd_backup(args):
     except ValueError as err:
         sys.exit(str(err))
     print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
-    second = secondcopy.send(store.ROOT, secondcopy.config())
+    second = secondcopy.send(store.ROOT, secondcopy.config(), made=made)
     if second["state"] == "failed":
         print(f"Your second folder: {second['said']}", file=sys.stderr)
     elif second["said"]:
@@ -2157,7 +2157,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_with_db(cmd_tidy))
     command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
     p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
-    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
+    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000Z.db")
     p.set_defaults(func=cmd_restore)
 
     p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")

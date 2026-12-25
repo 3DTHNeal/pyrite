@@ -4,6 +4,7 @@ import errno
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -19,7 +20,7 @@ from pathlib import Path
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
 from pyrite import backup, cli, health, options, secondcopy, settings, store, tasks
-from test_upkeep import Workspace
+from test_upkeep import EAST, WEST, Workspace, clock_at, zone
 
 
 class Second(Workspace):
@@ -85,6 +86,63 @@ class Copied(Second):
             mine = [copy["name"] for copy in backup.copies(self.root)]
         self.assertEqual(self.there(), sorted(mine))
         self.assertIn(daily["name"], self.there())
+
+    def test_the_copy_just_made_is_the_one_that_goes_whatever_the_dates_say(self):
+        """#799: after one dated next year, after a move west, and with the clock behind."""
+        now = datetime.now(UTC)
+        for before, after in (((WEST, now + timedelta(days=365)), (WEST, now)), ((EAST, now), (WEST, now + timedelta(minutes=5))),
+                              ((WEST, now), (WEST, datetime(2020, 1, 1, tzinfo=UTC)))):
+            for handed in (True, False):
+                with self.subTest(before=before, after=after, handed=handed):
+                    with zone(before[0]), clock_at(before[1]):
+                        backup.make(self.root)
+                        self.send()
+                    with zone(after[0]), clock_at(after[1]):
+                        made = backup.make(self.root)
+                        found = self.send(made=made) if handed else self.send()
+                    self.assertEqual(found["state"], "copied")
+                    self.assertIn(made["name"], self.there())
+                    self.assertEqual(self.about()["at"], made["at"])
+
+    def test_back_up_in_a_terminal_sends_the_copy_it_made(self):
+        # The clock was put back a second between the two, so by its date the first is the newer.
+        self.name_it()
+        now = datetime.now(UTC)
+        with clock_at(now):
+            backup.make(self.root)
+        with clock_at(now - timedelta(seconds=1)), redirect_stdout(io.StringIO()) as said:
+            cli.cmd_backup(None)
+        (made,) = re.findall(r"pyrite-\S+\.db", said.getvalue().split("Copied it")[0].split("data/backups/")[1])
+        self.assertIn(made, self.there())
+
+    def test_older_copies_there_go_by_their_time_and_never_the_one_just_sent(self):
+        backup.make(self.root)
+        self.send()
+        place = next(path for path in self.drive.iterdir() if path.is_dir())
+        with mock.patch.object(backup, "KEEP", 2):
+            # Named before, in local time: by its text the first is the older, and it's the newer by three hours or more.
+            with zone(WEST), clock_at(datetime(2026, 7, 4, 12, 30, tzinfo=UTC)):
+                for path in place.glob("pyrite-*.db"):
+                    path.rename(place / "pyrite-20260704-050000-000000.db")  # 12:00 in UTC.
+                newer = "pyrite-20260704-050000-000000.db"
+                older = "pyrite-20260704-110000-000000Z.db"
+                (place / older).write_bytes((place / newer).read_bytes())
+                made = backup.make(self.root)
+                self.send(made=made)
+                self.assertEqual(set(self.there()), {newer, made["name"]})
+            with clock_at(datetime(2020, 1, 1, tzinfo=UTC)):
+                made = backup.make(self.root)
+                self.send(made=made)
+                self.assertIn(made["name"], self.there())
+
+    def test_a_newest_copy_dated_ahead_doesnt_keep_health_quiet(self):
+        now = datetime.now(UTC)
+        with clock_at(now + timedelta(days=365)):
+            self.send(made=backup.make(self.root), now=now)
+        self.assertRegex(secondcopy.behind(self.root, self.cfg(), now), "ahead of this computer's clock")
+        backup.make(self.root)
+        self.send()
+        self.assertEqual(secondcopy.behind(self.root, self.cfg(), now + timedelta(days=1)), "")
 
     def test_what_pyrite_copies_before_a_change_stays_here(self):
         mine = backup.make(self.root)
@@ -280,6 +338,21 @@ class Files(Second):
         self.send()
         with zipfile.ZipFile(self.zips()[0]) as found:
             self.assertEqual(sorted(found.namelist()), ["applications/2026-12-acme/resume.md", "profile/facts.md", "profile/search.toml"])
+
+    def test_the_newest_zips_are_kept_by_their_time_not_their_names_text(self):
+        backup.make(self.root)
+        self.send()
+        (first,) = self.zips()
+        with zone(WEST):
+            older = [f"pyrite-20260704-{hour}0000-000000Z-files.zip" for hour in (10, 11)]
+            newer = "pyrite-20260704-050000-000000-files.zip"  # Named before, in local time: 12:00 in UTC.
+            for name in (*older, newer):
+                (first.parent / name).write_bytes(first.read_bytes())
+            first.unlink()
+            with clock_at(datetime(2026, 7, 4, 12, 30, tzinfo=UTC)):
+                made = backup.make(self.root)
+                self.send(made=made)
+        self.assertEqual({path.name for path in self.zips()}, {older[1], newer, made["name"][:-3] + "-files.zip"})
 
     def test_the_newest_few_are_kept(self):
         for _ in range(secondcopy.KEEP_FILES + 2):

@@ -2,16 +2,18 @@
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
 import urllib.request
 from contextlib import closing, contextmanager, redirect_stdout
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -721,6 +723,138 @@ class CopiesPyriteMakes(Workspace):
         backup.restore(self.root, made[0])
         self.assertIn(made[0], self.names())
         self.assertEqual(sum(copy["auto"] for copy in backup.copies(self.root)), backup.KEEP_AUTO + 1)
+
+
+@contextmanager
+def clock_at(when):
+    """The clock at another time, for the names copies get and for what counts as recent."""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when.astimezone(tz) if tz else when.astimezone().replace(tzinfo=None)
+    with mock.patch.object(backup, "datetime", Clock):
+        yield
+
+
+@contextmanager
+def zone(name):
+    """This computer in another time zone. Windows can't move a running program, so there it stays where it is."""
+    moved = getattr(time, "tzset", lambda: None)
+    try:
+        with mock.patch.dict(os.environ, {"TZ": name}):
+            moved()
+            yield
+    finally:
+        moved()
+
+
+EAST, WEST = "EST5EDT,M3.2.0,M11.1.0", "PST8PDT,M3.2.0,M11.1.0"
+
+
+class ByTheClock(Workspace):
+    """What's newest, and what's recent, whatever the clock or the time zone was when a copy was made (#799)."""
+
+    def names(self):
+        return [copy["name"] for copy in backup.copies(self.root)]
+
+    def old_form(self, at, kind=""):
+        """A copy named as Pyrite named them before: in local time, with no mark."""
+        made = backup.make(self.root)
+        path = self.root / backup.FOLDER / f"pyrite-{at:%Y%m%d-%H%M%S-%f}{kind}.db"
+        (self.root / backup.FOLDER / made["name"]).rename(path)
+        return path.name
+
+    def test_a_name_is_in_utc_and_says_so(self):
+        at = datetime(2026, 7, 4, 1, 30, tzinfo=UTC)
+        for where in (EAST, WEST):
+            with self.subTest(where), zone(where), clock_at(at):
+                made = backup.make(self.root)
+                self.assertRegex(made["name"], r"^pyrite-20260704-013000-00000\dZ\.db$")
+                self.assertEqual(datetime.fromisoformat(made["at"]).replace(microsecond=0), at)
+                self.assertRegex(backup.make(self.root, "daily")["name"], r"Z-daily\.db$")
+
+    def test_a_name_from_before_is_still_read_as_local_time(self):
+        with zone(WEST):
+            name = self.old_form(datetime(2026, 7, 4, 1, 30))
+            (found,) = backup.copies(self.root)
+            self.assertEqual((found["name"], datetime.fromisoformat(found["at"])), (name, datetime(2026, 7, 4, 1, 30).astimezone()))
+            self.assertEqual(backup.latest(self.root), datetime(2026, 7, 4, 1, 30).astimezone())
+            backup.restore(self.root, name)
+
+    def test_a_copy_dated_next_year_stops_no_daily_copy_and_health_says_so(self):
+        now = datetime.now(UTC)
+        ahead = now + timedelta(days=365)
+        for form in ("old", "new"):
+            with self.subTest(form):
+                if form == "old":
+                    wrong = self.old_form(ahead.astimezone(), "-daily")
+                else:
+                    with clock_at(ahead):
+                        wrong = backup.make(self.root, "daily")["name"]
+                self.assertIsNone(backup.latest(self.root))
+                self.assertFalse(backup.is_fresh(self.root))
+                found = health._backup(self.root, now, None, {})
+                self.assertEqual((found["state"], found["cause"]), (health.WARN, "ahead"))
+                self.assertIn(wrong, found["detail"])
+                self.assertTrue(backup.daily(self.root))
+                self.assertFalse(backup.daily(self.root))  # Today's counts now.
+                self.assertEqual(self.names()[-1], wrong)  # It isn't the newest, so Put back doesn't offer it first.
+                self.assertEqual(health._backup(self.root, datetime.now(UTC), None, {})["cause"], "ahead")  # It's still there.
+                shutil.rmtree(self.root / backup.FOLDER)
+
+    def test_health_has_nothing_to_say_of_a_copy_a_few_hours_ahead(self):
+        # One named before, once you've moved west.
+        now = datetime.now(UTC)
+        self.old_form((now + timedelta(hours=3)).astimezone())
+        self.assertEqual(health._backup(self.root, now, None, {})["state"], health.OK)
+
+    def test_health_says_an_old_backup_before_one_dated_ahead(self):
+        now = datetime.now(UTC)
+        for days in (-9, 90):
+            with clock_at(now + timedelta(days=days)):
+                backup.make(self.root)
+        self.assertEqual(health._backup(self.root, now, None, {})["cause"], "old")
+
+    def test_the_copy_made_after_a_move_west_is_the_newest(self):
+        now = datetime.now(UTC).replace(microsecond=0)
+        with zone(EAST), clock_at(now - timedelta(minutes=1)):
+            backup.make(self.root)
+        with zone(WEST), clock_at(now):
+            second = backup.make(self.root)
+            self.assertEqual(self.names()[0], second["name"])
+            self.assertEqual(backup.latest(self.root), now)
+        # And after one named before, which reads as three hours ahead.
+        self.old_form((now + timedelta(hours=3)).astimezone())
+        with clock_at(now + timedelta(minutes=1)):
+            self.assertEqual(backup.make(self.root)["name"], self.names()[0])
+
+    def test_the_hour_that_comes_twice_in_autumn(self):
+        with zone(EAST):
+            made = []
+            for minute in (0, 40, 70):  # 05:20 to 06:30 in UTC: 01:20, then 02:00 becomes 01:00.
+                with clock_at(datetime(2026, 11, 1, 5, 20, tzinfo=UTC) + timedelta(minutes=minute)):
+                    made.insert(0, backup.make(self.root)["name"])
+            self.assertEqual(self.names(), made)
+
+    def test_a_clock_thats_behind_never_loses_the_copy_just_made(self):
+        for kind, most in (("", backup.KEEP), ("daily", backup.KEEP_DAILY), ("auto", backup.KEEP_AUTO)):
+            with self.subTest(kind):
+                for _ in range(most):
+                    backup.make(self.root, kind)
+                with clock_at(datetime(2020, 1, 1, 12, tzinfo=UTC)):
+                    for _ in range(3):
+                        made = backup.make(self.root, kind)
+                        self.assertTrue((self.root / backup.FOLDER / made["name"]).is_file())
+                        self.assertEqual(len(self.names()), most)
+                    self.assertEqual(sum(name.startswith("pyrite-2020") for name in self.names()), 3)
+                shutil.rmtree(self.root / backup.FOLDER)
+
+    def test_copies_dated_ahead_go_before_the_ones_made_since(self):
+        with clock_at(datetime.now(UTC) + timedelta(days=365)):
+            for _ in range(backup.KEEP_DAILY):
+                backup.make(self.root, "daily")
+        since = [backup.make(self.root, "daily")["name"] for _ in range(backup.KEEP_DAILY)]
+        self.assertEqual(self.names(), since[::-1])
 
 
 class Commands(Workspace):

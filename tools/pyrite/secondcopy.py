@@ -241,6 +241,9 @@ def behind(root: Path, cfg: dict[str, Any], now: datetime) -> str:
     except (KeyError, TypeError, ValueError):
         return ""
     why = f" {state['error']}" if state.get("error") else ""
+    for at, what in ((last, "newest backup"), (whole, "last whole zip of profile/ and applications/")):
+        if at - now > backup.AHEAD:  # Made while the clock was ahead, so it says nothing of how long ago.
+            return f"The {what} in your second folder is dated {at:%b} {at.day}, {at.year}, ahead of this computer's clock.{why}"
     limit = timedelta(days=backup.FRESH_DAYS)
     if now - last > limit:
         return (f"The newest backup in your second folder is from {last:%b} {last.day}.{why}" if state.get("at")
@@ -395,11 +398,13 @@ def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
     return " ".join(filter(None, ["" if FACT_BANK in kept else NO_FACT_BANK, no_sent]))
 
 
-def _clear_zips(place: Path, whole: str, sent: dict[str, str]) -> None:
-    """Delete the zips beyond the newest few, but never the newest that has the fact bank, any one of the `sent` files or
+def _clear_zips(place: Path, newest: str, whole: str, sent: dict[str, str]) -> None:
+    """Delete the zips beyond the newest few, `newest` first whatever its date says, but never the newest that has the fact bank, any one of the `sent` files or
     anything of applications/ (#720), nor `whole`, the last that had everything. Nothing is deleted when one can't be read
     now, since it may be the only one that has it."""
-    zips = sorted(place.glob(f"pyrite-*{FILES}"), reverse=True)
+    dated = backup.newest_first([{"path": path, "at": at.isoformat()} for path in place.glob(f"pyrite-*{FILES}")
+                                 if (at := backup.made_at(path.name.removesuffix(FILES) + ".db"))])
+    zips = sorted((found["path"] for found in dated), key=lambda path: path.name != newest)
     if len(zips) <= KEEP_FILES:
         return
     with suppress(OSError):
@@ -425,9 +430,10 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
     target = place / newest["name"]
     if not target.is_file():
         _copy(root / backup.FOLDER / newest["name"], target)
-    for kind, most in (("", backup.KEEP), ("-daily", backup.KEEP_DAILY)):
-        names = sorted((match[0] for match in (backup.NAME.fullmatch(found.name) for found in place.iterdir())
-                        if match and (f"-{match[2]}" if match[2] else "") == kind), reverse=True)
+    found = backup.copies_in(place)
+    for daily, most in ((False, backup.KEEP), (True, backup.KEEP_DAILY)):
+        names = [copy["name"] for copy in found if copy["daily"] == daily and not copy["auto"]]
+        names.sort(key=lambda name: name != newest["name"])  # The one just sent is the newest, whatever its date says.
         for old in backup.given_way(place, names, most):
             with suppress(OSError):
                 (place / old).unlink()
@@ -441,12 +447,13 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
         except OSError as err:
             raise Failed(f"The zip wasn't made. {_plainly(err, state['folder'])}") from err
     whole = {"whole": newest["at"], "whole_zip": files.name} if not missing else {}
-    _clear_zips(place, whole.get("whole_zip") or state.get("whole_zip") or "", sent)
+    _clear_zips(place, files.name, whole.get("whole_zip") or state.get("whole_zip") or "", sent)
     return {**done, **whole, "error": missing}
 
 
-def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None) -> dict[str, Any]:
-    """Copy the newest backup to the second folder: {"state": "off", "nothing" (there's no backup yet), "copied" or
+def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None,
+         made: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Copy the newest backup, or the one just `made`, to the second folder: {"state": "off", "nothing" (there's no backup yet), "copied" or
     "failed", "said"}. Never raises, since the backup here has been made already, and never waits longer than `wait`.
     The copies Pyrite makes before a change of its own stay here: they're for undoing it, not for a lost disk."""
     folder = named(cfg)
@@ -454,7 +461,7 @@ def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime |
         return {"state": "off", "said": ""}
     try:
         state = _begun(root, folder, now or datetime.now(UTC))
-        newest = next((copy for copy in backup.copies(root) if not copy["auto"]), None)
+        newest = made or next((copy for copy in backup.copies(root, now) if not copy["auto"]), None)
         if newest is None:
             return {"state": "nothing", "said": f"The next backup is copied to {folder} too."}
         found = _within(wait, folder, lambda: _bring(root, state, newest), note=lambda **value: _keep(root, **value))
@@ -518,7 +525,7 @@ def _look(root: Path, folder: str) -> list[dict[str, Any]]:
         if marker:
             found += [{**copy, "workspace": str(marker.get("workspace") or place.name), "mine": marker.get("id") == own,
                        "place": place.name} for copy in backup.copies_in(place)]
-    return sorted(found, key=lambda copy: (copy["mine"], copy["at"]), reverse=True)
+    return sorted(backup.newest_first(found), key=lambda copy: not copy["mine"])
 
 
 def there(cfg: dict[str, Any], root: Path | None = None, wait: float = SECONDS) -> list[dict[str, Any]]:

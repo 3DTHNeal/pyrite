@@ -1,0 +1,8 @@
+### Changed
+
+- Backups are named in UTC, with a `Z` after the time, such as `pyrite-20261210-071500-000000Z.db`. Copies you have keep their names and can still be put back. An older Pyrite doesn't see the new ones, so update any second computer that shares your workspace or your second backup folder.
+
+### Fixed
+
+- The day's backup is still made after a copy was dated ahead by a clock that was wrong, and Pyrite's own health names that copy. Moving to a time zone further west, or the clock going back in autumn, no longer makes an older backup look like the newest, and the copy you just made is always the one that goes to your second folder.
+- With the clock behind, **Back up now** no longer deletes the copy it has just made.
