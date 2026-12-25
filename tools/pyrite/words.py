@@ -169,6 +169,11 @@ def queue(data: dict[str, Any]) -> str:
     if data["stopped_retrying"]:
         ids = ", ".join(f"#{job_id}" for job_id in data["stopped_retrying"])
         lines.append(f"Stopped retrying after failing the fact check too often: {ids}.")
+    unchecked = data.get("to_check_again") or []
+    if unchecked:
+        ids = ", ".join(f"#{job_id}" for job_id in unchecked[:NAMED])
+        more = f" and {len(unchecked) - NAMED:,} more" if len(unchecked) > NAMED else ""
+        lines.append(f"Blocked before the fact check was updated, so the next run checks them again first: {ids}{more}.")
     yours = data.get("left_to_you") or []
     if yours:
         ids = ", ".join(f"#{job_id}" for job_id in yours[:NAMED])

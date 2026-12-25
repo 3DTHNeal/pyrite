@@ -29,6 +29,7 @@ from . import (
     keepdraft,
     myroles,
     outcomes,
+    recheck,
     refresh,
     signals,
     skillage,
@@ -491,7 +492,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None,
              not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "", unclear: list[str] | None = None,
-             yours: list[str] | None = None, near: int = 0, not_reached: int = 0) -> str:
+             yours: list[str] | None = None, near: int = 0, not_reached: int = 0,
+             unchecked: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
@@ -509,7 +511,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
     of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
     there adds (#756). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
-    (#780), which the first sentence counts."""
+    (#780), which the first sentence counts. `unchecked` are the blocked drafts still to be checked again after an update
+    to the fact check, which the run left alone (#895)."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -548,7 +551,9 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
                      f"write over your edit: {', '.join(edited)}.")
     if rewriting:
         parts.append(left_to_rewrites(rewriting))
-    if not (ready or blocked or retrying or not_written or held or held_back or edited or not_tried or rewriting or not_reached):
+    if unchecked:
+        parts.append(left_unchecked(unchecked))
+    if not (unchecked or ready or blocked or retrying or not_written or held or held_back or edited or not_tried or rewriting or not_reached):
         parts.append("Nothing was waiting to be tailored.")
     if not ready:
         parts.append(send)  # Still the morning's first thing to do, though this run wrote none of them.
@@ -562,6 +567,11 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
 def left_to_rewrites(names: list[str]) -> str:
     """What a run says of the drafts it left alone since a rewrite or a check you started had them (#616)."""
     return f"Left alone while you rewrite or check {'it' if len(names) == 1 else 'them'}: {', '.join(names)}."
+
+
+def left_unchecked(names: list[str]) -> str:
+    """What a run says of the blocked drafts it left alone since the updated fact check hasn't read them yet (#895)."""
+    return f"Left alone until the updated fact check has read {'it' if len(names) == 1 else 'them'} again: {', '.join(names)}."
 
 
 def headline(judged: int, ready: int, blocked: int, not_written: int, why: str = "", rewriting: int = 0) -> str:
@@ -637,6 +647,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     passed = discover.settle_expired(conn, cfg=cfg)
     if passed:
         report(f"Passed on {_count(len(passed), 'posting')} whose deadline has gone by.")
+    recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg)
     waiting = found["to_triage"]
     _say_no_text(conn, found["yours"])
@@ -645,6 +656,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     if skipped:
         # The last 7 days already made as many calls as you allow in a week, so this run makes none (#562).
         text = calllimit.skipped_said(skipped, len(waiting), len(found["to_tailor"]), calllimit.until(conn, cfg))
+        if found["unchecked"]:
+            text += f" {left_unchecked([_named(get_job(conn, job_id)) for job_id in found['unchecked']])}"
         conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
         conn.commit()
         return text
@@ -775,7 +788,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back + late, retrying,
                     len(drafts) if signed_out else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near,
-                    late_drafts + waits)
+                    late_drafts + waits, [_named(get_job(conn, job_id)) for job_id in found["unchecked"]])
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
@@ -841,6 +854,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, ("tailor",))
+    recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg, limit=BATCH_LIMIT)
     drafts = found["to_tailor"]
     stuck, edited = len(found["stuck"]), len(found["edited"])
@@ -848,6 +862,8 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     if edited:
         skipped += (f" {edited} blocked draft{'s' if edited != 1 else ''} you edited by hand left alone, so your edit isn't "
                     "written over: open one to finish it, or use Refresh resume on it.")
+    if found["unchecked"]:
+        skipped += f" {left_unchecked([_named(get_job(conn, job_id)) for job_id in found['unchecked']])}"
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
     ready, blocked, not_written, rewriting, left = [], [], [], [], 0

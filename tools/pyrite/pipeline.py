@@ -168,7 +168,8 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
     return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage, "yours": yours,
             "why_held": {job["id"]: job["dealbreakers"] for job in (*prospects, *waiting) if job["id"] in set(held)},
-            "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+            "edited": sorted(edited), "unchecked": sorted(job_id for job_id, why in left.items() if why == "check"),
+            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 
 
 def edited_by_hand(conn, jobs) -> set[int]:

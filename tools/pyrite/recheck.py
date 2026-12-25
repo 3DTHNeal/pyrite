@@ -11,7 +11,8 @@ or a removal is yours to look at, as always.
 
 A block stands on a newer checker's word too, and a run pays Claude to write a blocked draft again. So after an update each
 blocked draft that is as it was when it was blocked, its files, its posting and the rules, is checked again once, by the
-check its button runs, before a run may rewrite it (waiting). One that passes is built and goes to Ready.
+check its button runs, before a run may rewrite it (waiting). One that passes is built and goes to Ready. A run does that
+itself when nothing has yet, as with the dashboard closed (before_a_run).
 
 What Pyrite starts by itself builds nothing for a ready draft, takes no turns with a run, and stops for an update, a restart
 or Put back (tasks.recheck_aside), to go on afterwards (#813).
@@ -83,12 +84,35 @@ def by_itself(conn, cfg: dict[str, Any], now: float | None = None) -> bool:
         keep_sources(conn, passed)  # Judged under a Pyrite that didn't keep it.
         conn.commit()
     behind = [row for row in drafts if _behind(row, sources)]
-    if not behind or _tried(conn, sources):
-        return False
-    since = time.time() if now is None else now
-    if any(0 <= since - sources.saved.get(rel, 0) < SETTLED_SECONDS for row in behind for rel in _changed(row, sources)):
+    if not behind or _tried(conn, sources) or _being_edited(behind, sources, now):
         return False
     return _start(conn, cfg, behind, sources)
+
+
+def _being_edited(behind: list[Any], sources: Sources, now: float | None = None) -> bool:
+    """Whether a source these drafts would be checked against was saved so lately that it may be half written."""
+    since = time.time() if now is None else now
+    return any(0 <= since - sources.saved.get(rel, 0) < SETTLED_SECONDS for row in behind for rel in _changed(row, sources))
+
+
+def before_a_run(conn, cfg: dict[str, Any], say) -> None:
+    """The same check in a run's own process, before it takes its line, when an update left it blocked drafts it mayn't
+    write yet: with the dashboard closed nothing else would check them. It asks Claude nothing. What it can't check now
+    stays out of the line, and the run's report names it."""
+    if not waiting(conn, cfg) or update.moved():
+        return
+    try:
+        sources = _now()
+        if _being_edited([row for row in _drafts(conn) if _behind(row, sources)], sources):
+            return
+        task_id = tasks.begin(conn, tasks.RECHECK, json.dumps(_moment(sources)), here=True)
+    except (OSError, tasks.Refused):
+        return  # One is going, or something needs it out of the way.
+    say("The fact check was updated, so checking your drafts again first")
+    tasks.run(conn, cfg, task_id)
+    # This process goes on with the run, so its number would hold off whatever waits for the check to end.
+    conn.execute("UPDATE tasks SET pid = NULL, pid_started = NULL WHERE id = ?", (task_id,))
+    conn.commit()
 
 
 def hand_over(conn, cfg: dict[str, Any]) -> bool:

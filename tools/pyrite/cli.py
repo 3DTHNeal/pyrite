@@ -176,6 +176,8 @@ def cmd_queue(args, conn):
         "stopped_retrying": found["stuck"],
         # Left out of this run by your dealbreakers: prospects it won't judge and drafts it won't write, by id.
         "held_back": found["held"],
+        # Blocked drafts an update to the fact check may pass, which the next run checks again before it writes any, by id.
+        "to_check_again": found["unchecked"],
         # Prospects no run can judge, with no text or no clear verdict from Claude twice, by id.
         "left_to_you": [j["id"] for j in found["yours"]],
         "to_triage": [trim(j) for j in found["to_triage"]],

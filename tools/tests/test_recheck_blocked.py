@@ -10,7 +10,7 @@ from unittest import mock
 
 from support import CFG, RESUME, WORKSPACE
 
-from pyrite import checks, drafthold, pipeline, recheck, server, store, tasks
+from pyrite import checks, claude_code, daily, drafthold, pipeline, recheck, server, store, tasks, words
 from test_recheck import FACT, Ready, a_newer_checker
 
 NEWER = "9.9.9 + pyrite 99"
@@ -67,13 +67,17 @@ class Blocked(Ready):
         return tasks.latest(self.conn)[tasks.RECHECK]["detail"]
 
 
-class AfterAnUpdate(Blocked):
+class Updated(Blocked):
+    """The same, after an update to the checker."""
+
     def setUp(self):
         super().setUp()
         patcher = mock.patch.object(checks, "CHECKER_VERSION", NEWER)
         patcher.start()
         self.addCleanup(patcher.stop)
 
+
+class AfterAnUpdate(Updated):
     def test_one_that_passes_now_is_built_and_ready_and_its_timeline_says_why(self):
         with mock.patch.object(pipeline, "_build", return_value="") as build:
             self.look()
@@ -242,6 +246,64 @@ class AfterAnUpdate(Blocked):
     def test_the_demo_waits_for_nothing(self):
         with mock.patch.object(recheck, "IS_EXAMPLE", True):
             self.assertEqual(recheck.waiting(self.conn, CFG), set())
+
+
+class WithTheDashboardClosed(Updated):
+    """`pyrite run` with nothing else to check the drafts again: the run does it first, with no Claude call."""
+
+    def run_it(self, work=daily.run) -> tuple[str, mock.Mock]:
+        """What the run said, and the stand-in for writing a draft."""
+        with mock.patch.object(daily, "tailor", return_value=False) as tailor, mock.patch.object(claude_code, "ask", side_effect=AssertionError("asked")):
+            said = work(self.conn, CFG, claude="claude")
+        self.spawned.assert_not_called()
+        return said, tailor
+
+    def test_the_run_checks_it_first_and_writes_only_what_still_fails(self):
+        for work in (daily.run, daily.tailor_batch):
+            with self.subTest(work.__name__):
+                said, tailor = self.run_it(work)
+                tailor.assert_not_called()
+                self.assertEqual(self.statuses(), ["ready", "ready"])
+                self.assertNotIn("Left alone", said)
+                self.conn.execute("DELETE FROM tasks")
+                self.block_again()
+
+    def block_again(self):
+        with mock.patch.object(checks, "CHECKER_VERSION", "old"):
+            self.block()
+
+    def test_one_that_still_fails_is_written_in_the_same_run(self):
+        with self.refusing(self.job):
+            _, tailor = self.run_it()
+        self.assertEqual([call.args[2] for call in tailor.call_args_list], [self.job])
+
+    def test_the_run_keeps_nothing_waiting_for_its_process(self):
+        self.run_it()
+        self.assertFalse(tasks._recheck_there(self.conn))
+        row = self.conn.execute("SELECT * FROM tasks WHERE kind = ?", (tasks.RECHECK,)).fetchone()
+        self.assertEqual((row["ok"], row["pid"]), (1, None))
+
+    def test_one_it_cant_check_now_is_named(self):
+        for work in (daily.run, daily.tailor_batch):
+            with self.subTest(work.__name__), mock.patch.object(recheck.update, "moved", return_value=True):
+                said, tailor = self.run_it(work)
+                tailor.assert_not_called()
+                self.assertIn("Left alone until the updated fact check has read it again: Halcyon Instruments (", said)
+                self.assertNotIn("Nothing was waiting", said)
+
+    def test_a_fact_bank_being_edited_waits(self):
+        self.add_line(minutes_ago=0)
+        said, tailor = self.run_it()
+        tailor.assert_not_called()
+        self.assertEqual(self.statuses(), ["ready", "needs_fix"])
+        self.assertIn("Left alone until", said)
+
+    def test_the_queue_says_which(self):
+        found = pipeline.queue(self.conn, CFG)
+        self.assertEqual(found["unchecked"], [self.job])
+        data = {"hours_since_sweep": None, "failing_sources": [], "to_triage": [], "to_tailor": [], "stopped_retrying": [],
+                "to_check_again": found["unchecked"]}
+        self.assertIn(f"so the next run checks them again first: #{self.job}.", words.queue(data))
 
 
 class WithNoUpdate(Blocked):
