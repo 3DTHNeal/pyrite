@@ -1,4 +1,5 @@
 ### Fixed
 
+- A draft that names the job's own town or the United States is held to your facts again unless it only says you live near it, are moving or travelling there, or can be. "I ran a plant in Duluth" and "I am licensed in Minnesota" need a source; "I live an hour from Duluth" doesn't (#871, #872).
 - **Worth a look** no longer warns about "Dear Hiring Manager", "your hiring team" or "trained new hires" when your facts list hiring as unsupported (#869), or about "I used Azure DevOps" beside a fact that says you used it (#870).
 - "Won Best Paper; the hackathon came second" is no longer blocked as claiming both wins (#840).
