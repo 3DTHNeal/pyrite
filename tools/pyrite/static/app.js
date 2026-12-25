@@ -387,6 +387,7 @@ function movesTo(job, body) {
   // Another reply on a job that heard back already leaves it where it is.
   if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
   if (body.action === "accept") return "accepted";
+  if (body.action === "posting_gone") return "closed";
   if (body.action === "reopen" && job.status === "accepted") return "offer";
   if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
   return "";
@@ -4593,6 +4594,14 @@ document.addEventListener("keydown", (e) => {
   if (e.repeat && e.key === "Enter" && e.target.closest("button, a, summary")) e.preventDefault();
 }, true);
 
+// Closes a job you haven't sent because its posting is gone, beside the link that showed you it is. It isn't a pass: the
+// job comes back if the posting does. `run` closes it, as the panel or a stage's page would pass on it.
+function postingGoneButton(job, run, cls = "btn") {
+  if (!NOT_SENT.includes(job.status) || job.applied_at) return null;
+  return h("button", { class: cls, type: "button", onclick: run,
+    title: "For a link that's dead or says the job is closed. It closes the job without passing on it, and the job comes back if the posting does." }, "Posting is gone");
+}
+
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
@@ -4612,7 +4621,7 @@ async function triage(job, action, fromPanel, note = "", left = null) {
 // Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
-  const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
+  const body = action === "pass" ? { action: "status", status: "passed", note } : { action: action === "gone" ? "posting_gone" : "tailor_next", note };
   const next = fromPanel && navAdvance ? nextInList(job.id) : null;
   // Where Undo puts it back to at once, as the server does.
   const before = (state.jobs.find((j) => j.id === job.id) || job).status;
@@ -4626,6 +4635,11 @@ async function triageNow(job, action, fromPanel, note, left = null) {
   if (action === "pass") {
     toast(`Passed on ${job.company}: ${job.title}`, async () => {
       await api(`/api/job/${job.id}/action`, { action: "unpass" });
+      moveNow(job.id, before);
+    });
+  } else if (action === "gone") {
+    toast(`Closed ${job.company}: ${job.title}, since its posting is gone. It isn't counted as a pass.`, async () => {
+      await api(`/api/job/${job.id}/action`, { action: "undo" });
       moveNow(job.id, before);
     });
   } else {
@@ -4777,7 +4791,7 @@ const fileLink = (file, label = fileLabel(file), cls = "btn") => h("a", { class:
 const uploadKind = (job) => (/workday/i.test(job.source_key || "") || /myworkdayjobs\.com/i.test(job.url || "") ? ".docx" : ".pdf");
 
 // The posting and the one file of each kind to upload, with every other file a click away unless `rest` is false.
-function applyRow(job, href, rest = true) {
+function applyRow(job, href, rest = true, noteEl = null) {
   const posting = href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer" }, "Open posting") : null;
   // Once it's sent, the copies that went: the folder's files may have changed since. Documents has every one (#712).
   const sent = sentDocs(job);
@@ -4795,6 +4809,7 @@ function applyRow(job, href, rest = true) {
   return h("div", { class: "stack" },
     h("div", { class: "row" },
       posting,
+      rest ? postingGoneButton(job, () => triage(job, "gone", true, noteEl ? noteEl.value.trim() : "")) : null,
       resume ? fileLink(resume, `Resume (${kind})`) : null,
       letter ? fileLink(letter, `Cover letter (${kind})`) : null,
       typeof autofillButton === "function" ? autofillButton(job) : null),
@@ -6128,7 +6143,7 @@ async function openJob(id, list, advance = false, still = () => true) {
         h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
       dealbreakerBlock(job),
       replyBlock(job),
-      applyRow(job, href),
+      applyRow(job, href, true, noteEl),
       changedBlock(job),
       keptCopyBlock(job),
       stuckBlock(job),

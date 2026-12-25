@@ -999,14 +999,20 @@ def _add_left_out(conn) -> None:
                  f"closed_at = (SELECT posting_closed_at {follows}) WHERE EXISTS (SELECT 1 {follows})")
 
 
+def _add_gone_by(conn) -> None:
+    """Who said a listing's page is gone, whatever its board lists: GONE_BY."""
+    if "gone_by" not in {row["name"] for row in conn.execute("PRAGMA table_info(listings)")}:
+        conn.execute("ALTER TABLE listings ADD COLUMN gone_by TEXT")
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
 MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
-    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out))
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 3
+DB_VERSION = 4
 
 
 def version(conn) -> int:
@@ -1581,6 +1587,20 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
     )
 
 
+# What a listing's `gone_by` says of its page: you found it gone, its own link answered that it is, or you put the job
+# back after either, which stands until the link is found up and can be taken at its word again. A listing marked with
+# one of the first two is down whatever its board lists, until the board has dropped it and lists it anew.
+BY_YOU, BY_LINK, KEPT = "you", "link", "kept"
+
+
+def _keep_gone(conn, job_id: int) -> None:
+    """You put back a job that was closed because its page was gone, so go by that from now on. A posting its board took
+    down stays marked down."""
+    conn.execute("UPDATE listings SET gone_by = ?, closed_at = NULL WHERE job_id = ? AND gone_by IN (?, ?)", (KEPT, job_id, BY_YOU, BY_LINK))
+    if conn.execute("SELECT 1 FROM listings WHERE job_id = ? AND gone_by = ? AND closed_at IS NULL", (job_id, KEPT)).fetchone():
+        conn.execute("UPDATE jobs SET posting_closed_at = NULL WHERE id = ?", (job_id,))
+
+
 def places_listed(conn, job) -> str:
     """Every place a job is or was listed in, its own first, a line each: what a draft may name as where the job is, so one
     judged before the job followed another listing is judged the same after (#749)."""
@@ -1733,6 +1753,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
+    if job["status"] not in ACTIVE and status in ACTIVE:
+        _keep_gone(conn, job_id)
     if day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
         if status == "applied":

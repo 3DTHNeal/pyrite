@@ -36,11 +36,11 @@ Nearly every move goes through `store.set_status()`; the exception is a board ch
 
 | Who | What they can set |
 |---|---|
-| You, on the dashboard | applied, passed, ghosted, withdrawn (`server.USER_STATUSES`); **Got a reply**, **Interview**, **Offer**, **Rejected** on a job you sent (`server.HEARD_BACK`), or **Rejected, but encouraged**, the same status with a sign logged on the company (`companies.encourage()`); **Accept this offer**, **Reopen**, **Undo pass**, **Back a stage**, **Tailor this one first** |
+| You, on the dashboard | applied, passed, ghosted, withdrawn (`server.USER_STATUSES`); **Got a reply**, **Interview**, **Offer**, **Rejected** on a job you sent (`server.HEARD_BACK`), or **Rejected, but encouraged**, the same status with a sign logged on the company (`companies.encourage()`); **Accept this offer**, **Reopen**, **Undo pass**, **Back a stage**, **Tailor this one first**; and `closed` with **Posting is gone** on a job you haven't sent (`tracking.posting_gone()`) |
 | You, at a terminal | `pyrite status`, any status but the assay's two (`cli.SETTABLE`) |
 | The assay | `ready` and `needs_fix`, through `pipeline.finish_job()`. These are `store.CHECKER_ONLY`, so Ready always means the draft on disk passed |
 | A triage verdict | `new` to `shortlisted`, or `passed` for a skip, in `pipeline.apply_triage()`, which refuses any job ever sent |
-| A board check | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
+| A board check | `closed` for any job not yet sent whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
 The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
@@ -127,7 +127,7 @@ Things outside the row still name a job by number: the work search record's `app
 
 ## When a posting comes down after you applied
 
-Each board check looks at which postings each board still lists. Once none of a job's listings is up, `discover._close()` stamps `posting_closed_at` and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
+Each board check looks at which postings each board still lists. Once none of a job's listings is up, `discover._close()` stamps `posting_closed_at` and logs `posting_down`, but changes the status only of a job you haven't sent (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix, ready). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
 
 `settle_gone()` marks a sent application **ghosted** once its posting is down and `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off) have gone by since the last thing that happened, and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. `ghosting()` works out that day and what it's counted from, for To do, Waiting to hear and the board check alike. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `store.ghosted_by_board_check()` knows the board check made that call. If the posting returns, `_reopen_if_closed()` puts a job the board check ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
 

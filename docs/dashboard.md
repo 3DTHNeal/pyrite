@@ -157,6 +157,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
+| **Draft closed** | A board check found the posting of a draft ready to send gone, so it moved the draft to Closed. It's named here for three days. It comes back by itself if the posting does, or use **Reopen** |
 | **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
 | **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
 | **New listing** | The three best postings from the last 7 days that were never reposted |
@@ -274,7 +275,7 @@ On the Pipeline board, a card in line to send shows its **Priority** beside its 
 
 Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
 
-A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
+A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, **Posting is gone** and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 
 ### Waiting to hear
 
@@ -368,6 +369,8 @@ On a draft the assay blocked, it's what fixes the draft now, as its verdict read
 **Retry on the next run**, under **More**, puts it first in line for the next daily run instead, with a fresh set of tries.
 
 A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Rejected, but encouraged**, **Ghosted** or **Withdraw**, are under **More**.
+
+**Posting is gone**, beside **Open posting** on a job you haven't sent, closes it when its link is dead or says the job is closed. It isn't a pass: the job goes to Closed as **Posting closed**, keeps its draft, and comes back where it was if the posting does. A note typed first is kept with it. A board check does the same by itself for a link the site says is gone ([Dead links](prospects.md#dead-links)).
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 

@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from . import net
 from .postings import workday_posting
-from .sources import Posting, _Text, find_comp, html_to_text, strip_invisible, workday_detail
+from .sources import Posting, _Text, find_comp, html_to_text, is_workday_closed, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
 MAX_BYTES = 3_000_000  # A posting page is tens of kilobytes. Past this it's something else.
@@ -34,6 +34,10 @@ JSON_LD = re.compile(r"<script\b[^>]*\btype\s*=\s*[\"']?application/ld\+json[\"'
 # A Workday posting's address: the tenant, its data center, the site, and the posting's path under it.
 WORKDAY = re.compile(r"https://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)(/job/[^?#]+)")
 PER = {"YEAR": "per year", "HOUR": "per hour", "MONTH": "per month", "WEEK": "per week", "DAY": "per day"}
+
+
+# What `answer` finds at a posting's link. No answer it can be sure of is "".
+GONE, UP, MOVED = "gone", "up", "moved"
 
 
 class Unreadable(ValueError):
@@ -252,3 +256,28 @@ def read(url: str, fetch: Callable[[str], str] = fetch_page, workday: Callable[.
     """The posting at a link, as the fields the Add a posting form asks for."""
     url = url.strip()
     return _from_workday(url, workday) or parse(fetch(url))
+
+
+def answer(url: str) -> str:
+    """Whether a posting's page is still at its link: GONE only when the site says so, with a 404 or a 410, UP when the
+    page is there, and MOVED when the link leads to another page, as a closed posting's often leads to the whole board.
+    A block, a sign-in, a busy site or a dropped connection says nothing about the posting, so it's "".
+
+    Workday's page answers 200 whether or not the posting is there, so its endpoint is asked instead."""
+    found = WORKDAY.match(url)
+    if found:
+        closed = is_workday_closed({"tenant": found[1], "wd": found[2], "site": found[3]}, workday_posting(found[4].rstrip("/")))
+        return "" if closed is None else GONE if closed else UP
+    try:
+        page = net.fetch(url, max_bytes=MAX_BYTES, timeout=TIMEOUT, public_only=True, headers={"Accept": "text/html,application/xhtml+xml"})
+        return UP if _place_of(page.url) == _place_of(url) else MOVED
+    except urllib.error.HTTPError as err:
+        with err:
+            return GONE if err.code in (404, 410) else ""
+    except (OSError, http.client.HTTPException, EOFError, ValueError):  # ValueError covers NotWeb, NotPublic and a bad address.
+        return ""
+
+
+def _place_of(url: str) -> tuple[str, str]:
+    parts = urlparse(url)
+    return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/")

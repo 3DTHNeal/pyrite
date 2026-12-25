@@ -690,6 +690,20 @@ def workday_posted_date(text: str | None, today: date) -> str | None:
     return (today - timedelta(days=days)).isoformat()
 
 
+# What Workday's own JSON calls a posting that was taken down, sent with a 403. Its page then says it doesn't exist.
+WORKDAY_TAKEN_DOWN = "S22"
+
+
+def _taken_down(err: urllib.error.HTTPError) -> bool:
+    """Whether a 403 is Workday's own answer for a posting taken down, not a block or a sign-in wall, which say nothing
+    about the posting."""
+    try:
+        said = json.loads(err.read(10_000))
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("errorCode") == WORKDAY_TAKEN_DOWN
+
+
 def is_workday_closed(spec: dict[str, Any], path: str) -> bool | None:
     """True if a posting is gone, False if live, None if we couldn't tell."""
     api, _ = workday_base(spec)
@@ -697,10 +711,10 @@ def is_workday_closed(spec: dict[str, Any], path: str) -> bool | None:
         info = _request(f"{api}{path}", retries=1)
     except urllib.error.HTTPError as err:
         with err:
-            return True if err.code in (404, 410) else None
+            return True if err.code in (404, 410) or (err.code == 403 and _taken_down(err)) else None
     except (OSError, http.client.HTTPException, ValueError):
         return None
-    return "jobPostingInfo" not in info
+    return "jobPostingInfo" not in info if isinstance(info, dict) else None
 
 
 def _segment(key: str) -> str:

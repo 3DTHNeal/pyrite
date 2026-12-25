@@ -183,6 +183,7 @@ from pyrite import (  # noqa: E402
     dashkey,
     doctor,
     drafts,
+    link,
     market,
     nearby,
     outreach,
@@ -222,6 +223,11 @@ def _no_numbers(url):
 
 PRICES_DOWNLOAD, MARKET_DOWNLOAD = prices._download, market._download
 prices._download, market._download = _no_prices, _no_numbers
+
+# Nor does one ask a posting's link whether it's still up, as a board check does. Here none gives an answer, which closes
+# nothing. test_dead_links calls the original kept here.
+LINK_ANSWER = link.answer
+link.answer = lambda url: ""
 
 # The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
 # without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a
