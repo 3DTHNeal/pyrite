@@ -121,11 +121,11 @@ class Copied(Second):
         self.send()
         place = next(path for path in self.drive.iterdir() if path.is_dir())
         with mock.patch.object(backup, "KEEP", 2):
-            # Named before, in local time: by its text the first is the older, and it's the newer by three hours or more.
+            # Named before, in local time: by its text it's the older of the two, and it was made an hour after.
             with zone(WEST), clock_at(datetime(2026, 7, 4, 12, 30, tzinfo=UTC)):
+                newer = f"pyrite-{datetime(2026, 7, 4, 12, tzinfo=UTC).astimezone():%Y%m%d-%H%M%S}-000000.db"  # 05:00 there.
                 for path in place.glob("pyrite-*.db"):
-                    path.rename(place / "pyrite-20260704-050000-000000.db")  # 12:00 in UTC.
-                newer = "pyrite-20260704-050000-000000.db"
+                    path.rename(place / newer)
                 older = "pyrite-20260704-110000-000000Z.db"
                 (place / older).write_bytes((place / newer).read_bytes())
                 made = backup.make(self.root)
@@ -441,7 +441,8 @@ class Files(Second):
         (first,) = self.zips()
         with zone(WEST):
             older = [f"pyrite-20260704-{hour}0000-000000Z-files.zip" for hour in (10, 11)]
-            newer = "pyrite-20260704-050000-000000-files.zip"  # Named before, in local time: 12:00 in UTC.
+            # Named before, in local time: 05:00 there.
+            newer = f"pyrite-{datetime(2026, 7, 4, 12, tzinfo=UTC).astimezone():%Y%m%d-%H%M%S}-000000-files.zip"
             for name in (*older, newer):
                 (first.parent / name).write_bytes(first.read_bytes())
             first.unlink()
@@ -846,7 +847,7 @@ class Said(Second):
                         self.assertEqual(on(day)["state"], health.OK, day)
                     found = on(backup.FRESH_DAYS + 1)
                 self.assertEqual((found["state"], found["cause"]), (health.WARN, "second"))
-                self.assertRegex(found["detail"], rf"whole zip of profile/ and applications/{f'.*is from {start:%b} {start.day}' if had_one else ''}")
+                self.assertRegex(found["detail"], rf"whole zip of profile/ and applications/{f'.*is from {start.astimezone():%b} {start.astimezone().day}' if had_one else ''}")
                 self.assertIn("is full", found["detail"])
         self.assertEqual(on(backup.FRESH_DAYS + 2)["state"], health.OK)
 

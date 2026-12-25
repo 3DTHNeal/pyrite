@@ -355,8 +355,8 @@ def _kept_in(path: Path, sent: Iterable[str]) -> set[str]:
 
 
 def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
-    """profile/, applications/ and DECISIONS in one zip, or none at all. Returns what's missing from it, as a sentence, or "" when
-    it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
+    """profile/, applications/ and DECISIONS in one zip, or none at all. Returns what's missing from it, as a sentence, or ""
+    when it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
     the `sent` files. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
     may lead out of the workspace."""
     partial = target.with_name(f"{target.name}.partial-{uuid.uuid4().hex[:8]}")
@@ -404,9 +404,9 @@ def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
 
 
 def _clear_zips(place: Path, newest: str, whole: str, sent: dict[str, str]) -> None:
-    """Delete the zips beyond the newest few, `newest` first whatever its date says, but never the newest that has the fact bank, any one of the `sent` files or
-    anything of applications/ (#720), nor `whole`, the last that had everything. Nothing is deleted when one can't be read
-    now, since it may be the only one that has it."""
+    """Delete the zips beyond the newest few, counting `newest`, the one just made, first whatever its date says. Never the
+    newest that has the fact bank, any one of the `sent` files or anything of applications/ (#720), nor `whole`, the last
+    that had everything. Nothing is deleted when one can't be read now, since it may be the only one that has it."""
     dated = backup.newest_first([{"path": path, "at": at.isoformat()} for path in place.glob(f"pyrite-*{FILES}")
                                  if (at := backup.made_at(path.name.removesuffix(FILES) + ".db"))])
     zips = sorted((found["path"] for found in dated), key=lambda path: path.name != newest)
@@ -458,8 +458,8 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
 
 def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime | None = None,
          made: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Copy the newest backup, or the one just `made`, to the second folder: {"state": "off", "nothing" (there's no backup yet), "copied" or
-    "failed", "said"}. Never raises, since the backup here has been made already, and never waits longer than `wait`.
+    """Copy the newest backup, or the one just `made`, to the second folder: {"state": "off", "nothing" (there's no backup
+    yet), "copied" or "failed", "said"}. Never raises, since the backup here has been made already, and never waits longer than `wait`.
     The copies Pyrite makes before a change of its own stay here: they're for undoing it, not for a lost disk."""
     folder = named(cfg)
     if not folder or root.resolve() == store.EXAMPLE_ROOT:
