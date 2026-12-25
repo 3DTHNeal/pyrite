@@ -247,6 +247,43 @@ def flag_labels(cfg: dict[str, Any]) -> list[str]:
             if isinstance(entry, list) and entry and isinstance(entry[0], str)]
 
 
+def unknown_flags(cfg: dict[str, Any]) -> list[str]:
+    """The flags made a dealbreaker that no flag under [scoring] is called, as when one's label was changed by hand, so
+    they hold nothing back (#812). Not one of `problems`, which stop the dashboard and every save until they're fixed."""
+    known = {*flag_labels(cfg), score.ELSEWHERE_FLAG}
+    return [flag for flag in rules(cfg)["flags"] if flag not in known]
+
+
+def flags_renamed(ruled_out: list[str], was: list[Any], now: list[Any]) -> list[str]:
+    """The flags made a dealbreaker, as they're called after the rows under [scoring] go from `was` to `now` on the page,
+    each [label, pattern, points]. A row there is changed or taken off where it stands and a new one goes at the end, so
+    the rows are matched in order: each to one with its label or its pattern, and one with neither to the row between the
+    same two neighbours. So two labels swapped take their dealbreakers with them. One whose row is gone keeps its label,
+    since a row taken off and another added at the end isn't a new name for it."""
+    old, new = ([[str(row[0]).strip(), str(row[1])] for row in rows if isinstance(row, list) and len(row) > 1] for rows in (was, now))
+    alike = [[sum(a == b for a, b in zip(one, other, strict=True)) for other in new] for one in old]
+    best = [[0] * (len(new) + 1) for _ in range(len(old) + 1)]
+    for i in reversed(range(len(old))):
+        for j in reversed(range(len(new))):
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + alike[i][j])
+    pairs, i, j = {-1: -1}, 0, 0
+    while i < len(old) and j < len(new):
+        if alike[i][j] and best[i][j] == best[i + 1][j + 1] + alike[i][j]:
+            last = max(pairs)
+            if i - last == j - pairs[last]:
+                pairs.update({last + step: pairs[last] + step for step in range(1, i - last)})
+            pairs[i] = j
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    called: list[str] = []
+    for label in ruled_out:
+        called += [new[j][0] for i, j in pairs.items() if i >= 0 and old[i][0] == label] or [label]
+    return list(dict.fromkeys(called))
+
+
 def offered(cfg: dict[str, Any]) -> list[str]:
     """The flags Settings › Dealbreakers lists: all but good news, which nobody rules a job out for, and which one wrong
     tick beside No visa sponsorship would (#639). Good news is a flag that adds points, or an offer of sponsorship at no
@@ -446,8 +483,11 @@ def summary(cfg: dict[str, Any]) -> tuple[bool, str]:
         said.append(f"pay under {pay.money(found['min_pay'], pay.settings(cfg)['currency'])}")
     if found["contract"]:
         said.append("contract and part-time roles")
-    if found["flags"]:
-        said.append(f"flagged {', '.join(found['flags'])}")
+    # One no flag is called now holds nothing back, so it isn't said to. The health check names it (#812).
+    unknown = unknown_flags(cfg)
+    flags = [flag for flag in found["flags"] if flag not in unknown]
+    if flags:
+        said.append(f"flagged {', '.join(flags)}")
     if not said:
         return False, "None set: every job your filters keep can be judged and tailored"
     text = ", ".join(said)

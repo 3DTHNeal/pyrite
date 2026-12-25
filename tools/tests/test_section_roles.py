@@ -12,7 +12,7 @@ from typing import Any
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import discover, profile, score, server, steps, store, workspace
+from pyrite import dealbreakers, discover, profile, score, server, steps, store, workspace
 from pyrite.sections import roles as roles_section
 
 EXAMPLE_PROFILE = store.EXAMPLE_ROOT / "profile"
@@ -250,6 +250,64 @@ class Roles(unittest.TestCase):
         self.assertIn("- **Roles so far:** firmware and AI tooling roles\n", notes)
         self.assertNotIn("*Engineering leadership:*", notes)
         self.assertEqual(result["count"], 3)  # the role type, its emphasis line, and Roles so far
+
+    CLEARANCE, PHD, TRAVEL = ["Clearance", "security clearance", 15], ["PhD required", "\\bph\\.?d\\b", 10], ["Travel", "travel", 5]
+
+    def with_flags(self, *ruled_out: str, rows=None):
+        """search.toml with three flags, or the ones given, and these of them made dealbreakers."""
+        text = roles_section._set_rows(self.text("config"), "flags", rows or [self.CLEARANCE, self.PHD, self.TRAVEL])
+        self.write("config", roles_section.tomledit.set_value(text, "dealbreakers", "flags", list(ruled_out)))
+
+    def flags_saved(self, rows) -> tuple[list[str], dict[str, Any]]:
+        """The dealbreakers once these rows are saved, and what the save says."""
+        result = self.draft({**self.form(), "flags": rows})
+        self.save(result)
+        return tomllib.loads(self.text("config"))["dealbreakers"]["flags"], result
+
+    def test_a_flag_renamed_takes_its_dealbreaker_along(self):
+        # #812: [dealbreakers] knows a flag by its label, so a new label turned the dealbreaker off without a word.
+        a, b, c = self.CLEARANCE, self.PHD, self.TRAVEL
+        renamed = lambda row, label: [label, *row[1:]]
+        cases = {
+            "renamed": ([a[0]], [renamed(a, "Needs clearance"), b, c], ["Needs clearance"]),
+            "the last one renamed": ([c[0]], [a, b, renamed(c, "On the road")], ["On the road"]),
+            "two labels swapped": ([a[0]], [renamed(a, b[0]), renamed(b, a[0]), c], [b[0]]),
+            "two swapped, both ruled out": ([a[0], b[0]], [renamed(a, b[0]), renamed(b, a[0]), c], [a[0], b[0]]),
+            "two patterns swapped": ([a[0]], [[a[0], b[1], 15], [b[0], a[1], 10], c], [a[0]]),
+            "renamed after one taken off": ([c[0]], [b, renamed(c, "On the road")], ["On the road"]),
+            "renamed with one added": ([b[0]], [a, renamed(b, "Doctorate"), c, ["Nights", "night shift", 5]], ["Doctorate"]),
+            "its label and pattern both changed between two others": ([b[0]], [a, ["Doctorate", "doctoral", 10], c], ["Doctorate"]),
+            "its pattern and points changed": ([a[0]], [["Clearance", "clearance", 3], b, c], ["Clearance"]),
+            "another renamed": ([a[0]], [a, b, renamed(c, "On the road")], ["Clearance"]),
+            "one of two called the same": (["Clearance"], None, ["Secret", "Clearance"]),
+        }
+        for name, (ruled_out, rows, want) in cases.items():
+            with self.subTest(name):
+                self.with_flags(*ruled_out, rows=None if rows else [a, ["Clearance", "polygraph", 15], c])
+                saved, result = self.flags_saved(rows or [renamed(a, "Secret"), ["Clearance", "polygraph", 15], c])
+                self.assertEqual(sorted(saved), sorted(want))
+                self.assertFalse([note for note in result["notes"] if "dealbreaker" in note])
+                self.assertEqual(dealbreakers.unknown_flags(tomllib.loads(self.text("config"))), [])
+
+    def test_a_flag_taken_off_leaves_its_dealbreaker_and_says_so(self):
+        a, b, c = self.CLEARANCE, self.PHD, self.TRAVEL
+        for name, rows in (("taken off", [a, c]), ("the last taken off and another added", [a, c, ["Nights", "night shift", 5]])):
+            with self.subTest(name):
+                self.with_flags("PhD required")
+                saved, result = self.flags_saved(rows)
+                self.assertEqual(saved, ["PhD required"])
+                self.assertEqual([note for note in result["notes"] if "dealbreaker" in note],
+                                 ["“PhD required” is one of your dealbreakers, and no flag is called that now, so it holds nothing back. "
+                                  "Settings › Dealbreakers has the flags you can tick."])
+
+    def test_a_renamed_flag_leaves_the_rest_of_the_dealbreakers_as_they_were(self):
+        self.with_flags("Clearance", "Travel")
+        text = self.text("config").replace('flags = ["Clearance", "Travel"]', 'flags = [\n  "Clearance",  # never\n  "Travel",  # not now\n]')
+        self.write("config", text)
+        self.flags_saved([["Secret", *self.CLEARANCE[1:]], self.PHD, self.TRAVEL])
+        self.assertIn('"Travel",  # not now', self.text("config"))
+        before, after = (tomllib.loads(each)["dealbreakers"] for each in (text, self.text("config")))
+        self.assertEqual({**before, "flags": ["Travel", "Secret"]}, after)
 
 
 class Skills(Roles):

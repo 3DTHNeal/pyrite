@@ -8,9 +8,9 @@ import unittest.mock as mock
 from datetime import date
 from pathlib import Path
 
-from support import CFG, Base, ClaudeRun, OnThePage, assert_linear  # Also sets up the throwaway workspace every path points into.
+from support import CFG, Base, ClaudeRun, OnThePage, WORKSPACE_TODOS, assert_linear  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, dealbreakers, pipeline, profile, server, settings, store, words
+from pyrite import daily, dealbreakers, pipeline, profile, score, server, settings, store, words
 
 
 def with_rules(**rules):
@@ -166,6 +166,22 @@ class Rules(unittest.TestCase):
         self.assertEqual(dealbreakers.problems({"dealbreakers": "on"})[0][:14], "[dealbreakers]")
         self.assertIn(found[1], store.config_problems({**CFG, "dealbreakers": raw}))
         self.assertEqual(dealbreakers.on({"dealbreakers": {k: v for k, v in raw.items() if k != "places"}}), [])
+
+    def test_a_flag_no_flag_is_called_is_named_by_the_health_check_and_stops_nothing(self):
+        # #812: a label changed by hand under [scoring] turned its dealbreaker off, and nothing said so.
+        cfg = with_rules(flags=["Clearance", "PhD required", score.ELSEWHERE_FLAG])
+        cfg["scoring"] = {**cfg["scoring"], "flags": [["PhD required", "phd", 10], ["Needs clearance", "clearance", 15]]}
+        self.assertEqual(dealbreakers.unknown_flags(cfg), ["Clearance"])
+        self.assertEqual(dealbreakers.summary(cfg), (True, "Flagged PhD required, Outside your area"))
+        self.assertEqual(dealbreakers.summary({**cfg, "dealbreakers": {"flags": ["Clearance"]}})[0], False)
+        named = [todo for todo in WORKSPACE_TODOS(store.ROOT, cfg) if "Clearance" in todo["what"]]
+        self.assertEqual([(todo["step"], todo["title"]) for todo in named],
+                         [("avoid", "Your dealbreaker “Clearance” holds nothing back, since no flag is called that now.")])
+        # One stale label can't stop the dashboard, a run or a save of anything else.
+        self.assertEqual((dealbreakers.problems(cfg), store.config_problems(cfg)), ([], store.config_problems(CFG)))
+        for odd in ({}, {"dealbreakers": "on"}, {"dealbreakers": {"flags": "x"}}, {"dealbreakers": {"flags": []}, "scoring": {"flags": None}}):
+            with self.subTest(odd):
+                self.assertEqual(dealbreakers.unknown_flags(odd), ["x"] if "x" in str(odd) else [])
 
     def test_the_example_has_its_own_fictional_ones_on(self):
         self.assertEqual(dealbreakers.on(CFG), ["places", "companies", "words"])

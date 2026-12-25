@@ -418,6 +418,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                 "below. A literal character such as ( or + needs a backslash before it."})
     todos += _score_todos(cfg)
     todos += _flag_todos(cfg)
+    todos += _dealbreaker_todos(cfg)
     todos += _master_todos(root, cfg)
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
@@ -496,6 +497,18 @@ def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
              "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
                        + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "
                           "sponsorship." if more else ""), "step": "roles"}]
+
+
+def _dealbreaker_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each flag made a dealbreaker that no flag is called, as after its label was changed by hand (#812)."""
+    from . import dealbreakers  # Here, as aiusage is, since it reads the settings, which import this module.
+
+    return [{"what": f"flags under [dealbreakers] in profile/search.toml has “{flag}”, and no flag under [scoring] is called that, "
+                     "so it holds nothing back.",
+             "fix": "Write the flag's label there as it is under [scoring] now, or take it out.", "step": "avoid",
+             "title": f"Your dealbreaker “{flag}” holds nothing back, since no flag is called that now.",
+             "detail": "Tick the flag it should be in Dealbreakers, and save. That takes the old name out."}
+            for flag in dealbreakers.unknown_flags(cfg)]
 
 
 def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
