@@ -108,6 +108,31 @@ class EveryStatusButton(test_announce.InTheBrowser):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
+class TailorThisOneFirst(test_announce.InTheBrowser):
+    """The job goes to the front of the line and focus goes with it. Focus went to whichever button was next, often on a
+    blocked draft's card at the side (#741)."""
+
+    def test_focus_stays_with_the_job_moved(self):
+        for n, (status, fit) in enumerate((("shortlisted", "strong"), ("shortlisted", "strong"), ("shortlisted", "good"), ("needs_fix", "good"),
+                                           ("needs_fix", "stretch"))):
+            self.add(source_id=str(n), company=f"Quillmesh {n}", title="Controls Engineer", status=status, fit=fit, score=90 - n)
+        # Your pick already, for the same employer's fit and a better score than the one asked for next.
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE source_id = '0'")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            found = {}
+            for company, button in (("Quillmesh 2", ".tailoring-item button"), ("Quillmesh 4", ".tailoring-fix button")):
+                page.locator(f"{button}[aria-label^='Tailor this one first: {company},']").press("Enter")
+                page.wait_for_function("(name) => document.querySelector('.tailoring-item .tailoring-co').textContent === name", arg=company)
+                support.settled(page)
+                found[company] = page.evaluate("""() => { const on = document.activeElement, row = on.closest('.tailoring-item, .tailoring-fix');
+                  return row ? row.querySelector('.tailoring-co').textContent : on.tagName; }""")
+            return found
+        self.assertEqual(self.browse(look, "#pipeline/tailoring"), {"Quillmesh 2": "Quillmesh 2", "Quillmesh 4": "Quillmesh 4"})
+
+
 class ReadyDrafts(test_announce.InTheBrowser):
     def drafts(self, names):
         for n, name in enumerate(names):

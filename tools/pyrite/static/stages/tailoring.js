@@ -204,12 +204,14 @@ function tailoringPills(job, risk) {
   return [...pills, ...historyPills(job)].filter(Boolean);
 }
 
+// Its row and its card are marked with the job, so focus stays with it when the line moves (#741).
+//
 // One job in the list: its place in line if it has one, what it is, why it's there, and Tailor this one first and Pass.
 // The first in line has nothing to go ahead of, so it has Pass alone. A blocked draft's buttons are on its card under
 // Failed the fact check, once (#661).
 function tailoringRow(job, { at = null, risk = null, why = null } = {}) {
   const where = job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "";
-  return h("li", { class: `tailoring-item${at ? "" : " loose"}` },
+  return h("li", { class: `tailoring-item${at ? "" : " loose"}`, "data-job": String(job.id) },
     at ? h("span", { class: "tailoring-place", title: `${tailoringOrdinal(at.position)} in line` }, String(at.position)) : null,
     stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title)),
     h("div", { class: "tailoring-meta" }, tailoringPills(job, risk), where ? h("span", {}, where) : null,
@@ -368,7 +370,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
       : `${plural(toConfirm, "line")} ${toConfirm === 1 ? "is" : "are"} blocked for ${blockedFor(toConfirmLines(detail))}. `,
     h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => BLOCKED_FIX.confirm.run(job)) },
       toConfirm > 1 ? "See the lines to confirm" : "See the line to confirm")) : null;
-  return h("article", { class: `panel tailoring-fix${yours ? " yours" : ""}` },
+  return h("article", { class: `panel tailoring-fix${yours ? " yours" : ""}`, "data-job": String(job.id) },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
     h("div", { class: "tailoring-meta" },
       tailoringRefreshing(job) ? null : pill(stuck ? "bad" : yours ? "warn" : "muted", tailorNext(job)),

@@ -1702,9 +1702,16 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
-def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _next_pick(conn) -> int:
+    """The priority a job gets when you pick it: over every earlier pick's, so the latest goes first (#741). Those from
+    before picks had an order are all 1. Zero is no pick."""
+    return int(conn.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM jobs").fetchone()[0])
+
+
+def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any]:
     """Do what a button asks, and answer what the page needs to know of it: for an edit to a draft, its documents'
-    digests as the save left them, so what's typed after it goes over that and nothing written since."""
+    digests as the save left them, so what's typed after it goes over that and nothing written since. `pick` is the
+    priority of jobs picked together, which are in their own order among themselves."""
     action = body.get("action")
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
@@ -1712,7 +1719,7 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         _record_sent(conn, job_id, body, cfg)
     elif action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
-        _apply_action(conn, job_id, body, cfg)
+        _apply_action(conn, job_id, body, cfg, pick)
         tracking.keep_undo(conn, job_id, before)
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
@@ -1774,7 +1781,7 @@ def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> 
                                 "recorded. Look the draft over, then press I applied again.")
 
 
-def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] | None:
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any] | None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -1890,7 +1897,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
-        conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (job_id,))
+        conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
         if job["status"] in ("new", "passed", "closed"):
@@ -2034,6 +2041,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
         raise ValueError(f"That's more than {tracking.MOST_AT_ONCE} at once. Narrow the list with its filters first.")
     note = _text(body, "note", "The note", MAX_NOTE)
     done, skipped = [], []
+    pick = _next_pick(conn) if action == "tailor" else None
     for job_id in dict.fromkeys(ids):
         try:
             job = store.get_job(conn, job_id)
@@ -2048,7 +2056,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
             if action == "pass":
                 apply_action(conn, job_id, {"action": "status", "status": "passed", "note": note}, cfg)
             elif action == "tailor":
-                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg)
+                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg, pick)
             else:
                 tracking.undo(conn, job_id)
         except ValueError as err:

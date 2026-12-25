@@ -269,7 +269,7 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
                 edited: set[int] | frozenset[int] = frozenset(),
                 unchecked: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
-    own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits
+    own picks first, the latest ahead, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits
     before good, then the best of the rest, with a far one's deadline moving it only past others outside your area
     (#848), and after all of those the ones written_last() names, in the same order among
     themselves. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
