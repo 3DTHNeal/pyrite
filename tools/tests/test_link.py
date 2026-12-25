@@ -171,6 +171,22 @@ class Workday(unittest.TestCase):
         self.assertEqual(found, {"company": "", "title": "Firmware Engineer", "location": "Madison, WI",
                                  "description": "Builds motor controllers."})
 
+    def test_its_apply_page_is_read_as_the_posting_itself(self):
+        """The endpoint knows the posting's own path and answers nothing for its apply page's (#900)."""
+        own = "/job/Madison-WI/Firmware-Engineer_R-100"
+        for path, asked_for in ((own, own), (f"{own}/apply", own), (f"{own}/apply/applyManually", own),
+                                ("/job/Apply/Firmware-Engineer_R-100", "/job/Apply/Firmware-Engineer_R-100"),
+                                ("/job/apply/Firmware-Engineer_R-100/apply", "/job/apply/Firmware-Engineer_R-100")):
+            with self.subTest(path):
+                asked = []
+
+                def detail(spec, company, path, asked=asked):
+                    asked.append(path)
+                    return sources.Posting("workday:acme", path, company, "Firmware Engineer", "Madison, WI", "", "", "Builds motor controllers.")
+
+                link.read(f"https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers{path}", fetch=self.fail, workday=detail)
+                self.assertEqual(asked, [asked_for])
+
     def test_when_that_endpoint_fails_the_page_is_read_instead(self):
         def detail(spec, company, path):
             raise OSError("no answer")

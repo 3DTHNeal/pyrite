@@ -9,7 +9,9 @@ import faulthandler
 import gc
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,43 @@ def _note_leak(message, category, filename, lineno, file=None, line=None):
     _show_warning(message, category, filename, lineno, file, line)
 
 
+# Every address outside this machine that a test tried to reach, with the test that did. The code under test takes a
+# failed download in its stride, so a test that reaches out passes, slowly, or only where the network is (#900). A test
+# of a download stands in for it, so a try is refused here and fails the run.
+_outside: list[str] = []
+_running = ""
+_look_up, _connect = socket.getaddrinfo, socket.socket.connect
+HERE = ("localhost", "::1", "", None)
+
+
+def _refuse_outside(host) -> None:
+    host = host.decode() if isinstance(host, bytes) else host
+    if host not in HERE and not host.startswith("127."):
+        _outside.append(f"{host}, in {_running or 'no test'}")
+        raise ConnectionRefusedError(f"The tests reach nothing outside this machine, and {host} is.")
+
+
+def _look_up_here(host, *args, **kwargs):
+    if not re.fullmatch(r"[\d.]+|[\da-f:.]*:[\da-f:.]*", str(host), re.I):  # An address in numbers is looked up nowhere.
+        _refuse_outside(host)
+    return _look_up(host, *args, **kwargs)
+
+
+def _connect_here(self, address):
+    if isinstance(address, tuple):  # A Unix socket's address is a path.
+        _refuse_outside(address[0])
+    return _connect(self, address)
+
+
+if not getattr(socket.getaddrinfo, "stays_here", False):  # As for the time limit below, once in a process.
+    _look_up_here.stays_here = True  # type: ignore[attr-defined]
+    socket.getaddrinfo = _look_up_here  # type: ignore[assignment]
+    socket.socket.connect = _connect_here  # type: ignore[method-assign]
+    # A proxy on this machine would carry a request outside for it.
+    for _name in [name for name in os.environ if name.lower() in ("http_proxy", "https_proxy", "all_proxy")]:
+        del os.environ[_name]
+
+
 def _fail_on_leaks():
     # A database connection sits in a reference cycle, so it's reported only when the collector runs. By now the test
     # runner has put back Python's default filters, which hide ResourceWarning, so they're turned on again for this.
@@ -45,6 +84,10 @@ def _fail_on_leaks():
         sys.stdout.flush()
         print(f"\nFAILED: resources left open: {len(_leaks)}. The warnings above say which; "
               "run with -X tracemalloc=20 to see where each was opened.", file=sys.stderr, flush=True)
+    if _outside:
+        sys.stdout.flush()
+        print("\nFAILED: tests tried to reach outside this machine:\n  " + "\n  ".join(dict.fromkeys(_outside)), file=sys.stderr, flush=True)
+    if _leaks or _outside:
         os._exit(1)
 
 
@@ -69,7 +112,9 @@ _run_test = unittest.TestCase.run
 
 
 def _run_with_limit(self, result=None):
+    global _running
     _arm_watchdog()
+    _running = self.id()
     try:
         return _run_test(self, result)
     finally:
@@ -138,10 +183,12 @@ from pyrite import (  # noqa: E402
     dashkey,
     doctor,
     drafts,
+    market,
     nearby,
     outreach,
     pipeline,
     prep,
+    prices,
     profile,
     refresh,
     schedule,
@@ -162,6 +209,19 @@ def _no_download(url):
 
 
 nearby._download = _no_download
+
+
+# Nor the BEA or the BLS, whose numbers a comparison of places and the Industries tab read.
+def _no_prices(url):
+    raise prices.Unavailable("The tests download nothing.")
+
+
+def _no_numbers(url):
+    raise market.Unavailable("The tests download nothing.")
+
+
+PRICES_DOWNLOAD, MARKET_DOWNLOAD = prices._download, market._download
+prices._download, market._download = _no_prices, _no_numbers
 
 # The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
 # without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a

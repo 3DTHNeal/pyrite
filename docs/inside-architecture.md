@@ -179,7 +179,8 @@ Every test module imports [`tools/tests/support.py`](../tools/tests/support.py) 
 
 On top of that copy, `support.py`:
 
-- adds a few lines of the Census Bureau's place lists and makes the download refuse, so no test reaches the outside world for distances;
+- adds a few lines of the Census Bureau's place lists and makes that download refuse, as it does the price lists' and the BLS's;
+- refuses every address outside this computer, whatever proxy it's set to use, and fails the run with the address and the test that tried it, since code that shrugs off a failed download would hide the try;
 - keeps the dashboard's key in a throwaway folder, and stands in for what would ask this computer's scheduler or Claude Code, or treat the copy as an unfinished workspace, keeping each original for its own tests;
 - gives each test in its `Base` class a fresh database in a temporary folder, through the same `store.connect()` the code uses;
 - fails the run if any file, socket or database is left open, and gives each test a time limit (`PYRITE_TEST_LIMIT`, 300 seconds unless set), past which every thread's stack is printed, so a hung test names itself.
