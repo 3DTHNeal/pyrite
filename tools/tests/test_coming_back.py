@@ -492,6 +492,88 @@ class ItsClosingDateMoved(Boards):
         self.assertEqual(detail.call_count, 2)
 
 
+class DroppedForItsWording(Boards):
+    """#775: postings dropped as no opening, a scam or past their date are read again once, by the rules as they are now."""
+    LIGHT = {**SETTINGS, "watch": {"greenhouse": {"acme": "Acme"}}}
+    TITLES = {"1": TITLE, "2": "Staff Embedded Engineer", "3": "Senior Controls Engineer", "4": "Firmware Architect", "5": "General Application"}
+
+    def setUp(self):
+        super().setUp()
+        self.texts = {"1": f"{TEXT}. Not the right fit? Submit a general application and we'll keep you in mind.",
+                      "2": f"embedded python controls. We pay the registration fee for your license. {TEXT}",
+                      "3": f"{TEXT}. Applications accepted until {date.today() + timedelta(days=30):%B %d, %Y}. A plant all its own.",
+                      "4": f"This is a talent pool. {TEXT}", "5": TEXT}
+        store.set_meta(self.conn, discover.LEFT_OUT_SETTINGS, score.settings_used(self.LIGHT))  # No setting changed.
+        for sid, reason in (("1", "not_open"), ("2", "scam"), ("3", "expired"), ("4", "not_open"), ("5", "not_open"), ("6", "score")):
+            self.dropped(sid, reason)
+
+    def dropped(self, sid, reason, on="2026-12-01T00:00:00+00:00"):
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                          "VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, ?, '')", (sid, reason, on, self.TITLES.get(sid, TITLE), HOME))
+        self.conn.commit()
+
+    def sweep(self):
+        """A check of a light board that lists them all, and the ids it asked for the text of."""
+        listed = [self.posting(sid, title=title, text="", board="greenhouse") for sid, title in self.TITLES.items()]
+        read = lambda board, company, sid: self.posting(sid, title=self.TITLES[sid], text=self.texts[sid], board="greenhouse")
+        with mock.patch.object(sources, "greenhouse_detail", side_effect=read) as detail:
+            stats = self.check(*listed, cfg=self.LIGHT, board="greenhouse")
+        return stats, sorted(call.args[2] for call in detail.call_args_list)
+
+    def test_they_are_read_once_more_and_the_ones_still_dropped_stay_so(self):
+        stats, asked = self.sweep()
+        self.assertEqual((asked, stats["new"]), (["1", "2", "3", "4"], 3))
+        self.assertEqual(self.left_out(), {"4": "not_open", "5": "not_open", "6": "score"})
+        for _ in range(2):
+            self.clock.advance(DAY)
+            stats, asked = self.sweep()
+            self.assertEqual((asked, stats["new"]), ([], 0))
+
+    def test_so_many_a_day_and_no_more_with_the_ones_left_out_for_their_place(self):
+        self.dropped("7", "location", "2026-12-02T00:00:00+00:00")
+        self.TITLES = {**self.TITLES, "7": "Principal Robotics Engineer"}
+        self.texts["7"] = f"robots. {TEXT}. A third team."
+        read = []
+        with mock.patch.object(discover, "PLACES_AGAIN_A_DAY", 2):
+            for _ in range(3):
+                read.append(self.sweep()[1])
+                self.assertEqual(self.sweep()[1], [])  # The same day.
+                self.clock.advance(DAY)
+        # The one left out for its place is one of the first day's two.
+        self.assertEqual([len(asked) for asked in read], [2, 2, 1])
+        self.assertIn("7", read[0])
+        self.assertEqual(sorted(sum(read, [])), ["1", "2", "3", "4", "7"])
+
+    def test_one_dropped_after_this_began_is_not_read_again(self):
+        self.conn.execute("DELETE FROM rejected")
+        self.sweep()
+        self.assertEqual(self.left_out(), {"4": "not_open", "5": "title"})
+        self.assertEqual(self.sweep()[1], [])
+
+
+class CountsAndSuburbs(Boards):
+    def test_a_repost_that_could_not_be_saved_is_not_counted(self):
+        self.check(self.posting())
+        self.check()
+        with mock.patch.object(discover, "_reopen_if_closed", side_effect=ValueError("no")):
+            stats = self.check(self.posting("2"))
+        self.assertEqual((stats["reposted"], self.job()["reposts"]), (0, 0))
+        self.assertEqual((self.check(self.posting("2"))["reposted"], self.job()["reposts"]), (1, 1))
+
+    def test_a_suburb_with_no_state_left_out_before_it_counted_is_read_again(self):
+        # Nothing about the settings changed, only how a place is read.
+        cfg = {**SETTINGS, "location": {"places": [HOME], "local": [], "local_exact": []}}
+        self.check(cfg=cfg)
+        for sid, location in (("1", "Middleton"), ("2", "Boise")):
+            self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                              "VALUES ('lever:acme', ?, 'location', ?, 'Acme', ?, ?, '')", (sid, store.now(), TITLE, location))
+        listed = [self.posting("1", "Middleton"), self.posting("2", "Boise")]
+        self.assertEqual(self.check(*listed, cfg=cfg)["new"], 0)
+        store.set_meta(self.conn, discover.LEFT_OUT_VERSION, "12")
+        self.assertEqual(self.check(*listed, cfg=cfg)["new"], 1)
+        self.assertEqual(self.left_out(), {"2": "location"})
+
+
 class ThePageSays(OnThePage, ClaudeRun):
     def swept(self, **stats):
         """The line about the latest board check, with these in its stats."""

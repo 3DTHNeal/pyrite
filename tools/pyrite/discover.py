@@ -99,6 +99,8 @@ LEFT_OUT_VERSION = "left_out_version"
 # or "done". So many a day at most, since each may cost a board a request.
 PLACES_AGAIN = "places_read_again"
 PLACES_AGAIN_A_DAY = 100
+# The same for postings dropped for their wording before the rules for it were mended (#775). The two share the day's number.
+WORDING_AGAIN = "wording_read_again"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
@@ -874,7 +876,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
-        _read_places_again(conn, cfg)
+        _read_wording_again(conn, PLACES_AGAIN_A_DAY - _read_places_again(conn, cfg))
         conn.commit()
 
         known_rows = conn.execute(
@@ -1041,7 +1043,7 @@ def _read_newer_scoring(conn, cfg: dict[str, Any]) -> None:
         gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall()
             if scoring.names_your_town(row["location"] or "", cfg.get("location") or {})]
-    if was < scoring.AREA_VERSION:
+    if was < scoring.SUBURB_VERSION:  # And so before AREA_VERSION, for the same ones.
         judged = _gate_cfg(cfg)
         gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
@@ -1135,6 +1137,24 @@ def _read_places_again(conn, cfg: dict[str, Any]) -> int:
     return len(gone)
 
 
+def _read_wording_again(conn, most: int) -> int:
+    """Forget the newest postings dropped as no opening, a scam or past their date before now, so this pan reads them again as
+    new ones: `most` of them, which is what _read_places_again leaves of the day's number, until each has been read once.
+    Returns how many. Their text wasn't kept, so only the board can say whether today's rules still drop them. One whose
+    title alone says it's no opening stays as it is."""
+    since, _, last = (get_meta(conn, WORDING_AGAIN) or now()).partition(" ")
+    today = now()[:10]
+    if since == "done" or today in (last, (get_meta(conn, PLACES_AGAIN) or "").partition(" ")[2]):
+        set_meta(conn, WORDING_AGAIN, f"{since} {last}".strip())  # So one dropped later today isn't among them tomorrow.
+        return 0
+    waiting = [(row["source_key"], row["source_id"]) for row in conn.execute(
+        "SELECT source_key, source_id, title FROM rejected WHERE reason IN ('not_open', 'scam', 'expired') AND ts < ? "
+        "ORDER BY ts DESC, rowid DESC", (since,)) if not quality.not_an_opening(row["title"] or "", "")]
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", waiting[:most])
+    set_meta(conn, WORDING_AGAIN, f"{since} {today}" if len(waiting) > most else "done")
+    return len(waiting[:most])
+
+
 def _score_may_rise(had: str | None, used: str) -> bool:
     """Whether a change from the settings `had` to `used` (as score.settings_used writes them) could let in a posting
     left out for its score: anything but `min_score` changed, or it went down. Settings that can't be read back may."""
@@ -1161,16 +1181,19 @@ def _pan_copy(pan: dict[str, Any]) -> dict[str, Any]:
 def _take_in_deferred(conn, pan: dict[str, Any], items, cfg: dict[str, Any], stats: dict[str, Any], started: str) -> None:
     """The listings that are reposts, or may be, now that every board is read, in the watch list's order, so it
     doesn't matter which board finished first. One that can't be saved is left to the next
-    pan, which meets it as a listing it hasn't seen."""
+    pan, which meets it as a listing it hasn't seen, and none of what it counted stays."""
     pan["pending"], pan["final"] = set(), True
     order = {f"{kind}:{ident}": at for at, (kind, ident, _) in enumerate(items)}
     deferred, pan["deferred"] = sorted(pan["deferred"], key=lambda entry: order.get(entry[1], len(order))), []
     for posting, key, ts, baseline in deferred:
+        counted = _counts(stats)
         try:
             _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
             conn.commit()
         except Exception:
             conn.rollback()
+            stats.clear()
+            stats.update(counted)
 
 
 def _places_measured(conn, unmeasured: str | None, started: str) -> None:

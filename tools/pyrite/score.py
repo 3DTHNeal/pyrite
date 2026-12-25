@@ -24,6 +24,9 @@ TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
 # senior word near home. One left out for its title or place before it is read again.
 AREA_VERSION = 11
+# The first that takes a town around a place of yours, named with no state, as one that may be yours, and a town's state in
+# words. The same is read again.
+SUBURB_VERSION = 13
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
