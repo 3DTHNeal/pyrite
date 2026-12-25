@@ -488,7 +488,7 @@ class WinsOverALesserHonour(unittest.TestCase):
         self.assertEqual(self.found("- Won the 2022 Robotics and Automation Challenge.", joined), [])
 
     def test_it_blocks_a_draft_and_only_warns_on_an_answer(self):
-        # #736: the owner's choice. An answer has no line to confirm, so it would have no way past.
+        # #736: deliberate. An answer has no line to confirm, so it would have no way past.
         facts = ("- Best Paper finalist, ICRA 2024",)
         for kind, blocks in (("resume", 1), ("letter", 1), ("answer", 0)):
             with self.subTest(kind=kind):

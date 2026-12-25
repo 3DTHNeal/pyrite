@@ -30,7 +30,7 @@ GOOD = answer([
 
 
 RAN = "Ran a Kubernetes cluster"
-# Your words, and a line that reads them as done. None of them says you did it (the product owner's review of #888).
+# Your words, and a line that reads them as done. None of them says you did it (found in review of #888).
 UNDONE = (
     # A wish.
     ("I wish I had run a Kubernetes cluster", RAN),
