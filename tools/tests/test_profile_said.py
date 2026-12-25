@@ -4,7 +4,7 @@ import re
 import unittest
 import unittest.mock as mock
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support
 
 from pyrite import profile, server
 from test_add_boxes import OnProfile
@@ -25,6 +25,8 @@ class ProfileSaid(OnProfile):
         page.evaluate("() => { window.saidLog = []; }")
         press()
         page.wait_for_timeout(wait)
+        support.settled(page)
+        page.wait_for_timeout(200)  # Long enough for what the last answer has the page say, which it does 150 ms later.
         found = page.evaluate("() => window.saidLog")
         page.evaluate("() => { window.saidLog = null; }")
         return found
@@ -123,8 +125,7 @@ class ProfileSaid(OnProfile):
             page.fill("input[aria-label='A skill, such as Python or data pipelines']", "Python")
             found["skill"] = self.heard(page, lambda: page.press("input[aria-label='A skill, such as Python or data pipelines']", "Enter"))
             go("where")
-            page.click("button:has-text('Chicago, IL')")
-            page.wait_for_timeout(500)
+            self.heard(page, lambda: page.click("button:has-text('Chicago, IL')"))  # Said here, not with the next press.
             place = "input[aria-label='A place, such as Springfield, IL']"
             page.fill(place, "Westbrook, IL")
             found["place"] = self.heard(page, lambda: page.press(place, "Enter"))

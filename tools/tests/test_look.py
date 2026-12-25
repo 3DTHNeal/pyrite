@@ -81,10 +81,12 @@ class Look(test_announce.InTheBrowser):
         elif at == "profile":
             page.wait_for_selector(".profile-card")
         elif at.startswith("settings"):
-            page.wait_for_selector("#view-settings:not([hidden]) .settings-section:not([hidden])")
+            page.wait_for_selector(f"#view-settings:not([hidden]) .settings-section[data-section='{at.split('/')[1]}']:not([hidden])")
         else:
             page.wait_for_selector("#view-sources:not([hidden])")
-        page.wait_for_timeout(250)
+        # A section may ask for more as it opens, and one that drafts itself does once a pause is up, or at once if asked.
+        page.evaluate("() => profileSettled()")
+        support.settled(page)
 
 
 class Switch(Look):
@@ -329,9 +331,9 @@ class Roles(Look):
             shown = [card.get_by_text("Job titles", exact=True).is_visible()]
             card.locator(".look-edit").click()
             shown.append(card.get_by_text("Job titles", exact=True).is_visible())
-            page.wait_for_timeout(900)
+            page.evaluate("() => profileSettled()")
             page.locator(".profile-foot .btn.primary").click()
-            page.wait_for_timeout(500)
+            card.get_by_text("Add at least one job title.").wait_for()
             return [*shown, card.get_by_text("Add at least one job title.").is_visible(), page.evaluate("() => document.activeElement.placeholder")]
         self.assertEqual(self.browse(look, "#profile/roles"), [True, False, True, "A job title, such as data engineer"])
 

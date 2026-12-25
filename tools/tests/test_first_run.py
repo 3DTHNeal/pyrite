@@ -79,6 +79,7 @@ class FirstRun(unittest.TestCase):
             browser = pw.chromium.launch(headless=True)
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.add_init_script(support.COUNT_ASKS)
                 errors: list[str] = []
                 page.on("pageerror", lambda err: errors.append(str(err)))
                 found = look(page, f"http://127.0.0.1:{httpd.server_address[1]}")
@@ -469,6 +470,7 @@ class FirstRun(unittest.TestCase):
             page.wait_for_selector(".profile-optional")
             shown = page.locator(".profile-card:visible b").all_inner_texts()
             needs = page.inner_text(".profile-needs h2")
+            page.wait_for_selector("#count-todo:not(:empty)")  # Counted from the state, which can come after the profile.
             badge = page.inner_text("#count-todo")
             page.click(".profile-optional > summary")
             folded = page.locator(".profile-optional .profile-card").all_inner_texts()
@@ -499,8 +501,7 @@ class FirstRun(unittest.TestCase):
             page.goto(f"{base}/#profile/basics")
             for _ in range(8):
                 page.wait_for_selector(".profile-foot .btn.primary")
-                page.wait_for_load_state("networkidle")
-                page.wait_for_timeout(300)
+                support.settled(page)
                 at = page.evaluate("location.hash.split('/')[1] || ''")
                 if not at or at in seen:
                     break

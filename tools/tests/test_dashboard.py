@@ -1275,7 +1275,7 @@ class ProspectsInALaptopWindow(Base):
         # The page asks whether there's an update as it opens, which would have the server fetch from GitHub.
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, support.answered(httpd), sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
@@ -1316,7 +1316,7 @@ class FoldedToDoGroups(Base):
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         setup = mock.patch.object(doctor, "workspace_todos", return_value=todos)
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, setup, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, setup, support.answered(httpd), sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
@@ -1361,7 +1361,7 @@ class StagePages(Base):
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, support.answered(httpd), sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)

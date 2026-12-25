@@ -75,10 +75,20 @@ class Dashboard(unittest.TestCase):
         cls.browser = cls.pw.chromium.launch(headless=True)
         cls.context = cls.browser.new_context(timezone_id=cls.timezone, locale="en-US", viewport={"width": 1440, "height": 900})
         cls.page = cls.context.new_page()
+        cls.page.add_init_script(support.COUNT_ASKS)
         cls.errors = []
         cls.page.on("pageerror", lambda err: cls.errors.append(str(err)))
         cls.page.goto(f"{cls.base}/")
         cls.page.wait_for_selector(".rail-stage", state="attached")
+
+    def follow(self, address):
+        """Goes to an address as a link would, with nothing said yet, and waits for all the page asks for there."""
+        self.page.evaluate("""(address) => {
+          document.getElementById("toast").hidden = true;
+          if (new URL(address, location).hash === location.hash) return null;
+          return new Promise((done) => { addEventListener("hashchange", () => setTimeout(done), { once: true }); location.hash = address; });
+        }""", address)
+        support.settled(self.page)
 
     @classmethod
     def tearDownClass(cls):
@@ -467,8 +477,7 @@ class Sources156(Base):
 
 class Addresses156(Dashboard):
     def go(self, address):
-        self.page.evaluate("(a) => { document.getElementById('toast').hidden = true; location.hash = a; }", address)
-        self.page.wait_for_timeout(400)
+        self.follow(address)
         return self.js("() => [location.hash, document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent]")
 
     def test_the_names_people_would_guess_go_where_they_mean(self):
@@ -758,8 +767,7 @@ class Edges304(Dashboard):
         self.js("() => { if (openJobId) closeDrawer(); document.getElementById('toast').hidden = true; }")
 
     def go(self, address):
-        self.page.evaluate("(a) => { document.getElementById('toast').hidden = true; location.hash = a; }", address)
-        self.page.wait_for_timeout(400)
+        self.follow(address)
         return self.js("() => [location.hash, document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent]")
 
     def test_saving_notes_keeps_a_half_filled_add_a_round(self):
