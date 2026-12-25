@@ -1471,12 +1471,79 @@ function briefPay(n) {
   return n >= 1e6 ? `${sign}${+(n / 1e6).toFixed(1)}M` : `${sign}${+(n / 1e3).toFixed(1)}k`;
 }
 
+// A place's name as it's compared, the same as normalize() in nearby.py: plain letters in lower case, with St., Ft. and
+// Mt. written one way.
+const placeKey = (name) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[.'’`]/g, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\bsaint\b/g, "st").replace(/\bft\b/g, "fort").replace(/\bmt\b/g, "mount");
+
+// A state's letters, from them or its name, or undefined for any other place.
+function stateLetters(name) {
+  const plain = placeKey(name).replace(/ state$/, "");
+  return Object.keys(state.states).find((code) => code.toLowerCase() === plain || state.states[code].toLowerCase() === plain);
+}
+
+// The places Hide places names, each with what it's read as: a state, by its name or its letters; a town in the state
+// that follows it; or any other words. `name` is that reading, so the line on what's hidden says what is.
+function hiddenPlaces(text) {
+  if (!state.states) return [];  // A page newer than its server, until that restarts. Nothing is hidden, or said to be.
+  const found = [];
+  const town = (name, at) => found.push({ name: `${name} (${at})`, state: at, town: placeKey(name) });
+  for (const group of text.split(/[;\n&]|\s(?:or|and)\s/i)) {
+    const typed = group.split(",").map((name) => name.trim().replace(/^state of\s+/i, "")).filter(placeKey);
+    for (let i = 0; i < typed.length; i += 1) {
+      const at = stateLetters(typed[i]);
+      const next = typed[i + 1] && stateLetters(typed[i + 1]);
+      const code = next && placeKey(typed[i + 1]).replace(" ", "").length === 2;
+      // "Austin TX", "Austin Texas" and "Austin (TX)": the town, then its state, with no comma between. In small
+      // letters, "in", "or" and the like are more often words. "Port Washington" and "New Mexico" are names of their own.
+      const [, before, after] = [/^(.*\S)\s*\((\w\w)\)$/, /^(.*\S)\s+(\S+\s\S+)$/, /^(.*\S)\s+(\S+)$/]
+        .map((ends) => typed[i].match(ends)).find((ends) => ends && stateLetters(ends[2])) || [];
+      const spelled = after && !/^(in|or|me|hi|ok)$/.test(after) && /[\p{L}.]$/u.test(before)
+        && !/^(port|fort|mount|lake|new|north|south|east|west|remote|usa?)$/i.test(before);
+      if (/^(nyc|new york city)$/.test(placeKey(typed[i]))) {
+        town("New York", "NY");
+        if (next === "NY") i += 1;
+      } else if (next && placeKey(typed[i]).length > 2 && !/^(remote|canada|mexico|usa|united states)$/i.test(typed[i])
+        // New York, NY and Washington, DC are towns, where "Texas, WI" is two states.
+        && (!at || at === next || next === "DC") && (code || at || !townElsewhere(typed[i], next))) {
+        town(typed[i], next);
+        i += 1;
+      } else if (at) {
+        const called = state.states[at];
+        found.push({ name: ["NY", "WA"].includes(at) ? `${called} state` : called, state: at });
+      } else if (spelled) town(before, stateLetters(after));
+      else found.push({ name: typed[i], words: typed[i] });
+    }
+  }
+  return found;
+}
+
+// Whether your postings know a town, but only in other states: "Seattle, Texas" is then two places you hide, where
+// "Burlington, Vermont" is one.
+function townElsewhere(name, code) {
+  const key = placeKey(name);
+  const known = new Set(state.jobs.flatMap((job) => job.places || []).filter((place) => place.town && place.town.includes(key)).map((place) => place.state));
+  return known.size > 0 && !known.has(code);
+}
+
+// Whether a place you hide covers one a posting lists. Two letters, as in ON, count only in capitals, since "on" is a word.
+function hides(each, place) {
+  if (each.words) {
+    const short = /^\p{L}{2}$/u.test(each.words);
+    return short ? new RegExp(`(?<![\\p{L}\\p{N}])${each.words.toUpperCase()}(?![\\p{L}\\p{N}])`, "u").test(place.text)
+      : ` ${placeKey(place.text)} `.includes(` ${placeKey(each.words)} `);
+  }
+  // A town and a code read as a country's, as you typed it: "Berlin, DE".
+  if (!place.state) return Boolean(each.town) && placeKey(place.text) === `${each.town} ${each.state.toLowerCase()}`;
+  return place.state === each.state && (!each.town
+    || place.town.includes(each.town));
+}
+
 // The limits as the boxes set them, each null while its box is empty.
 function radarLimits() {
   const pay = payFigure($("radar-min-pay").value);
   $("radar-pay-error").textContent = Number.isNaN(pay) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
-  const places = $("radar-hide-places").value.split(",").map((name) => name.trim()).filter(Boolean)
-    .map((name) => ({ name, test: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name).replace(/\s+/g, "\\s*")}(?![\\p{L}\\p{N}])`, "iu") }));
+  const places = hiddenPlaces($("radar-hide-places").value);
   const miles = wholeNumber("radar-max-miles");
   return { score: wholeNumber("radar-min-score"), priority: wholeNumber("radar-min-priority"),
     pay: Number.isNaN(pay) ? null : pay, miles: miles !== null && miles > 0 ? miles : null, places };
@@ -1504,11 +1571,12 @@ function limitReasons(job, limits) {
         : job.location_kind === "remote" ? "A remote role names no place to measure from home."
           : "None of the places it lists is one Pyrite could find on the Census list, or no home is set under Where you'll work." });
   }
-  const places = placesOf(job.location);
-  const hits = places.map((place) => limits.places.find((p) => p.test.test(place)));
+  // Every place it lists has to be one you hide. One in no state you named keeps it on show.
+  const places = limits.places.length ? job.places || [] : [];
+  const hits = places.map((place) => limits.places.find((each) => hides(each, place)));
   if (places.length && hits.every(Boolean)) {
-    const names = [...new Set(hits.map((p) => p.name))];
-    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${places.join("; ")}.` });
+    const names = [...new Set(hits.map((each) => each.name))];
+    why.push({ label: `In ${listed(names)}`, detail: `Every place it lists is one you hide: ${[...new Set(places.map((place) => place.text))].join("; ")}.` });
   }
   return why;
 }
@@ -3418,6 +3486,11 @@ function showKept() {
 let pageServer = null;
 let pageCode = null;
 
+// Whether anything typed and not saved would go with the page: closing the tab asks, and a restart waits for it (#783).
+// Text in Work search's forms waits for it to be turned on again, and holds nothing up while no page shows it.
+const draftsOnShow = () => [...drafts.keys()].some((id) => !(state && state.work_search_on === false && String(id).startsWith("work-")));
+const unsavedWork = () => Boolean(dirtyParts.size || draftsOnShow() || profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld());
+
 // Whether the page is reloading onto a restarted dashboard. Not while you have changes you haven't saved or a dialog
 // open, which a reload would lose: the next refresh tries again. Nor while the page follows a restart of its own.
 function followRestart(fresh) {
@@ -3428,7 +3501,7 @@ function followRestart(fresh) {
     return false;
   }
   if (fresh.server === pageServer || updateGoing || setupGoing) return false;
-  if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
+  if (unsavedWork() || document.querySelector("dialog[open]")) return false;
   if (fresh.code && pageCode && fresh.code !== pageCode) {
     const said = `The dashboard restarted on newer code, from ${pageCode} to ${fresh.code}, so the page reloaded.`;
     try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
@@ -3526,6 +3599,8 @@ function nextStepBase(job) {
 }
 
 function keepDraft(id, field, el, saved, status) {
+  // Saved as typed since, such as in another tab, it isn't unsaved any more.
+  if ((drafts.get(id) || {})[field] === saved) forgetDraft(id, [field]);
   const draft = drafts.get(id) || {};
   el.value = field in draft ? draft[field] : saved;
   const show = () => { if (status) status.textContent = el.value === saved ? "" : "Not saved yet"; };
@@ -3539,6 +3614,18 @@ function keepDraft(id, field, el, saved, status) {
     show();
   });
   show();
+}
+
+// Sends a form, which takes no typing until the answer is in and drawn: that draws the form again, which would drop it.
+async function sendForm(form, send) {
+  const at = document.activeElement;
+  form.inert = true;
+  try {
+    return await send();
+  } finally {
+    form.inert = false;
+    if (form.contains(at) && focusLost()) at.focus({ preventScroll: true });
+  }
 }
 
 function forgetDraft(id, fields) {
@@ -4004,7 +4091,11 @@ async function removeJob(job) {
 const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
   ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
 
-function showEditForm(job) {
+// What's typed in it is kept as a note's is, so the panel drawn again, as Save notes does, or opened again has it (#783).
+const editDrafts = EDIT_FIELDS.map(([key]) => `edit-${key}`);
+const editBegun = (id) => editDrafts.some((field) => field in (drafts.get(id) || {}));
+
+function showEditForm(job, again = false) {
   const box = $("drawer").querySelector(".edit-form");
   if (!box) return;
   const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable)
@@ -4013,33 +4104,46 @@ function showEditForm(job) {
   const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
     const value = job[key] || "";
     const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
-    el.value = value;
-    inputs[key] = { el, value };
+    el.value = value;  // As the box holds it, which may differ from the job's own, as line endings do.
+    const held = el.value;
+    keepDraft(job.id, `edit-${key}`, el, held);
+    inputs[key] = { el, value: held, saved: value };
     return h("label", {}, label, el);
   });
+  // Typed in a box that's since gone, as when the board's own text came in, it's shown to copy rather than dropped.
+  const typed = drafts.get(job.id) || {};
+  const gone = EDIT_FIELDS.filter(([key]) => !allowed(key) && `edit-${key}` in typed).map(([key, label]) => h("label", {},
+    `${label}, as you'd typed it. It comes from the board's posting now, so it can't be changed here. Copy it if you want to keep it.`,
+    h("textarea", { rows: 4, readonly: true }, typed[`edit-${key}`])));
+  if (again && !editBegun(job.id)) return;  // What was typed has been saved since, as in another tab.
   const error = h("p", { class: "error", role: "alert" });
   const save = async () => {
     const changed = Object.fromEntries(Object.entries(inputs).filter(([, { el, value }]) => el.value !== value).map(([key, { el }]) => [key, el.value]));
     if (!Object.keys(changed).length) {
+      forgetDraft(job.id, editDrafts);
       box.hidden = true;
       return;
     }
     error.textContent = "";
-    // Each field as the form was filled in, so a change another tab saved since isn't silently replaced.
-    const was = Object.fromEntries(Object.keys(changed).map((key) => [key, inputs[key].value]));
+    // Each field as the edit of it began, so a change another tab saved since isn't silently replaced.
+    const was = Object.fromEntries(Object.keys(changed).map((key) => {
+      const base = draftBase(job.id, `edit-${key}`, inputs[key].value);
+      return [key, base === inputs[key].value ? inputs[key].saved : base];
+    }));
     try {
-      await act(job.id, { action: "edit", fields: changed, was });
+      await sendForm(box, () => act(job.id, { action: "edit", fields: changed, was }, editDrafts));
     } catch (err) {
       error.textContent = err.message;
     }
   };
   fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
     job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
-    h("div", { class: "stack" }, fields),
+    h("div", { class: "stack" }, fields, gone),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
-      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+      h("button", { class: "btn", type: "button", onclick: () => { forgetDraft(job.id, editDrafts); box.hidden = true; } }, "Cancel")),
     error);
   box.hidden = false;
+  if (again) return;
   const more = $("drawer").querySelector(".job-actions details.more");
   if (more) more.open = false;
   fields[0].querySelector("input, textarea").focus();
@@ -5782,6 +5886,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
+  if (editBegun(job.id)) showEditForm(job, true);
   $("drawer").setAttribute("aria-label", `${job.title}, ${job.company}`);
   $("drawer").hidden = false;
   placeDrawer();
@@ -6464,7 +6569,8 @@ function renderIndustries() {
 // what you log, with the rule and Claude's sourced lookup of it. Pyrite never files anything with the state.
 
 let workData = null;
-let workLoading = false;
+let workReading = null; // The read of the tab on its way, so a later one waits for it and is drawn last.
+let workChanging = null; // The activity you're changing, as it was, for when the weeks no longer list it.
 let workWatch = null;
 // The activity you're changing in the form, or null while it logs a new one, and the one you just took off.
 let workEditing = null;
@@ -6473,25 +6579,54 @@ const workOpen = new Set();
 // Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
 let workRuleOpen = false;
 
-async function loadWorkSearch() {
-  if (workLoading) return;
-  workLoading = true;
+// `watching` is a look at how a lookup is going. It draws nothing while you're in a date box, whose half-typed date no
+// redraw can put back, and looks again later.
+async function readWorkSearch(watching) {
   if (!workData) fill($("worksearch-view"), h("p", { class: "muted" }, "Counting your weeks."));
+  let waits = false;
   try {
-    workData = await api("/api/work-search");
-    renderWorkSearch();
-    $("worksearch-error").textContent = "";
+    const fresh = await api("/api/work-search");
+    waits = watching && document.activeElement !== null && document.activeElement.matches("#worksearch-view input[type=date]");
+    if (!waits) {
+      workData = fresh;
+      renderWorkSearch();
+      $("worksearch-error").textContent = "";
+    }
   } catch (err) {
     $("worksearch-error").textContent = err.message;
-  } finally {
-    workLoading = false;
   }
   // While the rule is being looked up, look again now and then, until it's done or you've moved to another tab.
   clearTimeout(workWatch);
-  if (workData && workData.research.state === "running") {
-    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) loadWorkSearch(); }, 8000);
+  if (waits || (workData && workData.research.state === "running")) {
+    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) workRead(true); }, 8000);
   }
 }
+
+// One read at a time: a change's own waits for one asked for before it, whose answer hasn't the change in it.
+async function workRead(watching) {
+  while (workReading) await workReading;
+  workReading = readWorkSearch(watching);
+  try {
+    await workReading;
+  } finally {
+    workReading = null;
+  }
+}
+
+async function loadWorkSearch() {
+  await workRead(false);
+}
+
+// What's typed in its two forms stays as they're drawn again, as when you come back to the tab or while a rule is looked
+// up (#783). An activity you're changing has its own, so it isn't mixed up with one you're logging.
+const workLogKey = () => (workEditing ? `work-log-${workEditing}` : "work-log");
+function forgetForm(id) {
+  drafts.delete(id);
+  draftBases.delete(id);
+}
+
+// The rule's version as the edit of it began, so one saved elsewhere since isn't silently replaced.
+let workRuleFrom = null;
 
 // After a change on the tab, the tab and the rest of the page, since the rail's count and To do's items read the rule
 // and the log too.
@@ -6570,7 +6705,7 @@ function workRulePanel(data) {
   // Open while a lookup runs, and after it for what it found.
   const looking = data.research.state === "running";
   if (looking) workRuleOpen = true;
-  if (saved && !workRuleOpen) return workRuleLine(data, () => fold(true));
+  if (saved && !workRuleOpen && !drafts.has("work-rule")) return workRuleLine(data, () => fold(true));
   const off = !data.editable;
   const error = h("p", { class: "error", role: "alert" });
   const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
@@ -6588,16 +6723,31 @@ function workRulePanel(data) {
     error.textContent = "";
     const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
     try {
-      await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
-        employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
-      workRuleOpen = false;
-      await workSearchChanged();
+      await sendForm($("work-rule-panel"), async () => {
+        await api("/api/work-search/rule", { version: workRuleFrom, state: state.value, per_week: whole(perWeek),
+          employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
+        forgetForm("work-rule");
+        workRuleOpen = false;
+        await workSearchChanged();
+      });
       $("work-rule-change")?.focus();
     } catch (err) {
-      error.textContent = err.message;
       save.disabled = false;
+      if (err.status !== 409) {
+        error.textContent = err.message;
+        return;
+      }
+      // Changed elsewhere since: the rule as it is now is drawn over what you typed, which a second save would put in.
+      workRuleFrom = null;
+      await workSearchChanged();
+      $("worksearch-error").textContent = "Your state's rule was changed somewhere else, so nothing was saved. The rule as it is now is shown, with what you typed still in the boxes. Save again to use yours, or Cancel to keep it.";
+      $("worksearch-error").scrollIntoView({ block: "nearest" });
     }
   } }, "Save the rule");
+  keepForm("work-rule", { state, perWeek, contacts, others, starts, claim });
+  const typed = drafts.has("work-rule");
+  if (saved && !workRuleOpen && !typed) return workRuleLine(data, () => fold(true)); // Saved as typed since, elsewhere.
+  if (workRuleFrom === null || !typed) workRuleFrom = data.version;
   const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
   const source = r.source && safeHref(r.source);
   return h("div", { class: "panel", id: "work-rule-panel" },
@@ -6617,7 +6767,7 @@ function workRulePanel(data) {
       field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save, saved && !looking ? h("button", { class: "btn", type: "button", onclick: () => fold(false) }, "Cancel") : null), error,
+    h("div", { class: "part-actions" }, save, (saved && !looking) || typed ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm("work-rule"); fold(false); } }, "Cancel") : null), error,
     workResearch(data));
 }
 
@@ -6670,6 +6820,9 @@ function workResearch(data) {
         employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
         week_starts: found.week_starts || "", source: first ? first.url : "",
         checked: String(report.generated_at).slice(0, 10) });
+      // The first day of your claim is yours to set, so one you've typed stays to be saved.
+      forgetDraft("work-rule", ["state", "perWeek", "contacts", "others", "starts"]);
+      workRuleFrom = null;
       await workSearchChanged();
     } catch (err) {
       error.textContent = err.message;
@@ -6700,7 +6853,8 @@ function workResearch(data) {
 // Log an activity Pyrite can't see, or change one you logged.
 function workLogPanel(data) {
   const off = !data.editable;
-  const editing = workEditing && data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing);
+  // One the weeks no longer list, as one from before a claim's new first day, stays open with what you typed.
+  const editing = workEditing && (data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing) || workChanging);
   const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
   const error = h("p", { class: "error", role: "alert" });
   const said = h("p", { class: "muted", "aria-live": "polite" });
@@ -6714,6 +6868,8 @@ function workLogPanel(data) {
   const contact = text(item.contact, "Contact", 300, { placeholder: "A name, an address, a phone number or a link" });
   const result = text(item.result, "Result", 200, { placeholder: "e.g. Waiting to hear" });
   const note = h("textarea", { rows: "2", maxlength: "1000", disabled: off, "aria-label": "Notes" }, item.note);
+  const key = editing ? workLogKey() : "work-log";
+  keepForm(key, { day, kind, employer, position, method, contact, result, note });
   const field = (label, input) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input);
   const submit = h("button", { class: "btn primary", type: "submit", disabled: off, title: off ? "The demo can't log activities" : null }, editing ? "Save changes" : "Log it");
   const save = async (e) => {
@@ -6721,10 +6877,18 @@ function workLogPanel(data) {
     submit.disabled = true;
     error.textContent = "";
     try {
-      const answer = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
-        employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
-      workEditing = null;
-      await workSearchChanged();
+      const answer = await sendForm(form, async () => {
+        const logged = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
+          employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
+        forgetForm(key);
+        workEditing = null;
+        await workSearchChanged();
+        return logged;
+      });
+      if (form.isConnected) {  // It's saved, but the list couldn't be read again, which says so above.
+        renderWorkSearch();
+        $("worksearch-error").textContent += " What you just saved is on the record, though it isn't shown yet.";
+      }
       if (answer.note) $("worksearch-error").textContent = answer.note;
     } catch (err) {
       error.textContent = err.message;
@@ -6737,7 +6901,7 @@ function workLogPanel(data) {
   h("div", { class: "work-form" }, field("When", day), field("What you did", kind), field("Employer or event", employer),
     field("Position", position), field("How", method), field("Contact", contact), field("Result", result)),
   field("Notes", note),
-  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
+  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { forgetForm(key); workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
   error, said);
   form.addEventListener("submit", save);
   return h("div", { class: "panel", id: "work-log-panel" },
@@ -6752,6 +6916,8 @@ function workRow(item, data) {
   const takeOff = (title) => small("Take off", async () => {
     try {
       await api("/api/work-search/remove", { id: item.id });
+      forgetForm(`work-log-${item.id}`);
+      if (workEditing === item.id) workEditing = null;
       workRemoved = item;
       await workSearchChanged();
     } catch (err) {
@@ -6768,7 +6934,16 @@ function workRow(item, data) {
       takeOff("Take it off the record, such as an application marked sent by mistake. The job stays as it is. You can put it back")))
     : off ? h("span", { class: "muted", title: "Logged on this tab" }, "You")
     : h("span", { class: "row-actions-inline" },
-      small("Change", () => { workEditing = item.id; renderWorkSearch(); $("work-log-panel").scrollIntoView({ block: "start" }); }),
+      small("Change", () => {
+        if (workEditing && workEditing !== item.id && drafts.has(workLogKey())) {
+          if (!window.confirm("Change this one instead? What you typed for the other activity and haven't saved will be lost.")) return;
+          forgetForm(workLogKey());
+        }
+        workEditing = item.id;
+        workChanging = item;
+        renderWorkSearch();
+        $("work-log-panel").scrollIntoView({ block: "start" });
+      }),
       takeOff("Take it off the record. You can put it back"));
   const link = safeHref(item.contact);
   return h("tr", {},
@@ -6807,6 +6982,8 @@ function workOff() {
 function renderWorkSearch() {
   const data = workData;
   if (data.on === false) return fill($("worksearch-view"), workOff());
+  const had = document.activeElement && document.activeElement.closest("#worksearch-view .work-field") ? document.activeElement : null;
+  const caret = had && had.matches("input[type=text], textarea") ? [had.selectionStart, had.selectionEnd] : null;
   const undo = workRemoved ? h("p", { class: "info-note" }, `Took off “${workRemoved.label}” on ${dayName(workRemoved.day)}. `,
     h("button", { class: "btn small", type: "button", onclick: async () => {
       try {
@@ -6828,6 +7005,12 @@ function renderWorkSearch() {
     workLogPanel(data),
     h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),
     data.weeks.map((week) => workWeek(week, data)));
+  // Drawn again while you're typing, you go on where you were.
+  const same = had && $("worksearch-view").querySelector(`${had.tagName.toLowerCase()}[aria-label="${CSS.escape(had.getAttribute("aria-label"))}"]`);
+  if (same) {
+    same.focus({ preventScroll: true });
+    if (caret) same.setSelectionRange(...caret);
+  }
 }
 
 // ---- Help ----
@@ -7099,7 +7282,7 @@ async function followAddress() {
 }
 
 window.addEventListener("hashchange", followAddress);
-window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || profileTyping()) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (unsavedWork()) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
 ["company-search", "company-sent"].forEach((id) => $(id).addEventListener("input", companiesNarrowed));
 $("company-sort").addEventListener("input", renderCompanies);

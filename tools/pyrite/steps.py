@@ -206,13 +206,18 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
         raise ValueError("Nothing to draft.")
     keys = next(s["files"] for s in profile.STEPS if s["id"] == step)
     texts = {key: profile.read(key) for key in profile.FILES}
-    profile.refuse_stale({key: texts[key] for key in keys}, based_on if isinstance(based_on, dict) else {})
+    based_on = based_on if isinstance(based_on, dict) else {}
+    # The settings may have changed since, as after a save on Settings, where this section only reads them (#887). It's
+    # refused if it would write them, since its form still has them as they were.
+    profile.refuse_stale({key: texts[key] for key in keys if key != "config"}, based_on)
     cfg = _config(texts["config"])
     try:
         result = DRAFTERS[step](texts, cfg, edits)
     except (factsdoc.FactsError, tomledit.EditError) as err:
         raise ValueError(str(err)) from err
     changes = {key: text for key, text in result.texts.items() if key in keys and text != texts[key]}
+    if "config" in changes:
+        profile.refuse_stale({"config": texts["config"]}, based_on)
     for key, text in changes.items():
         profile._clean(key, text)  # Refused here as a save would refuse it, before you get as far as saving.
     return {

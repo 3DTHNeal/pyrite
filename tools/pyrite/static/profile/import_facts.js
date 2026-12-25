@@ -19,7 +19,7 @@ profileStep("import_facts", {
     const offer = ctx.data.resume_offer;
     if (!memo.pasted && offer && !off) memo.pasted = offer.text;
     if (memo.pasted) pasted.value = memo.pasted;
-    pasted.addEventListener("input", () => { memo.pasted = pasted.value; });
+    pasted.addEventListener("input", () => { memo.pasted = pasted.value; memo.unasked = true; });
     if (memo.focusBox) {
       // Come from the offer: the box with the resume in it is where you start.
       memo.focusBox = false;

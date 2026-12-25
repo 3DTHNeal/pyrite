@@ -206,17 +206,11 @@ profileStep("companies", {
         } }, "✕"))) : h("span", { class: "muted" }, "No searches, so Workday sites give only the jobs near you."));
       drawPagesCost();
     }
-    const queryField = h("input", { type: "text", placeholder: "A search, such as firmware engineer", "aria-label": "A Workday search", disabled: off });
-    const addQuery = () => {
-      const query = queryField.value.trim();
-      if (!query) return;
+    const queryAdder = profileAdder(ctx, "A search, such as firmware engineer", "Add", (query) => {
       if (!form.queries.includes(query)) form.queries.push(query);
-      queryField.value = "";
-      queryField.focus();
       drawQueries();
       changed(true);
-    };
-    queryField.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addQuery(); } });
+    }, { attrs: { "aria-label": "A Workday search" } });
 
     // ---- How many pages each Workday search reads ----
     const [fewest, most] = data.pages_range;
@@ -242,6 +236,7 @@ profileStep("companies", {
     drawQueries();
     showPasted();
     changed(true);
+    profilePartway(() => !off && Boolean(form.paste.trim()), "The company you pasted", () => pasteField.focus());
     return {
       main: h("div", { class: "stack profile-form" },
         h("section", { class: "panel stack", "aria-label": "Add a company" },
@@ -264,7 +259,7 @@ profileStep("companies", {
           h("h3", { class: "profile-sub" }, "Workday searches"),
           h("small", { class: "muted" }, "Pyrite reads every job a Workday site lists in your area and your preferred cities. For the rest it searches each site for these, since there's no full list to read. What they find still goes through the filters in Roles you want."),
           chips,
-          h("div", { class: "profile-add" }, queryField, h("button", { class: "btn", type: "button", disabled: off, onclick: addQuery }, "Add")),
+          queryAdder,
           profileField("Pages per search", pagesField),
           pagesCost),
         review),
