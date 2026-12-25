@@ -67,6 +67,47 @@ def near_unread(companies: list[str]) -> str:
     return f"Not every job near you at {who} could be read. What was read is in, and the next check tries again."
 
 
+TRIED_AGAIN = "The next board check tries again."
+
+
+def _titles(titles: list[str], count: int, most: int) -> str:
+    """Up to `most` of `count` postings by title, as "Firmware Engineer; Controls Lead; and 2 more"."""
+    named = [plain(title) or "one with no title" for title in titles[:most]]
+    return "; ".join([*named, *([f"and {count - len(named):,} more"] if count > len(named) else [])])
+
+
+def missed_names(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings that fit a board check couldn't read on one board, by title."""
+    return f"Not read: {_titles(found['titles'], found['count'], most)}." if found.get("count") and most else ""
+
+
+def unsaved(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings a board check read on one board and couldn't save, by title."""
+    count = found.get("unsaved")
+    return f"{plural(count, 'posting')} couldn't be saved: {_titles(found['unsaved_titles'], count, most)}." if count else ""
+
+
+def missed(found: dict[str, Any], names: int = NAMED) -> str:
+    """The postings on one board a check couldn't take in: the ones that fit whose text it couldn't read
+    (discover._missed), how many and why, with up to `names` of their titles, and the ones it couldn't save."""
+    if not found.get("count"):
+        return unsaved(found, names)
+    late, one = found["late"], found["of"] == 1
+    said = (f"{found['count']:,} of {plural(found['of'], 'posting')} that fit{'s' if one else ''} by title and place couldn't be read. "
+            f"{found['why']}")
+    if late:
+        said += f" The board check's time limit came before {f'{late:,} of them' if found['why'] else 'it got to them'}."
+    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), unsaved(found, names) if names else "")))
+
+
+def boards_missed(boards: list[dict[str, Any]]) -> str:
+    """The same for each board of a check, for its summary."""
+    said = [f"{plain(board['company'])}: {missed(board, names=3)}" for board in boards[:3]]
+    if len(boards) > 3:
+        said.append(f"So it was at {plural(len(boards) - 3, 'more board')}, which the Sources tab names.")
+    return " ".join([*said, TRIED_AGAIN])
+
+
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
@@ -103,6 +144,8 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         count = stats["read_untitled"]
         lines.append(f"{plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read again, "
                      f"so today's filters judged {'it' if count == 1 else 'them'}.")
+    if stats.get("missed"):
+        lines.append(boards_missed(stats["missed"]))
     if stats.get("near_unread"):
         lines.append(near_unread(stats["near_unread"]))
     if stats.get("unmeasured"):

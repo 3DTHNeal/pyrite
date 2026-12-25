@@ -280,7 +280,10 @@ CREATE TABLE IF NOT EXISTS source_status (
     last_error TEXT DEFAULT '',
     last_count INTEGER DEFAULT 0,
     tracked_since TEXT,
-    left_out TEXT
+    left_out TEXT,
+    listed_at TEXT,
+    empty_since TEXT,
+    missed TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
@@ -1005,14 +1008,29 @@ def _add_gone_by(conn) -> None:
         conn.execute("ALTER TABLE listings ADD COLUMN gone_by TEXT")
 
 
+def _add_board_record(conn) -> None:
+    """What came of reading a board, past whether it answered: when it last listed a posting, the first check since then to
+    find it listing none, and the postings that fit it couldn't read (discover._missed). A board read before these were
+    kept listed something last at its last good read, or, where that found none, when one of its postings was last seen.
+    And the closing date a job's own board gives, for a board that has one."""
+    for table, column in (("source_status", "listed_at"), ("source_status", "empty_since"), ("source_status", "missed"),
+                          ("jobs", "board_closes_on")):
+        if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    conn.execute("UPDATE source_status SET listed_at = COALESCE(CASE WHEN last_count > 0 THEN last_ok END, "
+                 "(SELECT MAX(last_seen) FROM listings WHERE source_key = source_status.source_key), "
+                 "(SELECT MAX(COALESCE(listed, ts)) FROM rejected WHERE source_key = source_status.source_key)) "
+                 "WHERE listed_at IS NULL AND source_key NOT LIKE 'inbox:%'")
+
+
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
 # file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
 # database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
 # none commits: they all go in one transaction.
 MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
-    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by))
+    (1, _up_to_versions), (2, _add_companies), (3, _add_left_out), (4, _add_gone_by), (5, _add_board_record))
 # On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
-DB_VERSION = 4
+DB_VERSION = 5
 
 
 def version(conn) -> int:

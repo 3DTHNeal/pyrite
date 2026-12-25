@@ -85,7 +85,9 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
     turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
-    boards = {row[0]: row[1] for row in conn.execute("SELECT source_key, last_ok FROM source_status WHERE last_ok IS NOT NULL AND last_count > 0")}
+    # The demo's own rows don't say when, so theirs is their last good read.
+    boards = {row[0]: row[1] for row in conn.execute(
+        "SELECT source_key, COALESCE(listed_at, CASE WHEN last_count > 0 THEN last_ok END) AS at FROM source_status WHERE at IS NOT NULL")}
     listed: dict[int, list[tuple[str, str, str]]] = {}
     for row in conn.execute("SELECT job_id, listings.location, listings.workplace, listings.url FROM listings JOIN jobs ON jobs.id = listings.job_id "
                             "WHERE jobs.status IN ('ready', 'needs_fix') AND jobs.applied_at IS NULL AND listings.closed_at IS NULL"):

@@ -23,7 +23,7 @@ from time import monotonic as time_now
 from typing import Any
 
 from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, store, tasks, whyfailed
-from .discover import BOARD_KINDS
+from .discover import unread_boards, watched_status
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
 STATES = (OK, WARN, FAIL, OFF)
@@ -309,22 +309,33 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
     return _found("claude", "Claude calls", OK, f"The last call worked, {_when(_at(rows[0]['ts']), now)}.")
 
 
-def _boards(conn, now: datetime) -> dict[str, Any]:
-    rows = [row for row in conn.execute("SELECT source_key, last_run, last_ok, last_error, tracked_since FROM source_status")
-            if row["source_key"].split(":", 1)[0] in BOARD_KINDS]
+def _boards(conn, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
+    if not cfg:  # A run whose search.toml couldn't be read watches with none, which is no word on the boards.
+        return _found("boards", "Job boards", OFF, "search.toml couldn't be read, so which boards you watch isn't known.", UNCHECKED)
+    rows = [row for row in watched_status(conn, cfg) if row.get("state")]  # Mail's row has none.
+    new = [] if store.IS_EXAMPLE else unread_boards(conn, cfg)
+    count = len(rows) + len(new)
     if not rows:
-        return _found("boards", "Job boards", OFF, "No job boards are watched yet.")
-    since = now - timedelta(days=BOARD_DAYS)
-    week = now - timedelta(days=7)
-    stuck = 0
+        return _found("boards", "Job boards", OFF, "The boards you watch haven't been read yet." if new else "No job boards are watched yet.")
+    since, week = now - timedelta(days=BOARD_DAYS), now - timedelta(days=7)
+    read = stuck = 0
+    idle = len(new)
     for row in rows:
-        tried, last_ok = _at(row["last_run"]), _at(row["last_ok"]) or _at(row["tracked_since"])
-        stuck += bool((row["last_error"] or "").strip()) and tried is not None and tried >= week \
-            and (last_ok is None or last_ok < since)
-    if not stuck:
-        return _found("boards", "Job boards", OK, f"All {len(rows)} read in the last {BOARD_DAYS} days.")
-    detail = f"{stuck} of {len(rows)} job boards haven't been read for {BOARD_DAYS} days. The Sources tab says why."
-    return _found("boards", "Job boards", FAIL if stuck == len(rows) else WARN, detail, "unread")
+        tried, last_ok = _at(row["last_run"]), _at(row["last_ok"])
+        if last_ok is not None and last_ok >= since:
+            read += 1
+        elif row["state"] != "failing" or tried is None or tried < week:
+            idle += 1
+        elif last_ok is not None or (first := _at(row["tracked_since"])) is None or first < since:
+            stuck += 1  # One first read lately that has given no posting's text yet has a day or two, as any other.
+    if stuck:
+        detail = f"{stuck} of {count} job boards haven't been read for {BOARD_DAYS} days. The Sources tab says why."
+        return _found("boards", "Job boards", FAIL if stuck == len(rows) else WARN, detail, "unread")
+    if not read:  # Nothing to judge by, as with no calls to Claude.
+        return _found("boards", "Job boards", OFF, f"No job board has been read in the last {BOARD_DAYS} days"
+                      f"{', or tried' if idle == count else ''}.", UNCHECKED)
+    return _found("boards", "Job boards", OK, f"{'All' if read == count else f'{read} of'} {count} read in the last {BOARD_DAYS} days."
+                  + (f" {idle} not tried in that time." if idle else ""))
 
 
 def _mail(conn, cfg: dict[str, Any], now: datetime, paused: dict[str, Any] | None) -> dict[str, Any]:
@@ -404,7 +415,7 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
         "run": lambda: _run(conn, "run", now, own, paused),
         "jobs": lambda: _on_a_job(conn, now),
         "claude": lambda: _claude(conn, now),
-        "boards": lambda: _boards(conn, now),
+        "boards": lambda: _boards(conn, cfg, now),
         "mail": lambda: _mail(conn, cfg, now, paused),
         "backup": lambda: _backup(root, now, paused, cfg),
         "disk": lambda: _disk(root),

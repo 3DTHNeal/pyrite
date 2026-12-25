@@ -2006,8 +2006,9 @@ function renderSources() {
   const failing = rows.filter((r) => r.last_error).length;
   const unread = rows.filter((r) => r.unread).length;
   const read = rows.length - unread;
+  const quiet = rows.filter((r) => r.state === "quiet").length;
   $("source-summary").textContent = read
-    ? `${read - failing} of ${read} sources working${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
+    ? `${read - failing} of ${read} sources working${quiet ? `, ${quiet} of them listing nothing` : ""}${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
     : rows.length ? `${plural(unread, "board")} not read yet. The next board check reads ${unread === 1 ? "it" : "them"}.`
     : "The boards haven't been checked yet.";
   // How many of a board's postings your filters leave out, and why. A board that's all left out is said in plain
@@ -2022,16 +2023,18 @@ function renderSources() {
     h("thead", {}, h("tr", {}, ["State", "Company", "Source", "Postings", "Last good read"].map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, r.unread ? h("span", { class: "pill" }, "Not read yet")
-        : h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
+        : h("span", { class: `pill ${r.last_error ? "bad" : r.state === "quiet" ? "warn" : r.state === "empty" ? "" : "good"}` }, r.state_said || (r.last_error ? "Failing" : "Working"))),
       h("td", {}, r.company),
       h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
         // Said in the same words as the status line and Companies to watch, which for a connection that failed already
         // hold what to check, so its hint isn't added below.
         r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.about ? h("p", { class: "source-help" }, r.about) : null,
         r.note ? h("p", { class: "source-help" }, r.note) : null,
         r.gone ? boardGone(r.gone) : null, r.unreachable && r.said === r.last_error ? h("p", { class: "source-help" }, r.unreachable) : null,
-        // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
-        r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
+        // Every failing board is mended where it's watched, but one that lists its postings and gives none of their texts,
+        // which its address is no reason for. Mail's way to its fix is its own help.
+        r.last_error && r.mend_in_companies && !r.gone && !r.about ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, r.unread ? "Not yet" : ago(r.last_ok) || "Never")))));
   if (lookOn) lookSources(rows);
