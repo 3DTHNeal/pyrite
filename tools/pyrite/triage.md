@@ -42,7 +42,7 @@ Reply with one line of JSON and nothing else:
 {"fit": "strong", "reason": "One plain sentence for the candidate on why."}
 ```
 
-`fit` is one of `strong`, `good`, `stretch` or `skip`. Keep the reason to one sentence of at most 40 words: it's shown on a small card, and anything longer is cut off. Say nothing of the candidate that `facts.md` doesn't, and put a lack before what's lacked: "The record has no safety certification, which the job is built around". Pyrite reads the reason against `facts.md` and doesn't show one that names something under "Do not use", claims something under "Unsupported", gives a number neither `facts.md` nor the posting holds, or has a link.
+`fit` is one of `strong`, `good`, `stretch` or `skip`. Keep the reason to one sentence of at most 40 words: it's shown on a small card, and anything longer is cut off. Say nothing of the candidate that `facts.md` doesn't, and put a lack before what's lacked: "The record has no safety certification, which the job is built around".
 
 For a stretch, the candidate has to decide whether to spend the try and what they could honestly say, so add four more keys:
 

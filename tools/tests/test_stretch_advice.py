@@ -4,9 +4,6 @@ fact-bank lines closest to it and whether it's worth the try. Nothing of it is s
 facts.md word for word, an Unsupported line must be one, and Claude's own sentences pass what a draft is held to
 or aren't shown. Why it ranks here marks a keyword you listed that the fact bank doesn't hold, and the Score's
 arithmetic stays as it was."""
-import argparse
-import contextlib
-import io
 import json
 import time
 import unittest
@@ -15,7 +12,7 @@ import unittest.mock as mock
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import checks, cli, daily, demo, pipeline, server, store, stretch
+from pyrite import daily, demo, pipeline, server, store, stretch
 from pyrite import score as scoring
 
 POSTING = ("Staff Safety Firmware Engineer. Lead functional safety work under ISO 26262 on our motor drives. "
@@ -24,18 +21,6 @@ HIL = "Hardware-in-the-loop bench with 212 automated tests, run on every merge"
 UNSUPPORTED = "Safety certification, including ISO 26262"
 GAP = "The record has no ISO 26262 safety certification work, which this posting asks you to lead."
 WORTH = "Worth one try only if the drive work appeals, since the safety work is the core of it."
-
-
-@contextlib.contextmanager
-def rewritten(name, was, now):
-    """A profile file with some of its words changed, for as long as this lasts."""
-    path = store.ROOT / "profile" / name
-    text = path.read_text(encoding="utf-8")
-    path.write_text(text.replace(was, now), encoding="utf-8")
-    try:
-        yield
-    finally:
-        path.write_text(text, encoding="utf-8")
 
 
 def advised(**kw):
@@ -103,119 +88,6 @@ class Judging(Stretch):
         answer = prompt[prompt.index("## Answer"):]
         for said in ('"gap"', '"unsupported"', '"lead_with"', '"worth"', "word for word", "Unsupported", "denies"):
             self.assertIn(said, answer)
-
-
-class Reason(Base):
-    """The reason of any verdict, held to the fact bank as it is now wherever it's shown or repeated (#873)."""
-    LIE = "Your eight years running Kubernetes on AWS and your ISO 26262 certification are what they ask for."
-    TRUE = "Solid firmware match, though the posting requires safety certification experience."
-
-    def judged(self, fit="strong", reason=LIE, **kw):
-        job = self.add(source_id=kw.pop("source_id", "judged"), title="Safety Firmware Engineer", description=POSTING, **kw)
-        pipeline.apply_triage(self.conn, job, fit, reason)
-        self.conn.commit()
-        return job
-
-    def state(self, job):
-        return next(each for each in server.build_state(self.conn, CFG)["jobs"] if each["id"] == job)
-
-    def printed(self, job, *flags):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(cli, "_as_json", return_value=bool(flags)):
-            cli.cmd_job.__wrapped__(argparse.Namespace(id=job, json=bool(flags)), self.conn)
-        return out.getvalue()
-
-    def test_one_that_fails_is_held_back_and_the_verdict_stays(self):
-        job = self.judged()
-        for shown in (self.state(job), server.job_detail(self.conn, job, CFG)):
-            self.assertEqual((shown["fit"], shown["fit_reason"]), ("strong", stretch.REASON_HELD))
-        self.assertEqual(stretch.REASON_HELD, "Claude's reason was held back: it says something your facts don't.")
-        # What Claude wrote is kept as it was.
-        self.assertEqual(store.get_job(self.conn, job)["fit_reason"], self.LIE)
-
-    def test_nothing_the_page_or_the_command_line_says_repeats_it(self):
-        shortlisted, skipped = self.judged(score=20), self.judged("skip", source_id="skipped")
-        ready = self.judged(source_id="ready", company="Quillmesh")
-        self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (ready,))
-        self.conn.commit()
-        said = [json.dumps(server.build_state(self.conn, CFG))]
-        for job in (shortlisted, skipped, ready):
-            said += [json.dumps(server.job_detail(self.conn, job, CFG)), self.printed(job), self.printed(job, "--json")]
-        for text in said:
-            self.assertNotIn("26262 certification", text)
-            self.assertIn("reason was held back", text)
-        self.assertEqual(self.state(skipped)["closing_note"], f"Triage: {stretch.REASON_HELD}")
-        lines = [event["detail"] for event in server.job_detail(self.conn, shortlisted, CFG)["events"]]
-        self.assertIn(f"Triage strong: {stretch.REASON_HELD}", lines)
-
-    def test_the_field_report_doesnt_repeat_it(self):
-        job = self.judged()
-        self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (job,))
-        self.conn.commit()
-        with mock.patch.object(daily.recheck, "before_a_run"):
-            report = daily.run(self.conn, CFG, claude="claude")
-        self.assertIn(f"first. {stretch.REASON_HELD}", report.replace(", a draft from an earlier run that is still waiting", ""))
-        self.assertNotIn("26262", report)
-
-    def test_a_report_from_before_reasons_were_checked_is_held_to_it_too(self):
-        job = self.judged()
-        text = f"Send Acme first. {self.LIE}"
-        daily.save_briefing(self.conn, text, {}, job, failed={"line": "The run failed.", "detail": text})
-        briefing = server.build_state(self.conn, CFG)["briefing"]
-        self.assertEqual(briefing["body"], f"Send Acme first. {stretch.REASON_HELD}")
-        self.assertNotIn("26262", json.dumps(briefing))
-
-    def test_what_a_reason_may_say(self):
-        cases = {
-            self.TRUE: True,
-            "The record has no ISO 26262 work, which the posting asks for.": True,
-            "A backend role in Go and Kubernetes, neither of which is in your record.": True,
-            "Your 212 automated tests are what they ask for.": True,
-            "Half of the job is firmware, 22 miles from home, though it has been up for 120 days.": True,
-            self.LIE: False,
-            "You led safety certification on two drives.": False,
-            "You managed 45 engineers, which is what they want.": False,  # A number from nowhere.
-            "The posting wants what the Bluebird team built.": False,  # Under Do not use, though it's the posting's clause.
-            "See https://example.com for why.": False,
-            "# You led safety certification on two drives.": False,
-        }
-        for number, (reason, shown) in enumerate(cases.items()):
-            with self.subTest(reason):
-                job = self.judged(reason=reason, source_id=str(number))
-                self.assertEqual(self.state(job)["fit_reason"], reason if shown else stretch.REASON_HELD)
-
-    def test_a_line_under_unsupported_counts_with_no_pattern_for_it(self):
-        cfg = {**CFG, "guard": {**CFG["guard"], "unsupported": []}}
-        job = self.judged(reason="You led safety certification on two drives.")
-        self.assertEqual(stretch.Reasons(cfg).of(store.get_job(self.conn, job)), stretch.REASON_HELD)
-
-    def test_a_note_of_your_own_is_left_alone(self):
-        job = self.judged(reason=self.TRUE)
-        store.set_status(self.conn, job, "passed", "I'd need ISO 26262 certification.")
-        self.conn.commit()
-        self.assertEqual(self.state(job)["closing_note"], "I'd need ISO 26262 certification.")
-
-    def test_its_held_to_the_fact_bank_as_it_is_now(self):
-        job = self.judged(reason="You cut boot time from 42 s to 9 s.")
-        self.assertNotEqual(self.state(job)["fit_reason"], stretch.REASON_HELD)
-        with rewritten("facts.md", "from 42 s", "a lot, from a minute"), rewritten("resume.md", "from 42 s", "a lot, from a minute"):
-            self.assertEqual(self.state(job)["fit_reason"], stretch.REASON_HELD)
-        self.assertNotEqual(self.state(job)["fit_reason"], stretch.REASON_HELD)
-
-    def test_a_source_that_cant_be_read_vouches_for_nothing(self):
-        job = store.get_job(self.conn, self.judged(reason=self.TRUE))
-        with mock.patch.object(checks, "_read_sources", side_effect=store.UnreadableFile("facts.md can't be read")):
-            self.assertEqual(stretch.Reasons(CFG).of(job), stretch.REASON_HELD)
-
-    def test_the_next_look_at_the_page_checks_nothing_again(self):
-        for number in range(3):
-            self.judged(source_id=str(number), reason=f"{self.TRUE}{' Yes.' * number}")
-        self.state(1)
-        with mock.patch.object(stretch.Reasons, "_passes", side_effect=AssertionError("checked again")):
-            self.state(1)
-            # Nor does a line added to the fact bank, but for a reason with a number in it that the rules alone don't clear.
-            with rewritten("facts.md", "- Hired 4 engineers", "- Read 3 datasheets\n- Hired 4 engineers"):
-                self.state(1)
 
 
 class Checked(Stretch):

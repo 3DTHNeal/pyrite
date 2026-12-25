@@ -289,11 +289,10 @@ def _stale_sign_off(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
 
 
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
-            context: signals.Context | None = None, said: stretch.Reasons | None = None) -> dict[str, Any]:
+            context: signals.Context | None = None) -> dict[str, Any]:
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
-    without it, those two are left out. `said` reads what the verdicts said, one for all of a page's jobs."""
+    without it, those two are left out."""
     job = job_dict(row, include_description)
-    job["fit_reason"] = (said or stretch.Reasons(cfg)).of(row)
     job["days_since_applied"] = quiet_days_since(job["applied_at"])
     job["days_in_status"] = quiet_days_since(job["status_changed_at"])
     job["follow_up_due"] = bool(job["next_action_date"] and job["next_action_date"] <= today)
@@ -1044,20 +1043,6 @@ def _report_part(briefing: dict[str, Any], part: str) -> dict[str, Any] | None:
     return found if isinstance(found, dict) and found.get("line") else None
 
 
-def _report_reasons(briefing: dict[str, Any], rows: list[Any], said: stretch.Reasons) -> dict[str, Any]:
-    """The field report with the reason it gives for the draft to send first held to your facts as they are now. One kept
-    from before reasons were has it as it was written, in its text and in a failed run's detail (#873)."""
-    try:
-        first = (json.loads(briefing.get("named") or "null") or {}).get("first")
-    except (ValueError, AttributeError):
-        return briefing
-    for row in rows:
-        if row["id"] == first and row["fit_reason"] and (shown := said.of(row)) != row["fit_reason"]:
-            briefing["body"] = briefing["body"].replace(row["fit_reason"], shown)
-            briefing["named"] = briefing["named"].replace(json.dumps(row["fit_reason"])[1:-1], json.dumps(shown)[1:-1])
-    return briefing
-
-
 def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
     """Say how far the field report is out of date. It names jobs as they stood when it was written, so `since` counts
     what you've applied to and passed on since; a pass you undid or reopened doesn't count, since the job is where the
@@ -1157,10 +1142,10 @@ def _is_short(row, whole: set[int]) -> bool:
             and not any(row[at] for at in ("applied_at", "response_at", "interview_at", "offer_at")))
 
 
-def _short_row(row, closing: dict[int, str], said: stretch.Reasons) -> dict[str, Any]:
+def _short_row(row, closing: dict[int, str]) -> dict[str, Any]:
     columns = row.keys()
-    note = said.line(row, closing.get(row["id"])) or (said.of(row) if row["status"] == "passed" else "")
-    return {"short": True, **{key: row[key] for key in SHORT_ROW if key in columns}, "closing_note": note}
+    said = closing.get(row["id"]) or (row["fit_reason"] if row["status"] == "passed" else "") or ""
+    return {"short": True, **{key: row[key] for key in SHORT_ROW if key in columns}, "closing_note": said}
 
 
 @nearby.one_look()
@@ -1174,10 +1159,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
     closing = _closing_notes(conn)
     whole = {*replies, *booked}
-    said = stretch.Reasons(cfg)
-    jobs = [_short_row(r, closing, said) if _is_short(r, whole) else _enrich(r, cfg, today, swept_at=swept_at, context=context, said=said)
-            for r in rows]
-    closing = {r["id"]: said.line(r, closing[r["id"]]) for r in rows if r["id"] in closing}
+    jobs = [_short_row(r, closing) if _is_short(r, whole) else _enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
     # Every job but the closed ones never sent, which have only what SHORT_ROW lists.
     live = [job for job in jobs if not job.get("short")]
     noted, unclear = outreach.states(conn), store.unclear_verdicts(conn)
@@ -1309,7 +1291,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     if filtered := sum(bool(j["left_out"]) for j in jobs):
         closed.append({"label": "left out by your filters", "count": filtered})
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
-    briefing = _report_reasons(dict(brief), rows, said) if brief else None
+    briefing = dict(brief) if brief else None
     # The boards search.toml watches now, and the inbox, as `pyrite queue` and the briefing report them.
     source_rows = discover.watched_status(conn, cfg, demo=IS_EXAMPLE)
     # How many of each board's postings the filters leave out, and why in words, in place of the JSON it's kept as.
@@ -1544,9 +1526,8 @@ STATE = SharedState(_state_now)
 def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     keepdraft.mend(conn, job_id)  # Before it's read: a run that was killed may have left the draft half written (#779).
     last_run = last_full_sweep(conn)
-    row, reasons = get_job(conn, job_id), stretch.Reasons(cfg)
-    job = _enrich(row, cfg, date.today().isoformat(), include_description=True,
-                  swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()), said=reasons)
+    job = _enrich(get_job(conn, job_id), cfg, date.today().isoformat(), include_description=True,
+                  swept_at=last_run["started_at"] if last_run else None, context=signals.context(conn, cfg, date.today()))
     _attach_runs(job, _replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn),
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY),
@@ -1637,7 +1618,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_prep"] = prep.preppable(job["status"], bool(job["rounds"]))
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
     # Each with what it was in words, for the panel's timeline.
-    job["events"] = [{**dict(r), "detail": reasons.line(row, r["detail"]), "label": words.event_name(r["kind"])} for r in conn.execute(
+    job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
         f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
         "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
