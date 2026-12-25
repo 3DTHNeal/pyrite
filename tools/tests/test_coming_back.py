@@ -649,6 +649,78 @@ class DroppedForItsWording(Boards):
         self.assertEqual(self.sweep()[1], [])
 
 
+class AWorkplaceReadByOlderRules(Boards):
+    """#763: "Remote; not hybrid" was stored as hybrid, and a board check never looks again at the workplace of a listing it knows."""
+
+    def older(self, *listed, cfg=SETTINGS):
+        """The jobs on a board as an older version left them, each hybrid."""
+        self.check(*(dataclasses.replace(posting, workplace="hybrid") for posting in listed), cfg=cfg)
+        self.conn.execute("UPDATE source_status SET workplaces_read = NULL")
+        self.conn.commit()
+
+    def says(self, workplace, **more):
+        return dataclasses.replace(self.posting(**more), workplace=workplace)
+
+    def workplaces(self, job_id=1):
+        return (self.job(job_id)["workplace"], self.conn.execute("SELECT workplace FROM listings WHERE job_id = ?", (job_id,)).fetchone()[0])
+
+    def test_one_left_out_for_it_comes_back(self):
+        taken = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}}
+        self.older(self.posting(location=FAR), cfg=taken)
+        self.assertEqual(self.workplaces(), ("hybrid", "hybrid"))
+        discover.rescore(self.conn, SETTINGS)
+        self.assertEqual(self.job()["left_out"], "location")
+        self.check(self.says("Remote; not hybrid", location=FAR))
+        self.assertEqual(self.workplaces(), ("remote", "remote"))
+        self.assertEqual((self.job()["left_out"], self.job()["location_kind"]), (None, "remote"))
+
+    def test_so_does_the_kind_of_place_of_a_draft_and_nothing_of_one_you_sent(self):
+        taken = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}}
+        listed = [{"sid": str(at), "location": FAR, "title": f"{TITLE} {team}", "text": f"{TEXT} {team}"} for at, team in enumerate(("Radar", "Sonar"), 1)]
+        self.older(*(self.posting(**one) for one in listed), cfg=taken)
+        for job, status in ((1, "ready"), (2, "applied")):
+            store.set_status(self.conn, job, status)
+        had = [self.job(job)["score"] for job in (1, 2)]
+        self.check(*(self.says("Remote; not hybrid", **one) for one in listed), cfg=SETTINGS)
+        self.assertEqual([(*self.workplaces(job), self.job(job)["location_kind"], self.job(job)["status"]) for job in (1, 2)],
+                         [("remote", "remote", "remote", "ready"), ("hybrid", "remote", "local", "applied")])
+        self.assertEqual([self.job(job)["score"] for job in (1, 2)], had)
+
+    def test_a_board_that_says_nothing_or_the_same_changes_nothing(self):
+        for says in ("", "Hybrid", "Flexible"):
+            with self.subTest(says=says):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.older(self.posting())
+                self.check(self.says(says))
+                self.assertEqual({tuple(row) for row in self.conn.execute("SELECT workplace, (SELECT workplace FROM listings) FROM jobs")},
+                                 {("hybrid", "hybrid")})
+
+    def test_each_board_is_read_so_once_and_a_failed_read_is_none(self):
+        self.older(self.posting())
+        self.check(TimeoutError("timed out"))
+        self.assertEqual(self.workplaces(), ("hybrid", "hybrid"))
+        for says in ("Remote; not hybrid", "On-site"):
+            self.check(self.says(says))
+            self.assertEqual(self.workplaces(), ("remote", "remote"))
+
+    def test_one_you_added_keeps_the_workplace_you_gave_it(self):
+        job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, location=HOME)
+        had = self.job(job)["workplace"]
+        self.older(self.posting())
+        self.assertEqual(self.job(job)["source_key"], "lever:acme")
+        self.check(self.says("Remote; not hybrid"))
+        self.assertEqual(self.workplaces(job), (had, "remote"))
+
+    def test_with_scoring_put_off_it_keeps_its_score_until_the_next_check(self):
+        self.older(self.posting(location=FAR), cfg={**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}})
+        had = self.job()["score"]
+        with mock.patch.object(discover, "copy_first", side_effect=OSError(28, "No space left on device", "pyrite.db")):
+            self.check(self.says("Remote; not hybrid", location=FAR), cfg=FEWER)
+        self.assertEqual((self.workplaces()[0], self.job()["score"], self.job()["location_kind"]), ("remote", had, "local"))
+        self.check(self.says("Remote; not hybrid", location=FAR), cfg=FEWER)
+        self.assertEqual((self.job()["left_out"], self.job()["location_kind"]), (None, "remote"))
+
+
 class CountsAndSuburbs(Boards):
     def test_a_repost_that_could_not_be_saved_is_not_counted(self):
         self.check(self.posting())

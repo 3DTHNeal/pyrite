@@ -11,3 +11,4 @@
 - After an update, a board check says how many scores changed, not how many prospects there are, and says nothing when none did (#911).
 - A board check that couldn't copy the database before scoring your prospects again says so, and why, in its summary, and leaves every score as it was, with nothing left out (#906).
 - A repost that couldn't be saved is no longer counted in a check's summary.
+- A job stored as hybrid because its board says "Remote; not hybrid" is read as remote from the first board check after you update, and one left out for that comes back.

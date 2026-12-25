@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS source_status (
     left_out TEXT,
     listed_at TEXT,
     empty_since TEXT,
-    missed TEXT
+    missed TEXT,
+    workplaces_read TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
@@ -1246,10 +1247,11 @@ def _add_board_record(conn) -> None:
     """What came of reading a board, past whether it answered: when it last listed a posting, the first check since then to
     find it listing none, and the postings that fit it couldn't read (discover._missed). A board read before these were
     kept listed something last at its last good read, or, where that found none, when one of its postings was last seen.
+    When its listings' workplaces were read by today's rules, which no board's are yet (discover._read_workplaces_again).
     The closing date a job's own board gives, for a board that has one. The day the step ran (_keep_weeks_counted). And
     each company's key as it's worked out now (_rekey_companies)."""
     for table, column in (("source_status", "listed_at"), ("source_status", "empty_since"), ("source_status", "missed"),
-                          ("jobs", "board_closes_on")):
+                          ("source_status", "workplaces_read"), ("jobs", "board_closes_on")):
         if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     conn.execute("UPDATE source_status SET listed_at = COALESCE(CASE WHEN last_count > 0 THEN last_ok END, "

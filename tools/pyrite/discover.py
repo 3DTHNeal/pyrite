@@ -1420,7 +1420,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     count = len(result["seen"])
     stats["postings"] += count
     # The first look at a board has no history, so duplicates it finds there can't be called reposts.
-    tracked = conn.execute("SELECT tracked_since FROM source_status WHERE source_key = ?", (key,)).fetchone()
+    tracked = conn.execute("SELECT tracked_since, workplaces_read FROM source_status WHERE source_key = ?", (key,)).fetchone()
     baseline = not (tracked and tracked["tracked_since"])
     # A board that lists postings and has never given one text of those that fit can't give you a job, so it's failing (#758).
     # What it lists is still taken in below: which jobs are up, and which came down.
@@ -1447,6 +1447,9 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     conn.executemany("UPDATE listings SET url = NULL WHERE source_key = ? AND source_id = ?", [(key, path) for path in result.get("moved", [])])
     conn.executemany("UPDATE listings SET url = ?, workplace = COALESCE(workplace, ?) WHERE source_key = ? AND source_id = ? AND url IS NULL",
                      [(*link, key, source_id) for source_id, link in result.get("links", {}).items()])
+    if not (tracked and tracked["workplaces_read"]):
+        _read_workplaces_again(conn, key, result.get("links", {}), cfg, "rescore_put_off" in stats)
+        conn.execute("UPDATE source_status SET workplaces_read = ? WHERE source_key = ?", (ts, key))
     _note_redates(conn, result, cfg, ts, stats)
 
     lost: dict[str, tuple[str, Exception]] = {}
@@ -1485,6 +1488,30 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     elif result.get("nothing"):
         conn.execute("UPDATE source_status SET empty_since = COALESCE(empty_since, ?) WHERE source_key = ?", (ts, key))
     conn.commit()
+
+
+def _read_workplaces_again(conn, key: str, links: dict[str, tuple[str, str]], cfg: dict[str, Any], put_off: bool) -> None:
+    """Give each listing a board has now the workplace it says, once for a board, since older rules read "Remote; not hybrid"
+    as hybrid and a listing already known isn't read again (#763). A job you haven't sent has its listing's, and a prospect
+    is judged with it, unless this check has `put_off` scoring them: then the rescore that waits does it. One you added
+    keeps the workplace you gave it."""
+    stored = {row["source_id"]: row["workplace"] or "" for row in conn.execute("SELECT source_id, workplace FROM listings WHERE source_key = ?", (key,))}
+    for source_id, (_, said) in links.items():
+        kind = scoring.workplace_kind(said)
+        if source_id not in stored or not kind or kind == scoring.workplace_kind(stored[source_id]):
+            continue
+        conn.execute("UPDATE listings SET workplace = ? WHERE source_key = ? AND source_id = ?", (kind, key, source_id))
+        job = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND applied_at IS NULL "
+                           f"AND status IN ({','.join('?' * len(NOT_SENT))}, 'passed')", (key, source_id, *NOT_SENT)).fetchone()
+        if not job or _yours(conn, job):
+            continue
+        conn.execute("UPDATE jobs SET workplace = ? WHERE id = ?", (kind, job["id"]))
+        there = get_job(conn, job["id"])
+        if job["status"] == "new" or job["left_out"]:
+            if not put_off:
+                _apply(conn, there, *_judgement(there, cfg))
+        elif job["status"] != "passed":
+            conn.execute("UPDATE jobs SET location_kind = ? WHERE id = ?", (judge(there, cfg)[0].location_kind or scoring.ELSEWHERE, job["id"]))
 
 
 def _left_out_of(conn, key: str, seen, ts: str) -> dict[str, int]:

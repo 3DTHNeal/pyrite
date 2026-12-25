@@ -136,7 +136,7 @@ class BroughtUpToDate(Database):
                 self.assertEqual({row["source_key"]: row["listed_at"] and row["listed_at"][:10] for row in conn.execute("SELECT * FROM source_status")},
                                  {"lever:lists": "2026-12-04", "lever:listed": "2026-12-01", "lever:left-out": "2026-11-20",
                                   "lever:never": None, "inbox:imap": None})
-                self.assertEqual({(row["empty_since"], row["missed"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None)})
+                self.assertEqual({(row["empty_since"], row["missed"], row["workplaces_read"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None, None)})
                 self.assertEqual({row["board_closes_on"] for row in conn.execute("SELECT board_closes_on FROM jobs")}, {None})
 
     def test_what_you_said_of_a_company_keeps_to_its_name_however_often_the_step_runs(self):
