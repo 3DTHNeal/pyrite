@@ -35,7 +35,7 @@ A run that can touch files has no web access, and a run with web access touches 
 
 1. Finds Claude Code (`find_claude()` in [`claude_code.py`](../tools/pyrite/claude_code.py)) and sets a deadline `TIME_LIMIT_MINUTES` (120) minutes away, which the judging and writing steps check.
 2. Passes on any posting whose firm deadline has gone by (`discover.settle_expired()`).
-3. Asks `pipeline.queue()` for the postings to judge: your picks first, then postings you added, then those closing within `decide_days`, then the best in your area, up to half the places, then the rest by rank, up to `triage_per_day`. A posting that pays too little isn't judged unless you picked or added it, and one that hits one of your dealbreakers unless you picked it.
+3. Asks `pipeline.queue()` for the postings to judge: your picks first, then postings you added, then those closing within `decide_days`, then the best in your area, up to half the places, then the one or two best-scoring outside it, then the rest by rank, up to `triage_per_day`. A posting that pays too little isn't judged unless you picked or added it, and one that hits one of your dealbreakers unless you picked it.
 4. If `research` is on under `[skills]`, has a web run date any young skills the postings ask years of (`_research_skills()`), then queues again. A failed lookup costs only itself.
 5. Reads what came back from your earlier applications once, with `outcomes.prompt_section()`.
 6. Judges each posting in turn (`judge()`), saying "Judging posting 3 of 12: …" on the dashboard before each.

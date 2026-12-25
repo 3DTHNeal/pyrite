@@ -123,6 +123,38 @@ def near_places(cfg: dict[str, Any], places: int) -> int:
     return places // 2 if signals.near_points(cfg) else 0
 
 
+# The most places a day kept for judging jobs outside your area: enough that a really good one is found within days, and
+# few enough that it costs the ones near home little.
+FAR_PLACES = 2
+
+
+def far_places(places: int) -> int:
+    """How many of a run's `places` for judging go to jobs outside your area while any wait (#848)."""
+    return min(FAR_PLACES, places // 3)
+
+
+def _near(job: dict[str, Any]) -> bool:
+    return job["location_kind"] == "local"
+
+
+def _far(job: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    """Whether a job is one you'd have to move for, so its deadline gains it less. Not with `near_points` at 0, where being
+    near home counts for nothing."""
+    return job["location_kind"] == score.ELSEWHERE and signals.near_points(cfg) > 0
+
+
+def _far_deadlines(line: list[dict[str, Any]], cfg: dict[str, Any], group: Callable[[dict[str, Any]], Any] = lambda job: None) -> list[dict[str, Any]]:
+    """The line with each job outside your area that closes soon moved ahead of the ones that aren't in your area, back to the
+    last that is: a deadline says when to go for a job, not that it's worth a move (#848). None leaves its `group`."""
+    keyed, stretch, last = [], 0, None
+    for at, job in enumerate(line):
+        near, now = _near(job), group(job)
+        stretch += bool(near or now != last)
+        last = now
+        keyed.append((stretch, not near, not (_far(job, cfg) and job["decide_soon"]), at, job))
+    return [job for *_, job in sorted(keyed, key=lambda key: key[:-1])]
+
+
 def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]:
     """The postings a run judges, in order, from jobs ranked as queue() ranks them: your picks, then postings you added,
     then near deadlines, then the best ones in your area, up to half the run's places, then the rest by priority. Points
@@ -130,16 +162,29 @@ def judging_line(jobs, cfg: dict[str, Any], places: int) -> list[dict[str, Any]]
     least they get, never the most: more of them can come in by priority, and places they don't need go to the rest.
     The kept ones come straight after the first, so a run cut short still reaches them. Those that local postings leave go
     to ones naming only your town, with no state, which earn no points and would wait behind every remote one. With
-    `near_points` at 0, none is kept."""
-    line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))
-    first = [job for job in line if _yours(job) or job["decide_soon"]]
-    rest = [job for job in line if not (_yours(job) or job["decide_soon"])]
+    `near_points` at 0, none is kept.
+
+    A job outside your area goes first for its deadline only among others outside it (_far_deadlines), and the one or two
+    with the best scores are judged each day while any wait, whatever their priority, which falls as they age. They take
+    the places of the last jobs that aren't in your area, or with none, of the last ones past the share kept (#848)."""
+    jobs = list(jobs)
+    ahead = {job["id"]: bool(_yours(job) or (job["decide_soon"] and not _far(job, cfg))) for job in jobs}
+    line = sorted(jobs, key=lambda j: (-j["priority"], not j.get("added"), not ahead[j["id"]], -j["rank"]))
+    first = [job for job in line if ahead[job["id"]]]
+    rest = _far_deadlines([job for job in line if not ahead[job["id"]]], cfg)
     share = near_places(cfg, places)
     kept = [job for job in rest if job["location_kind"] == "local"][:share]
     if len(kept) < share:
         kept += itertools.islice((job for job in rest if job["your_town"]), share - len(kept))
     held = {job["id"] for job in kept}
-    return [*first, *kept, *(job for job in rest if job["id"] not in held)][:places]
+    others = [job for job in rest if job["id"] not in held][:max(0, places - len(first) - len(kept))]
+    best = sorted((job for job in rest if job["location_kind"] == score.ELSEWHERE), key=lambda j: (-j["score"], -j["rank"]))
+    far = best[:min(far_places(places), len(others))]
+    held = {job["id"] for job in far}
+    left = [job for job in others if job["id"] not in held]
+    spare = len(left) + len(far) - len(others)  # As many of the far ones as priority alone wouldn't have brought in.
+    out = {job["id"] for job in [*filter(_near, left), *itertools.filterfalse(_near, left)][len(left) - spare:]}
+    return [*first, *kept, *far, *(job for job in left if job["id"] not in out)][:places]
 
 
 def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
@@ -197,7 +242,7 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
                 unchecked: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits
-    before good, then the best of the rest, and after all of those the ones written_last() names, in the same order among
+    before good, then the best of the rest, with a far one's deadline moving it only past others outside your area (#848), and after all of those the ones written_last() names, in the same order among
     themselves. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
     that still holds an edit you made by hand, which a run would write over (#569); "build", a draft whose documents
@@ -226,9 +271,10 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
             left[job["id"]] = "check"
         else:
             line.append(job)
-    line.sort(key=lambda j: (-j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not j["decide_soon"],
-                             TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
-    return line, left
+    def ahead(j: dict[str, Any]) -> tuple[int, bool, bool, bool]:
+        return -j["priority"], bool(written_last(j, run_cfg)), not j.get("added"), not (j["decide_soon"] and not (_far(j, cfg) and not _yours(j)))
+    line.sort(key=lambda j: (*ahead(j), TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    return _far_deadlines(line, cfg, ahead), left
 
 
 # The fits a draft ready to send goes by, best first. One with no verdict, such as a draft tailored before any run
