@@ -15,3 +15,9 @@
 - **Symptom:** the second review found that a slow site's first few links, or a check that ran out of time, kept the same later links from ever being asked, and that a job on a board no longer watched closed while it was still up there.
 - **Cause:** the links were asked in the same order each time, and only the listings on watched boards were asked.
 - **Rule:** proposed: **Left for next time has to come up next time.** Work cut short by a limit starts somewhere else on the next run, with a test that runs it more than once.
+
+### 2026-12-24 Six more rare faults in the fixes to the second review
+
+- **Symptom:** a third review found a job closed and reopened at every check, once both its listings were said to be gone while both pages still answered, and a doubt about a whole site that never ended.
+- **Cause:** each fix was tested alone, one check long, and not beside the other marks a listing can have.
+- **Rule:** Pre-review sweep: for a state a check sets by itself, run the check several times over each pair of marks, and see that nothing moves after the first.

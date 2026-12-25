@@ -1500,6 +1500,10 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
     ).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
             continue
+        # One closed for a dead page may be another opening's title by now, so its text has to agree, or it has to be recent.
+        if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
+                                              else (row["closed_out_at"] or "") >= _days_ago(LINK_ASKED_AGAIN_DAYS)):
+            continue
         placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
         if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
@@ -1972,8 +1976,9 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
             if any(row["closed_at"] is None and row["source_key"] in watched for row in listings):
                 _follow(conn, get_job(conn, job_id), listings, cfg, watched, started)
             # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last.
-            elif any(row["gone_by"] == store.KEPT and not row["closed_at"] for row in listings):
-                pass  # You put the job back after its page was gone.
+            elif (any(row["gone_by"] == store.KEPT and not row["closed_at"] for row in listings)
+                    and max(row["closed_at"] or "" for row in listings) <= (get_job(conn, job_id)["status_changed_at"] or "")):
+                pass  # You put the job back after its page was gone, and nothing has come down since.
             elif max(row["closed_at"] or "" for row in listings) > max((row["last_seen"] for row in listings if not row["closed_at"]), default=""):
                 _close(conn, get_job(conn, job_id), stats)
             conn.commit()
@@ -2071,17 +2076,16 @@ def _check_links(conn, saved: list[dict[str, Any]], stats: dict[str, Any], start
             others[job["id"]] = rest
         elif own["closed_at"]:
             first += rest  # The one it followed is down, so it's about to follow one of these.
-    # Asked in another order each time, so whatever one check has no time for, or a slow site keeps it from, isn't always the same.
-    first.sort(key=lambda ask: hashlib.sha256(f"{run_id} {ask['url']}".encode(errors="replace")).hexdigest())
+    first.sort(key=lambda ask: _by_chance(run_id, ask["url"]))
     found = _ask_listings(first, deadline)
     more = [ask for asked, answer in found if answer == link.GONE for ask in others.get(asked["job"]["id"], ())]
     found += _ask_listings(more, deadline)
 
-    doubted = _whole_sites(conn, found, urls, saved, deadline)
+    doubted = _whole_sites(found, urls, saved, run_id, deadline)
     if doubted:
         stats["links_doubted"] = sorted({result["company"] for result in saved if result["source_key"] in doubted})
     for asked, answer in found:
-        if answer == link.GONE and asked["key"][0] in doubted:
+        if answer == link.GONE and asked["key"][0] in doubted and _lately_listed(asked):
             continue
         try:
             _take_answer(conn, asked, answer)
@@ -2094,20 +2098,30 @@ def _days_ago(days: float) -> str:
     return (datetime.fromisoformat(now()) - timedelta(days=days)).isoformat(timespec="seconds")
 
 
-def _whole_sites(conn, found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, str], str], saved: list[dict[str, Any]], deadline: float) -> set[str]:
-    """The boards whose every link asked about is dead for what looks like the site's own reasons. One that hasn't been
-    read for longer than a closed job is asked about has closed for good, as far as anyone knows, so its links are taken
-    at their word."""
+def _lately_listed(asked: dict[str, Any]) -> bool:
+    """Whether a listing's board had it lately. One it hasn't had for longer than a closed job is asked about, as on a
+    board that has stayed empty or broken, is gone as far as anyone knows, so its link is taken at its word."""
+    return bool(asked["row"] and asked["row"]["last_seen"] >= _days_ago(LINK_ASKED_AGAIN_DAYS))
+
+
+def _by_chance(run_id: int, url: str) -> str:
+    """What puts links in another order each check, so whatever one has no time for, or a slow site keeps it from, isn't
+    always the same."""
+    return hashlib.sha256(f"{run_id} {url}".encode(errors="replace")).hexdigest()
+
+
+def _whole_sites(found: list[tuple[dict[str, Any], str]], urls: dict[tuple[str, str], str], saved: list[dict[str, Any]],
+                 run_id: int, deadline: float) -> set[str]:
+    """The boards whose every link asked about is dead for what looks like the site's own reasons."""
     answers: dict[str, list[bool]] = {}
     for asked, answer in found:
-        if answer and asked["job"]["status"] != "closed":
+        if answer and asked["job"]["status"] != "closed" and _lately_listed(asked):
             answers.setdefault(asked["key"][0], []).append(answer == link.GONE)
-    since = _days_ago(LINK_ASKED_AGAIN_DAYS)
-    read = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE last_ok >= ?", (since,))} & {
-        result["source_key"] for result in saved if not result.get("live")}  # Workday has just answered for one that's up.
+    read = {result["source_key"] for result in saved if not result.get("live")}  # Workday has just answered for one that's up.
     dead = {key: len(gone) for key, gone in answers.items() if all(gone) and key in read}
     had = {asked["url"] for asked, _ in found} | {asked["board_url"] for asked, _ in found}
-    more = {key: [url for (at, _), url in urls.items() if at == key and url and url not in had][:OTHERS_ASKED] for key in dead}
+    more = {key: sorted((url for (at, _), url in urls.items() if at == key and url and url not in had), key=lambda url: _by_chance(run_id, url))[:OTHERS_ASKED]
+            for key in dead}
     said = _ask_links([url for asked in more.values() for url in asked], deadline + LINK_MINUTES_AGAIN * 60) if dead else {}
     doubted = set()
     for key, count in dead.items():
@@ -2139,8 +2153,11 @@ def _take_answer(conn, asked: dict[str, Any], answer: str) -> None:
         # A closed posting's link often leads to the whole board, so that isn't its page being back unless the board lists it.
         if answer == link.UP or (answer == link.MOVED and asked["seen"]):
             conn.execute(f"UPDATE listings SET gone_by = NULL, closed_at = NULL {at}", listing)
-            _up_again(conn, now_at, now())
-    elif answer == link.UP and row and not asked["follows"]:
+            if asked["follows"]:
+                _up_again(conn, now_at, now())
+            else:
+                _follow_link(conn, now_at, row)
+    elif answer == link.UP and row and not gone_by and not asked["follows"]:
         _follow_link(conn, now_at, row)
 
 

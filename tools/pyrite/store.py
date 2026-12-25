@@ -1596,6 +1596,9 @@ BY_YOU, BY_LINK, KEPT = "you", "link", "kept"
 def _keep_gone(conn, job_id: int) -> None:
     """You put back a job that was closed because its page was gone, so go by that from now on. A posting its board took
     down stays marked down."""
+    # One its board has been read without since has come down there too. Workday's is a search, so not being in it says nothing.
+    conn.execute("UPDATE listings SET gone_by = NULL WHERE job_id = ? AND gone_by IN (?, ?) AND source_key NOT LIKE 'workday:%' AND last_seen < "
+                 "(SELECT last_ok FROM source_status WHERE source_key = listings.source_key)", (job_id, BY_YOU, BY_LINK))
     conn.execute("UPDATE listings SET gone_by = ?, closed_at = NULL WHERE job_id = ? AND gone_by IN (?, ?)", (KEPT, job_id, BY_YOU, BY_LINK))
     if conn.execute("SELECT 1 FROM listings WHERE job_id = ? AND gone_by = ? AND closed_at IS NULL", (job_id, KEPT)).fetchone():
         conn.execute("UPDATE jobs SET posting_closed_at = NULL WHERE id = ?", (job_id,))

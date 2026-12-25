@@ -118,7 +118,7 @@ Some boards go on listing a posting whose page is gone, and no board says anythi
 
 A listing whose page is gone is marked in `listings.gone_by`: `link` when its link said so, `you` after **Posting is gone**, and `kept` once you've put the job back, which holds until the link is found up. Then `_settle()` treats it as down, whatever its board lists: the job follows another listing that's up, or closes. It's back when the link works again, asked for 14 days (`LINK_ASKED_AGAIN_DAYS`) or for as long as a board lists it, or when the board drops the listing for `came_back_after_days` and lists it anew.
 
-When every link asked about on a board is gone, it may be the site that moved or broke. With `WHOLE_SITE` (3) or more, or when a few other postings on that board are gone as well, `_whole_sites()` closes nothing and the check's summary names the employer.
+When every link asked about on a board is gone, it may be the site that moved or broke. With `WHOLE_SITE` (3) or more, or when a few other postings on that board are gone as well, `_whole_sites()` closes nothing and the check's summary names the employer, unless the board hasn't listed those jobs for 14 days either.
 
 ## A dead board shows as failing
 

@@ -182,6 +182,16 @@ class DeadLinks(Checked):
                     self.conn.execute("DELETE FROM jobs")
                     self.links.clear()
 
+    def test_one_its_board_dropped_too_stays_where_you_put_it_back(self):
+        self.check(self.listed(), self.other())
+        self.links["https://x.test/1"] = link.GONE
+        self.check(self.listed(), self.other())
+        self.check(self.other())
+        self.act(self.job()["id"], action="reopen")
+        for _ in range(3):
+            self.check(self.other(), days=2)
+            self.assertEqual(self.job()["status"], "shortlisted")
+
     def test_undo_of_reopen_closes_it_again_and_it_still_comes_back_with_its_page(self):
         job = self.add(source_key="manual", source_id="m", url="https://x.test/m")
         self.links["https://x.test/m"] = link.GONE
@@ -392,6 +402,24 @@ class SlowAndBroken(Checked):
         self.links = {posting.url: link.GONE for posting in postings}
         self.assertEqual((self.check()["links_gone"], self.job("0")["status"]), (0, "new"))
 
+    def test_dead_links_on_a_board_that_stays_empty_are_believed_in_time(self):
+        postings = [self.other(str(n)) for n in range(3)]
+        for at, posting in enumerate(postings):
+            posting.title = f"Staff Embedded Engineer {'ABC'[at]}"
+        self.check(*postings)
+        self.links = {posting.url: link.GONE for posting in postings}
+        self.check(days=3)
+        self.assertEqual(self.job("0")["status"], "new")
+        self.check(days=15)
+        self.assertEqual([self.job(str(n))["status"] for n in range(3)], ["closed"] * 3)
+
+    def test_two_other_dead_pages_do_not_stand_for_the_whole_board_for_good(self):
+        others = [sources.Posting("greenhouse:acme", f"7{n}", "Acme", "Barista", "Madison, WI", "", f"https://x.test/7{n}", "coffee") for n in range(8)]
+        self.links = {"https://x.test/1": link.GONE, "https://x.test/70": link.GONE, "https://x.test/71": link.GONE}
+        for _ in range(12):
+            self.check(self.listed(), *others)
+        self.assertEqual(self.job()["status"], "closed")
+
     def test_another_posting_on_the_board_tells_a_dead_page_from_a_dead_site(self):
         self.check(self.listed())
         other = sources.Posting("greenhouse:acme", "77", "Acme", "Barista", "Madison, WI", "", "https://x.test/77", "coffee")
@@ -501,6 +529,63 @@ class ElsewhereToo(Checked):
         for _ in range(3):
             self.check(self.other(), days=2)
             self.assertEqual((self.one()["status"], self.one()["posting_closed_at"]), ("shortlisted", None))
+
+    def test_saying_both_its_listings_are_gone_settles_it_while_both_pages_still_answer(self):
+        self.both()
+        job = self.one()["id"]
+        self.act(job, action="posting_gone")
+        self.check(self.listed(), self.other())
+        self.assertEqual(self.one()["status"], "ready")
+        self.act(job, action="posting_gone")
+        lines = self.lines(job)
+        for _ in range(3):
+            stats = self.check(self.listed(), self.other())
+            self.assertEqual((self.one()["status"], stats["closed"], stats["links_gone"], self.lines(job)), ("closed", 0, 0, lines))
+
+    def test_a_link_back_up_on_a_board_no_longer_watched_brings_the_job_back_in_one_check(self):
+        self.both()
+        job = self.one()["id"]
+        self.cfg["watch"]["greenhouse"] = {"acme": "Acme"}
+        self.conn.execute("UPDATE jobs SET source_key = 'greenhouse:acme', source_id = '1', url = 'https://x.test/1' WHERE id = ?", (job,))
+        self.links["https://beta.test/b1"] = link.GONE
+        self.conn.execute("UPDATE listings SET gone_by = 'link', closed_at = ? WHERE source_key = 'greenhouse:beta' AND source_id = 'b1'", (store.now(),))
+        self.conn.commit()
+        self.check(self.other())
+        self.assertEqual(self.one()["status"], "closed")
+        self.links["https://beta.test/b1"] = link.UP
+        stats = self.check(self.other(), days=1)
+        self.assertEqual((self.one()["status"], self.one()["url"], stats["closed"], stats["links_gone"]), ("ready", "https://beta.test/b1", 0, 0))
+
+    def test_another_opening_under_an_old_title_is_a_job_of_its_own(self):
+        self.cfg["watch"]["greenhouse"].pop("beta")
+        self.check(self.other())
+        old = self.add(source_key="manual", source_id="m", title="Principal Firmware Engineer", location="Madison, WI", url="https://agg.test/m",
+                       description="firmware for pumps and valves, written in assembly on a night shift", status="ready")
+        self.links["https://agg.test/m"] = link.GONE
+        self.check(self.other())
+        self.check(self.listed(), self.other(), days=400)
+        rows = self.conn.execute("SELECT id, status FROM jobs WHERE title LIKE 'Principal%' ORDER BY id").fetchall()
+        self.assertEqual([row["status"] for row in rows], ["closed", "new"])
+        self.assertEqual(rows[0]["id"], old)
+
+    def test_one_put_back_and_then_found_on_a_board_goes_by_the_board(self):
+        for status in ("shortlisted", "applied"):
+            with self.subTest(status):
+                for table in ("events", "listings", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                self.cfg["watch"]["greenhouse"].pop("beta", None)
+                self.check(self.other())
+                job = self.add(source_key="manual", source_id="m", title="Principal Firmware Engineer", location="Madison, WI",
+                               url="https://agg.test/m", description="firmware embedded c++ python robot hardware")
+                self.links["https://agg.test/m"] = link.GONE
+                self.check(self.other())
+                self.act(job, action="reopen")
+                self.check(self.listed(), self.other())
+                store.set_status(self.conn, job, status)
+                self.conn.commit()
+                self.check(self.other(), days=1)
+                self.assertTrue(self.one()["posting_closed_at"])
+                self.assertEqual(self.one()["status"], "applied" if status == "applied" else "closed")
 
     def test_a_job_closed_for_its_page_is_back_when_its_employer_moves_boards(self):
         self.cfg["watch"]["greenhouse"].pop("beta")
