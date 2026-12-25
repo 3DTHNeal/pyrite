@@ -349,15 +349,21 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None, cfg: dict[
     failed = backup.daily_failed(root)
     if failed:
         return _found("backup", "Backups", WARN, f"The last daily backup failed: {failed}", "failed")
-    made = backup.latest(root)
-    if made is None:
+    made, ahead = backup.latest(root, now), backup.dated_ahead(root, now)
+    dated = datetime.fromisoformat(ahead["at"]) if ahead else None
+    if dated and dated - now <= backup.AHEAD:
+        made, dated = made or dated, None
+    if made is None and dated is None:
         return _found("backup", "Backups", WARN, "There's no backup yet. Back up now, in Profile › Workspace and backup, makes one.", "none")
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
-    if now - made > timedelta(days=days):
+    if made and now - made > timedelta(days=days):
         return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
     second = secondcopy.behind(root, cfg, now)
     if second:
         return _found("backup", "Backups", WARN, second, "second")
+    if ahead and dated:
+        return _found("backup", "Backups", WARN, f"data/backups has a copy dated {dated:%b} {dated.day}, {dated.year}, ahead of this "
+                      f"computer's clock: {ahead['name']}. If the clock is right, back up now, then move that copy to another folder.", "ahead")
     return _found("backup", "Backups", OK, f"The newest is from {_since(made, now)}.")
 
 

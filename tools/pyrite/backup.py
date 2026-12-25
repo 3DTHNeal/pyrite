@@ -4,6 +4,7 @@ data/pyrite.db is everything Pyrite tracks: each job, what happened to it, and t
 check. The profile files can be written again and the documents built again, but the database can't. So the Profile
 tab's Workspace and backup section shows where it is and how it's kept, and can copy it into data/backups.
 """
+import json
 import os
 import re
 import shutil
@@ -25,8 +26,16 @@ KEEP_DAILY = 7
 KEEP_AUTO = 10
 # A copy older than this many days counts as no recent backup.
 FRESH_DAYS = 14
-NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(?:-(daily|auto))?\.db")
+# A copy is named for when it was made, in UTC, with a Z to say so. One from before has no Z and is in local time, which
+# reads hours off once the computer has changed time zone (#799). Both sit in one folder, so they're told apart and sorted
+# by made_at(), never by the text.
+NAME = re.compile(r"pyrite-(?P<at>\d{8}-\d{6}-\d{6})(?P<utc>Z?)(?:-(?P<kind>daily|auto))?\.db")
 STAMP = "%Y%m%d-%H%M%S-%f"
+# A copy dated later than now, give or take a tick of the clock, was made while the clock or the time zone was another. It
+# says nothing of how recent it is, so it counts as older than all the rest.
+TICK = timedelta(seconds=2)
+# How far ahead a copy is dated before it's said to be. A name in local time can be most of a day ahead after a long move.
+AHEAD = timedelta(days=1)
 # A copy is written as <name>.partial and renamed once it's whole. One older than this was left by a copy that was
 # stopped partway, such as by the computer shutting down, and is cleared by the next.
 PARTIAL_HOURS = 1
@@ -35,46 +44,75 @@ WAIT = 30
 # Why the pan's latest daily copy failed, kept until a copy is made, since a pan never fails for it. Beside the
 # database rather than among the copies.
 DAILY_FAILED = Path("data") / "daily-backup-failed.txt"
+# The warnings you allowed (allowed.py), each for a job by its number.
+ALLOWED = Path("data") / "allowed-findings.json"
 
 
 def _folder(root: Path) -> Path:
     return root / FOLDER
 
 
-def copies(root: Path) -> list[dict[str, Any]]:
+def made_at(name: str) -> datetime | None:
+    """When a copy was made, by its name, or None for a name that isn't a copy's."""
+    if match := NAME.fullmatch(name):
+        with suppress(ValueError, OverflowError, OSError):  # Not a date, or one this system can't place.
+            at = datetime.strptime(match["at"], STAMP)
+            return (at.replace(tzinfo=UTC) if match["utc"] else at).astimezone()
+    return None
+
+
+def _is_past(at: datetime, now: datetime | None) -> bool:
+    return at <= (now or datetime.now(UTC)) + TICK
+
+
+def newest_first(found: list[dict[str, Any]], now: datetime | None = None) -> list[dict[str, Any]]:
+    """Copies, as copies() gives them, in order, with any dated ahead of now after the rest."""
+    def when(copy: dict[str, Any]) -> tuple[bool, datetime]:
+        at = datetime.fromisoformat(copy["at"])
+        return _is_past(at, now), at
+    return sorted(found, key=when, reverse=True)
+
+
+def copies(root: Path, now: datetime | None = None) -> list[dict[str, Any]]:
     """The copies in data/backups, newest first, each as {"name", "at", "bytes"}."""
-    return copies_in(_folder(root))
+    return copies_in(_folder(root), now)
 
 
-def copies_in(folder: Path) -> list[dict[str, Any]]:
+def copies_in(folder: Path, now: datetime | None = None) -> list[dict[str, Any]]:
     """The copies in a folder of them, as copies() gives them."""
     if not folder.is_dir():
         return []
     found = []
     for path in folder.iterdir():
-        match = NAME.fullmatch(path.name)
-        if match and path.is_file():
-            at = datetime.strptime(match[1], STAMP).astimezone()
+        at = made_at(path.name)
+        if at and path.is_file():
+            kind = _kind(path.name)
             found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size,
-                          "daily": match[2] == "daily", "auto": match[2] == "auto"})
-    return sorted(found, key=lambda copy: copy["at"], reverse=True)
+                          "daily": kind == "daily", "auto": kind == "auto"})
+    return newest_first(found, now)
 
 
 def _kind(name: str) -> str:
     """Who made a copy, by its name: "" for you, "daily" for the pan's daily one, "auto" for Pyrite before a change."""
     match = NAME.fullmatch(name)
-    return (match[2] or "") if match else ""
+    return (match["kind"] or "") if match else ""
 
 
-def latest(root: Path) -> datetime | None:
-    """When the newest copy in data/backups was made, or None if there isn't one. Reads names only."""
+def latest(root: Path, now: datetime | None = None) -> datetime | None:
+    """When the newest copy in data/backups was made, or None if there isn't one. One dated ahead of now doesn't count.
+    Reads names only."""
     folder = _folder(root)
-    names = sorted(m[1] for m in (NAME.fullmatch(p.name) for p in folder.iterdir()) if m) if folder.is_dir() else []
-    return datetime.strptime(names[-1], STAMP).astimezone() if names else None
+    made = [at for path in folder.iterdir() if (at := made_at(path.name))] if folder.is_dir() else []
+    return max((at for at in made if _is_past(at, now)), default=None)
+
+
+def dated_ahead(root: Path, now: datetime | None = None) -> dict[str, Any] | None:
+    """The copy in data/backups dated furthest ahead of now, or None."""
+    return next((copy for copy in copies(root, now) if not _is_past(datetime.fromisoformat(copy["at"]), now)), None)
 
 
 def is_fresh(root: Path, now: datetime | None = None) -> bool:
-    made = latest(root)
+    made = latest(root, now)
     return made is not None and (now or datetime.now(UTC)) - made < timedelta(days=FRESH_DAYS)
 
 
@@ -164,9 +202,9 @@ def make(root: Path, kind: str = "", spare: str = "", updating: bool = False) ->
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
     clear_unfinished(folder)
-    now = datetime.now()
+    now = datetime.now(UTC)
     suffix = f"-{kind}" if kind else ""
-    while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
+    while (target := folder / f"pyrite-{now.strftime(STAMP)}Z{suffix}.db").exists():
         now += timedelta(microseconds=1)
     partial = target.with_name(target.name + ".partial")
     try:
@@ -194,8 +232,9 @@ def make(root: Path, kind: str = "", spare: str = "", updating: bool = False) ->
     if updating:
         return next(copy for copy in made if copy["name"] == target.name)
     keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
-    alike = [copy["name"] for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
-    for old in given_way(folder, alike, keep):
+    # The one just made is the newest whatever its date says, as where the clock is behind, so it never goes.
+    others = [copy["name"] for copy in made if _kind(copy["name"]) == kind and copy["name"] not in (target.name, spare)]
+    for old in given_way(folder, [target.name, *others], keep):
         for extra in ("", "-wal", "-shm"):
             (folder / (old + extra)).unlink(missing_ok=True)
     return next(copy for copy in made if copy["name"] == target.name)
@@ -207,8 +246,8 @@ DAILY_HOURS = 20
 
 def daily(root: Path, now: datetime | None = None) -> bool:
     """Make a copy if the newest is a day old or there's none, as the pan does. Whether one was made."""
-    made = latest(root)
     moment = (now or datetime.now()).astimezone()
+    made = latest(root, moment)
     if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
         return False
     try:
@@ -309,6 +348,38 @@ def _keep_too(database: Path, aside: Path) -> None:
         os.link(database, aside)
 
 
+def _highest(root: Path) -> int:
+    """The highest number any job here has or had, by the database as it is and the warnings you allowed, which outlast it.
+    Of a database that's gone or damaged, whatever can still be read counts. One that's busy raises, as elsewhere."""
+    asked = ("SELECT MAX(id) FROM jobs", f"SELECT CAST(value AS INTEGER) FROM meta WHERE key = '{store.REMOVED_HIGH}'")
+    numbers: list[Any] = []
+    for sql in asked:
+        try:
+            with closing(sqlite3.connect(f"{(root / 'data' / 'pyrite.db').resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
+                numbers += [row[0] for row in conn.execute(sql)]
+        except sqlite3.Error as err:
+            if _busy(err):
+                raise
+    with suppress(OSError, ValueError):
+        found = json.loads((root / ALLOWED).read_text(encoding="utf-8-sig"))
+        rows = found.get("allowed") if isinstance(found, dict) else None
+        numbers += [row.get("job") for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+    # Past 2**53 is no job's number, but a file or a page that's damaged, and the page couldn't hold it.
+    return max((number for number in numbers if type(number) is int and 0 < number < 2 ** 53), default=0)
+
+
+def _never_reused(chosen: sqlite3.Connection, highest: int) -> None:
+    """Give the chosen copy, in memory, the highest number a job had, so the next job added gets one that's never been used:
+    a warning you allowed, a calendar file or a link may still name the old one (#806)."""
+    if highest <= (chosen.execute("SELECT MAX(id) FROM jobs").fetchone()[0] or 0):
+        return
+    chosen.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")  # As store.SCHEMA has it.
+    had = chosen.execute("SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?", (store.REMOVED_HIGH,)).fetchone()
+    if not had or highest > (had[0] or 0):
+        store.set_meta(chosen, store.REMOVED_HIGH, str(highest))
+    chosen.commit()
+
+
 def restore(root: Path, name: str) -> dict[str, Any]:
     """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first, or
     None where there was none that opens, "set_aside": where a database that wouldn't open went, or ""}.
@@ -325,7 +396,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     if root.resolve() == store.EXAMPLE_ROOT:
         raise ValueError("This is the demo, so there's nothing of yours to put back.")
     if not NAME.fullmatch(name or ""):
-        raise ValueError("Name one of the copies in data/backups, such as pyrite-20261210-071500-000000.db.")
+        raise ValueError("Name one of the copies in data/backups, such as pyrite-20261210-071500-000000Z.db.")
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
@@ -345,6 +416,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
         drafthold.forget(chosen, drafthold.CHECK)
         tasks.end_all(chosen)  # So does one made while a run went, as the one before a board check's rescore is.
         if not database.is_file() or not _is_pyrite_database(database):
+            _never_reused(chosen, _highest(root))
             return {"restored": name, "saved_first": None, "set_aside": _swap_in(database, chosen)}
         with closing(store.connect(database, newer_ok=True)) as conn, tasks.recheck_aside(conn):  # Newer, as in _put_back.
             return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
@@ -404,6 +476,8 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
         # The first page is written, and not yet seen by anything else, so the database is held from here. A Pyrite
         # database has more than one page, so this is always before the last.
         going_now()
+        if _highest(root) > highest:
+            raise ValueError("A job was added just as the copy was being put back, so nothing was put back. Try again.")
         saved.update(make(root, "auto", spare=name))
 
     if not wal:
@@ -413,6 +487,8 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
             counted.append(_change_counter(database))
             saved.update(make(root, "auto", spare=name))
             going_now()
+    highest = _highest(root)
+    _never_reused(chosen, highest)
     try:
         with closing(sqlite3.connect(database, timeout=WAIT)) as target:
             chosen.backup(target, pages=1, progress=held)
