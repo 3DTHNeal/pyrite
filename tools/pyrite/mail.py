@@ -521,7 +521,8 @@ def settled(items: list[Item], messages: dict[str, dict[str, Any]], texts: dict[
         gmail = _from_gmail(own)
         if number not in listed and gmail and not NOT_RECEIVED & set(_strings(own.get("labelIds"))):
             found.append(dataclasses.replace(gmail, unread=True))
-    return [dataclasses.replace(item, body=texts.get(item.message_id, item.body), unread=item.unread or item.message_id in refused)
+    return [dataclasses.replace(item, unread=item.unread or item.message_id in refused, body=item.body if (text := texts.get(item.message_id)) is None
+                                else mailtext.body_text(text[:MAX_TEXT * 4], limit=MAX_TEXT, subject=item.subject, colleague=inbox.colleague(item.address)))
             for item in found]
 
 
@@ -584,7 +585,7 @@ def read_texts(reads: list[tuple[dict[str, Any], str]]) -> tuple[dict[str, str],
             continue
         text = next((value for key, value in message.items() if TEXT_KEY.match(key) and isinstance(value, str)), None)
         if text is not None:
-            texts[number] = mailtext.body_text(text[:MAX_TEXT * 4], limit=MAX_TEXT)
+            texts[number] = text
     return texts, refused - set(texts) - {""}
 
 

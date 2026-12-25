@@ -166,7 +166,7 @@ class Message:
 
     @property
     def text(self) -> str:
-        return f"{self.snippet}\n{self.body}".strip()
+        return f"{mailtext.FORWARD_MARK.split(self.snippet, maxsplit=1)[0]}\n{self.body}".strip()
 
     def mark(self) -> str:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
@@ -478,9 +478,21 @@ def read_messages(client, uids: list[bytes], own_address: str) -> list[Message]:
     return messages
 
 
-def text_of(raw: bytes) -> str:
-    """The plain text of a raw message, or its HTML made plain where it has no plain part. "" when neither can be read,
-    as with one cut off in the middle of its encoding."""
+def colleague(sender: str, own: str = "") -> Callable[[str], bool]:
+    """Whether whoever wrote a message `sender` forwards is on the sender's side: the sender, or someone at the same
+    company's domain. `own` is the mailbox's address, which never is. Anyone may have an address at a free mail domain or
+    a hiring system's, so there only the sender's own counts."""
+    domain = sender.rpartition("@")[2]
+    shared = free_mail(domain) or _within(domain, ATS_DOMAINS)
+
+    def ours(writer: str) -> bool:
+        return writer != own and (writer == sender or not shared and registrable(writer.rpartition("@")[2]) == registrable(domain))
+    return ours
+
+
+def text_of(raw: bytes, subject: str = "", ours: Callable[[str], bool] | None = None) -> str:
+    """The plain text of a raw message, with one it forwards from a colleague (`mailtext.body_text`), or its HTML made
+    plain where it has no plain part. "" when neither can be read, as with one cut off in the middle of its encoding."""
     try:
         parsed = email.message_from_bytes(raw, policy=email.policy.default)
         part = parsed.get_body(preferencelist=("plain", "html"))
@@ -490,10 +502,10 @@ def text_of(raw: bytes) -> str:
         html = part.get_content_subtype() == "html"
     except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
         return ""
-    return mailtext.body_text(content, html=html) if isinstance(content, str) else ""
+    return mailtext.body_text(content, html=html, subject=subject, colleague=ours) if isinstance(content, str) else ""
 
 
-def read_bodies(client, messages: list[Message]) -> list[Message]:
+def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]:
     """Read the start of each message's text, one at a time so each answer is known to be its own. The newest to arrive
     come first, up to MAX_BODIES. Returns the rest, which nothing should be made of until they're read."""
     newest = sorted((message for message in messages if message.uid), key=lambda message: int(message.uid), reverse=True)
@@ -502,7 +514,7 @@ def read_bodies(client, messages: list[Message]) -> list[Message]:
         if typ != "OK":
             raise imaplib.IMAP4.error("Reading a message's text failed.")
         raw = next((part[1] for part in data or () if isinstance(part, tuple) and isinstance(part[1], bytes)), b"")
-        message.body = text_of(raw)
+        message.body = text_of(raw, message.subject, colleague(message.address, own))
     return newest[MAX_BODIES:]
 
 
@@ -559,7 +571,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
             reached += [reach] if reach else []
             newest = max([newest, *(message.date for message in found)])
             matches = [message for message in found if wanted(message)]
-            unread = {message.uid for message in read_bodies(client, matches)}
+            unread = {message.uid for message in read_bodies(client, matches, creds.user.lower())}
             left += len(unread)
             messages += [message for message in matches if message.uid not in unread]
         if since is None:

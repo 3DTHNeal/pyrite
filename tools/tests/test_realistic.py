@@ -2,6 +2,7 @@
 
 Examples live in the other modules. A rule here is asked of every job, and a fault it finds gets an example there."""
 import csv
+import email
 import io
 import json
 import random
@@ -309,6 +310,10 @@ class Mail(Pile):
                 with self.subTest(kind, as_html=as_html):
                     said = mailtext.reply_kind(subject, inbox.text_of(raw))
                     self.assertEqual(said == mailtext.REJECTION, kind == "rejection")
+                    if kind in ("invite", "forwarded"):
+                        sender = email.message_from_bytes(raw)["From"].rpartition("<")[2].rstrip(">")
+                        text = inbox.text_of(raw, subject, inbox.colleague(sender))
+                        self.assertEqual(mailtext.reply_kind(subject, text), mailtext.RESPONSE)
 
 
 class TakingItBack(Pile):

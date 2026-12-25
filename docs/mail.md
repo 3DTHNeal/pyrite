@@ -25,7 +25,7 @@ Whoever sent an email wrote every word of it, so its text is treated as hostile:
 
 - It's plain text before it's kept. HTML is reduced to the words a reader would see: scripts, styles and text hidden with CSS are dropped, and so are zero-width, direction-changing and control characters.
 - Every link becomes the name of its site, such as `[link to careers.contoso.com]`. The address itself, with any tracking token in it, never reaches the dashboard, and nothing in the text can be clicked.
-- The quoted history under a reply, and unsubscribe footers, are cut, and what's left is held to 1,500 characters.
+- The quoted history under a reply, and unsubscribe footers, are cut. A message a recruiter forwards from a colleague at the same company is read and shown as part of the mail; your own letter sent on isn't. What's left is held to 1,500 characters.
 - The dashboard draws it as text only, so markup in an email can't run on the page, and it's never handed to Claude.
 - It's kept beside the timeline, not in it, and cleared 30 days after it was read. What the mail looked like stays; the mailbox keeps the original. A scam warning's text goes as soon as you dismiss it.
 

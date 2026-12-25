@@ -1,3 +1,9 @@
 ### Changed
 
 - **I applied** asks which day you sent it, with today filled in. Pick an earlier day and the timeline, the follow-up reminder, the work search record and the mail read for replies go by it. **Edit** under **More** puts the day right later, with **Undo**.
+
+### Fixed
+
+- Mail asking to set up a talk in more words than "set up a call", such as "could we set up a 30-minute call" or "can we find 15 minutes", now shows as **Looks like a response**.
+- An invitation a recruiter forwards from a colleague is read and shown. Only the line typed above it was. Your own letter, forwarded, still isn't taken for an answer.
+- An earlier message quoted under a reply, in mail whose lines came through with an empty line between each, is no longer read as part of the reply. It could be your own letter.

@@ -696,7 +696,7 @@ def record_mail(conn, cfg: dict[str, Any], raws: list[bytes]) -> list[dict[str, 
     for raw in raws:
         message = inbox.parse_headers(raw)
         assert message, raw[:200]
-        message.body = inbox.text_of(raw)
+        message.body = inbox.text_of(raw, message.subject, inbox.colleague(message.address))
         messages.append(message)
     return inbox.record_matches(conn, inbox.tracked_jobs(conn), messages, cfg)
 

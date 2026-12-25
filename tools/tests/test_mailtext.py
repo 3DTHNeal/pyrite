@@ -1,10 +1,22 @@
 """An email's text made safe to show, and the rules that say whether it's a rejection, a receipt or a response."""
+import html
 import unittest
 
-import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before anything from pyrite loads.
+import support
 
-from mail_wordings import AFTER_INTERVIEW, NOT_REJECTIONS, RECEIPTS, REJECTIONS, RESPONSES, STILL_REJECTIONS, STILL_RESPONSES
-from pyrite import mailtext
+from mail_wordings import (
+    AFTER_INTERVIEW,
+    FORWARDS,
+    NOT_REJECTIONS,
+    NOT_SETTING_UP,
+    RECEIPTS,
+    REJECTIONS,
+    RESPONSES,
+    SETTING_UP,
+    STILL_REJECTIONS,
+    STILL_RESPONSES,
+)
+from pyrite import inbox, mailtext
 from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE, excerpt, reply_kind
 
 
@@ -117,6 +129,47 @@ class ReplyKind(unittest.TestCase):
         for subject, text, kind in REJECTIONS:
             with self.subTest(text=text):
                 self.assertEqual(reply_kind(subject, text, interviewed=True), kind)
+
+    def test_the_family_of_setting_up_a_talk(self):
+        for subject, text in SETTING_UP:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), RESPONSE)
+        for subject, text, kind in NOT_SETTING_UP:
+            with self.subTest(text=text):
+                self.assertEqual(reply_kind(subject, text), kind)
+
+    def test_a_forwarded_message(self):
+        ours = inbox.colleague("sam@contoso.com", "jordan.ellis@example.com")
+        for subject, text, kind, shows, hides in FORWARDS:
+            with self.subTest(text=text):
+                body = mailtext.body_text(text, subject=subject, colleague=ours)
+                self.assertEqual(reply_kind(subject, body), kind)
+                self.assertIn(shows, excerpt(body))
+                self.assertNotIn(hides, excerpt(body))
+                self.assertNotIn("Happy to meet", mailtext.body_text(text), "with no word on who sent it, it's history")
+                for line in ("<br>", "<br>\n"):  # Gmail's own, and Outlook's.
+                    page = f"<html><body><p>{html.escape(text).replace(chr(10), line)}</p></body></html>"
+                    self.assertEqual(mailtext.body_text(page, True, subject=subject, colleague=ours).split(), body.split())
+
+    def test_who_is_on_the_senders_side(self):
+        free = "gmail.com"
+        for sender, writer, own, said in (
+            ("sam@contoso.com", "wen@contoso.com", "", True), ("sam@contoso.com", "wen@mail.contoso.com", "", True),
+            ("sam@contoso.com", "wen@contoso.com.evil.example", "", False), ("sam@contoso.com", "jordan@contoso.com", "jordan@contoso.com", False),
+            (f"sam.recruiter@{free}", f"jordan@{free}", "", False), (f"sam.recruiter@{free}", f"sam.recruiter@{free}", "", True),
+            ("no-reply@greenhouse.io", "reply@greenhouse.io", "", False), ("sam@contoso.co.uk", "jordan@example.co.uk", "", False)):
+            with self.subTest(sender=sender, writer=writer):
+                self.assertEqual(inbox.colleague(sender, own)(writer), said)
+
+    def test_hostile_forwards_are_read_quickly(self):
+        ours = inbox.colleague("sam@contoso.com")
+        for line in ("From: wen@contoso.com\nDate: x\n", "---------- Forwarded message ---------\nFrom: wen@contoso.com\nDate: x\n\n", "Begin forwarded message:\n",
+                     "From: " + "<" * 40 + "\n", "From: " + "a" * 60 + "@\n"):
+            with self.subTest(line=line):
+                support.assert_linear(self, lambda size, line=line: mailtext.body_text(line * (size // len(line)), subject="Fwd: x", colleague=ours), 40_000)
+
+    def test_a_long_run_of_words_is_read_quickly(self):
+        support.assert_linear(self, lambda size: reply_kind("", "set up a new short quick " * (size // 25)), 40_000)
 
     def test_a_response_in_words_a_rejection_or_receipt_also_uses(self):
         for subject, text in RESPONSES:
