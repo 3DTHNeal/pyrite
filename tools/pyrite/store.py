@@ -441,8 +441,8 @@ class ConfigError(ValueError):
 
 
 # The settings that must be numbers, by table. Written as text, such as min_score = "forty", each would otherwise fail
-# far from here, as a TypeError in the middle of a pan or a rescore. Two are read more loosely, so config_problems() has
-# them apart: decide_days and lookback_days.
+# far from here, as a TypeError in the middle of a pan or a rescore. Two that only one part reads are apart, and go on with
+# their defaults (_unusable): decide_days and lookback_days.
 NUMBERS = {
     "run": ("triage_per_day", "tailor_per_day", "min_score", "tailor_min_score", "relocate_min_score", "follow_up_days", "quiet_days",
             "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
@@ -452,14 +452,23 @@ NUMBERS = {
     "promote": ("city_points", "industry_points", "mentions_needed"),
     "relocation": ("current_pay", "housing_share"),
 }
-# Of those, the ones a list is cut at or that are printed with a sign, so 2.5 stops what reads them.
+# Of those, the ones a list is cut at or that are printed with a sign, which 2.5 can't be.
 WHOLE = {"run": ("triage_per_day", "tailor_per_day"), "promote": ("city_points", "industry_points")}
+# The ones under [freshness] that are read with int(), so nan or "five" stops what reads them. Each reader has its own default.
+COUNTED = ("near_points", "interest_points", "elsewhere_penalty", "rare_points", "rare_max", "turned_down_penalty", "turned_down_days")
 # What stands in for a line that's missing under [run], or for all of [run] when its heading is gone or misspelled: the
 # numbers a new workspace starts with.
 RUN_DEFAULTS = {"triage_per_day": 20, "tailor_per_day": 5, "min_score": 40, "tailor_min_score": 55, "follow_up_days": 7, "quiet_days": 30}
+# The same for [freshness], as the example has them.
+FRESHNESS_DEFAULTS = {"new_days": 7, "age_points": [[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]], "older_points": -20, "repost_penalty": 15,
+                      "redate_penalty": 10, "max_penalty": 45, "redate_tolerance_days": 2, "came_back_after_days": 2, "ghost_age_days": 90,
+                      "ghost_repost_count": 2, "ghost_age_if_reposted": 45}
+STAND_INS: dict[str, dict[str, Any]] = {"run": RUN_DEFAULTS, "freshness": FRESHNESS_DEFAULTS}
+# The lists under [scoring]. Without one the pages open, and a board check stops (scoring_missing).
+SCORING_LISTS = ("level_top", "level_mid", "exclude_titles", "keywords", "flags")
 # The tables nothing opens without, and the ones only a page or two reads, for one that's written as a value: `run = 5`.
 TABLES = ("run", "dashboard", "skills", "freshness", "location", "scoring")
-LESSER_TABLES = ("claude", "culture", "inbox", "market", "relocation")
+LESSER_TABLES = ("claude", "culture", "inbox", "market", "promote", "relocation")
 # The switches that let something reach the internet. Anything but true or false counts as off, so
 # check_updates = "false" doesn't go on asking GitHub (#800).
 REACHES_OUT = {"dashboard": ("check_updates", "auto_update"), "skills": ("research",)}
@@ -490,11 +499,21 @@ def _countable(value: Any) -> bool:
     return True
 
 
+def _unusable(table: str, key: str, value: Any) -> bool:
+    """Whether a value would break the one part of Pyrite that reads it, such as the run's line for tailor_per_day = 2.5, so
+    settled() leaves it out and its default stands in."""
+    if key in WHOLE.get(table, ()):
+        return not isinstance(value, int)
+    if (table, key) == ("inbox", "lookback_days"):
+        return isinstance(value, str) or not _countable(value)
+    return (table == "freshness" and key in COUNTED or (table, key) == ("run", "decide_days")) and not _countable(value)
+
+
 def config_problems(cfg: dict[str, Any]) -> list[str]:
     """Settings Pyrite can't use, each as a sentence naming it: a number written as text, a model or effort under
     [claude] that Claude Code wouldn't take, or a [scoring] list whose entries aren't the [pattern, points] pairs it
-    needs. One of these stops the dashboard and every run, so only a value that would stop one of them anyway belongs
-    here. One Pyrite can go on with is config_warnings()'s."""
+    needs. One of these stops the dashboard and every run, so only a value the dashboard could never open with belongs
+    here. One that breaks a part of Pyrite, or that it can go on with, is config_warnings()'s."""
     problems = [f"{table} is {_as_text(cfg[table])}, which needs to be a table: a [{table}] heading, with its settings under it."
                 for table in TABLES if cfg.get(table) and not isinstance(cfg[table], dict)]
     if problems:
@@ -504,19 +523,8 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
         if not isinstance(section, dict):
             continue
         for key in keys:
-            if key not in section:
-                continue
-            value, whole = section[key], key in WHOLE.get(table, ())
-            if not _is_number(value):
-                problems.append(f"{key} under [{table}] is {_as_text(value)}, which needs to be a number, written without quotes.")
-            elif (whole and not isinstance(value, int)) or (key == "near_points" and not _countable(value)):
-                problems.append(f"{key} under [{table}] is {_as_text(value)}, which needs to be a whole number.")
-    # decide_days = "5" and lookback_days = true have always done, so each still does, with a word about it (config_warnings).
-    for table, key in (("run", "decide_days"), ("inbox", "lookback_days")):
-        days = _table(cfg, table).get(key, 0)
-        if not _countable(days) or (key == "lookback_days" and isinstance(days, str)):
-            problems.append(f"{key} under [{table}] is {_as_text(days)}, which needs to be a whole number, written without quotes.")
-    problems += _promote_problems(cfg)
+            if key in section and not _is_number(section[key]):
+                problems.append(f"{key} under [{table}] is {_as_text(section[key])}, which needs to be a number, written without quotes.")
     claude = cfg.get("claude")
     if isinstance(claude, dict):
         model, effort = claude.get("model"), claude.get("effort")
@@ -569,43 +577,83 @@ def _table(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     return held if isinstance(held, dict) else {}
 
 
-def _pattern_works(pattern: Any) -> bool:
-    try:
-        re.compile(pattern)
-    except (re.error, TypeError):
-        return False
-    return True
+def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """[promote] as Pyrite reads it, without what it can't use, and what it left out, as config_warnings() says it. A save
+    from the page is refused over any of it but points, which the page would otherwise take out of the file unseen. A
+    pattern that doesn't compile stays, since score.bad_patterns() names it and stops a board check by it."""
+    promote, found = {**_table(cfg, "promote")}, []
+    for key in WHOLE["promote"]:
+        if key in promote and _unusable("promote", key, promote[key]):
+            if _is_number(promote[key]):  # Anything else is config_problems()'s.
+                found.append(("promote.points", f"{key} under [promote] is {_as_text(promote[key])}, which needs to be a whole number, "
+                              "written without quotes. Until then it counts as 0."))
+            del promote[key]
 
+    def pointed(item: dict[str, Any], whose: str, instead: str) -> dict[str, Any]:
+        if "points" not in item or isinstance(item["points"], int):
+            return item
+        found.append(("promote.points", f"points for {whose} is {_as_text(item['points'])}, which needs to be a whole number, "
+                      f"written without quotes. Until then Pyrite uses {instead}."))
+        return {key: value for key, value in item.items() if key != "points"}
 
-def _promote_problems(cfg: dict[str, Any]) -> list[str]:
-    """What's wrong with a city or an industry under [promote] that would stop whatever ranks a posting by it."""
-    promote = _table(cfg, "promote")
-    cities, industries = promote.get("cities") or [], promote.get("industry") or []
-    if not isinstance(cities, list | dict | str):
-        return [f"cities under [promote] is {_as_text(cities)}, which needs to be a list, such as cities = [{{ name = \"Springfield, IL\" }}]."]
+    cities = promote.get("cities") or []
+    if not isinstance(cities, list):
+        found.append(("promote.cities", f"cities under [promote] is {_as_text(cities)}, which needs to be a list, such as "
+                      "cities = [{ name = \"Springfield, IL\" }]. Until then none counts."))
+        cities = []
+    kept = []
+    for city in cities:
+        match = city.get("match") if isinstance(city, dict) else None
+        if not isinstance(city, dict) or not (city.get("name") or isinstance(match, str) and match):
+            found.append(("promote.cities", f"cities under [promote] has {_as_text(city)}, which needs a name, such as "
+                          "{ name = \"Springfield, IL\" }. Until then it doesn't count."))
+            continue
+        whose = f"the city {_as_text(city.get('name') or match)} under [promote]"
+        if match and not isinstance(match, str):
+            found.append(("promote.cities", f"match for {whose} is {_as_text(match)}, which needs to be a pattern in quotes. Until then "
+                          "it counts by its name."))
+            city = {key: value for key, value in city.items() if key != "match"}
+        kept.append(pointed(city, whose, "city_points"))
+    if "cities" in promote:
+        promote["cities"] = kept
+
+    industries = promote.get("industry") or []
     if not isinstance(industries, list) or not all(isinstance(item, dict) for item in industries):
-        return ["the industries need a [[promote.industry]] heading each, with two pairs of brackets, and a name under it."]
-    problems = []
-    for item in (city for city in cities if isinstance(city, dict)):
-        called = item.get("name") or item.get("match")
-        if called and item.get("match") and not _pattern_works(item["match"]):
-            problems.append(f"match for the city {_as_text(called)} under [promote] is {_as_text(item['match'])}, which isn't a pattern "
-                            "Pyrite can read. It needs to be text in quotes, with a backslash before a literal character such as ( or +.")
-        elif called and "points" in item and not isinstance(item["points"], int):
-            problems.append(f"points for the city {_as_text(called)} under [promote] is {_as_text(item['points'])}, which needs to be a whole number, "
-                            "written without quotes.")
+        found.append(("promote.industry", "the industries need a [[promote.industry]] heading each, with two pairs of brackets, "
+                      "and a name under it. Until then none counts."))
+        industries = []
+    kept = []
     for at, item in enumerate(industries, 1):
         name = item.get("name")
-        if not name:
-            problems.append(f"[[promote.industry]] number {at} has no name. Give it one, such as name = \"Robotics\".")
+        if not (isinstance(name, str) and name):
+            found.append(("promote.industry", f"[[promote.industry]] number {at} has no name. Give it one, such as name = \"Robotics\". "
+                          "Until then it doesn't count."))
             continue
-        for key in ("terms", "companies"):
-            if key in item and not isinstance(item[key], str) and not _is_strings(item[key]):
-                problems.append(_not_a_list(f"{key} for the industry {_as_text(name)}", key, item[key]))
-        if "points" in item and not isinstance(item["points"], int):
-            problems.append(f"points for the industry {_as_text(name)} is {_as_text(item['points'])}, which needs to be a whole number, "
-                            "written without quotes.")
-    return problems
+        whose = f"the industry {_as_text(name)}"
+        item = pointed({**item}, whose, "industry_points")
+        for key in ("terms", "companies", "wants"):
+            if key in item and not (isinstance(item[key], list) if key == "wants" else _is_strings(item[key])):
+                found.append(("promote.industry", f"{_not_a_list(f'{key} for {whose}', key, item.pop(key))} Until then it's left out."))
+        for want in item.get("wants", []):
+            if not (isinstance(want, dict) and isinstance(want.get("name"), str) and want["name"] and isinstance(want.get("match", ""), str)):
+                found.append(("promote.industry", f"wants for {whose} has {_as_text(want)}, which needs a name in quotes, such as "
+                              "{ name = \"Firmware\" }, and any match in quotes too. Until then it's left out."))
+                item["wants"] = [other for other in item["wants"] if other is not want]
+        kept.append(item)
+    if "industry" in promote:
+        promote["industry"] = kept
+    return promote, found
+
+
+def scoring_missing(cfg: dict[str, Any]) -> list[str]:
+    """What [scoring] lacks, each as a sentence. A board check stops by it (discover.check_patterns), since with no points or
+    titles to go by it would leave out most of what it kept, and take what it left out."""
+    scoring = _table(cfg, "scoring")
+    waits = "Until then no board check runs."
+    if not scoring:
+        return [f"There's no [scoring] heading with settings under it, so no posting gets points for what it asks for. {waits}"]
+    return [f"{key} under [scoring] isn't there, so Pyrite goes on with none. Write {key} = [] if that's what you want. {waits}"
+            for key in SCORING_LISTS if key not in scoring]
 
 
 def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
@@ -615,38 +663,46 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     from . import options  # Here, since it's built on nearly everything that reads this module.
 
     found = []
-    run = cfg.get("run")
-    if not run:
-        found.append(("run.triage_per_day", "There's no [run] heading with settings under it, so Pyrite uses its own: "
-                      f"{', '.join(f'{key} = {value}' for key, value in RUN_DEFAULTS.items())}."))
-    elif isinstance(run, dict):
-        found += [(f"run.{key}", f"{key} under [run] isn't there, so Pyrite uses {value}.") for key, value in RUN_DEFAULTS.items() if key not in run]
+    for table, defaults in STAND_INS.items():
+        held = cfg.get(table)
+        if not held:
+            found.append((next(f"{table}.{key}" for key in defaults), f"There's no [{table}] heading with settings under it, so Pyrite uses its own: "
+                          f"{', '.join(f'{key} = {value}' for key, value in defaults.items())}."))
+        elif isinstance(held, dict):
+            found += [(f"{table}.{key}", f"{key} under [{table}] isn't there, so Pyrite uses {value}.") for key, value in defaults.items() if key not in held]
     for name in (*TABLES, *LESSER_TABLES):
-        if name in cfg and not isinstance(cfg[name], dict) and (name != "run" or run):
+        if name in cfg and not isinstance(cfg[name], dict) and (name not in (*STAND_INS, "scoring") or cfg[name]):
             found.append((name, f"{name} is {_as_text(cfg[name])}, which needs to be a table: a [{name}] heading, with its settings "
                                 "under it. Until then Pyrite reads it as empty."))
+    if not cfg.get("scoring") or isinstance(cfg["scoring"], dict):
+        found += [("scoring", said) for said in scoring_missing(cfg)]
     stops = config_problems(cfg)
     for id, field in options.FIELDS.items():
         value = _table(cfg, field["table"]).get(field["key"])
         said = f"{field['key']} under [{field['table']}] is "
         if value is not None and not any(problem.startswith(said) for problem in stops) and (why := options.warning(field, value)):
-            found.append((id, f"{said}{_as_text(value)}, which needs to be {why}"))
-    cities = _table(cfg, "promote").get("cities") or []
-    if isinstance(cities, dict | str):
-        found.append(("promote.cities", f"cities under [promote] is {_as_text(cities)}, which needs to be a list, such as "
-                      "cities = [{ name = \"Springfield, IL\" }]. Until then none counts."))
-    elif isinstance(cities, list):
-        found += [("promote.cities", f"cities under [promote] has {_as_text(city)}, which needs a name, such as "
-                   "{ name = \"Springfield, IL\" }. Until then it doesn't count.")
-                  for city in cities if not isinstance(city, dict) or not (city.get("name") or city.get("match"))]
-    return found
+            instead = f" Until then Pyrite uses {field['default']}." if _unusable(field["table"], field["key"], value) else ""
+            found.append((id, f"{said}{_as_text(value)}, which needs to be {why}{instead}"))
+    for key, value in _table(cfg, "freshness").items():
+        said = f"{key} under [freshness] is "
+        if f"freshness.{key}" not in options.FIELDS and _unusable("freshness", key, value) and not any(problem.startswith(said) for problem in stops):
+            found.append((f"freshness.{key}", f"{said}{_as_text(value)}, which needs to be a whole number, written without quotes. "
+                          "Until then Pyrite uses its own."))
+    return found + promote_read(cfg)[1]
 
 
 def settled(cfg: dict[str, Any]) -> dict[str, Any]:
-    """The settings as everything reads them: search.toml's, with a number for each line missing under [run], a table for
-    each one that's written as a value, and off for a switch that reaches the internet and isn't true or false."""
+    """The settings as everything reads them: search.toml's, with a value for each line missing under [run] and [freshness],
+    a table for each one that's written as a value, off for a switch that reaches the internet and isn't true or false, and
+    nothing that would break what reads it (_unusable, promote_read)."""
     cfg = {name: {} if name in (*TABLES, *LESSER_TABLES) and not isinstance(value, dict) else value for name, value in cfg.items()}
-    cfg["run"] = {**RUN_DEFAULTS, **_table(cfg, "run")}
+    for table in ("run", "freshness", "inbox"):
+        if table in cfg:
+            cfg[table] = {key: value for key, value in cfg[table].items() if not _unusable(table, key, value)}
+    for table, defaults in STAND_INS.items():
+        cfg[table] = {**defaults, **_table(cfg, table)}
+    if "promote" in cfg:
+        cfg["promote"] = promote_read(cfg)[0]
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}

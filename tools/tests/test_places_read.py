@@ -143,8 +143,9 @@ class ATownInYourArea(WithPlaces):
     def test_its_kept_as_unclear_and_any_other_bare_town_stays_out(self):
         for settings in (HOME, {"places": ["Columbus, OH"], "area_miles": 15}):
             self.table("unknown", ("Westerville", "Grove City", "Worthington", "Westerville Office", "Grove City | Columbus", "Austin, TX | Westerville", "Westerville | Boston, MA"), **settings)
-            # "Dublin" is better known abroad, "Delaware" says a state, and Cleveland is out of reach.
-            self.table("out", ("Cleveland", "Boston", "Dublin", "Delaware", "Westerville, PA"), **settings)
+            # Dublin, OH, is in the area. "Delaware" says a state, and Cleveland is out of reach.
+            self.table("unknown", ("Dublin", "Dublin Office"), **settings)
+            self.table("out", ("Cleveland", "Boston", "London", "Remote - Dublin", "Delaware", "Westerville, PA"), **settings)
             self.table("local", ("Westerville, OH", "Grove City, OH"), **settings)
         self.table("out", ("Westerville", "Grove City"), places=["Columbus, OH"], area_miles=0)
         self.table("out", ("Westerville",), home="Columbus, OH")
@@ -203,6 +204,31 @@ class KeptAnywhereAbroad(Read):
             with self.subTest(place):
                 kept = score.evaluate("Senior AI Engineer", place, "", GOOD, cfg, "Tessellate Robotics")
                 self.assertEqual((kept.keep, kept.flags), (True, flags))
+
+
+class AStateOrTheUSBeforeTheTown(WithPlaces):
+    """A town with a name known abroad is the American one with its state or the US written before it, as after it."""
+    places = PLACES + ("IN\tBremen town\t41.4465\t-86.1481\t2.6\nIN\tSouth Bend city\t41.6767\t-86.2696\t41.9\nIN\tEdinburgh town\t39.3553\t-85.9670\t3.2\n"
+                       "OH\tDublin city\t40.1118\t-83.1477\t24.8\n")
+    kind, table = Read.kind, Read.table
+    HERE = ("IN - Bremen", "IN, Bremen", "Indiana, Bremen", "US, IN, Bremen", "United States - Indiana - Bremen", "NY - Hamburg", "Hybrid - OH, Dublin", "United States, Hamburg",
+            "US - Hamburg", "USA (Hamburg)", "U.S., Hamburg", "Austin, TX | US, Hamburg")
+    ABROAD = ("DE - Hamburg", "DE, Hamburg", "DE - BY - Munich", "IN - Pune", "TN - Chennai", "CA, ON, London", "New York, London", "Chicago, IL, London", "US or London",
+              "US | London", "Austin, TX / Hamburg", "Bremen", "Germany, Bremen", "in Bremen")
+
+    def test_each_wording(self):
+        for want, rows in ((False, self.HERE), (True, self.ABROAD)):
+            for place in rows:
+                with self.subTest(place):
+                    self.assertEqual(score._foreign(place), want)
+
+    def test_near_home_it_is_local_and_a_kept_industry_keeps_it(self):
+        self.table("local", ("IN - Bremen", "IN, Bremen", "Bremen, IN"), home="South Bend, IN", radius_miles=25)
+        self.table("local", ("IN - Edinburgh", "Edinburgh, IN"), home="Columbus, IN", radius_miles=25)
+        cfg = {**config(**HOME), "promote": {"cities": [], "industry": [{"name": "Robots", "companies": ["Tessellate Robotics"], "anywhere": True}]}}
+        for place, kept in (("United States, Hamburg", ["Robots"]), ("Hamburg", []), ("DE, Hamburg", [])):
+            with self.subTest(place):
+                self.assertEqual(score.kept_anywhere("Tessellate Robotics", "x", place, cfg), kept)
 
 
 class FarOnlyWhenAllOfItIs(Read):

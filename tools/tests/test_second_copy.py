@@ -428,6 +428,13 @@ class Files(Second):
                          "Add it to secondcopy.DECISIONS if it holds what someone decided, or to STAYS with why not.")
         self.assertEqual((packed | set(self.STAYS)) - set(found), set(), "Nothing writes these any more")
 
+    def test_what_you_decided_is_said_wherever_the_zip_is(self):
+        self.assertIn(secondcopy.DECIDED, (Path(secondcopy.__file__).parent / "static" / "profile" / "workspace.js").read_text(encoding="utf-8"))
+        with mock.patch.object(secondcopy, "_bring", return_value={"error": ""}), mock.patch.object(secondcopy, "_begun", return_value={}), \
+                mock.patch.object(secondcopy, "_keep"):
+            said = secondcopy.send(self.root, {"backup": {"second_folder": "/x"}}, made={"name": "x"})
+        self.assertIn(secondcopy.DECIDED, said["said"])
+
     def test_both_pages_name_what_is_in_it(self):
         for page in ("upkeep.md", "privacy.md"):
             text = (store.CODE_ROOT / "docs" / page).read_text(encoding="utf-8")

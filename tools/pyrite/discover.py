@@ -575,7 +575,11 @@ def _company(ident: str, spec) -> str:
 
 
 def check_patterns(cfg: dict[str, Any]) -> None:
-    """Stop before reading any board when a pattern in search.toml can't be read, since it would fail every posting."""
+    """Stop before reading any board when a pattern in search.toml can't be read, since it would fail every posting, or when
+    a list under [scoring] isn't there to judge one by."""
+    missing = store.scoring_missing(cfg)
+    if missing:
+        raise ConfigError(" ".join(missing))
     problems = scoring.pattern_problems(cfg)
     if problems:
         raise ConfigError(" ".join(problems) + " Fix it, then try again.")
@@ -657,6 +661,14 @@ def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
             "nothing": False, "moved": []}
 
 
+def _text_ever_read(conn, key: str) -> bool:
+    """Whether Pyrite has read the text of any posting on a board that fit, today or before: a job it saved with one, or one
+    left out for what its text says. Then the board can still give you a job, and isn't failing for the texts it won't give."""
+    return bool(conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE listings.source_key = ? AND TRIM(jobs.description) != '') "
+        "OR EXISTS (SELECT 1 FROM rejected WHERE source_key = ? AND reason IN ('score', 'not_open', 'scam', 'expired'))", (key, key)).fetchone()[0])
+
+
 def _came_down(err: Exception) -> bool:
     """Whether what a posting's own call said is that it's gone, as when it came down since its board listed it."""
     if isinstance(err, HTTPError):
@@ -675,8 +687,9 @@ def _why_unread(err: Exception) -> str:
 
 
 def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]:
-    """What to keep of the postings that fit, of `of` in all, whose text wasn't read: each one's title, and the error, or
-    None where the time limit came first. One that came down between its board's list and its own call is no news."""
+    """What to keep of the postings that fit, of `of` in all that the board lists, whose text wasn't read: each one's title,
+    and the error, or None where the time limit came first. One that came down between its board's list and its own call is
+    no news."""
     down = [err for _, err in fits if err and _came_down(err)]
     if len(down) == 1:
         fits, of = [(title, err) for title, err in fits if err is not down[0]], of - 1
@@ -715,6 +728,12 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 why = err
         unread.append((title, why))
 
+    def in_all(listed: Iterable[tuple[str, str, str, str]]) -> int:
+        """How many postings that fit the board lists, given each one's id, title, place and workplace: the ones asked for
+        now, and the ones read before, whether they were saved or left out for what their text said."""
+        return fits + sum(_is_candidate(title, place, cfg, workplace, company) for source_id, title, place, workplace in listed
+                          if source_id in known or source_id in rejected) if unread else fits
+
     try:
         if kind == "workday":
             # Workday lists are search results, so absence doesn't mean a posting closed.
@@ -742,7 +761,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
                 else:
                     take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
-            result["missed"] = _missed(unread, fits)
+            result["missed"] = _missed(unread, in_all((path, hit.get("title", ""), hit.get("locationsText", ""), str(hit.get("remoteType") or "").lower())
+                                                      for path, hit in hits.items()))
             result["closed"], result["live"] = _probe_workday(spec, open_links or {}, hits, deadline)
             # Listed or up on this site, so it's asked about here from now on, wherever it was found.
             result["moved"] = [path for path, url in (open_links or {}).items()
@@ -774,7 +794,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 result["postings"].append(posting)
             else:
                 take(posting.title, partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id))
-        result["missed"] = _missed(unread, fits)
+        result["missed"] = _missed(unread, in_all((posting.source_id, posting.title, posting.location, posting.workplace) for posting in postings))
         listed = {posting.source_id: posting for posting in postings}
 
         def read(source_id: str) -> sources.Posting:
@@ -1395,10 +1415,10 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # The first look at a board has no history, so duplicates it finds there can't be called reposts.
     tracked = conn.execute("SELECT tracked_since FROM source_status WHERE source_key = ?", (key,)).fetchone()
     baseline = not (tracked and tracked["tracked_since"])
-    # A board that lists postings and won't give one text of those that fit can never give you a job, so it's failing (#758).
+    # A board that lists postings and has never given one text of those that fit can't give you a job, so it's failing (#758).
     # What it lists is still taken in below: which jobs are up, and which came down.
     missed = result.get("missed") or {}
-    error = words.missed(missed, names=0) if missed and missed["count"] == missed["of"] else ""
+    error = words.missed(missed, names=0) if missed and missed["count"] == missed["of"] and not _text_ever_read(conn, key) else ""
     stats["failed"] += bool(error)
     conn.execute(
         """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count)
@@ -2637,8 +2657,15 @@ def also_listed(conn, job, cfg: dict[str, Any]) -> list[str]:
 
 
 def check_sources(cfg=None) -> list[dict[str, Any]]:
-    """Try each watched source once and report how many postings it returned."""
+    """Try each watched source once and report how many postings it returned. One that lists none now, but has before, has the
+    right address, so it has no hint to check it."""
     cfg = cfg or load_config()
     check_patterns(cfg)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        return list(pool.map(lambda item: check_source(*item), _watchlist(cfg)))
+        report = list(pool.map(lambda item: check_source(*item), _watchlist(cfg)))
+    if any("hint" in row for row in report):
+        listed: set[str] = set()
+        with suppress(sqlite3.Error, store.Unusable), closing(store.connect()) as conn:
+            listed = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE listed_at IS NOT NULL")}
+        report = [{key: value for key, value in row.items() if key != "hint" or row["source"] not in listed} for row in report]
+    return report

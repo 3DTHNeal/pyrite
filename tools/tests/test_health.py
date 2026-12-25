@@ -356,6 +356,9 @@ class ClaudeCalls(Health):
         self.assertEqual(len(self.sent), 1)
 
 
+MISSED = json.dumps({"count": 3, "of": 3, "late": 0, "why": "The board answered 403 when asked for the text.", "titles": ["Engineer"]})
+
+
 class Boards(Health):
     def setUp(self):
         super().setUp()
@@ -402,10 +405,11 @@ class Boards(Health):
         self.assertEqual((found["state"], found["detail"]), (health.OK, "1 of 4 read in the last 3 days. 3 not tried in that time."))
 
     def test_a_new_board_that_gives_no_text_yet_isnt_said_to_have_gone_days_unread(self):
-        self.board("greenhouse:contoso", None, "3 of 3 postings that fit by title and place couldn't be read.", tracked_since=iso(NOON))
-        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OFF, "No job board has been read in the last 3 days."))
+        # Its list was read, so it's never called unread.
+        self.board("greenhouse:contoso", None, "3 of 3 postings that fit by title and place couldn't be read.", tracked_since=iso(NOON), missed=MISSED)
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 1 read in the last 3 days."))
         self.board("lever:fabrikam", 0.1)
-        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "1 of 2 read in the last 3 days."))
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 2 read in the last 3 days."))
 
     def test_a_failure_is_still_told_beside_boards_not_tried(self):
         self.board("greenhouse:contoso", 10, tried_days_ago=10)
@@ -438,8 +442,12 @@ class Boards(Health):
         self.board("greenhouse:contoso", 0.1, last_count=0, listed_at=iso(NOON - timedelta(days=9)), empty_since=iso(NOON - timedelta(days=8)))
         self.board("lever:fabrikam", 0.1, last_count=0, empty_since=iso(NOON - timedelta(days=8)))
         self.assertEqual(self.found()["state"], health.OK)
-        self.board("ashby:tailspin", 5, "30 of 30 postings that fit by title and place couldn't be read.", last_count=40)
-        self.assertEqual(self.found()["state"], health.WARN)
+        self.board("ashby:tailspin", 5, "30 of 30 postings that fit by title and place couldn't be read.", last_count=40, missed=MISSED)
+        self.assertEqual((self.found()["state"], self.found()["detail"]),
+                         (health.WARN, "1 of 3 job boards gave no text for any posting that fits in the last 3 days. The Sources tab says why."))
+        self.board("ashby:northwind", 5, "HTTP 500")
+        self.assertEqual(self.found()["detail"], "1 of 4 job boards haven't been read for 3 days. 1 of 4 job boards gave no text "
+                                                 "for any posting that fits in the last 3 days. The Sources tab says why.")
 
     def test_mail_rows_arent_boards(self):
         self.board("inbox:imap", 9, "login failed")

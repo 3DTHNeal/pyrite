@@ -9,10 +9,11 @@ import unittest
 import unittest.mock as mock
 from contextlib import closing
 from datetime import date, timedelta
+from pathlib import Path
 
 from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
 
-from pyrite import discover, mail, postings, score, server, signals, sources, store, tasks, tracking, words
+from pyrite import discover, mail, nearby, postings, score, server, signals, sources, store, tasks, tracking, words
 from pyrite.sections import roles, where
 
 TEXT = "firmware embedded c++ python robot hardware"
@@ -572,6 +573,32 @@ class CountsAndSuburbs(Boards):
         store.set_meta(self.conn, discover.LEFT_OUT_VERSION, "12")
         self.assertEqual(self.check(*listed, cfg=cfg)["new"], 1)
         self.assertEqual(self.left_out(), {"2": "location"})
+
+    def test_an_update_lets_a_suburb_the_old_rules_dropped_in_again(self):
+        """From the check that left it out to the update's first, with the towns round Columbus and without them yet."""
+        cfg = {**SETTINGS, "location": {"places": ["Columbus, OH"], "local": [], "local_exact": []}}
+        listed = [self.posting("1", "Westerville"), self.posting("2", "Westerville, PA", title="Staff Firmware Engineer", text=f"{TEXT} two")]
+        with tempfile.TemporaryDirectory() as folder:
+            self.enterContext(mock.patch.object(nearby, "folder", lambda: Path(folder)))
+            towns = Path(folder) / "places.tsv"
+            for before_list in (False, True):
+                with self.subTest(before_list=before_list):
+                    self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status; DELETE FROM rejected; DELETE FROM meta")
+                    towns.write_text("# Places, with their land in square miles\nOH\tColumbus city\t39.9862\t-82.9855\t220.0\n"
+                                     "OH\tWesterville city\t40.1262\t-82.9200\t12.6\n", encoding="utf-8")
+                    with mock.patch.object(score, "VERSION", 12), mock.patch.object(nearby, "names_around", return_value={}):
+                        self.assertEqual(self.check(*listed, cfg=cfg)["new"], 0)
+                    self.assertEqual(self.left_out(), {"1": "location", "2": "location"})
+                    self.assertEqual(store.get_meta(self.conn, discover.LEFT_OUT_VERSION), "12")
+                    if before_list:  # The update's first check can't have the towns, and its second has them.
+                        towns.unlink()
+                        with mock.patch.object(nearby, "fetch", side_effect=nearby.Unavailable("no network")):
+                            self.assertEqual(self.check(*listed, cfg=cfg)["new"], 0)
+                        towns.write_text("# Places, with their land in square miles\nOH\tColumbus city\t39.9862\t-82.9855\t220.0\n"
+                                         "OH\tWesterville city\t40.1262\t-82.9200\t12.6\n", encoding="utf-8")
+                    self.assertEqual(self.check(*listed, cfg=cfg)["new"], 1)
+                    self.assertEqual(self.left_out(), {"2": "location"})
+                    self.assertEqual([row["location"] for row in self.conn.execute("SELECT location FROM jobs")], ["Westerville"])
 
 
 class ThePageSays(OnThePage, ClaudeRun):

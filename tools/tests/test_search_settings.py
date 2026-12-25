@@ -1,5 +1,5 @@
-"""What search.toml may hold that isn't what a setting needs (#800): a line that's missing uses its default, a value nothing
-could go on with is refused by name, and any other still opens the dashboard with a word about it. Every field the
+"""What search.toml may hold that isn't what a setting needs (#800): a line that's missing uses its default, a value the
+dashboard never opened with is refused by name, and any other still opens it with a word about it. Every field the
 Settings tab shows is tried with each kind of wrong value, so a new one is covered without a test of its own."""
 import re
 import tomllib
@@ -9,7 +9,24 @@ import unittest.mock as mock
 import support
 from support import WORKSPACE
 
-from pyrite import doctor, health, notices, options, pipeline, profile, refresh, server, settings, store, tomledit
+from pyrite import (
+    companies,
+    discover,
+    doctor,
+    health,
+    notices,
+    options,
+    outcomes,
+    pipeline,
+    profile,
+    refresh,
+    score,
+    server,
+    settings,
+    signals,
+    store,
+    tomledit,
+)
 from test_confirm_line import Dashboard
 
 SEARCH = WORKSPACE / "profile" / "search.toml"
@@ -21,21 +38,20 @@ WRONG = {"number": ('"five"', "2.5", "true", "[]", "nan"), "switch": ('"false"',
          "choice": ('"zz"', "3", "true"), "model": ("3", '"a b"', "true"), "folder": ("3",)}
 # The settings that take nothing else: every page and run already stopped on each of these, by name.
 STRICT = {"work_search.claiming", "tidy.by_itself", "claude.model", "claude.effort", "relocation.filing", "relocation.housing", options.SECOND_FOLDER}
-# The two a list is cut at, so half of one stopped every page and run.
-WHOLE = {"run.triage_per_day", "run.tailor_per_day"}
-# Read with int(), which takes true for 1.
+# These two never had to be a number for the dashboard to open.
 LOOSE = {"run.decide_days", "inbox.lookback_days"}
+# Values that broke the part that read them, such as the run's line, and nothing else, so each default stands in.
+BROKE_A_PART = {"run.triage_per_day": ("2.5", "nan", "inf"), "run.tailor_per_day": ("2.5", "nan", "inf"), "freshness.near_points": ("nan", "inf"),
+                "run.decide_days": ('"five"', "[]", "nan"), "inbox.lookback_days": ('"five"', '"5"', "[]", "nan")}
 
 
 def stops(field, value):
-    """Whether a wrong value stopped the pages and the runs before it was refused by name. No other may stop them now."""
+    """Whether a wrong value was always refused by name. No other may stop the pages and the runs."""
     if field["kind"] != "number":
         return field["id"] in STRICT
-    if value == "true":
-        return field["id"] not in LOOSE
     if value == "nan":
-        return field["id"] in WHOLE | LOOSE | {"freshness.near_points", "relocation.housing_share"}
-    return value != "2.5" or field["id"] in WHOLE
+        return field["id"] == "relocation.housing_share"
+    return value != "2.5" and field["id"] not in LOOSE
 
 
 def written(field, value, text=GOOD):
@@ -73,7 +89,7 @@ class Settings(Dashboard):
 
     def named(self):
         """What `pyrite doctor`, Profile and To do say of the settings."""
-        return " ".join(todo["what"] for todo in support.WORKSPACE_TODOS(WORKSPACE, store.read_config(SEARCH)))
+        return " ".join(todo["what"] for todo in support.WORKSPACE_TODOS(WORKSPACE, store.settled(store.read_config(SEARCH))))
 
 
 class EveryField(Settings):
@@ -97,6 +113,17 @@ class EveryField(Settings):
                         continue
                     self.opens()
                     self.assertIn(f"{field['key']} under [{field['table']}] is ", self.named())
+
+    def test_one_that_broke_a_part_of_pyrite_uses_its_default_and_says_so(self):
+        for id, values in BROKE_A_PART.items():
+            field = options.FIELDS[id]
+            for value in values:
+                with self.subTest(id, value=value):
+                    self.write(written(field, value))
+                    cfg = self.opens()
+                    self.assertEqual((cfg.get(field["table"]) or {}).get(field["key"], field["default"]), field["default"])
+                    self.assertRegex(self.named(), rf"{field['key']} under \[{field['table']}\] is .*, which needs to be a whole number .*"
+                                                   rf"Until then Pyrite uses {field['default']}\.")
 
     def test_days_written_as_text_have_always_done(self):
         self.write(written(options.FIELDS["run.decide_days"], '"5"'))
@@ -139,11 +166,64 @@ class ARunTableThatIsnt(Settings):
                 with self.assertRaisesRegex(store.ConfigError, rf"{table} is 5, which needs to be a table: a \[{table}\] heading"):
                     store.load_config()
 
-    def test_half_a_resume_a_day_is_refused_by_name(self):
-        for key in ("triage_per_day", "tailor_per_day"):
-            self.write(written(options.FIELDS[f"run.{key}"], "2.5"))
-            with self.subTest(key), self.assertRaisesRegex(store.ConfigError, rf"{key} under \[run\] is 2.5, which needs to be a whole number"):
-                store.load_config()
+
+class AFreshnessOrScoringTableThatIsnt(Settings):
+    def without(self, table):
+        return (("misspelled", GOOD.replace(f"\n[{table}]\n", f"\n[{table}s]\n", 1)),
+                ("gone", re.sub(rf"(?ms)^\[{table}\]\n.*?(?=^\[)", "", GOOD, count=1)))
+
+    def test_freshness_is_the_numbers_a_new_workspace_has(self):
+        fresh = tomllib.loads(GOOD)["freshness"]
+        self.assertEqual(store.FRESHNESS_DEFAULTS, {key: fresh[key] for key in store.FRESHNESS_DEFAULTS})
+        for name, text in self.without("freshness"):
+            with self.subTest(name):
+                self.assertNotEqual(text, GOOD)
+                self.write(text)
+                self.assertEqual(self.opens()["freshness"], store.FRESHNESS_DEFAULTS)
+                self.assertIn("There's no [freshness] heading with settings under it, so Pyrite uses its own: new_days = 7", self.named())
+
+    def test_a_missing_line_under_freshness_uses_its_default(self):
+        for key, value in store.FRESHNESS_DEFAULTS.items():
+            with self.subTest(key):
+                self.write(tomledit.delete_value(GOOD, "freshness", key))
+                self.assertEqual(self.opens()["freshness"][key], value)
+                self.assertIn(f"{key} under [freshness] isn't there, so Pyrite uses {value}", self.named())
+
+    def test_a_number_under_freshness_that_isnt_one_uses_pyrites_own_and_is_named(self):
+        fresh = tomllib.loads(GOOD)["freshness"]
+        for key in ("elsewhere_penalty", "rare_points", "rare_max", "turned_down_penalty", "turned_down_days", "interest_points"):
+            for value in ("nan",) if key == "interest_points" else ('"five"', "[]", "nan"):
+                with self.subTest(key, value=value):
+                    self.write(re.sub(rf"(?m)^{key} = .*$", f"{key} = {value}", GOOD))
+                    cfg = self.opens()
+                    self.assertNotIn(key, cfg["freshness"])
+                    own = {"elsewhere_penalty": signals.DEFAULT_ELSEWHERE_PENALTY, "rare_points": signals.DEFAULT_RARE_POINTS,
+                           "rare_max": signals.DEFAULT_RARE_MAX, "interest_points": companies.INTEREST_POINTS,
+                           "turned_down_penalty": outcomes.TURNED_DOWN_PENALTY, "turned_down_days": outcomes.TURNED_DOWN_DAYS}
+                    self.assertEqual(own[key], fresh[key])
+                    self.assertRegex(self.named(), rf"{key} under \[freshness\] is .*, which needs to be a whole number, written without quotes\. "
+                                                   r"Until then Pyrite uses its own\.")
+
+    def test_without_scoring_the_pages_open_and_a_board_check_stops_by_name(self):
+        """A check would leave out every posting that counted on the points, so it waits, as it did."""
+        for name, text in self.without("scoring"):
+            with self.subTest(name):
+                self.assertNotEqual(text, GOOD)
+                self.write(text)
+                cfg = self.opens()
+                said = "There's no [scoring] heading with settings under it"
+                self.assertIn(said, self.named())
+                with self.assertRaisesRegex(store.ConfigError, re.escape(said)):
+                    discover.check_patterns(cfg)
+
+    def test_a_missing_line_under_scoring_is_named_too(self):
+        for key in ("level_top", "level_mid", "exclude_titles", "keywords", "flags"):
+            with self.subTest(key):
+                self.write(tomledit.delete_value(GOOD, "scoring", key))
+                cfg = self.opens()
+                self.assertIn(f"{key} under [scoring] isn't there", self.named())
+                with self.assertRaisesRegex(store.ConfigError, rf"{key} under \[scoring\] isn't there"):
+                    discover.check_patterns(cfg)
 
 
 class SwitchesOut(Settings):
@@ -200,27 +280,81 @@ class SwitchesOut(Settings):
                     self.assertIs(self.shown(id), on)
 
 
-class Cities(Settings):
+class CitiesAndIndustries(Settings):
+    """What's under [promote] only orders what you see, so nothing there may stop the dashboard."""
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = 'Ternbase', title = 'Widget Engineer', location = 'Sunnydale' WHERE id = ?", (self.job,))
+        self.conn.commit()
+
     def cities(self, value):
         self.write(re.sub(r"(?ms)^cities = \[.*?^\]", lambda _found: f"cities = {value}", GOOD, count=1))
         self.assertEqual(tomllib.loads(SEARCH.read_text(encoding="utf-8"))["promote"]["cities"], tomllib.loads(f"c = {value}")["c"])
 
-    def test_one_that_cant_be_used_is_refused_by_name(self):
-        for value, says in (("3", r"cities under \[promote\] is 3, which needs to be a list"),
-                            ("[{name = 'Ternbase', match = 3}]", 'match for the city "Ternbase"'),
-                            ("[{name = 'Ternbase', match = '('}]", 'match for the city "Ternbase"'),
-                            ("[{name = 'Ternbase', points = 'a'}]", 'points for the city "Ternbase"')):
-            with self.subTest(value):
-                self.cities(value)
-                with self.assertRaisesRegex(store.ConfigError, says):
-                    store.load_config()
+    def industry(self, lines, heading="[[promote.industry]]"):
+        rest = re.sub(r"(?ms)^\[\[promote\.industry\]\]\n.*?(?=^\[)", "", GOOD)
+        self.write(f"{rest}\n{heading}\n{lines}\n")
 
-    def test_one_with_no_name_opens_and_says_it_doesnt_count(self):
-        for value in ("['Ternbase']", "'Ternbase'", "[{points = 5}]"):
+    def named_under(self, cfg):
+        return score.promotion(dict(store.get_job(self.conn, self.job)), cfg)
+
+    def test_a_city_that_cant_be_used_as_written_counts_by_its_name(self):
+        for value, says in (("[{name = 'Sunnydale', match = 3}]", r'match for the city "Sunnydale" under \[promote\] is 3, .* counts by its name'),
+                            ("[{name = 'Sunnydale', match = '('}]", r"cities under \[promote\] in profile/search.toml has '\(', which isn't a valid pattern"),
+                            ("[{name = 'Sunnydale', points = 'a'}]", r'points for the city "Sunnydale" under \[promote\] is "a", .* uses city_points'),
+                            ("[{name = 'Sunnydale', points = 2.5}]", r'points for the city "Sunnydale" under \[promote\] is 2.5, .* uses city_points')):
             with self.subTest(value):
                 self.cities(value)
-                self.opens()
-                self.assertRegex(self.named(), r"cities under \[promote\] .*(doesn't count|none counts)\.")
+                self.assertEqual(self.named_under(self.opens())[:2], (10, ["Sunnydale"]))
+                self.assertRegex(self.named(), says)
+
+    def test_a_list_or_a_city_that_isnt_one_opens_and_says_it_doesnt_count(self):
+        for value in ("3", "['Ternbase']", "'Ternbase'", "[{points = 5}]", "[{match = 3}]", "[{match = '('}]"):
+            with self.subTest(value):
+                self.cities(value)
+                self.assertEqual(self.named_under(self.opens())[1], [])
+                self.assertRegex(self.named(), r"cities under \[promote\] .*(doesn't count|none counts\.|isn't a valid pattern)")
+
+    def test_an_industry_that_cant_be_used_as_written_counts_by_the_rest(self):
+        for line, says in (("terms = ['(', 'widget']", r"terms of the \[\[promote.industry\]\] named Widgets in profile/search.toml has '\(', which isn't a valid"),
+                           ("terms = 'widget'\ncompanies = ['Ternbase']", r'terms for the industry "Widgets" is "widget", which needs to be a list'),
+                           ("companies = 3\nterms = ['widget']", r'companies for the industry "Widgets" is 3, which needs to be a list'),
+                           ("points = 'a'\nterms = ['widget']", r'points for the industry "Widgets" is "a", .* uses industry_points'),
+                           ("wants = [{match = 'x'}, {name = 'Python'}]\nterms = ['widget']", r'wants for the industry "Widgets" has .*, which needs a name'),
+                           ("wants = 3\nterms = ['widget']", r'wants for the industry "Widgets" is 3, which needs to be a list')):
+            with self.subTest(line):
+                self.industry(f"name = 'Widgets'\n{line}")
+                self.assertEqual(self.named_under(self.opens())[:2], (20, ["Sunnydale", "Widgets"]))
+                self.assertRegex(self.named(), says)
+
+    def test_an_industry_with_no_name_or_the_wrong_heading_doesnt_count(self):
+        for lines, heading, says in (("terms = ['widget']", "[[promote.industry]]", r"\[\[promote.industry\]\] number 1 has no name"),
+                                     ("name = 3\nterms = ['widget']", "[[promote.industry]]", r"\[\[promote.industry\]\] number 1 has no name"),
+                                     ("name = 'Widgets'\nterms = ['widget']", "[promote.industry]", r"the industries need a \[\[promote.industry\]\] heading each")):
+            with self.subTest(says, lines=lines):
+                self.industry(lines, heading)
+                self.assertEqual(self.named_under(self.opens())[1], ["Sunnydale"])
+                self.assertRegex(self.named(), says)
+
+    def test_points_for_every_city_or_industry_that_arent_whole_count_as_none(self):
+        for key, left in (("city_points", 0), ("industry_points", 10)):  # The job is in a city, and in none of the industries.
+            with self.subTest(key):
+                self.write(re.sub(rf"(?m)^{key} = 10", f"{key} = 2.5", GOOD))
+                self.assertEqual(self.named_under(self.opens())[0], left)
+                self.assertRegex(self.named(), rf"{key} under \[promote\] is 2.5, which needs to be a whole number, .* counts as 0")
+
+    def test_promote_written_as_a_value_is_named(self):
+        self.write("promote = 3\n" + re.sub(r"(?ms)^\[promote\]\n.*(?=^\[dealbreakers\])", "", GOOD))
+        self.assertEqual(self.named_under(self.opens())[1], [])
+        self.assertIn("promote is 3, which needs to be a table: a [promote] heading", self.named())
+
+    def test_a_save_doesnt_take_out_what_the_tab_couldnt_show(self):
+        with mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(settings.store, "IS_EXAMPLE", False):
+            self.industry("name = 'Widgets'\nterms = 'widget'\ncompanies = ['Acme']")
+            was, shown = SEARCH.read_text(encoding="utf-8"), settings.view()
+            with self.assertRaisesRegex(ValueError, r'terms for the industry "Widgets" is "widget".*nothing was saved'):
+                settings.save({"version": shown["version"], "promote": shown["promote"]})
+            self.assertEqual(SEARCH.read_text(encoding="utf-8"), was)
 
 
 class WhereItsSaid(Settings):

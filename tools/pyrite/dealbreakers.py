@@ -69,22 +69,32 @@ CONTRACT_TEXT = re.compile(
 _DENIED = re.compile(
     r"(?:\bno(?:\s+(?:current|longer))?|(?:\b(?:not|never|nor|without|rather than|instead of)|n['’]t)(?!\s+(?:just|only|merely|simply)\b)"
     r"(?:\s+(?!(?:available|offered|provided|included|paid|eligible|covered|possible)\b)[\w'’-]+){0,6})\s*$", re.I)
+# Work needs a verb with the contract as its object, so "Contoso Staffing is hiring a contract position", "a leading bank
+# has" one and "You will support customers in" one are all contract roles. A verb that is a noun too, as "lead" and
+# "support" are, needs what makes it one before it, as "you will" does. Read up to the article the match starts with.
+_VERBS = "manage|deliver|run|oversee|supervise|negotiate|execute|coordinate|administer|win|sell|scope"
 _WORK_ON = re.compile(
-    r"\b(?:manag(?:e|es|ed|ing)|lead(?:s|ing)?|led|deliver(?:s|ed|ing)?|run(?:s|ning)?|ran|overs(?:ee|ees|aw|eeing)|support(?:s|ed|ing)?"
-    r"|supervis(?:e|es|ed|ing)|negotiat(?:e|es|ed|ing)|execut(?:e|es|ed|ing)|coordinat(?:e|es|ed|ing)|administ(?:er|ers|ered|ering)"
-    r"|w[io]n(?:s|ning)?|sell(?:s|ing)?|sold|scop(?:e|es|ed|ing)|staff(?:s|ed|ing))(?:\s+[\w'’-]+){0,3}\s*$", re.I)
-_PART_ENDS = re.compile(r"[.!?;:,\n]|\bbut\b", re.I)
+    rf"(?:(?:^\s*|\b(?:you|will|must|can|to|and)\s+|['’]ll\s+)(?:{_VERBS})|(?:\b(?:you|will|must|can|to)|['’]ll)\s+(?:\w+\s+and\s+)?(?:lead|support)"
+    r"|\b(?:managing|leading|delivering|running|overseeing|supervising|negotiating|executing|coordinating|administering|winning|selling|scoping"
+    r"|supporting|managed|led|delivered|ran|oversaw|supervised|negotiated|executed|coordinated|administered|won|sold|scoped|supported))"
+    r"\s+(?:an?|each|every|one|our|your|their|its)"
+    r"(?:\s+(?!(?:is|are|was|has|have|in|on|as|for|with|under|through|via|during|by)\b)[\w'’-]+){0,2}\s*$", re.I)
+_ARTICLE = re.compile(r"an?\b", re.I)
+_PART_ENDS = re.compile(r"[.!?;:,|()\[\]\n]|\s[-–—]\s|\bbut\b", re.I)
 
 
 def _contract_said(title: str, body: str) -> re.Match[str] | None:
     """What says a job is a contract or part-time role: its title, or the first of the posting's words for one that
-    aren't denied, asked as a question, or about work done on somebody else's contract."""
+    aren't denied, asked as a question, or about work done on somebody else's contract. A title names the job, so it's
+    never about that work: "Support Engineer - Contract" is a contract role."""
     for pattern, text in ((CONTRACT_TITLE, title), (CONTRACT_TEXT, f"{title}\n{body}")):
         for found in pattern.finditer(text):
             before = _PART_ENDS.split(text[max(0, found.start() - 80):found.start()])[-1]
             asked = text[found.end():found.end() + 1] == "?"
             sure = re.match(r"(?:this|the)\b", found.group(0), re.I) and not re.search(r"\bnot\s*$", before, re.I)
-            if sure or not (asked or _DENIED.search(before) or _WORK_ON.search(before)):
+            article = _ARTICLE.match(found.group(0))
+            work = pattern is CONTRACT_TEXT and _WORK_ON.search(before + (article[0] if article else ""))
+            if sure or not (asked or _DENIED.search(before) or work):
                 return found
     return None
 

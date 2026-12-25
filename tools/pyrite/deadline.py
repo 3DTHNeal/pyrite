@@ -108,6 +108,14 @@ _CITY_ABROAD = re.compile(
     r"(?<![\w-])(?<!\bnew\s)(?:" + "|".join(sorted((name.replace(" ", r"[\s-]+") for name in frozenset().union(*_TOWNS_ABROAD_BY_CODE.values()) - {"cali"}),
                                                  key=len, reverse=True)) + r")(?!\w)", re.I)
 _US_NEXT = re.compile(r"[\s,(\-–]+(?:united states|usa?\b|u\.s\.)", re.I)
+# The US, a US state or both right before such a city, at the start of its place, as in "US, IN, Bremen" and "IN - Bremen". New
+# York and Washington by name may be the cities, as in "New York, London", unless the US is before them.
+_APART = r"[\s,(\-–:]+"
+_US_BEFORE = re.compile(
+    rf"\s*(?:(?i:hybrid|on-?\s?site|office){_APART})?(?:(?i:united states(?: of america)?|usa?|u\.s\.(?:a\.)?)(?:{_APART}(?P<of_us>{score._STATE}))?"
+    rf"|(?!(?i:new york|washington)\b)(?P<state>{score._STATE})){_APART}")
+# How far before a city these are looked for, which is room for "Hybrid - United States of America - District of Columbia (".
+_BEFORE_READ = 80
 # Places abroad that write dates month first as the US does, or as often that way as the other.
 _MONTH_FIRST_ABROAD = re.compile(
     r"\b(?:canada|canadian|vancouver|ontario|philippines|"
@@ -643,22 +651,47 @@ def _yours_said(code: str, place: str) -> bool | None:
     return False if state and state[1] == code else None
 
 
+def _own_host(link: str) -> str:
+    """The host a posting's link is on, or "" for one that says nothing of where its employer is (`_LINK_ANYWHERE`)."""
+    try:
+        host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
+    except ValueError:  # Not a web address, as "http://[::1" isn't.
+        return ""
+    return "" if _LINK_ANYWHERE.search(host) or hosts.within(host, hosts.SHARED) else host
+
+
 def link_country(link: str) -> str | None:
     """The country a posting's link says it's in, as a code, where its host is that country's own and the country
     shares its code with a US state or is the United Kingdom, whose towns so many in the US are named after, or "US" for
     a host only the US has: an employer's careers site or a job board on Germany's .de, say, or one of Indeed's sites
     for one country. None for any other host, as the boards Pyrite reads are on .com or .io for every employer, Lever's on
     .co, and Personio's on .de for employers anywhere."""
-    try:
-        host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
-    except ValueError:  # Not a web address, as "http://[::1" isn't.
-        return None
-    if not host or _LINK_ANYWHERE.search(host) or hosts.within(host, hosts.SHARED):
+    host = _own_host(link)
+    if not host:
         return None
     indeed = _INDEED.match(host)
     if indeed:
         return indeed[1].upper()
     return next((code for code, ending in _LINK_ENDINGS if ending.search(host)), None)
+
+
+def known_abroad(town: str) -> frozenset[str]:
+    """The codes of the countries a town, as `nearby.towns_alone` gives it, is a city Pyrite knows in (`_TOWNS_ABROAD`)."""
+    return frozenset(code for code, towns in _TOWNS_ABROAD_BY_CODE.items() if town in towns)
+
+
+def says_abroad(codes: frozenset[str], text: str, link: str) -> bool:
+    """Whether a posting in a town known in these countries, with no state, says it's abroad: any pay in other money than
+    US dollars, a link on a host of another country's or of theirs, or one of them by name."""
+    if set(_pay_currencies(text)) - {"USD"} or link_country(link) not in (None, "US"):
+        return True
+    host = _own_host(link)
+    # A bare .co is any company's.
+    if any(host.endswith(f".{code.lower()}") for code in codes - {"CO"}):
+        return True
+    names = {name for code in codes if (country := score._BY_CODE.get(code))
+             for name in (country, *score.COUNTRIES[country]) if name == "UK" or not name.isupper()}
+    return bool(names) and re.search(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b", text) is not None
 
 
 def _pay_hits(text: str) -> Iterator[re.Match[str]]:
@@ -815,17 +848,28 @@ def town_abroad(place: str) -> bool:
 @lru_cache(maxsize=20000)
 def city_abroad(place: str) -> bool:
     """Whether a place names a city Pyrite knows abroad (`_TOWNS_ABROAD`), with or without its country, as "Hamburg" and
-    "Lyon Office" do. With "United States" or a US state after it, as in "Hamburg, Erie County, NY", it's the American
-    town of that name, unless the state's code is the city's own country's, as in "Munich, BY, DE"."""
+    "Lyon Office" do. With "United States" or a US state after it, as in "Hamburg, Erie County, NY", or right before it, as
+    in "IN - Bremen", it's the American town of that name, unless the state's code is the city's own country's, as in
+    "Munich, BY, DE" and "DE - Hamburg", or a region's there, as in "TN - Chennai"."""
     plain = "".join(letter for letter in unicodedata.normalize("NFKD", place) if not unicodedata.combining(letter))
     for found in _CITY_ABROAD.finditer(plain):
         rest = score._PLACE_SPLIT.split(re.split(r"[|;]", plain[found.end():], maxsplit=1)[0], maxsplit=1)[0]
         if _US_NEXT.match(rest):
             continue
+        town = nearby.normalize(found[0])
+        ahead = _US_BEFORE.fullmatch(score._PLACE_SPLIT.split(re.split(r"[|;]", plain[max(0, found.start() - _BEFORE_READ):found.start()])[-1])[-1])
+        if ahead and (ahead["of_us"] or not ahead["state"] or not _codes_abroad(ahead["state"], town)):
+            continue
         state = score.STATE_AFTER.search(rest)
-        if not state or nearby.normalize(found[0]) in _TOWNS_ABROAD_BY_CODE.get(state[1], ()):
+        if not state or town in _TOWNS_ABROAD_BY_CODE.get(state[1], ()):
             return True
     return False
+
+
+def _codes_abroad(code: str, town: str) -> bool:
+    """Whether a US state's code is also the country's that a city abroad is in, or one of that country's regions'."""
+    return any(code == country or code in score.REGIONS.get(score._BY_CODE.get(country, ""), "").split()
+               for country, towns in _TOWNS_ABROAD_BY_CODE.items() if town in towns)
 
 
 def _abroad_town(code: str, place: str) -> bool:
@@ -971,7 +1015,10 @@ def _in_posting(description: str, today: date | None, place: str, _places: FileS
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
         # at all, as the label "Closing on 3 February", is the posting (func-closes-on).
-        if (_BARE_CLOSE.fullmatch(cue.group(0)) and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}")
+        # Where another cue follows in its sentence, only the words up to this one's date are about it: "The deal closes on
+        # November 30, and applications close January 15" closes on January 15.
+        about = own[:_date_end(own)] if _CUE.search(description, cue.end(), cue.end() + len(own)) else own
+        if (_BARE_CLOSE.fullmatch(cue.group(0)) and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {about}")
                 and (earlier is not None or _NOT_THE_POSTING.search(_LABEL_BREAK.split(sentences[-1])[-1]))):
             continue
         if not floor and (earlier is None or when > earlier):

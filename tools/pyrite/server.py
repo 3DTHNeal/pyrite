@@ -1308,7 +1308,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source["note"] = (note(conn) if note and not source["last_error"] else "") or None
         # A board whose feed says it isn't there any more: what that means, for the Sources tab to say beside the error.
         kind = source["source_key"].split(":", 1)[0]
-        source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"])) or None
+        source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"] or source["listed_at"])) or None
         # A board that couldn't be reached at all: what to check, beside urllib's own words for it.
         source["unreachable"] = discover.unreachable_hint(kind, source["last_error"]) or None
         # The failure in plain words, for the status line and the Sources tab. Mail's are its own already.

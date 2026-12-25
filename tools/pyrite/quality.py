@@ -31,10 +31,15 @@ NO_OPENING_TEXT = re.compile(
     r"an? (?:specific|current|open|active|particular) (?:opening|role|position|vacancy|job)"
     r"|(?:is )?for (?:future|potential|upcoming) (?:openings|opportunities|roles|positions|needs|consideration))\b"
     r"|\b(?:use|apply (?:to|through|via|with)) this (?:posting|position|role|requisition|listing) to submit a general application\b"
-    r"|\bthis (?:posting |position |role |requisition |listing )?is (?:an? |our )(?:(?:general|ongoing|evergreen) )?"
-    r"(?:talent (?:pool|community|network)|general application)\b"
-    r"(?!\s+(?:\w+\s+)?(?:manager|coordinator|partner|lead|specialist|recruiter|director|role|position|job)\b)",
-    re.I,
+    # A talent pool says so of itself, or in a sentence of its own. "This is our talent community, where…" is where to go
+    # if this job isn't yours, and "a talent network used by 4,000 employers" is what the employer makes.
+    r"|\bthis (?:posting|position|role|requisition|listing|job|opening) is (?:for )?(?:an? |our |the )?(?:(?:general|ongoing|evergreen) )?"
+    r"(?:talent (?:pool|community|network)|general application)(?=\s*(?:[.,;:!?)–—\n-]|$)|\s+(?:for|to|so|not|only|rather|posting|requisition|listing)\b)"
+    r"|\bthis is (?:an? |our )(?:(?:general|ongoing|evergreen) )?talent (?:pool|community|network) (?:posting|requisition|listing)\b"
+    r"|(?:(?<=[.!?:;]\s)|^[ \t]*)this is (?:an? |our )(?:(?:general|ongoing|evergreen) )?(?:(?:talent pool|general application)"
+    r"(?:\s+for (?:future|upcoming|potential) \w+)?|talent (?:pool|community|network),? not (?:a|an open|a specific) (?:job|role|position|opening))"
+    r"(?=[ \t]*(?:[.!\n]|$))",
+    re.I | re.M,
 )
 # The sentence only supposes it: "If you see no current openings", "Even if we don't have an open role for you".
 SUPPOSED = re.compile(r"\b(?:if|when|whenever|where|whether|unless|in case)\b|(?:^|[,;])\s*should\b", re.I)
@@ -48,12 +53,16 @@ EVERGREEN_TEXT = re.compile(
     re.I,
 )
 # The employer paying a fee, right before "pay" or before the fee: "we pay the registration fee for your license",
-# "Contoso covers every training fee". Asking is still a tell when it's you, or nobody named, who pays.
+# "Contoso covers every training fee". Asking is still a tell when it's you, or nobody named, who pays, and so it is when
+# it's people by a capitalised name for them, as "New Agents" are: a plural, unless it's one companies are called.
+_PEOPLE = (r"(?i:you|they|staff|personnel|all|everyone|each|both|(?:applicant|candidate|trainee|recruit|hire|starter|employee|student"
+           r"|intern|contractor|worker|agent|associate|member|participant|representative|driver)s?)")
+_COMPANIES = (r"(?:Systems|Robotics|Industries|Labs|Laboratories|Technologies|Solutions|Services|Holdings|Enterprises|Electronics|Logistics"
+              r"|Dynamics|Motors|Instruments|Networks|Semiconductors|Airlines|Works|Foods|Materials|Communications)")
 EMPLOYER_PAYS = re.compile(
     r"(?:\b(?i:we|our\s+\w+|the\s+(?:company|employer|client|firm|organi[sz]ation|business|team))(?:['’]ll)?"
     r"(?:\s+(?:will|would|can|do|also|gladly|happily|always|even|then|fully))*"
-    r"|\b(?!(?i:you|they|applicants|candidates|trainees|recruits|hires|starters|employees|students|interns|contractors|workers"
-    r"|all|everyone|each|both)\b)[A-Z][\w&-]*(?:['’]ll|\s+will)(?:\s+(?:also|gladly|happily|always|even|then|fully))*)\s+$"
+    rf"|\b(?!{_PEOPLE}\b)(?:{_COMPANIES}|[A-Z][\w&-]*(?<![^s]s))(?:['’]ll|\s+will)(?:\s+(?:also|gladly|happily|always|even|then|fully))*)\s+$"
     r"|\b(?i:(?:covers|reimburses|pays)|(?:we|our\s+\w+|company|employer)(?:['’]ll|\s+will)?(?:\s+(?:also|gladly|fully))?\s+(?:cover|reimburse|pay))"
     r"\s+(?:[\w'’-]+\s+){0,4}$")
 SCAM_TEXT = (
@@ -73,7 +82,10 @@ SCAM_TEXT = (
     ("Sends you a check to deposit", re.compile(
         r"\b(?:we(?:['’]ll| will)? (?:send|mail|issue|overnight) you a (?:check|cheque)"
         r"|you(?:['’]ll| will) (?:receive|get) a (?:check|cheque) (?=(?:to|for|that you)\b)"
-        r"(?=[^.!?\n]{0,120}\b(?:(?<!direct )deposit|cash|purchase|buy|wire|forward|transfer)))",
+        r"(?=[^.!?\n]{0,120}\b(?:(?<!direct )deposit|cash|purchase|buy|wire|forward|transfer)"
+        # Or the sentence after it says what to do with it: "Deposit it and send the rest".
+        r"|[^.!?\n]{0,120}[.!?]\s{1,3}(?!(?:we|our)\b)[^.!?\n]{0,80}\b(?:(?:deposit|cash|wire|forward|transfer) (?:it|the (?:check|cheque|funds|money))"
+        r"|(?:send|wire|forward|transfer|return) (?:\w+ )?the (?:rest|remainder|balance|difference))\b))",
         re.I)),
 )
 # Postings warn about scams in the same words: "we will never charge an application fee". Those aren't tells.

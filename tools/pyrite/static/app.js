@@ -2012,7 +2012,8 @@ function renderSources() {
   const failing = rows.filter((r) => r.last_error).length;
   const unread = rows.filter((r) => r.unread).length;
   const read = rows.length - unread;
-  const quiet = rows.filter((r) => r.state === "quiet").length;
+  // Every board that answered with nothing, whether it ever listed any or only began to list none today.
+  const quiet = rows.filter((r) => !r.last_error && r.empty_since).length;
   $("source-summary").textContent = read
     ? `${read - failing} of ${read} sources working${quiet ? `, ${quiet} of them listing nothing` : ""}${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
     : rows.length ? `${plural(unread, "board")} not read yet. The next board check reads ${unread === 1 ? "it" : "them"}.`
@@ -2042,7 +2043,8 @@ function renderSources() {
         // which its address is no reason for. Mail's way to its fix is its own help.
         r.last_error && r.mend_in_companies && !r.gone && !r.about ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
-      h("td", {}, r.unread ? "Not yet" : ago(r.last_ok) || "Never")))));
+      // One whose list was read and none of its texts, which `about` names, was read, so it's never said not to have been.
+      h("td", {}, r.unread ? "Not yet" : r.last_error && r.about ? `${ago(r.last_run)}, its list only` : ago(r.last_ok) || "Never")))));
   if (lookOn) lookSources(rows);
   renderUsage();
 }

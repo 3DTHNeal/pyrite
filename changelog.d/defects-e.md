@@ -7,7 +7,7 @@
 
 - With `facts.md` or another profile file saved in an encoding other than UTF-8, or damaged, the dashboard and your job pages still open. To do names the file, `pyrite doctor` says where its earlier copies are, no draft is one to send, and **Put back** under Workspace still works. Until the file reads, every Claude run that rests on your facts is refused.
 - **Refresh resume** with `facts.md` unreadable stops before it asks Claude, so it no longer uses your plan for a draft that can't be checked.
-- A line missing from `[run]` in `search.toml`, or the whole heading, no longer stops the dashboard: Pyrite uses the number a new workspace starts with, and says so. A value it can't use, such as `tailor_per_day = 2.5` or a city whose `match` isn't a pattern, is refused by name.
+- A line missing from `[run]` or `[freshness]` in `search.toml`, or the whole heading, no longer stops the dashboard: Pyrite uses the number a new workspace starts with, and says so. A value that broke one part of it, such as `tailor_per_day = 2.5` or `lookback_days = "five"`, is named and its default used. Under `[promote]`, a city's `match` or an industry's term that isn't a pattern, an industry or a skill under `wants` with no name, and points that aren't whole are named and left out, and **Cities and industries** won't save over one it can't show. With no `[scoring]` heading the dashboard opens and says so, and no board check runs until it's back.
 - A job that can't be opened says why, wherever you opened it from. Clicking one on the board or on To do did nothing.
 - A job whose `notes.md` isn't UTF-8 opens, with its notes marked and shown as far as they read, and no rewrite saves over them.
 - A fault in drawing the page is no longer called a server that can't be reached.
