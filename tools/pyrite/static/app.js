@@ -1978,23 +1978,30 @@ function passEmployerButton(job) {
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
 // under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. Track
 // folds as well when a title is squeezed to three lines. It measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
-// the last fold, as on a phone, the table scrolls sideways under the buttons.
+// the last fold, and always on a phone, each row is a block instead, with nothing beside it to scroll to (#633, #889).
 const RADAR_FOLDS = ["track-folded", "signals-folded", "posted-folded"];
 const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Track for.
+const RADAR_BLOCKS = "blocks";
+const radarPhone = matchMedia("(max-width: 640px)");
 function fitRadar() {
   const table = $("radar");
   const frame = table.parentElement;
+  table.classList.toggle(RADAR_BLOCKS, radarPhone.matches);
+  if (radarPhone.matches) return void table.classList.remove(...RADAR_FOLDS);
   if (!frame.clientWidth) return;  // Hidden, so fitted once it's shown.
   table.classList.remove(...RADAR_FOLDS);
   // The table fits by squeezing the title first, the one column a posting is picked by. Only Track gives way to that:
   // the marks and the date under a title would make its row taller than the wrapping did.
   const titles = [...table.querySelectorAll("td:nth-child(5) .linkish")];
-  const room = titles.length ? titles[0].parentElement.clientWidth : 0;  // None on a phone, where a row is a block.
+  const room = titles.length ? titles[0].parentElement.clientWidth : 0;
   if (room > 0 && room < RADAR_TITLE && titles.some((title) => title.clientHeight > 50)) table.classList.add(RADAR_FOLDS[0]);
   for (const fold of RADAR_FOLDS) {
-    if (frame.scrollWidth <= frame.clientWidth) break;
+    if (frame.scrollWidth <= frame.clientWidth) return;
     table.classList.add(fold);
   }
+  if (frame.scrollWidth <= frame.clientWidth) return;
+  table.classList.remove(...RADAR_FOLDS);
+  table.classList.add(RADAR_BLOCKS);
 }
 
 // Compact where it can be read, and as the posting wrote it in the tooltip either way.
