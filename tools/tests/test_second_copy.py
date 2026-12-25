@@ -1,4 +1,5 @@
 """A copy of each backup in a second folder you name, such as one on another drive (#253)."""
+import ast
 import contextlib
 import errno
 import io
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, health, options, secondcopy, settings, store, tasks
+from pyrite import allowed, backup, cli, gaps, health, options, secondcopy, settings, store, tasks, unenforced
 from test_upkeep import EAST, WEST, Workspace, clock_at, zone
 
 
@@ -338,6 +339,101 @@ class Files(Second):
         self.send()
         with zipfile.ZipFile(self.zips()[0]) as found:
             self.assertEqual(sorted(found.namelist()), ["applications/2026-12-acme/resume.md", "profile/facts.md", "profile/search.toml"])
+
+    def decide(self):
+        """One of each thing you decide on the dashboard that's kept in data/ and not in the database."""
+        allowed.allow(1, "It runs long.", "fine for this one")
+        gaps._save_answers([{"id": "robotics", "answer": "dismissed", "keys": [["robotics"]], "at": store.now()}])
+        unenforced._path().write_text(json.dumps({"whitelisted": [{"line": "No sales work", "reason": "rarely asked", "at": store.now()}]}), encoding="utf-8")
+        kept = self.root / "data" / "history" / "facts" / "20261201T070000000000Z.md"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("# Facts, before\n", encoding="utf-8")
+
+    def test_what_you_decided_is_in_it_and_comes_back_in_a_new_workspace(self):
+        """#793."""
+        self.decide()
+        for name in ("confirm-code.json", "second-backup.json", "browser/Cookies", "market/wages.csv", "imap.env", "history/.env"):
+            path = self.root / "data" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("stays here", encoding="utf-8")
+        backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+        self.assertEqual({name for name in self.inside(self.zips()[0]) if name.startswith("data/")},
+                         {"data/allowed-findings.json", "data/gap-answers.json", "data/unenforced-reviewed.json",
+                          "data/history/facts/20261201T070000000000Z.md"})
+        new = self.drive.parent / "new-workspace"
+        with zipfile.ZipFile(self.zips()[0]) as found:
+            found.extractall(new)
+        with mock.patch.object(store, "ROOT", new):
+            self.assertEqual(allowed.sort_out({"warnings": ["It runs long."]}, 1)["warnings"], [])
+            self.assertEqual([(row["id"], row["answer"]) for row in gaps.answers()], [("robotics", "dismissed")])
+            self.assertEqual([row["line"] for row in unenforced.whitelisted()], ["No sales work"])
+
+    def test_a_decision_that_cant_be_read_is_named(self):
+        self.decide()
+        real = Path.read_bytes
+
+        def locked(path):
+            if path.name == "allowed-findings.json":
+                raise PermissionError(errno.EACCES, "in use")
+            return real(path)
+        backup.make(self.root)
+        with mock.patch.object(Path, "read_bytes", locked):
+            self.assertIn("missing data/allowed-findings.json, which couldn't be read", self.send()["said"])
+
+    def test_a_zip_with_decisions_and_one_without_take_each_others_place(self):
+        """An older Pyrite's zip has none, and neither has one from a workspace where none is made yet."""
+        backup.make(self.root)
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                if gone:
+                    for name in ("allowed-findings.json", "gap-answers.json", "unenforced-reviewed.json"):
+                        (self.root / "data" / name).unlink()
+                else:
+                    self.send()
+                    self.decide()
+                self.name_it()  # Forgets which zip was whole, so the same backup's is made again.
+                self.assertEqual(self.send()["state"], "copied")
+                (path,) = self.zips()
+                self.assertEqual("data/allowed-findings.json" in self.inside(path), not gone)
+
+    # What else Pyrite writes in data/, and why the zip hasn't got it. The browser profile and the code never go in.
+    STAYS = {
+        "pyrite.db": "it's beside the zip, copied whole", "backups": "copies of the database",
+        "daily-backup-failed.txt": "this computer's own", "second-backup.json": "this computer's own",
+        "browser": "your sign-ins to Workday sites", "confirm-code.json": "a code that lasts minutes",
+        "moving-draft.json": "a tidy that's under way", "resume-offer.json": "a question you haven't answered yet",
+        "setting-up.json": "a setup that's under way", "setup-done.json": "worked out again from the profile",
+        "market": "downloaded or looked up again", "places": "downloaded again", "prices": "downloaded again",
+        "culture": "looked up again", "local-taxes.json": "looked up again", "skill-ages.json": "looked up again",
+        "work-search-rules.json": "looked up again",
+    }
+
+    def test_everything_written_in_data_is_in_the_zip_or_listed_as_left_out(self):
+        found = {}
+        for source in sorted((store.CODE_ROOT / "tools" / "pyrite").glob("*.py")):
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            constants = {node.targets[0].id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                         and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Constant)}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and (named := re.fullmatch(r"data/([\w-][\w.-]*)(/\S*)?", node.value)):
+                    found[named[1]] = source.name
+                elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and re.search(r"(/ 'data'|^Path\('data'\))$", ast.unparse(node.left)):
+                    name = node.right.value if isinstance(node.right, ast.Constant) else constants.get(ast.unparse(node.right))
+                    self.assertIsInstance(name, str, f"{source.name}:{node.lineno} names a file in data/ in a way this can't read")
+                    found[name] = source.name
+        packed = {name.removeprefix("data/") for name in secondcopy.DECISIONS}
+        self.assertEqual(packed & set(self.STAYS), set())
+        self.assertEqual({name: source for name, source in found.items() if name not in packed | set(self.STAYS)}, {},
+                         "Add it to secondcopy.DECISIONS if it holds what someone decided, or to STAYS with why not.")
+        self.assertEqual((packed | set(self.STAYS)) - set(found), set(), "Nothing writes these any more")
+
+    def test_both_pages_name_what_is_in_it(self):
+        for page in ("upkeep.md", "privacy.md"):
+            text = (store.CODE_ROOT / "docs" / page).read_text(encoding="utf-8")
+            for name in secondcopy.DECISIONS:
+                with self.subTest(page=page, name=name):
+                    self.assertIn(f"`{name}", text)
 
     def test_the_newest_zips_are_kept_by_their_time_not_their_names_text(self):
         backup.make(self.root)

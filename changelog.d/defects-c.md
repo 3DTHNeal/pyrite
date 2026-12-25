@@ -1,6 +1,7 @@
 ### Changed
 
 - Backups are named in UTC, with a `Z` after the time, such as `pyrite-20261210-071500-000000Z.db`. Copies you have keep their names and can still be put back. An older Pyrite doesn't see the new ones, so update any second computer that shares your workspace or your second backup folder.
+- The zip beside each backup in your second folder also has the warnings you allowed, your answers to gaps, the unsupported lines you reviewed and the earlier versions of your profile files, so they come back after a lost disk. If that folder is a synced one, they leave this computer with the rest.
 
 ### Fixed
 

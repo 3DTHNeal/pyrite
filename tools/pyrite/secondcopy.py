@@ -2,8 +2,8 @@
 search.toml, off until it's there.
 
 A copy in data/backups is lost with this computer, so each backup you or the pan makes goes to the second folder too,
-with profile/ and applications/ in a zip beside it, which are as hard to replace. Put back reads the database alone:
-the zip is for unzipping by hand.
+with profile/, applications/ and what you decided that's kept in data/ in a zip beside it, which are as hard to replace.
+Put back reads the database alone: the zip is for unzipping by hand.
 
 The first is made and kept whatever becomes of the second. The second folder can be missing, full, read-only or on a
 drive that has stopped answering, so every touch of it happens on a thread of its own with a limit on how long
@@ -47,6 +47,10 @@ FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 FILES = "-files.zip"
 KEEP_FILES = 3
 FOLDERS = ("profile", "applications")
+# What you decided that's in data/ rather than the database: the warnings you allowed, the gaps you answered, the unsupported
+# lines you reviewed, and each profile file as it was before a save. Named one by one, since the rest of data/ is this
+# computer's own, can be looked up again or is a login: a test fails for a new file there until it's said which it is (#793).
+DECISIONS = ("data/allowed-findings.json", "data/gap-answers.json", "data/unenforced-reviewed.json", "data/history")
 # The file a lost disk costs most, so the newest zip that has it is kept, however many without it come after (#693), as is
 # the newest with each file you sent (#720).
 FACT_BANK = "profile/facts.md"
@@ -351,7 +355,7 @@ def _kept_in(path: Path, sent: Iterable[str]) -> set[str]:
 
 
 def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
-    """profile/ and applications/ in one zip, or none at all. Returns what's missing from it, as a sentence, or "" when
+    """profile/, applications/ and DECISIONS in one zip, or none at all. Returns what's missing from it, as a sentence, or "" when
     it's whole: a file or folder that couldn't be read, such as one another program has locked, the fact bank, or one of
     the `sent` files. One never takes the place of one that has any of those it doesn't. A link is passed over, since it
     may lead out of the workspace."""
@@ -364,8 +368,9 @@ def _pack(root: Path, target: Path, sent: dict[str, str]) -> str:
             unread.append(name.encode(errors="replace").decode())
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as packed:
-            for top in FOLDERS:
-                for folder, inner, names in os.walk(root / top, onerror=shut):
+            for top in (*FOLDERS, *DECISIONS):
+                at = root / top
+                for folder, inner, names in [(str(at.parent), [], [at.name])] if at.is_file() else os.walk(at, onerror=shut):
                     inner[:] = sorted(name for name in inner if name != ".git")
                     for name in sorted(names):
                         path = Path(folder) / name
@@ -468,7 +473,7 @@ def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime |
         _keep(root, **found)
         if found["error"]:
             return {"state": "failed", "said": found["error"]}
-        return {"state": "copied", "said": f"Copied it to {folder} too, with profile/ and applications/ in a zip."}
+        return {"state": "copied", "said": f"Copied it to {folder} too, with profile/, applications/ and what you decided in a zip."}
     except Silent as err:
         return {"state": "failed", "said": str(err)}
     except Exception as err:
