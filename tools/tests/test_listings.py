@@ -1,12 +1,14 @@
 """One job on a board in several places (#749): it's worked out from the listings still up, the best place first, whatever
 order they came in, moves to one still up when its own comes down, and closes once none is."""
 import copy
+import json
+import shutil
 import unittest
 import unittest.mock as mock
 
-from support import CFG, Base, Clock
+from support import CFG, SOURCES, Base, Clock
 
-from pyrite import discover, server, sources, store, tracking
+from pyrite import checks, discover, pipeline, server, sources, store, tracking
 
 TEXT = "firmware embedded c++ python robot hardware"
 BOTH = {"greenhouse": {"acme": "Acme"}, "lever": {"acme": "Acme"}}
@@ -53,6 +55,56 @@ class Listings(Base):
 
     def said(self, kind):
         return [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE kind = ? ORDER BY id", (kind,))]
+
+    def ready(self, letter, location=None):
+        """The job's draft, ready to send, with this letter, and the place you typed for it, if any."""
+        folder = store.ROOT / "applications" / "acme-place"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        passed = {"ok": True, "checked": {"cover-letter.md": checks.seal.file_digest(folder / "cover-letter.md")},
+                  "checked_sources": checks.source_fingerprints(CFG)}
+        self.conn.execute("UPDATE jobs SET status = 'ready', app_folder = 'applications/acme-place', check_result = ?, location = COALESCE(?, location)",
+                          (json.dumps(passed), location))
+        self.conn.commit()
+
+    def changed(self):
+        return pipeline.changed_since_check(store.job_dict(self.job()), CFG, store.ROOT)
+
+    def judged(self, text):
+        """What an answer is blocked for, checked as the job is now."""
+        job = self.job()
+        return checks.check_text(text, "answer", CFG, SOURCES, job["company"], job["title"], posting=TEXT,
+                                 location=store.places_listed(self.conn, job))[0]
+
+    def test_a_draft_may_name_any_place_its_job_was_listed_in(self):
+        """A move to another listing takes no honest line's pass away (#749 with #871)."""
+        self.check(FAR)
+        self.ready("I can relocate to Denver for this role.\n")
+        self.assertEqual(self.judged("I can relocate to Denver."), [])
+        self.check(HOME)
+        self.follows(HOME, "local")
+        for line in ("I can relocate to Denver.", "I live in Madison."):
+            self.assertEqual(self.judged(line), [])
+        self.assertTrue(self.judged("I ran a plant in Denver."))
+        self.assertTrue(self.judged("I can relocate to Duluth."))
+        self.assertEqual(self.changed(), [])
+
+    def test_a_town_named_alone_counts_beside_one_with_its_state(self):
+        self.check("Duluth", HOME)
+        self.assertEqual(self.judged("I can relocate to Duluth."), [])
+
+    def test_a_ready_draft_that_names_a_place_no_listing_has_is_checked_again(self):
+        """You typed Fargo, the letter says so, and the job follows its board's listing again."""
+        for letter, changed in (("I live near Fargo.\n", ["The job's place"]), ("I like robots.\n", [])):
+            with self.subTest(letter):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
+                self.check(FAR)
+                self.ready(letter, "Fargo, ND")
+                self.assertEqual(self.changed(), [])
+                self.check(FAR, HOME)
+                self.follows(HOME, "local")
+                self.assertEqual(self.changed(), changed)
 
     def test_the_best_place_wins_whatever_order_they_come_in(self):
         alone = {}

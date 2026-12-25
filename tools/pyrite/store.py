@@ -1573,6 +1573,13 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
     )
 
 
+def places_listed(conn, job) -> str:
+    """Every place a job is or was listed in, its own first, a line each: what a draft may name as where the job is, so one
+    judged before the job followed another listing is judged the same after (#749)."""
+    rows = conn.execute("SELECT location FROM listings WHERE job_id = ? ORDER BY first_seen, source_key, source_id", (job["id"],))
+    return "\n".join(dict.fromkeys(place for place in (job["location"], *(row["location"] for row in rows)) if place))
+
+
 # The highest number a removed job had. jobs.id isn't AUTOINCREMENT, so without this the next job would take the number
 # of one removed from the top, and whatever still names it, such as the work search record or a link, would point at it.
 REMOVED_HIGH = "removed_job_high"

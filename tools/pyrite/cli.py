@@ -905,6 +905,7 @@ def cmd_check(args):
         # name is questioned as a term the sources don't hold.
         with closing(_open_db()) as conn:
             job = get_job(conn, int(args.folder))
+            places = store.places_listed(conn, job)
         if not job["app_folder"]:
             _no_folder(f"Job {args.folder} has no application folder yet, so there's nothing to check. "
                        f"`pyrite folder {args.folder}` makes one.")
@@ -914,7 +915,7 @@ def cmd_check(args):
         names = not company and not job["applied_at"]
         company, title = company or job["company"], title or job["title"]
         posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"],
-                   "location": job["location"] or ""}
+                   "location": places}
     else:
         folder = _application_folder(args.folder)
         if not store.IS_EXAMPLE and store.EXAMPLE_ROOT in folder.parents:

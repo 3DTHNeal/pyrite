@@ -9221,6 +9221,24 @@ def sources_changed(cfg: dict[str, Any], recorded: dict[str, Any] | None) -> lis
     return seal.changed(recorded, now)
 
 
+PLACE_KEY = "The job's place"  # Among the sources a pass was given against, only once that's no longer so.
+
+
+def placed_elsewhere(folder: Path, result: dict[str, Any], was: str, now: str) -> dict[str, Any] | None:
+    """A pass that no longer vouches for its letter, once the places the job is listed in go from `was` to `now`, or None
+    where the letter names none that went, so it reads the same."""
+    path = folder / "cover-letter.md"
+    if not result.get("ok") or not result.get("checked_sources") or not path.is_file():
+        return None
+    try:
+        text = matchable(printed(path.read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if set_aside_places(text, f"{now}\n{was}") == set_aside_places(text, now):
+        return None
+    return {**result, "checked_sources": {**result["checked_sources"], PLACE_KEY: was}}
+
+
 def changed_since(folder: Path, checked: dict[str, Any]) -> list[str]:
     """Which of the files that passed have changed or gone since, plus a cover letter or a built document added
     afterwards. A pass recorded before the paste-box .txt files were covered says nothing about them."""

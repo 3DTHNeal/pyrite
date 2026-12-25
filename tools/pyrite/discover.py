@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, deadline, nearby, quality, sources, store, words
+from . import backup, checks, deadline, nearby, quality, sources, store, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -32,6 +32,7 @@ from .store import (
     local_day,
     log_event,
     now,
+    places_listed,
     possible_replies,
     quiet_days_since,
     record_listing,
@@ -1903,11 +1904,18 @@ def _moves(job, best: dict[str, Any]) -> bool:
 
 
 def _move(conn, job, best: dict[str, Any]) -> None:
-    """Have a job follow the listing `best` has it at."""
+    """Have a job follow the listing `best` has it at. A ready draft that names a place the job was never listed in, as one
+    you typed, is marked to be checked again, since its pass was given for that place."""
+    was = places_listed(conn, job)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{name} = ?' for name in FOLLOWED)} WHERE id = ?",
                  (*(best[name] for name in FOLLOWED), job["id"]))
     if best["location"] != job["location"]:
         log_event(conn, job["id"], MOVED, f"{job['location'] or 'No place given'} → {best['location'] or 'no place given'}")
+        if job["status"] == "ready" and not job["applied_at"] and job["app_folder"] and job["check_result"]:
+            result = checks.placed_elsewhere(ROOT / job["app_folder"], json.loads(job["check_result"]), was,
+                                             places_listed(conn, get_job(conn, job["id"])))
+            if result:
+                conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(result), job["id"]))
 
 
 def _at_best(conn, cfg: dict[str, Any]) -> Callable[[Any], Any]:

@@ -22,7 +22,7 @@ from typing import Any
 from . import aiusage, checks, claude_code, employer_forms, util
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
-from .store import IS_EXAMPLE, ROOT, get_job, log_event, sent_copies
+from .store import IS_EXAMPLE, ROOT, get_job, log_event, places_listed, sent_copies
 
 DATA, RECORD = "answers.json", "answers.md"
 STARTED, DONE, FAILED = "answers_started", "answers_done", "answers_failed"
@@ -406,10 +406,10 @@ def _words(text: str) -> str:
 
 
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
-           called: bool = False) -> tuple[list[str], list[str]]:
+           called: bool = False, places: str = "") -> tuple[list[str], list[str]]:
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
         return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
-                                 location=job["location"] or "")
+                                 location=places or job["location"] or "")
     errors, warnings = check(answer)
     if errors:
         # A blocked answer isn't kept, so what blocked it is shown with the sentence it's in. Checked again a sentence to
@@ -444,7 +444,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     try:
         claude = claude or find_claude()
         posting = job["description"] or checks.saved_posting(folder)
-        called = checks.review_called_for(job["title"], posting)
+        called, places = checks.review_called_for(job["title"], posting), places_listed(conn, job)
         sources, record, prints = checks._sealed_sources(cfg, ai=called)
         data["checked_sources"] = prints
         deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
@@ -473,7 +473,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                     feedback.pop(number, None)
                     item.update(ok=False, left=True, errors=[], warnings=[], answer="")
                     continue
-                errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called)
+                errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called, places)
                 feedback[number] = errors
                 # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
                 item.update(ok=not errors, errors=errors, warnings=warnings,
