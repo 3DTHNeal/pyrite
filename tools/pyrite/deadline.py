@@ -108,6 +108,14 @@ _CITY_ABROAD = re.compile(
     r"(?<![\w-])(?<!\bnew\s)(?:" + "|".join(sorted((name.replace(" ", r"[\s-]+") for name in frozenset().union(*_TOWNS_ABROAD_BY_CODE.values()) - {"cali"}),
                                                  key=len, reverse=True)) + r")(?!\w)", re.I)
 _US_NEXT = re.compile(r"[\s,(\-–]+(?:united states|usa?\b|u\.s\.)", re.I)
+# The US, a US state or both right before such a city, at the start of its place, as in "US, IN, Bremen" and "IN - Bremen". New
+# York and Washington by name may be the cities, as in "New York, London", unless the US is before them.
+_APART = r"[\s,(\-–:]+"
+_US_BEFORE = re.compile(
+    rf"\s*(?:(?i:hybrid|on-?\s?site|office){_APART})?(?:(?i:united states(?: of america)?|usa?|u\.s\.(?:a\.)?)(?:{_APART}(?P<of_us>{score._STATE}))?"
+    rf"|(?!(?i:new york|washington)\b)(?P<state>{score._STATE})){_APART}")
+# How far before a city these are looked for, which is room for "Hybrid - United States of America - District of Columbia (".
+_BEFORE_READ = 80
 # Places abroad that write dates month first as the US does, or as often that way as the other.
 _MONTH_FIRST_ABROAD = re.compile(
     r"\b(?:canada|canadian|vancouver|ontario|philippines|"
@@ -815,17 +823,28 @@ def town_abroad(place: str) -> bool:
 @lru_cache(maxsize=20000)
 def city_abroad(place: str) -> bool:
     """Whether a place names a city Pyrite knows abroad (`_TOWNS_ABROAD`), with or without its country, as "Hamburg" and
-    "Lyon Office" do. With "United States" or a US state after it, as in "Hamburg, Erie County, NY", it's the American
-    town of that name, unless the state's code is the city's own country's, as in "Munich, BY, DE"."""
+    "Lyon Office" do. With "United States" or a US state after it, as in "Hamburg, Erie County, NY", or right before it, as
+    in "IN - Bremen", it's the American town of that name, unless the state's code is the city's own country's, as in
+    "Munich, BY, DE" and "DE - Hamburg", or a region's there, as in "TN - Chennai"."""
     plain = "".join(letter for letter in unicodedata.normalize("NFKD", place) if not unicodedata.combining(letter))
     for found in _CITY_ABROAD.finditer(plain):
         rest = score._PLACE_SPLIT.split(re.split(r"[|;]", plain[found.end():], maxsplit=1)[0], maxsplit=1)[0]
         if _US_NEXT.match(rest):
             continue
+        town = nearby.normalize(found[0])
+        ahead = _US_BEFORE.fullmatch(score._PLACE_SPLIT.split(re.split(r"[|;]", plain[max(0, found.start() - _BEFORE_READ):found.start()])[-1])[-1])
+        if ahead and (ahead["of_us"] or not ahead["state"] or not _codes_abroad(ahead["state"], town)):
+            continue
         state = score.STATE_AFTER.search(rest)
-        if not state or nearby.normalize(found[0]) in _TOWNS_ABROAD_BY_CODE.get(state[1], ()):
+        if not state or town in _TOWNS_ABROAD_BY_CODE.get(state[1], ()):
             return True
     return False
+
+
+def _codes_abroad(code: str, town: str) -> bool:
+    """Whether a US state's code is also the country's that a city abroad is in, or one of that country's regions'."""
+    return any(code == country or code in score.REGIONS.get(score._BY_CODE.get(country, ""), "").split()
+               for country, towns in _TOWNS_ABROAD_BY_CODE.items() if town in towns)
 
 
 def _abroad_town(code: str, place: str) -> bool:

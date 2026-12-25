@@ -205,6 +205,31 @@ class KeptAnywhereAbroad(Read):
                 self.assertEqual((kept.keep, kept.flags), (True, flags))
 
 
+class AStateOrTheUSBeforeTheTown(WithPlaces):
+    """A town with a name known abroad is the American one with its state or the US written before it, as after it."""
+    places = PLACES + ("IN\tBremen town\t41.4465\t-86.1481\t2.6\nIN\tSouth Bend city\t41.6767\t-86.2696\t41.9\nIN\tEdinburgh town\t39.3553\t-85.9670\t3.2\n"
+                       "OH\tDublin city\t40.1118\t-83.1477\t24.8\n")
+    kind, table = Read.kind, Read.table
+    HERE = ("IN - Bremen", "IN, Bremen", "Indiana, Bremen", "US, IN, Bremen", "United States - Indiana - Bremen", "NY - Hamburg", "Hybrid - OH, Dublin", "United States, Hamburg",
+            "US - Hamburg", "USA (Hamburg)", "U.S., Hamburg", "Austin, TX | US, Hamburg")
+    ABROAD = ("DE - Hamburg", "DE, Hamburg", "DE - BY - Munich", "IN - Pune", "TN - Chennai", "CA, ON, London", "New York, London", "Chicago, IL, London", "US or London",
+              "US | London", "Austin, TX / Hamburg", "Bremen", "Germany, Bremen", "in Bremen")
+
+    def test_each_wording(self):
+        for want, rows in ((False, self.HERE), (True, self.ABROAD)):
+            for place in rows:
+                with self.subTest(place):
+                    self.assertEqual(score._foreign(place), want)
+
+    def test_near_home_it_is_local_and_a_kept_industry_keeps_it(self):
+        self.table("local", ("IN - Bremen", "IN, Bremen", "Bremen, IN"), home="South Bend, IN", radius_miles=25)
+        self.table("local", ("IN - Edinburgh", "Edinburgh, IN"), home="Columbus, IN", radius_miles=25)
+        cfg = {**config(**HOME), "promote": {"cities": [], "industry": [{"name": "Robots", "companies": ["Tessellate Robotics"], "anywhere": True}]}}
+        for place, kept in (("United States, Hamburg", ["Robots"]), ("Hamburg", []), ("DE, Hamburg", [])):
+            with self.subTest(place):
+                self.assertEqual(score.kept_anywhere("Tessellate Robotics", "x", place, cfg), kept)
+
+
 class FarOnlyWhenAllOfItIs(Read):
     UNCLEAR = ("", "3 Locations", "Multiple Locations", "Various Locations", "Several Locations", "Multiple", "United States", "USA", "Nationwide",
                "United States of America", "Columbus", "Greater Columbus", "Ohio", "Austin, TX | 3 locations", "Boston, MA +2 more",
