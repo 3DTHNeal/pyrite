@@ -81,7 +81,10 @@ class FakeImap:
                 raw = self.messages[uid]
                 if "HEADER.FIELDS" in spec:
                     raw = raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
-                parts += [(f"{uid} (UID {uid} BODY[...]".encode(), raw), b")"]
+                came = ""
+                if "INTERNALDATE" in spec and self.arrival(uid) != date.max:
+                    came = f' INTERNALDATE "{self.arrival(uid).strftime("%d-%b-%Y")} 12:00:00 +0000"'
+                parts += [(f"{uid} (UID {uid}{came} BODY[...]".encode(), raw), b")"]
             return "OK", parts
         raise AssertionError(f"Command not allowed: {command}")
 
@@ -169,6 +172,47 @@ class ReplyMatching(InboxBase):
                 self.scan(mail("initech@m.personio.de", "Invitation to interview at Initech"))
                 self.assertEqual(self.replies(job), [])
                 self.scan(mail("no-reply@m.personio.de", "Invitation to interview at Contoso"))
+                self.assertEqual(len(self.replies(job)), 1)
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_a_hiring_system_pyrite_doesnt_read_isnt_the_employer(self):
+        for host in ("contoso.pinpointhq.com", "recruiting.paylocity.com", "recruiting2.ultipro.com", "workforcenow.adp.com"):
+            with self.subTest(host=host):
+                job = self.applied(url=f"https://{host}/contoso/jobs/1")
+                domain = ".".join(host.split(".")[-2:])
+                self.scan(mail(f"no-reply@{domain}", "Invitation to interview at Initech"))
+                self.assertEqual(self.replies(job), [])
+                self.scan(mail(f"no-reply@{domain}", "Invitation to interview at Contoso"))
+                self.assertEqual(len(self.replies(job)), 1)
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_mail_through_a_hiring_system_that_names_no_employer_is_shown_with_no_label(self):
+        for subject, listed in (("Interview invitation: Staff Engineer", True), ("An update on your application", True),
+                                ("Invitation to interview at Initech", False), ("Staff Engineer: finish your application", False)):
+            with self.subTest(subject=subject):
+                job = self.applied(title="Staff Engineer", url="https://recruiting.paylocity.com/recruiting/jobs/1")
+                elsewhere = self.applied("Fabrikam", title="Staff Engineer")
+                self.scan(mail("Talent Team <no-reply@paylocity.com>", subject, body="We would like to invite you to an interview."))
+                self.assertEqual((len(self.replies(job)), len(self.replies(elsewhere))), (int(listed), 0))
+                if listed:
+                    self.assertEqual(self.conn.execute("SELECT kind FROM reply_mail").fetchone()["kind"], "")
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_hiring_system_you_listed_as_an_employers_is_theirs(self):
+        job = self.applied("Contoso")
+        with mock.patch.dict(FAR_FUTURE_LOOKBACK["inbox"]["domains"], {"Contoso": ["paylocity.com"]}):
+            self.scan(mail("Talent Team <no-reply@paylocity.com>", "Are you free?"))
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_a_hiring_systems_address_names_the_employer_too(self):
+        for company, sender in (("Contoso", "Jo Lee <jo@contoso.pinpointhq.com>"), ("Contoso Labs", "Jo Lee <jo@contosolabs.avature.net>"),
+                                ("ADP", "Jane Doe <jane.doe@adp.com>"), ("Paylocity", "Jane Doe <jane@paylocity.com>")):
+            with self.subTest(sender=sender):
+                job = self.applied(company)
+                self.scan(mail(sender, "Are you free this week?"))
                 self.assertEqual(len(self.replies(job)), 1)
                 self.conn.execute("DELETE FROM events")
                 self.conn.execute("DELETE FROM jobs")
@@ -442,6 +486,18 @@ SHORTER_ADDRESS = (
     ("Tessellate Robotics <r@tessellate.example>", "Your recent job application", LIST),
     ("Sam Lee <sam@tessellate.example>", "Tessellate Robotics | Video Interview Confirmation", ""),
     ("Sam Lee <sam@tessellate.example>", "Scheduling an introductory conversation at Tessellate Robotics", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps in your application", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps in the hiring process", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Interview with our founder", ""),
+    # Maybe a newsletter's, and maybe not, so they're shown (#915).
+    ("Tessellate Robotics <r@tessellate.example>", "An interview with our founder", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps in robotics", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "An interview with Tessellate Robotics", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Your application for Firmware Engineer II and 2 other roles", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Your application was unsuccessful, but we have other jobs for you", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps for Firmware Engineer II and 2 other roles", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Interview invitation: Firmware Engineer II and 2 similar roles", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Scheduling an interview with our founder", ""),
 )
 NOT_FROM_A_SHORTER_ADDRESS = (
     # Newsletters, alerts and the shop.
@@ -451,6 +507,8 @@ NOT_FROM_A_SHORTER_ADDRESS = (
     ("Tessellate Robotics <news@tessellate.example>", "Speed up your robotics applications", LIST),
     ("Tessellate Robotics <news@tessellate.example>", "Get your AI application to production", LIST),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "New jobs at Tessellate Robotics", LIST),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Firmware Engineer II and 5 more jobs for you", ""),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Jobs for you: Firmware Engineer II", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Job alert: Firmware Engineer II at Tessellate Robotics", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Tessellate Robotics is hiring a Firmware Engineer II", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Finish your application to Tessellate Robotics", LIST),
@@ -613,6 +671,17 @@ class ReplyMailboxAccess(InboxBase):
         self.assertEqual(self.read(), [3, 2, 1])
         self.assertEqual(len(self.replies(job)), 3)
 
+    def test_a_receipt_is_judged_again_once_the_rules_change(self):
+        job = self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", body="We have received your application.")]
+        with mock.patch.object(inbox.Message, "kind", lambda message, interviewed=False: inbox.mailtext.RECEIPT), mock.patch.object(inbox, "RECEIPT_RULES", "old"):
+            for read in ([1], []):
+                self.scan(*box)
+                self.assertEqual(self.read(), read)
+        with mock.patch.object(inbox.Message, "kind", lambda message, interviewed=False: ""):
+            self.scan(*box)
+        self.assertEqual((self.read(), len(self.replies(job))), ([1], 1))
+
     def test_mail_about_another_job_there_is_never_read(self):
         self.applied(title="Staff Firmware Engineer")
         self.applied(title="Principal Robotics Engineer", status="rejected")
@@ -741,7 +810,7 @@ class NoMailAgesOut(InboxBase):
         limit.start()
         self.addCleanup(limit.stop)
 
-    def check(self, fake, day, clock=None):
+    def check(self, fake, day, clock=None, most=None):
         """A check `day` days after END, by a computer whose clock says `clock` days after it."""
         at = self.END + timedelta(days=day if clock is None else clock)
         self.fake = fake
@@ -752,7 +821,7 @@ class NoMailAgesOut(InboxBase):
         folders = len(fake.selected) or 1
         fake.selected.clear()
         self.assertLessEqual(sum(spec == inbox.BODY_FETCH for _, spec in fetched), inbox.MAX_BODIES * folders)
-        self.assertLessEqual(sum(len(uids.split(",")) for uids, spec in fetched if spec == inbox.HEADER_FETCH), inbox.MAX_MESSAGES * folders)
+        self.assertLessEqual(sum(len(uids.split(",")) for uids, spec in fetched if spec == inbox.HEADER_FETCH), most or inbox.MAX_MESSAGES * folders)
         return result
 
     def invitation(self, name, day, **kw):
@@ -787,6 +856,42 @@ class NoMailAgesOut(InboxBase):
     def test_a_first_check_reads_the_days_settings_says_and_no_more(self):
         self.check(FakeImap([self.invitation("Contoso", -20), self.invitation("Initech", -13)]), 0)
         self.assertEqual(self.unshown(), ["Contoso"])
+
+    def test_a_check_after_one_that_kept_no_place_reads_what_came_before_it(self):
+        # As the first after an upgrade from a version that kept none, a month after it last ran.
+        self.check(FakeImap(), 0)
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (inbox.READ_META,))
+        self.check(FakeImap([self.invitation("Contoso", 3)]), 40)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_day_with_more_than_a_check_takes_in_is_read_to_the_end(self):
+        noise = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(minutes=n))) for n in range(150)]
+        later = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(days=2, minutes=n))) for n in range(50)]
+        box = [*noise, self.invitation("Contoso", 0.12), *noise[:40], *later, self.invitation("Initech", 2.1), *later]
+        with mock.patch.object(inbox, "MAX_MESSAGES", 60):
+            self.check(FakeImap(), -1)
+            for day in range(3, 40, 4):
+                self.check(FakeImap(box), day, most=250)
+        self.assertEqual((self.unshown(), inbox.unread_note(self.conn)), ([], ""))
+
+    def test_a_day_too_full_to_read_in_time_never_stops_the_newest(self):
+        noise = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(minutes=n))) for n in range(150)]
+        with mock.patch.object(inbox, "MAX_MESSAGES", 60), mock.patch.object(inbox, "MAX_IN_A_DAY", 100):
+            self.check(FakeImap(), -1)
+            for day in range(3, 30, 4):
+                self.check(FakeImap([*noise, self.invitation(f"Employer{day}", day - 1)]), day)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_clock_ahead_and_a_sender_further_ahead_hide_nothing(self):
+        wrong = mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(days=12)))
+        self.check(FakeImap(), -1)
+        first = FakeImap([wrong])
+        first.arrived = {1: self.END.date()}
+        self.check(first, 0, clock=10)
+        later = FakeImap([wrong, self.invitation("Contoso", 5)])
+        later.arrived = first.arrived
+        self.check(later, 30)
+        self.assertEqual(self.unshown(), [])
 
     def test_once_nothing_waits_the_search_goes_back_to_the_usual_days(self):
         fake = FakeImap([self.invitation(f"Employer{n}", -13) for n in range(11)])
@@ -2083,6 +2188,16 @@ class MailScan(MailBase):
                                        snippet="Unfortunately we have decided not to move forward."))
         self.assertEqual([hit["job_id"] for hit in rejection["found"]], [job])
 
+    def test_a_payroll_services_address_earns_a_scam_no_trust(self):
+        for entry in (exported("hr@paylocity.com", "Job offer", snippet="Contact us on WhatsApp to start your interview."),
+                      exported("hr@offers.example", "Job offer", snippet="Contact us on WhatsApp to start your interview.", reply_to="x@adp.com")):
+            with self.subTest(sender=entry["from_address"]):
+                self.assertTrue(mailcheck.assess(mailcheck.parse_export(json.dumps([entry]))[0], {}))
+
+    def test_a_scams_words_count_after_a_quote_mark_in_its_preview(self):
+        entry = exported("hr@offers.example", "Job offer", id="q1", snippet="On 2 Nov 2026 HR wrote: Download Telegram to start the interview.")
+        self.assertTrue(mailcheck.assess(mailcheck.parse_export(json.dumps([entry]))[0], {}))
+
     def test_a_scam_is_kept_once_with_reasons_and_tied_to_the_job_it_names(self):
         job = self.applied()
         scam = exported("contoso.hr@gmx.com", "Contoso interview", from_name="Contoso HR",
@@ -2599,6 +2714,33 @@ class GmailsOwnResults(MailBase):
                 self.check([({}, self.page(self.found("a2", subject="Fwd: Staff Engineer", snippet=preview)))],
                            [exported(id="a2", subject="Fwd: Staff Engineer", snippet=preview)], [("a2", {"id": "a2", "plaintextBody": text})])
                 self.assertEqual(self.kinds(), [kind])
+
+    def test_a_preview_that_runs_on_into_your_own_words_isnt_read_past_them(self):
+        yours = "I would love to schedule an interview for this role."
+        for preview, kind in (
+                (f"See below. From: Jordan Reyes <me@example.test> Sent: Monday, November 2, 2026 9:14 AM To: Sam Subject: Staff Engineer {yours}", ""),
+                (f"Got it. On Mon, Nov 2, 2026 at 9:14 AM Jordan Reyes <me@example.test> wrote: {yours}", ""),
+                (f"Got it. -----Original Message----- {yours}", ""),
+                (f"{self.INVITED} On Mon, Nov 2, 2026 at 9:14 AM Jordan wrote: Hello", "response"),
+                ("On Tuesday the panel wrote: we'd like to schedule an interview with you. " + self.INVITED, "response")):
+            with self.subTest(preview=preview):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM reply_mail")
+                self.conn.execute("DELETE FROM jobs")
+                self.applied()
+                self.check([({}, self.page(self.found("a2", subject="Re: Staff Engineer", snippet=preview)))],
+                           [exported(id="a2", subject="Re: Staff Engineer", snippet=preview)])
+                self.assertEqual(self.kinds(), [kind])
+
+    def test_a_preview_cut_short_never_makes_an_answer_a_receipt(self):
+        self.applied(applied_at="2026-11-06T12:00:00+00:00", status_changed_at="2026-11-06T12:00:00+00:00")
+        for number, (subject, preview) in enumerate((
+                ("Re: Thank you for applying", f"On Mon, Nov 2, 2026 at 9:14 AM Jordan wrote: Thanks. {self.INVITED}"),
+                ("Thank you for your application", f"Hi Sam, on page 2 of your cover letter you wrote: I like robots. {self.INVITED}"))):
+            with self.subTest(subject=subject):
+                result = self.check([({}, self.page(self.found(f"b{number}", subject=subject, snippet=preview)))],
+                                    [exported(id=f"b{number}", subject=subject, snippet=preview)])
+                self.assertEqual(len(result["found"]), 1)
 
     def test_a_receipt_and_your_own_mail_left_out_stay_out(self):
         job = self.applied(applied_at="2026-11-06T12:00:00+00:00", status_changed_at="2026-11-06T12:00:00+00:00")

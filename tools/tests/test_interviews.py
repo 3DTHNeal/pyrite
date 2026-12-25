@@ -783,6 +783,15 @@ class ReviewFindings(Dated):
             with self.subTest(email), self.assertRaisesRegex(ValueError, "applicant tracker"):
                 interviews.add_person(self.conn, self.job, {"name": "Bot", "email": email})
 
+    def test_someone_at_the_hiring_system_itself_can_be_a_person_there(self):
+        board = self.add(source_id="li", company="LinkedIn", applied_at=store.now(), status="interviewing")
+        with self.assertRaisesRegex(ValueError, "job board"):
+            interviews.add_person(self.conn, board, {"name": "Jane Doe", "email": "jane.doe@linkedin.com"})
+        job = self.add(source_id="adp", company="ADP", applied_at=store.now(), status="interviewing")
+        self.assertTrue(interviews.add_person(self.conn, job, {"name": "Jane Doe", "email": "jane.doe@adp.com"}))
+        with self.assertRaisesRegex(ValueError, "applicant tracker"):
+            interviews.add_person(self.conn, self.job, {"name": "Jane Doe", "email": "jane.doe@adp.com"})
+
     def test_a_kind_or_role_that_isnt_text_is_refused_as_such(self):
         with self.assertRaisesRegex(ValueError, "kind"):
             interviews.add_round(self.conn, self.job, {"at": SOON, "kind": ["onsite"]})
