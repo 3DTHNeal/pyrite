@@ -339,7 +339,7 @@ def save(body: dict[str, Any], where: str = "on the Settings tab") -> dict[str, 
         text = settings._read()
         current = tomllib.loads(text)
         if body.get("version") != _version(current):
-            raise settings.Conflict("These settings changed after you opened them, so nothing was saved. Reload Settings to see the latest.")
+            raise settings.Conflict("These settings changed after you opened them, so nothing was saved. Reload the page to see the latest.")
         updated = text
         for name, value in cleaned.items():
             field = FIELDS[name]

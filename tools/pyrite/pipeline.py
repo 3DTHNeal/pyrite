@@ -15,7 +15,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, util
+from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, made, nearby, places, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -599,15 +599,16 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
         set_status(conn, job_id, "shortlisted", f"Triage {fit}: {reason}")
 
 
+def posting_text(job, saved: str) -> str:
+    return (f"# {job['company']}: {job['title']}\n\n"
+            f"- **Link:** {job['url']}\n- **Location:** {job['location']}\n- **Saved:** {saved}\n\n"
+            f"{job['description']}\n")
+
+
 def write_posting(folder: Path, job, overwrite: bool = True) -> None:
     path = folder / "posting.md"
     if overwrite or not path.exists():
-        path.write_text(
-            f"# {job['company']}: {job['title']}\n\n"
-            f"- **Link:** {job['url']}\n- **Location:** {job['location']}\n- **Saved:** {date.today()}\n\n"
-            f"{job['description']}\n",
-            encoding="utf-8",
-        )
+        path.write_text(posting_text(job, date.today().isoformat()), encoding="utf-8")
 
 
 def ensure_folder(conn, job_id: int) -> str:
@@ -621,6 +622,7 @@ def ensure_folder(conn, job_id: int) -> str:
     folder = store.ROOT / places.READY / places.free_name(store.ROOT, base)
     folder.mkdir(parents=True)
     write_posting(folder, job)
+    made.add(conn, job_id, made.POSTING, [seal.digest((folder / "posting.md").read_bytes())])
     rel = folder.relative_to(store.ROOT).as_posix()
     conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (rel, job_id))
     conn.commit()
@@ -795,6 +797,11 @@ def collect_files(folder: Path) -> list[str]:
     return [p.relative_to(store.ROOT).as_posix() for p in wanted]
 
 
+def _written(folder: Path, names: tuple[str, str]) -> dict[str, int]:
+    """When each document with one of these names was last written."""
+    return {path.name: path.stat().st_mtime_ns for path in folder.iterdir() if path.is_file() and path.stem in names}
+
+
 def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True,
                passed: str = TAILORED) -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
@@ -821,6 +828,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
         if say_building:
             # Word's first PDF export in a process takes most of a minute, which looks like a hang with nothing said.
             print("Building the documents. With Word, the first PDF takes most of a minute.", file=sys.stderr, flush=True)
+        before = _written(folder, names)
         try:
             built = _build(folder / "resume.md", names[0], author, paper, (letter, names[1]) if letter.exists() else None)
             if built:
@@ -837,6 +845,9 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             report.pop("superseded", None)
             report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
         else:
+            # One the build didn't write is no document of Pyrite's, whatever its name.
+            made.add(conn, job_id, made.DOCUMENTS, [seal.digest((folder / name).read_bytes()) for name, at in _written(folder, names).items()
+                                                    if before.get(name) != at])
             moved = _put_aside(folder, report.get("superseded") or [], names)
             if moved:
                 log_event(conn, job_id, "superseded", f"Built under the new name, so the documents under the old one went into "

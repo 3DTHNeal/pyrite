@@ -13,7 +13,7 @@ import support
 from support import CFG, Base, ClaudeRun
 
 from assay import seal
-from pyrite import cli, discover, drafthold, drafts, gaps, keepdraft, pipeline, places, refresh, secondcopy, server, store, tasks, tidy, tracking, words
+from pyrite import cli, discover, drafthold, drafts, gaps, keepdraft, made, pipeline, places, refresh, secondcopy, server, store, tasks, tidy, tracking, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -49,16 +49,18 @@ class Tidying(Base):
         rel = f"{at}/2026-11-acme-{title.lower().replace(' ', '-')}"
         folder = store.ROOT / rel
         folder.mkdir(parents=True)
-        made = {"resume.md": "# Me\n", "notes.md": NOTES, RESUME: "%PDF"}
-        for name, text in {**made, **(files or {})}.items():
+        for name, text in {"resume.md": "# Me\n", "notes.md": NOTES, RESUME: "%PDF", **(files or {})}.items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes(text.encode("utf-8"))
         kw.setdefault("check_result", json.dumps({"ok": True, "checked": {RESUME: seal.digest(b"%PDF")}}))
         job_id = self.add(source_id=f"t{self.count}", title=title, status=status, app_folder=rel,
                           files=json.dumps([f"{rel}/resume.md", f"{rel}/{RESUME}"]), **kw)
-        store.set_meta(self.conn, keepdraft._wrote_key(job_id), json.dumps([seal.digest(text.encode("utf-8")) for text in made.values()]))
-        if "posting.md" not in (files or {}):
-            pipeline.write_posting(folder, self.row(job_id))
+        made.add(self.conn, job_id, made.TEXT, [seal.digest(text.encode("utf-8")) for text in ("# Me\n", NOTES)])
+        made.add(self.conn, job_id, made.DOCUMENTS, [seal.digest(b"%PDF")])
+        pipeline.write_posting(folder, self.row(job_id))
+        made.add(self.conn, job_id, made.POSTING, [seal.digest((folder / "posting.md").read_bytes())])
+        if "posting.md" in (files or {}):
+            (folder / "posting.md").write_text(files["posting.md"], encoding="utf-8")
         store.log_event(self.conn, job_id, status)
         self.conn.commit()
         return job_id
@@ -373,14 +375,17 @@ class NeverDeleted(Tidying):
         other = self.job("Sent", "applied", applied_at=store.now())
         for number, verdict in enumerate(("not json", "[1]", '"x"', '{"checked": ["resume.md"]}', '{"judged_on": 3}')):
             with self.subTest(verdict):
-                self.kept_why(self.job(f"Odd {number}", "passed", check_result=verdict))
+                job = self.job(f"Odd {number}", "passed", check_result=verdict)
+                self.conn.execute("DELETE FROM meta WHERE key = ?", (made.key(job),))
+                self.conn.commit()
+                self.kept_why(job)
         self.assertEqual(self.place(other), places.ARCHIVE)
 
     def test_one_from_before_pyrite_kept_what_claude_wrote_is_told_by_when_it_was_written(self):
         def old(title, ended, **files):
             job = self.job(title, "passed", files=files)
             folder = store.ROOT / self.at(job)
-            self.conn.execute("DELETE FROM meta WHERE key = ?", (keepdraft._wrote_key(job),))
+            self.conn.execute("DELETE FROM meta WHERE key = ?", (made.key(job),))
             self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok, seconds) VALUES (?, ?, 'tailor', 1, 60)",
                               (job, (datetime.now(UTC) + timedelta(seconds=ended)).isoformat(timespec="seconds")))
             self.conn.commit()
@@ -405,17 +410,45 @@ class NeverDeleted(Tidying):
         self.assertEqual((self.at(job), self.place(sent)), ("", places.ARCHIVE))
 
     def test_what_you_said_could_go_is_yours_again_once_you_change_it(self):
-        job = self.job("Mine", "passed", files={"my story.docx": "mine"})
-        self.tidy()
-        tidy.let_go(self.conn, job)
-        story = store.ROOT / self.at(job) / "my story.docx"
-        os.utime(story, (story.stat().st_mtime + 60,) * 2)
-        self.kept_why(job)
+        def add(folder):
+            """Copied in with an old date, as a file manager copies one."""
+            (folder / "older.docx").write_text("mine too", encoding="utf-8")
+            os.utime(folder / "older.docx", (1, 1))
+        for number, change in enumerate((add, lambda folder: (folder / "my story.docx").write_text("better", encoding="utf-8"),
+                                         lambda folder: (folder / "my story.docx").rename(folder / "story.docx"))):
+            with self.subTest(number):
+                job = self.job(f"Mine {number}", "passed", files={"my story.docx": "mine"})
+                self.tidy()
+                tidy.let_go(self.conn, job)
+                change(store.ROOT / self.at(job))
+                self.kept_why(job)
 
-    def test_a_folder_with_a_file_of_yours(self):
-        for number, name in enumerate(("portfolio.pdf", "Letter from Sam.docx", "keep/this.txt", "salary.xlsx")):
-            with self.subTest(name):
-                self.assertIn(name.partition("/")[0], self.kept_why(self.job(f"Yours {number}", "passed", files={name: "mine"})))
+    def test_a_posting_with_your_notes_in_it(self):
+        for number, (was, now) in enumerate((("\n\nWhat the job", "\n- **Called:** spoke to them\n\nWhat the job"), ("**Location:** ", "**Location:** near home"),
+                                             ("is.\n", "is.\n\nMy notes.\n"))):
+            for since_kept in (True, False):
+                with self.subTest(number=number, since_kept=since_kept):
+                    job = self.job(f"Noted {number} {since_kept}", "passed")
+                    path = store.ROOT / self.at(job) / "posting.md"
+                    path.write_text(path.read_text(encoding="utf-8").replace(was, now), encoding="utf-8")
+                    if not since_kept:
+                        kept = json.loads(store.get_meta(self.conn, made.key(job)))
+                        kept.pop(made.POSTING)
+                        store.set_meta(self.conn, made.key(job), json.dumps(kept))
+                        self.conn.commit()
+                    self.assertIn("posting.md", self.kept_why(job))
+
+    def test_a_document_of_yours_that_a_blocked_check_only_saw(self):
+        for since_kept in (True, False):
+            with self.subTest(since_kept):
+                verdict = json.dumps({"ok": False, "judged_on": {"files": {RESUME: seal.digest(b"mine")}}})
+                job = self.job(f"Blocked {since_kept}", "passed", files={RESUME: "mine"}, check_result=verdict)
+                if not since_kept:
+                    kept = json.loads(store.get_meta(self.conn, made.key(job)))
+                    kept.pop(made.DOCUMENTS)
+                    store.set_meta(self.conn, made.key(job), json.dumps(kept))
+                    self.conn.commit()
+                self.assertIn(RESUME, self.kept_why(job))
 
     def test_more_than_a_draft_is_kept(self):
         """Answers, messages and a filled form are your work on it, and what a run set aside may be your words."""
@@ -608,6 +641,35 @@ class Stopped(Tidying):
         tidy.heal(self.conn)
         self.assertEqual(places.kept_gaps(store.ROOT), [])
 
+    def test_a_deletion_that_could_not_start_never_reads_as_done(self):
+        job = self.job("Passed", "passed")
+        self.tidy()
+        with mock.patch.object(tidy.os, "rename", side_effect=PermissionError("open")):
+            self.delete_now(job)
+        self.assertEqual(places.deleted(store.ROOT), set())
+
+    def test_nothing_is_told_from_a_drive_that_is_not_there(self):
+        job = self.job("Ready", "ready")
+        places.add_deleted(store.ROOT, self.at(job).rpartition("/")[2])
+        APPS.rename(APPS.with_name("away"))
+        try:
+            self.assertEqual(tidy.heal(self.conn), 0)
+        finally:
+            APPS.with_name("away").rename(APPS)
+        self.assertEqual((self.place(job), self.row(job)["status"]), (places.READY, "ready"))
+        tidy.heal(self.conn)
+        self.assertEqual(places.deleted(store.ROOT), set())  # It's here, so it wasn't.
+
+    def test_a_move_to_a_new_name_that_was_stopped_finds_its_own_folder(self):
+        job = self.job("Sent", "applied", applied_at=store.now())
+        strange = store.ROOT / places.ARCHIVE / self.at(job).rpartition("/")[2]
+        strange.mkdir(parents=True)
+        with mock.patch.object(tidy, "_put_back"), self.stop(tidy, "_record_move"), self.assertRaises(KeyboardInterrupt):
+            self.tidy()
+        self.conn.rollback()
+        tidy.heal(self.conn)
+        self.assertEqual((self.place(job), self.at(job).endswith("-2")), (places.ARCHIVE, True))
+
     def older(self, job, change):
         """What `change` leaves of the job once a database from before it is put back."""
         was = dict(self.row(job))
@@ -760,8 +822,8 @@ class AskedFor(Tidying):
 
     def test_delete_now_takes_that_draft_and_moves_nothing_else(self):
         waiting, other, sent = self.job("Passed", "passed"), self.job("Closed", "closed"), self.job("Blocked", "needs_fix")
-        tidy._move(self.conn, self.row(waiting), self.at(waiting), places.LEAVING, 14)
-        tidy._move(self.conn, self.row(other), self.at(other), places.LEAVING, 14)
+        tidy._move(self.conn, self.row(waiting), self.at(waiting), places.LEAVING)
+        tidy._move(self.conn, self.row(other), self.at(other), places.LEAVING)
         done = self.ask(action="delete", id=waiting)
         self.assertEqual((names(done["done"]["deleted"]), names(done["waiting"])), (["Passed"], ["Closed"]))
         self.assertEqual((self.at(waiting), self.place(sent)), ("", places.READY))
@@ -806,31 +868,55 @@ class WhatClaudeWrote(ClaudeRun):
     """What a tidy goes by to tell Claude's draft from one that may hold your words."""
 
     def known(self, name):
-        return seal.file_digest(self.folder / name) in keepdraft.claudes(self.conn, self.job)
+        return seal.file_digest(self.folder / name) in (made.known(self.conn, self.job, made.TEXT) or ())
 
-    def test_only_what_a_run_wrote_and_left_there(self):
-        (self.folder / "notes.md").write_text("Your research.", encoding="utf-8")
+    def run_writes(self, text, put_back=False):
         with keepdraft.writing(self.conn, self.folder, keepdraft.TEXT, job_id=self.job) as kept:
-            (self.folder / "resume.md").write_text("# Claude's\n", encoding="utf-8")
+            for name, content in text.items():
+                (self.folder / name).write_bytes(content)
             keepdraft.writes(self.folder)
+            if put_back:
+                kept.put_back()
+
+    def test_a_first_draft_and_what_follows_it_until_you_change_it(self):
+        for name in ("resume.md", "notes.md"):
+            (self.folder / name).unlink()
+        self.run_writes({"resume.md": b"# One\n", "notes.md": b"One.\n"})
+        self.run_writes({"resume.md": b"# Two\n"})
+        self.assertEqual((self.known("resume.md"), self.known("notes.md")), (True, True))
+        (self.folder / "notes.md").write_bytes(b"One.\n\nMine.\n")
+        self.run_writes({"resume.md": b"# Three\n", "notes.md": b"Two.\n\nMine.\n"})  # Your line is in what it wrote.
         self.assertEqual((self.known("resume.md"), self.known("notes.md")), (True, False))
-        yours = seal.digest(b"# Yours\n")
+
+    def test_a_draft_there_before_is_never_claudes(self):
+        self.run_writes({"resume.md": b"# Claude's\n"})  # Nothing says whose the text it started from was.
+        self.assertEqual((self.known("resume.md"), self.known("notes.md")), (False, False))
+        self.assertEqual(made.known(self.conn, self.job, made.TEXT), set())  # And no guess is made from the clock.
+
+    def test_what_was_put_back_is_yours_still(self):
         (self.folder / "resume.md").write_bytes(b"# Yours\n")
-        with keepdraft.writing(self.conn, self.folder, keepdraft.TEXT, job_id=self.job) as kept:
-            (self.folder / "resume.md").write_text("# Claude's second\n", encoding="utf-8")
-            keepdraft.writes(self.folder)
-            kept.put_back()
-        self.assertEqual(seal.file_digest(self.folder / "resume.md"), yours)
+        self.run_writes({"resume.md": b"# Claude's\n"}, put_back=True)
+        self.assertEqual((self.folder / "resume.md").read_bytes(), b"# Yours\n")
         self.assertFalse(self.known("resume.md"))
 
-    def test_a_rewrite_is_claudes_until_you_change_it(self):
+    def test_a_rewrite_of_claudes_draft_is_claudes(self):
+        made.add(self.conn, self.job, made.TEXT, [seal.file_digest(self.folder / "resume.md")])
         self.claude(self.draft.replace("\n- ", "\n-  ", 1) + "\n")
         self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
         store.log_event(self.conn, self.job, refresh.STARTED, "resume")
         self.conn.commit()
         refresh.run(self.conn, CFG, self.job, "claude")
-        self.assertTrue(self.known("resume.md"))
-        self.assertFalse(self.known("notes.md"))
-        with (self.folder / "resume.md").open("a", encoding="utf-8") as file:
-            file.write("- Yours\n")
-        self.assertFalse(self.known("resume.md"))
+        self.assertNotEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
+        self.assertEqual((self.known("resume.md"), self.known("notes.md")), (True, False))
+
+    def test_only_a_document_the_build_wrote_is_pyrites(self):
+        resume, letter = pipeline.document_names(CFG, "Acme")
+        (self.folder / f"{letter}.docx").write_bytes(b"mine")
+
+        def build(source, name, *rest):
+            (self.folder / f"{name}.docx").write_bytes(b"built")
+            return ""
+        self.build.side_effect = build
+        with mock.patch.object(pipeline.checks, "check_application", return_value={"ok": True, "errors": [], "warnings": [], "checked": {}, "documents": {}}):
+            pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertEqual(made.known(self.conn, self.job, made.DOCUMENTS), {seal.digest(b"built")})

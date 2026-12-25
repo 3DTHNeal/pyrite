@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import util
+
 READY = "applications"
 IN_PROGRESS = f"{READY}/in-progress"  # Picked to tailor, being written, or blocked by the assay.
 ARCHIVE = f"{READY}/archive"  # What you sent, and an unsent draft that's more than Pyrite's own work.
@@ -80,6 +82,13 @@ def add_deleted(root: Path, name: str) -> None:
     (root / DELETED).parent.mkdir(parents=True, exist_ok=True)
     with (root / DELETED).open("a", encoding="utf-8", newline="\n") as file:
         file.write(f"{name}\n")
+
+
+def take_off_deleted(root: Path, name: str) -> None:
+    """Its deletion didn't happen after all."""
+    if name.lower() in deleted(root):
+        lines = (root / DELETED).read_text(encoding="utf-8").splitlines()
+        util.write_atomic(root / DELETED, "".join(f"{line}\n" for line in lines if line.strip().lower() != name.lower()))
 
 
 def named_in(rel: str, text: str) -> bool:

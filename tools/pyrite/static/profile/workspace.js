@@ -202,13 +202,14 @@ profileStep("workspace", {
       const open = new Set(); // The lists you opened, kept as the panel is drawn again.
       let unsaved = null; // Settings changed and not saved, kept the same way.
 
-      const show = (found) => {
+      const show = (found, refused = "") => {
         version = found.version;
         if (found.demo) {
           fill(panel, heading(), h("p", { class: "muted" }, "In your own workspace, this tidies applications/. It's off in the demo."));
           return;
         }
         const error = h("p", { class: "error", role: "alert" });
+        if (refused) setTimeout(() => { error.textContent = refused; }); // Once it's on the page, so it's read out.
         const buttons = [];
         // Every button here changes the folder, so one at a time.
         const act = (button, body, before = () => true) => {
@@ -218,15 +219,21 @@ profileStep("workspace", {
             buttons.forEach((each) => { each.disabled = true; });
             error.textContent = "";
             try {
+              const { action } = body();
               const now = await api("/api/profile/tidy", body());
-              if (body().action === "settings") unsaved = null;
+              if (action === "settings") unsaved = null;
               show(now);
               panel.focus();
-              if (now.said) toast(now.said);
-              else if (body().action === "tidy") toast("Nothing was moved or deleted.");
+              toast(now.said || { settings: "Saved.", keep: "Kept. The next tidy archives it.", let_go: "The next tidy sets that aside to be deleted.",
+                delete: "Nothing was deleted: that job has moved on since this page was read." }[action] || "Nothing was moved or deleted.");
             } catch (err) {
-              error.textContent = err.message;
-              buttons.forEach((each) => { each.disabled = Boolean(found.busy) && each.dataset.waits === "yes"; });
+              // The list may be why it was refused, so it's read again.
+              const now = await api("/api/profile/tidy").catch(() => null);
+              if (now) show(now, err.message);
+              else {
+                error.textContent = err.message;
+                buttons.forEach((each) => { each.disabled = Boolean(found.busy) && each.dataset.waits === "yes"; });
+              }
             }
           });
           return button;
@@ -243,17 +250,17 @@ profileStep("workspace", {
         };
         const why = (row) => (row.why ? h("small", { class: "muted" }, row.why) : null);
         const sure = (rows) => window.confirm(`Delete ${rows.length === 1 ? `the draft for ${rows[0].company}: ${rows[0].title}` : profileCount(rows.length, "draft")} for good? `
-          + "The jobs stay in Closed.");
+          + `The ${rows.length === 1 ? "job stays" : "jobs stay"} in Closed.`);
         const kept = (row) => h("span", { class: "tidy-row" }, why(row), row.may_go
-          ? act(h("button", { class: "btn small", type: "button", "aria-label": `Let the draft for ${row.company}: ${row.title} be deleted` }, "Let it go"),
+          ? act(h("button", { class: "btn small", type: "button", "aria-label": `Let it be deleted: ${row.company}, ${row.title}` }, "Let it be deleted"),
             () => ({ action: "let_go", ids: [row.id] })) : null);
-        const mayGo = found.kept.filter((row) => row.may_go);
+        const mayGo = found.kept.filter((row) => row.may_go && !row.asked);
         const to = (place) => found.moves.filter((row) => row.to === place);
         const going = to(leaving);
         const waiting = (row) => {
-          const keep = h("button", { class: "btn small", type: "button", "aria-label": `Keep the draft for ${row.company}: ${row.title}` }, "Keep");
-          const now = h("button", { class: "btn small", type: "button", "aria-label": `Delete the draft for ${row.company}: ${row.title} now`, ...waits }, "Delete now");
-          return h("span", { class: "tidy-row" }, h("small", { class: "muted" }, `Goes ${day(row.on)}`),
+          const keep = h("button", { class: "btn small", type: "button", "aria-label": `Keep: ${row.company}, ${row.title}` }, "Keep");
+          const now = h("button", { class: "btn small", type: "button", "aria-label": `Delete now: ${row.company}, ${row.title}`, ...waits }, "Delete now");
+          return h("span", { class: "tidy-row" }, h("small", { class: "muted" }, found.delete.includes(row) ? `Its wait ended ${day(row.on)}` : `Can be deleted from ${day(row.on)}`),
             act(keep, () => ({ action: "keep", id: row.id })),
             act(now, () => ({ action: "delete", id: row.id }), () => sure([row])));
         };
@@ -269,19 +276,20 @@ profileStep("workspace", {
           h("p", {}, "Only drafts ready to send stay at the top of ", h("code", {}, `${ready}/`), ". Drafts being written or blocked go to ",
             h("code", {}, `${progress}/`), ", and what you sent goes to ", h("code", {}, `${archive}/`),
             ". If you passed on a job or its posting closed and you never applied, its draft waits in ",
-            h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}, then it's deleted. The job itself stays.`),
+            h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}. The first tidy after that deletes it. ${found.by_itself
+              ? "One runs after each board check and Claude run." : "Nothing is moved or deleted until you press Tidy now."} The job itself stays.`),
           some ? h("p", {}, "Tidying now would do this:") : h("p", { class: "empty" }, "It's tidy. Nothing to move or delete."),
           list("archive", `Archive ${profileCount(to(archive).length, "application")}`, to(archive), why),
           list("progress", `Move ${profileCount(to(progress).length, "unfinished draft")} to in-progress`, to(progress)),
           list("ready", `Move ${profileCount(to(ready).length, "ready draft")} back to the top`, to(ready)),
-          list("going", `Set ${profileCount(going.length, "draft")} to be deleted in ${profileCount(found.days, "day")}`, going),
+          list("going", `Set ${profileCount(going.length, "draft")} aside to be deleted, after ${profileCount(found.days, "day")}`, going),
           list("delete", `Delete ${profileCount(found.delete.length, "draft")} whose wait is over`, found.delete, waiting),
           some ? h("div", { class: "part-actions" }, tidy) : null,
           found.busy ? h("p", { class: "muted" }, found.busy) : null,
           error,
           list("waiting", `${profileCount(found.waiting.length, "draft")} waiting to be deleted`, found.waiting, waiting),
           list("kept", `${profileCount(found.kept.length, "draft")} never sent, kept rather than deleted`, found.kept, kept),
-          mayGo.length > 1 ? h("div", { class: "part-actions" }, act(h("button", { class: "btn small", type: "button" }, `Let all ${mayGo.length} go`),
+          mayGo.length > 1 ? h("div", { class: "part-actions" }, act(h("button", { class: "btn small", type: "button" }, `Let ${mayGo.length} be deleted`),
             () => ({ action: "let_go", ids: mayGo.map((row) => row.id) }),
             () => window.confirm(`Let ${profileCount(mayGo.length, "draft")} be deleted? They may hold words of yours. The next tidy puts them with the others that wait.`))) : null,
           list("left", `${profileCount(found.left.length, "folder")} left where ${found.left.length === 1 ? "it is" : "they are"}`, found.left, why),

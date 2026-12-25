@@ -769,7 +769,8 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
 
         tidied = tidy.after_check(conn)  # Before the day's backup, so the copy has each folder where it is.
         if tidied:
-            _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip())
+            with suppress(sqlite3.OperationalError):  # Busy, it goes unsaid. The run itself is on record as done.
+                _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip())
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
         _after_pan(conn, cfg)

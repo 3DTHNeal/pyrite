@@ -28,7 +28,7 @@ from typing import Any
 
 from assay import seal
 
-from . import checks, claude_code, drafthold, handedit, launch, pipeline, store, util
+from . import checks, claude_code, drafthold, handedit, launch, made, pipeline, store, util
 from .claude_code import ClaudeFailed
 
 KEPT = ".kept"
@@ -94,25 +94,19 @@ def writes(folder: Path, found: dict[str, str] | None = None) -> None:
         _write(folder, {**record, "wrote": {**wrote, **{name: [*wrote.get(name, []), digest] for name, digest in now.items()}}})
 
 
-def _wrote_key(job_id: int) -> str:
-    return f"claude_wrote:{job_id}"
-
-
-def claudes(conn, job_id: int) -> set[str]:
-    """The digest of everything a Claude run is known to have written in this job's draft. A file that isn't one of these
-    may hold work of yours."""
-    return set(json.loads(store.get_meta(conn, _wrote_key(job_id)) or "[]"))
-
-
 def _remember_wrote(conn, job_id: int | None, folder: Path) -> None:
-    """Add what this run wrote to claudes(). A file it left as it found it was never its own, so that isn't added."""
+    """Keep what this run wrote as Claude's (made.py). Not a file it left as it found it, nor one it changed that wasn't
+    known to be Claude's before: that still holds whatever of yours was in it."""
     record = _read(folder)
     if job_id is None or not record or not record["wrote"]:
         return
-    new = {digest for name, digests in record["wrote"].items() for digest in digests if digest and digest != record["files"].get(name)}
-    if not new <= (known := claudes(conn, job_id)):
-        store.set_meta(conn, _wrote_key(job_id), json.dumps(sorted(known | new)))
-        conn.commit()
+    known, new = made.known(conn, job_id, made.TEXT) or set(), set()
+    for name, digests in record["wrote"].items():
+        was = record["files"].get(name)
+        if was is None or was in known:
+            new |= {digest for digest in digests if digest}
+    made.add(conn, job_id, made.TEXT, new)
+    conn.commit()
 
 
 class CantKeep(ClaudeFailed):
