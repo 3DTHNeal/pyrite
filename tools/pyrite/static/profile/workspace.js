@@ -137,8 +137,8 @@ profileStep("workspace", {
       });
       return h("section", { class: "panel stack", "aria-label": "A second folder" },
         h("h3", { class: "profile-sub" }, "A second folder"),
-        h("p", {}, "A copy on this computer is lost with it. Name a folder on another drive and each backup goes there too, with profile/, applications/ and what you decided in a zip. "
-          + "In a synced folder, your data leaves this computer."),
+        h("p", {}, "A copy on this computer is lost with it. Name a folder on another drive and each backup goes there too, with profile/, applications/ and what you decided in a zip: "
+          + "warnings you allowed, answers to gaps, lines you reviewed and earlier text of your profile files. In a synced folder, your data leaves this computer."),
         h("div", { class: "profile-add" }, field, save),
         error,
         !second.folder ? null : h("div", { class: "part-actions" }, h("span", { class: "muted" }, copying ? "Copying there…"

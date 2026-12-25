@@ -2012,7 +2012,8 @@ function renderSources() {
   const failing = rows.filter((r) => r.last_error).length;
   const unread = rows.filter((r) => r.unread).length;
   const read = rows.length - unread;
-  const quiet = rows.filter((r) => r.state === "quiet").length;
+  // Every board that answered with nothing, whether it ever listed any or only began to list none today.
+  const quiet = rows.filter((r) => !r.last_error && r.empty_since).length;
   $("source-summary").textContent = read
     ? `${read - failing} of ${read} sources working${quiet ? `, ${quiet} of them listing nothing` : ""}${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
     : rows.length ? `${plural(unread, "board")} not read yet. The next board check reads ${unread === 1 ? "it" : "them"}.`

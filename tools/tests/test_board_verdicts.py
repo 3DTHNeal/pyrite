@@ -472,6 +472,16 @@ class Nothing(Boards):
         self.listed = [self.post(1)]
         self.assertNotIn("hint", discover.check_source("greenhouse", "acme", "Acme"))
 
+    def test_the_sources_command_says_to_check_the_address_of_one_never_seen_with_a_posting(self):
+        with mock.patch.object(store, "DB_PATH", self.db):
+            said = words.sources(discover.check_sources(self.cfg))
+            self.assertRegex(said, rf"0 jobs\n  {discover.CHECK_ADDRESS}\n1/1")
+            self.listed = [self.post(1)]
+            self.assertNotIn("address", words.sources(discover.check_sources(self.cfg)))
+            self.check()  # It has listed one now, so its address is right, whatever it lists later.
+            self.listed = []
+            self.assertNotIn("address", words.sources(discover.check_sources(self.cfg)))
+
 
 class OnSources(test_announce.InTheBrowser):
     def rows(self, **boards):
@@ -511,7 +521,10 @@ class OnSources(test_announce.InTheBrowser):
                          {"Acme": f"Listing nothing since January 3{'' if datetime.now().astimezone().year == 2026 else ', 2026'}",
                           "Stark": "Nothing listed yet", "Initech": "Working"})
         self.assertIn("moved its jobs", rows["Acme"][2])
-        self.assertIn("3 of 3 sources working, 1 of them listing nothing", self.summary)
+        # All that list nothing, whichever way it's said of each, and one since today too.
+        self.assertIn("3 of 3 sources working, 2 of them listing nothing.", self.summary)
+        self.rows(acme={"last_count": 0, "listed_at": old, "empty_since": store.now()}, stark={"last_count": 0, "empty_since": old, "last_error": "HTTP 500"}, initech={"last_count": 3})
+        self.assertIn("2 of 3 sources working, 1 of them listing nothing.", self.summary)
         self.assertNotIn("sources", self.todo.lower())
 
     def test_companies_to_watch_says_the_same(self):

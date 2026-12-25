@@ -51,6 +51,8 @@ FOLDERS = ("profile", "applications")
 # lines you reviewed, and each profile file as it was before a save. Named one by one, since the rest of data/ is this
 # computer's own, can be looked up again or is a login: a test fails for a new file there until it's said which it is (#793).
 DECISIONS = ("data/allowed-findings.json", "data/gap-answers.json", "data/unenforced-reviewed.json", "data/history")
+# The same in words, for where the zip is named. The Workspace section says it too, and a test holds the two together.
+DECIDED = "warnings you allowed, answers to gaps, lines you reviewed and earlier text of your profile files"
 # The file a lost disk costs most, so the newest zip that has it is kept, however many without it come after (#693), as is
 # the newest with each file you sent (#720).
 FACT_BANK = "profile/facts.md"
@@ -473,7 +475,7 @@ def send(root: Path, cfg: dict[str, Any], wait: float = SECONDS, now: datetime |
         _keep(root, **found)
         if found["error"]:
             return {"state": "failed", "said": found["error"]}
-        return {"state": "copied", "said": f"Copied it to {folder} too, with profile/, applications/ and what you decided in a zip."}
+        return {"state": "copied", "said": f"Copied it to {folder} too, with profile/, applications/ and what you decided in a zip: {DECIDED}."}
     except Silent as err:
         return {"state": "failed", "said": str(err)}
     except Exception as err:

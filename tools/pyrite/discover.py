@@ -2653,8 +2653,15 @@ def also_listed(conn, job, cfg: dict[str, Any]) -> list[str]:
 
 
 def check_sources(cfg=None) -> list[dict[str, Any]]:
-    """Try each watched source once and report how many postings it returned."""
+    """Try each watched source once and report how many postings it returned. One that lists none now, but has before, has the
+    right address, so it has no hint to check it."""
     cfg = cfg or load_config()
     check_patterns(cfg)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        return list(pool.map(lambda item: check_source(*item), _watchlist(cfg)))
+        report = list(pool.map(lambda item: check_source(*item), _watchlist(cfg)))
+    if any("hint" in row for row in report):
+        listed: set[str] = set()
+        with suppress(sqlite3.Error, store.Unusable), closing(store.connect()) as conn:
+            listed = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE listed_at IS NOT NULL")}
+        report = [{key: value for key, value in row.items() if key != "hint" or row["source"] not in listed} for row in report]
+    return report
