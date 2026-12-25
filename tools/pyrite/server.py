@@ -1581,7 +1581,7 @@ def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         job = get_job(conn, job_id)
         if not job["applied_at"] and job["app_folder"]:
             _as_seen(job_dict(job), body, cfg)
-            answers.record_as_shown(job)
+            answers.record_as_shown(job, body.get("keep"))
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)

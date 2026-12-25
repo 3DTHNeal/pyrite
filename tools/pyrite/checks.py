@@ -733,18 +733,69 @@ def _borrowed_terms(text: str, posting: str, vocab: set[str], allowed: set[str],
 
 
 _COUNTRY = r"United\s+States(?:\s+of\s+America)?|USA"
-# What says a name is a place, right before it or, after "the", right after it. "I have used Phoenix" is no place's.
-_PLACE_LEAD = r"\b(?:in|from|to|near|around|outside|within|at|of|visit(?:ing)?|reach(?:ing)?|leav(?:e|ing))\s+(?:downtown\s+|greater\s+)?"
-_PLACE_AFTER = r"\s+(?:offices?|area|plant|site|region|metro|campus|location|team|lab)\b"
-_A_SKILL = re.compile(r"\b(?:experience|expertise|skill\w*|proficien\w*|fluen\w*|train\w*|certifi\w*|background|knowledge|years?|use|users?|"
-                      r"command|versed|coding|programming|written|wrote|built)\s+(?:in|of|from|at|to)\s+$", re.I)
 PLACES_READ = 40  # As many towns as are read of one location, a board's own text.
+# The only clauses a place is let by in: ones that say you live there or near it, are moving or travelling there, or can be
+# there. Each is read whole, from where it opens to where it ends, and anything else, "I ran a plant in Duluth", "I am
+# licensed in Minnesota", "I program in Ada", is a claim held to your sources. So a wording that's missed here is only judged.
+_FAR = (r"(?:(?:about|around|roughly|just|only|under|less\s+than|within|over)\s+)*(?:(?:an?|one|two|three|half\s+an|\d{1,3})\s+(?:(?:short|easy)\s+)?)"
+        r"(?:hours?|minutes?|mins?|miles?|blocks?|drive|commute|train\s+ride|bus\s+ride)(?:['’]s?)?(?:\s+(?:drive|commute|ride|north|south|east|west))?\s+"
+        r"(?:from|of|outside|away\s+from)")
+_CLOSE = (rf"(?:{_FAR}|(?:right\s+|just\s+)?(?:near|outside|close\s+to|not\s+far\s+from|within\s+(?:easy\s+)?(?:reach|(?:commuting|driving)\s+distance)\s+of))")
+_IN_IT = r"(?:in|within|around)(?:\s+(?:downtown|greater))?"
+_OFTEN = r"(?:(?:currently|now|still|already|also|only|usually|often|gladly|happily|easily|certainly|absolutely|definitely|regularly)\s+)*"
+_NOT = r"(?:(?:do\s+not|don['’]t|have\s+never|never)\s+)?"
+_ABLE = (r"(?:(?:I\s+)?(?:can|could|would|will|may)|I['’](?:d|ll)|(?:(?:I\s+)?(?:am|would\s+be|will\s+be)|I['’](?:m|d\s+be|ll\s+be))\s+(?:\w+ly\s+)?"
+         r"(?:happy|glad|able|willing|ready|free|available|prepared)\s+to|(?:I\s+)?(?:plan|hope|want|intend)\s+to|(?:happy|glad|able|willing|ready)\s+to)\s+"
+         rf"{_OFTEN}(?:(?:like|love|prefer|be\s+(?:happy|glad|able|willing|ready))\s+to\s+)?{_OFTEN}")
+_GO = r"(?:move|relocate|travel|commute|drive|fly|come|get)"
+_GOING = r"(?:moving|relocating|travel+ing|commuting|driving|flying)"
+_OPENS = r"(?:^[\s>*•-]*|\n\s*[-*•]\s+|[.!?;:,(]\s*)(?:(?:and|but|so|or|yes|since|because|as|though|although)\b,?\s+)?"
+_THEN = rf"(?:{_OPENS}|\s(?:and|but|so|or)\s+)"
+# What's right before a place, by what may follow: the town itself, or an office of the employer's, "the Duluth plant", which
+# only what you could do, or how near it you live, may name.
+_AT_A_PLACE = re.compile(
+    rf"(?:{_THEN}(?:{_ABLE}(?:{_GO}\s+to|(?:be|live|stay|be\s+based|settle)\s+(?:{_IN_IT}|{_CLOSE})|visit|"
+    rf"(?:work|travel|relocate|move|commute|be)\s+(?:from\s+)?anywhere\s+(?:in|within)|work\s+(?:on[ -]?site|in\s+person|full[ -]time\s+on[ -]?site)\s+in|"
+    rf"work\s+(?:from\s+)?{_CLOSE})|"
+    rf"(?:(?:(?:I\s+)?(?:am|would\s+be)|I['’](?:m|d\s+be))\s+)?(?:happy|glad|willing|ready)\s+to\s+work\s+{_IN_IT}|"
+    rf"(?:I\s+)?{_OFTEN}{_NOT}{_OFTEN}(?:live|reside)\s+(?:{_IN_IT}|{_CLOSE})|I(?:['’]m|\s+am)\s+{_OFTEN}(?:(?:based|living|located)\s+)?(?:{_IN_IT}|{_CLOSE})|"
+    rf"I(?:['’]m|\s+am)\s+{_OFTEN}(?:{_GOING}|open\s+to\s+(?:{_GOING}|relocation))\s+to|(?:I\s+)?{_OFTEN}(?:commute|travel|drive)\s+to|"
+    rf"(?:I(?:\s+have|['’]ve)|have)\s+(?:family|friends|relatives|a\s+(?:home|house))\s+(?:{_IN_IT}|{_CLOSE})|"
+    rf"I(?:\s+have|['’]ve)\s+(?:(?:always|never)\s+)?(?:lived|been\s+living)\s+(?:{_IN_IT}|{_CLOSE})|"
+    rf"my\s+(?:family|partner|wife|husband|home|house)\s+(?:(?:is|lives?)\s+)?(?:{_IN_IT}|{_CLOSE})|the\s+(?:drive|commute)\s+to)|"
+    rf"{_THEN}(?:I\s+)?(?:live|am|am\s+based)\s+in\s+(?-i:[A-Z])[\w'’.-]*(?:,?\s+(?-i:[A-Z])[\w'’.-]*){{0,3}},\s+{_CLOSE}|"
+    rf"{_OPENS}I\s+(?:(?:used\s+to\s+live|lived|grew\s+up|was\s+(?:born|raised|born\s+and\s+raised))\s+(?:{_IN_IT}|{_CLOSE})|relocated\s+to))"
+    rf"\s+(?:the\s+)?$", re.I)
+_AT_AN_OFFICE = re.compile(rf"{_THEN}(?:{_ABLE}(?:{_GO}\s+to|(?:be|work)\s+(?:(?:on[ -]?site|in\s+person)\s+)?(?:in|at|from)|visit)|"
+                           rf"(?:I\s+)?{_OFTEN}live\s+{_CLOSE}|I(?:['’]m|\s+am)\s+{_OFTEN}{_CLOSE})\s+(?:the|your)\s+$", re.I)
+_AN_AREA = re.compile(r"\s+(?:metro\s+area|area|metro|region)\b", re.I)
+_AN_OFFICE = re.compile(r"\s+(?:office|plant|site|campus|location|lab)\b", re.I)
+# How such a clause goes on after its place: when, how often, for how long and for what, in these words and no others.
+_WHEN_THERE = (
+    r"(?:,?\s+(?!(?:my|a)\s+(?:job|role|position|start)\b)(?:as\s+(?:needed|required|well)|already|now|today|again|full|part|time|"
+    r"myself|anyway|too|well|needed|required|if|by|within|next|"
+    r"this|twice|once|every|each|any|most|short|notice|for|the|your|role|job|position|interview|since|until|years?|months?|weeks?|weekends?|"
+    r"days?|times?|mornings?|a|an|few|couple|one|two|three|four|five|six|several|many|\d{1,4}|in|on|at|of|or|to|start|join|early|late|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|mondays?|tuesdays?|wednesdays?|thursdays?|"
+    r"fridays?|spring|summer|fall|autumn|winter|my|own|expense|wife|husband|partner|family|you|need|needs|want|me|it|that|when|whenever|"
+    r"before|after|often|regularly|soon|right|away|be|near|takes|is|easy|short|fine|about|minutes?|hours?|with)(?=[\s.,;:!?)]|$))*")
+_ENDS_THERE = re.compile(
+    _WHEN_THERE + r"(?:\s*(?:$|[.;:!?)])|\n\s*[-*•]\s|,\s+(?=if\b|(?:about|just|only|not)\s+(?:an?\s+hour|\d))|"
+    r",?\s+(?=(?:(?:and|but|so|or)\s+)?(?:I\s+)?(?:can|could|would|will|plan|want|hope|commute|"
+    r"(?:am|have\s+been)\s+(?:happy|glad|willing|able|ready|open|free|available|there)|do\s+not\s+(?:need|mind)|don['’]t\s+(?:need|mind)|"
+    r"have\s+(?:family|friends|a\s+car)|(?:(?!I\b)[\w-]+\s+){1,9}(?:works?|suits?)\s+(?:well\s+)?(?:for\s+)?me|"
+    r"(?:my|the)\s+(?:family|partner|home|drive|commute))\b))", re.I)
+# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there."
+_DONE_THERE = re.compile(r"\b(?:there(?!\s+(?:is|are|was|were)\b)|local(?:ly)?|"
+                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region))\b")
+_BE_THERE = re.compile(rf"\b(?:{_GO}|be|am|live|lived|stay)\s+there\b", re.I)
 
 
 @functools.lru_cache(maxsize=256)
 def _place_pattern(location: str) -> re.Pattern[str]:
-    """The names of the job's own towns and states, from its location field, where a sentence says a place."""
-    pairs = nearby.towns_beside(location)[:PLACES_READ] or [(town, "") for town in nearby.towns_alone(location)[:PLACES_READ]]
+    """The names of the job's own towns and states, from its location field, one or several in a row, and the country's."""
+    pairs = [pair for place in location.split("\n")
+             for pair in nearby.towns_beside(place) or [(town, "") for town in nearby.towns_alone(place)]][:PLACES_READ]
 
     def spelled(name: str) -> str:
         return r"\s+".join(map(re.escape, name.split()))
@@ -754,27 +805,45 @@ def _place_pattern(location: str) -> re.Pattern[str]:
         names[spelled(town) + (rf"(?:,?\s+(?:{state}|{whole})(?![\w]))?" if state else "")] = None
         if whole:
             names[whole] = None
-    country = rf"(?<![\w-])(?:{_COUNTRY})(?![\w-])(?!\s+[A-Z])"
+    country = rf"(?<![\w-])(?:{_COUNTRY})(?![\w-])"
     if not names:
         return re.compile(country)
     place = rf"(?i:{'|'.join(sorted(names, key=len, reverse=True))})(?![\w-])"
-    several = rf"{place}(?:(?:,|,?\s+(?:and|or|to))\s+{place})*(?!\s+[A-Z])"
-    return re.compile(rf"{country}|{_PLACE_LEAD}(?P<places>{several})|\b(?i:the|your)\s+(?P<office>{place}){_PLACE_AFTER}")
+    return re.compile(rf"{country}|(?<![\w-]){place}(?:(?:,|,?\s+(?:and|or|to))\s+{place})*(?!\s+[A-Z])")
+
+
+PLACE_CLAUSE = 200  # As much of a clause as is read on either side of its place.
 
 
 def set_aside_places(text: str, location: str) -> str:
-    """The text without the country's name and the job's own towns and states where they say a place, which claim nothing
-    of you (#871, #872). `location` is the job's location field, a board's text, so it vouches only for a town beside its
-    state or alone, and only where the sentence reads as a place: "an hour from Duluth", not "experience in Phoenix"."""
+    """A text without the country's name and the job's own towns and states where the clause only says you live there or
+    near it, are moving or travelling there, or can be (#871, #872). Any other clause that names one claims something of
+    you, and keeps it. `location` is the job's places, a line each (store.places_listed), a board's text, so it vouches only
+    for a town beside its state or alone. A paragraph is read as one, since a line may be cut anywhere."""
+    pattern = _place_pattern(location)
+    return "".join(_set_aside_in(paragraph, pattern) for paragraph in re.split(r"(\n[^\S\n]*\n)", text))
+
+
+def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
+    going = {found.end() for found in _BE_THERE.finditer(text)}
+    done = max((found.start() for found in _DONE_THERE.finditer(text) if found.end() not in going), default=-1)
+
     def blank(found: re.Match[str]) -> str:
-        name = next((name for name in ("places", "office") if found.group(name)), None) if found.re.groups else None
-        if name == "places" and _A_SKILL.search(text, max(0, found.start() - 30), found.start(name)):
+        start, end = found.span()
+        if done > end:
             return found.group(0)
-        if name is None:
-            return " " * len(found.group(0))
-        start, end = found.start(name) - found.start(), found.end(name) - found.start()
-        return found.group(0)[:start] + " " * (end - start) + found.group(0)[end:]
-    return _place_pattern(location).sub(blank, text)
+        near = _AT_A_PLACE
+        after = _AN_AREA.match(text, end)
+        if not after and (after := _AN_OFFICE.match(text, end)):
+            near = _AT_AN_OFFICE
+        end_there = after.end() if after else end
+        cut = max(0, start - PLACE_CLAUSE)
+        # The "x" says a clause goes on past what's read of it, so it neither opens nor ends there.
+        before = ("x" if cut else "") + text[cut:start]
+        rest = text[end_there:end_there + PLACE_CLAUSE] + ("x" if len(text) > end_there + PLACE_CLAUSE else "")
+        there = near.search(before) and _ENDS_THERE.match(rest)
+        return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
+    return places.sub(blank, text)
 
 
 # A job's requisition number, as a posting labels it: "Requisition ID: R-0145", "Req #: 5123", "Job ID JR2026528875".
@@ -1652,7 +1721,7 @@ def check_text(
     A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
     titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
     line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched.
-    location is the job's location field, whose own town and state a letter and an answer may name (set_aside_places)."""
+    location is where the job is listed, whose own towns and states a letter and an answer may name (set_aside_places)."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1862,7 +1931,7 @@ def check_text(
     # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
     # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
     # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
-    named_body = body if kind == "resume" else "\n".join(set_aside_places(row, location) for row in body.split("\n"))
+    named_body = body if kind == "resume" else set_aside_places(body, location)
     plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in named_body.splitlines()]
     plain = "\n".join(plain_rows)
     allowed = (vocabulary(f"{company} {title}") if kind == "letter" else set()) | ordinary
@@ -6207,6 +6276,7 @@ LOWER_PLACE = re.compile(
     rf"(?:(?!(?:{'|'.join(sorted(COUNT_STOP - {'a', 'an', 'the', 'my', 'our', 'his', 'her', 'their'}))}|\w+ing)\b)[\w'’-]+\s+){{0,7}}?{_LOWER_PRIZE}"
     rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&|as\s+well\s+as)\s+(?:(?:the\s+)?(?:first|1st|gold|top\s+(?:spot|honou?rs))\s+(?:at|in)\s+)?(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
     rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
+_CAME_LOWER = re.compile(r"placed|came|finished|ranked", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -6361,7 +6431,10 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
         for sentence in _sentences(row):
             if LESSER.search(sentence):
                 continue  # It says the lesser honour, as the record does, or names both.
-            whole, sentence = sentence, LOWER_PLACE.sub(lambda m: f" took {m['both']} " if m["both"] else " ", sentence)
+            # A contest that "came second" keeps a verb of its own, so no "won" before it is said of it: "Won Best Paper; the
+            # hackathon came second".
+            whole, sentence = sentence, LOWER_PLACE.sub(
+                lambda m: f" took {m['both']} " if m["both"] else " placed " if _CAME_LOWER.match(m[0]) else " ", sentence)
             wins_said = list(WIN.finditer(sentence))
             undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
             if wins_said and not undenied:
@@ -6479,10 +6552,12 @@ def _limits(sources: str) -> tuple[tuple[_Limited, ...], frozenset[str], frozens
 
 def _doings(clause: str, opens: bool) -> list[str]:
     """The words of a clause that say what was done, "Holds" or "shipped", or "running" where there's no other. `opens`
-    says it opens its sentence, where a capital is no name's."""
+    says it opens its sentence, where a capital is no name's. The "have" of "have used" says nothing of its own."""
     words = _LIMIT_WORD.findall(clause)
-    return ([word for i, word in enumerate(words) if _verb_like(word.lower()) or word.lower() in IRREGULAR_VERBS
-             or opens and i == 0 and re.fullmatch(r"[A-Z][a-z]+(?:s|ed)", word)] or [word for word in words if word.endswith("ing")])
+    done = [word for i, word in enumerate(words) if _verb_like(word.lower()) or word.lower() in IRREGULAR_VERBS or word.lower() == "used"
+            or opens and i == 0 and re.fullmatch(r"[A-Z][a-z]+(?:s|ed)", word)]
+    return ([word for i, word in enumerate(done) if word.lower() not in ("have", "has", "had") or i == len(done) - 1]
+            or [word for word in words if word.endswith("ing")])
 
 
 def limit_warnings(rows: Iterable[str], sources: str, label: str, set_aside_text: Callable[[str], str],
@@ -7005,6 +7080,16 @@ def _near(sentence: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+# The reader's hiring, "Dear Hiring Manager" and "your hiring team", and people already hired, "trained new hires", claim
+# no hiring of yours. "Was the hiring manager" and "interviewed new hires" may, so they're read.
+_THEIR_HIRING = re.compile(
+    r"(?:^\W*(?:dear|to|attn|attention|hello|hi)\b[^\w\n]*(?:the\s+|our\s+)?|\byour\s+|\b(?:speak|talk|meet|connect|chat)(?:ing)?\s+(?:(?:with|to)\s+)?the\s+)"
+    r"hiring\s+(?:manager|team|committee|panel)s?\b", re.I)
+_NEW_HIRES = re.compile(r"\bnew\s+hires?\b", re.I)
+_CHOSE_THEM = re.compile(r"\b(?:interview(?:ed|ing)|select(?:ed|ing)|chose|choosing|picked|approved|screened|brought|bringing|made|making|"
+                         r"add(?:ed|ing)|sourced|found|signed|recruit\w*|hired|hiring)\b", re.I)
+
+
 def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_aside_text: Callable[[str], str],
                          disclaimers: list[str], blocked: list[str]) -> list[str]:
     """A warning for each sentence of a draft that claims what a line under "Unsupported" names by its words, quoting the
@@ -7016,7 +7101,9 @@ def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_
         if row.startswith(("#", "= ", "@ ")):
             continue
         for sentence in _sentences(row):
-            read = _ONLY_PLANNED.sub(" ", set_aside_text(sentence))
+            read = _THEIR_HIRING.sub(" ", _ONLY_PLANNED.sub(" ", set_aside_text(sentence)))
+            if not _CHOSE_THEM.search(read):
+                read = _NEW_HIRES.sub(" ", read)
             if _SOMEONE_ELSES.search(read) or any(repr(sentence.strip()[:140]) in error for error in blocked):
                 continue
             read = "".join(_UNCLAIMED.sub("", part) for part in _CLAUSE_OF_ITS_OWN.split(claims.NOT_A_NEGATIVE.sub(" ", read)))
@@ -9132,6 +9219,24 @@ def sources_changed(cfg: dict[str, Any], recorded: dict[str, Any] | None) -> lis
         # review not written again, and still sealed. A pass judged without them never needed them.
         now[AI_REVIEW_KEY] = aiusage.lines_digest(aiusage.fact_items(cfg, ROOT))
     return seal.changed(recorded, now)
+
+
+PLACE_KEY = "The job's place"  # Among the sources a pass was given against, only once that's no longer so.
+
+
+def placed_elsewhere(folder: Path, result: dict[str, Any], was: str, now: str) -> dict[str, Any] | None:
+    """A pass that no longer vouches for its letter, once the places the job is listed in go from `was` to `now`, or None
+    where the letter names none that went, so it reads the same."""
+    path = folder / "cover-letter.md"
+    if not result.get("ok") or not result.get("checked_sources") or not path.is_file():
+        return None
+    try:
+        text = matchable(printed(path.read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if set_aside_places(text, f"{now}\n{was}") == set_aside_places(text, now):
+        return None
+    return {**result, "checked_sources": {**result["checked_sources"], PLACE_KEY: was}}
 
 
 def changed_since(folder: Path, checked: dict[str, Any]) -> list[str]:

@@ -168,7 +168,8 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
     return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage, "yours": yours,
             "why_held": {job["id"]: job["dealbreakers"] for job in (*prospects, *waiting) if job["id"] in set(held)},
-            "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+            "edited": sorted(edited), "unchecked": sorted(job_id for job_id, why in left.items() if why == "check"),
+            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 
 
 def edited_by_hand(conn, jobs) -> set[int]:
@@ -728,7 +729,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # A document left under an older name doesn't stop the build that replaces it.
     judged = _judged_on(cfg, job)
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                      job["source_key"], job["source_id"], rebuilding=True, sent=False, location=job["location"] or "")
+                                      job["source_key"], job["source_id"], rebuilding=True, sent=False, location=store.places_listed(conn, job))
     if report["ok"]:
         names, author = document_names(cfg, job["company"]), cfg["candidate"]["name"]
         paper = cfg.get("documents", {}).get("paper", "letter")
@@ -758,7 +759,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
             report = edited_since(report, checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                                                   job["source_key"], job["source_id"], sent=False, location=job["location"] or ""))
+                                                                   job["source_key"], job["source_id"], sent=False, location=store.places_listed(conn, job)))
         # The build may have written the documents again, and those are its own, not an edit of yours.
         judged["files"] = {name: found for name, found in judged["files"].items() if name in checks.DRAFT_LABELS} | _files_now(folder, drafts=False)
     if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed):
@@ -892,7 +893,7 @@ def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
     folder = store.ROOT / row["app_folder"]
     judged = _judged_on(cfg, row)
     report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
-                                      row["source_key"], row["source_id"], sent=False, location=row["location"] or "")
+                                      row["source_key"], row["source_id"], sent=False, location=store.places_listed(conn, row))
 
     def as_read(now) -> bool:
         return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])

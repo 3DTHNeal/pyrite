@@ -56,6 +56,8 @@ class FactsWithALimit(Warned):
         ("Shipped the palletizer's vision module to customers.", MODULE),
         ("Released the vision module of the palletizer.", MODULE),
         ("Administered Azure DevOps for the plant.", DEVOPS),
+        ("I administered Azure DevOps.", DEVOPS),
+        ("I used and administered Azure DevOps.", DEVOPS),
         ("Ran Kubernetes in production.", "Set up a Kubernetes test cluster, never in production"),
         ("Led the Terraform rollout.", "Helped plan the Terraform rollout, which I didn't lead"),
         ("Skills: Kubernetes, Python.", "Kubernetes (coursework only)"),
@@ -68,6 +70,9 @@ class FactsWithALimit(Warned):
         ("Studied for the PMP.", PMP),
         ("Built the palletizer's vision module as a prototype.", MODULE),
         ("Used Azure DevOps for release tracking.", DEVOPS),
+        ("I used Azure DevOps.", DEVOPS),
+        ("I have used Azure DevOps.", DEVOPS),
+        ("At the plant I used Azure DevOps.", DEVOPS),
         # It carries the limit itself.
         ("Studied for the PMP but has not sat it.", PMP),
         ("Released the palletizer's vision module as a prototype only.", MODULE),
@@ -127,6 +132,11 @@ class UnsupportedInOtherWords(Warned):
 
     CLAIMED = (
         ("Managed two firmware managers and owned the group's hiring.", PEOPLE),
+        ("Was the hiring manager for six roles.", PEOPLE),
+        ("Sat on the hiring panel for the controls group.", PEOPLE),
+        ("Interviewed new hires for the robot group.", PEOPLE),
+        ("Brought in 12 new hires for the robot group.", PEOPLE),
+        ("Spoke with your hiring manager about the staff hired under me.", PEOPLE),
         ("Led a team of firmware engineers.", PEOPLE),
         ("Recruited for the robot group.", PEOPLE),
         ("Never failed to manage people well.", PEOPLE),
@@ -143,6 +153,14 @@ class UnsupportedInOtherWords(Warned):
         ("Launched robots in a plant whose hiring someone else owned.", PEOPLE),
         ("Would like to manage people next.", PEOPLE),
         ("Wrote the Copilot rollout plan.", "Copilot rollout"),
+        # The reader's own hiring, and people someone else hired.
+        ("Dear Hiring Manager,", PEOPLE),
+        ("To the Hiring Committee:", PEOPLE),
+        ("Would welcome a call with your hiring manager.", PEOPLE),
+        ("Looking forward to speaking with the hiring team.", PEOPLE),
+        ("Glad to meet your hiring panel in person.", PEOPLE),
+        ("Trained new hires on the rig.", PEOPLE),
+        ("Wrote the bench guide that new hires read first.", PEOPLE),
         # A note about the line, one ordinary word, and a word that only starts the same.
         ("Contributed to planning the launches.", "Managing a budget (she contributed to planning; asked 2026-11-09)"),
         ("Tested the materials of the gripper.", "Materials"),

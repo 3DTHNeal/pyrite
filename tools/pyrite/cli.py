@@ -176,6 +176,8 @@ def cmd_queue(args, conn):
         "stopped_retrying": found["stuck"],
         # Left out of this run by your dealbreakers: prospects it won't judge and drafts it won't write, by id.
         "held_back": found["held"],
+        # Blocked drafts an update to the fact check may pass, which the next run checks again before it writes any, by id.
+        "to_check_again": found["unchecked"],
         # Prospects no run can judge, with no text or no clear verdict from Claude twice, by id.
         "left_to_you": [j["id"] for j in found["yours"]],
         "to_triage": [trim(j) for j in found["to_triage"]],
@@ -905,6 +907,7 @@ def cmd_check(args):
         # name is questioned as a term the sources don't hold.
         with closing(_open_db()) as conn:
             job = get_job(conn, int(args.folder))
+            places = store.places_listed(conn, job)
         if not job["app_folder"]:
             _no_folder(f"Job {args.folder} has no application folder yet, so there's nothing to check. "
                        f"`pyrite folder {args.folder}` makes one.")
@@ -914,7 +917,7 @@ def cmd_check(args):
         names = not company and not job["applied_at"]
         company, title = company or job["company"], title or job["title"]
         posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"],
-                   "location": job["location"] or ""}
+                   "location": places}
     else:
         folder = _application_folder(args.folder)
         if not store.IS_EXAMPLE and store.EXAMPLE_ROOT in folder.parents:
@@ -1114,7 +1117,7 @@ def cmd_status(args, conn):
         if job_id not in there:
             try:
                 if args.status == "applied":
-                    answers.record_as_shown(before[job_id])
+                    answers.record_as_shown(before[job_id], args.keep)
                 set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
             except store.WhichSent as err:
                 sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")
