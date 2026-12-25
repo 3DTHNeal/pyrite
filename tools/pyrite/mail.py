@@ -784,13 +784,13 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     and an unknown one by whether the domain is plainly its name. Signing for a company never earns the benefit of the
     doubt, since anyone can register a domain to match the name they sign with.
     """
-    text = f"{item.subject} {item.text}"
+    text = f"{item.subject} {item.whole}"
     named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
     if not hiring and (not named or inbox.SHOP_SUBJECT.search(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
     signed: list[str] = []
-    for core in _signed_for(item.text) if hiring else []:
+    for core in _signed_for(item.whole) if hiring else []:
         known = next((name for name in companies if inbox._compact(name) == inbox._compact(core)), None)
         if known is None:
             signed.append(core)

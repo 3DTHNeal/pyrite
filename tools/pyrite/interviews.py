@@ -478,7 +478,7 @@ def round_steps(conn) -> set[int]:
 # ---- People ----
 
 def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
-    _sent(conn, job_id)
+    job = _sent(conn, job_id)
     name = _text(fields.get("name"), "The name", MAX_NAME)
     if not name:
         raise ValueError("Give the person's name.")
@@ -493,7 +493,8 @@ def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
 
         domain = email.rpartition("@")[2]
         # A shared sender, such as an applicant tracker's no-reply, would make every message from it look like a reply.
-        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS):
+        # Not where the employer is the one that makes it.
+        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS) and not inbox.own_part(job["company"], inbox.registrable(domain)):
             raise ValueError(f"{email} is a job board's or an applicant tracker's address, which sends for many employers. "
                              "Give the person's own address, or leave it empty.")
     cursor = conn.execute("INSERT INTO people (job_id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)",

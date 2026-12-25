@@ -73,6 +73,8 @@ BATCH_SIZE = 200
 # Messages whose headers are read in each folder a check reads. With more, half of these go to the newest and half to
 # the oldest, so what's between is got through check by check.
 MAX_MESSAGES = 5000
+# The most in one day that a check reads whole. A day with more would run past WITHIN_SECONDS, so it's never finished.
+MAX_IN_A_DAY = 40000
 HEADER_FETCH = "(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-UNSUBSCRIBE)])"
 # The start of a matched message, with PEEK so it isn't marked read. The plain text usually comes first, and this is
 # plenty for it; a message cut off here still parses, and only its start is kept.
@@ -119,16 +121,18 @@ YOUR_APPLICATION = re.compile(
     r"\byour (?:(?:recent|job|online|employment|submitted|candidate) ){0,2}(?:application|candidacy|interview)\b|\byou(?:'ve| have)? applied\b", re.I)
 AN_APPLICATION = re.compile(
     r"\bapplication (?:to|for|with|at|status|update)\b|\binterview (?:with|at|for|invitation|request|confirmation)\b"
-    r"|\bnext steps?\b(?! in (?!(?:your|our|the|this|an?|hiring|interview\w*|recruit\w*|application)\b)\w)"
+    r"|\bnext steps?\b"
     r"|\bcandidacy\b|\b(?:phone|video|recruiter|introductory) (?:call|screen|interview|conversation)\b|\b(?:thanks|thank you) for (?:applying"
     r"|interviewing|your (?:interest|time))\b", re.I)
 # A subject that wants an application made, or is about another kind of one.
 NOT_YOUR_APPLICATION = re.compile(
     r"\b(?:start|finish|complete|submit|continue|resume|begin)\b.{0,40}\bapplication\b|\bapply (?:now|today|by)\b"
     r"|\b(?:is|are|we're|now) hiring\b|\bjob alerts?\b"
-    r"|\b(?:new|\d+ (?:more|other|similar)) (?:jobs?|roles?|positions?|openings?)\b|\bjobs for you\b|^an interview with\b"
+    r"|\bnew (?:jobs?|roles?|positions?|openings?)\b"
     r"|\bnewsletter\b|\bwebinar\b|\b(?:credit card|loan|mortgage|insurance|membership|bank account"
     r"|warranty|lease|rental|permit|parking|grant|refund|discount)\b", re.I)
+# A list of openings, such as "Firmware Engineer II and 5 more jobs for you", unless it's also about your application.
+A_JOB_LIST = re.compile(r"\b\d+ (?:more|other|similar) (?:jobs?|roles?|positions?|openings?)\b|\bjobs for you\b", re.I)
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
@@ -198,6 +202,12 @@ class Message:
     @property
     def text(self) -> str:
         return f"{mailtext.PREVIEW_HISTORY.split(self.snippet, maxsplit=1)[0]}\n{self.body}".strip()
+
+    @property
+    def whole(self) -> str:
+        """Its text with what a preview quotes. That may be yours, so it's never what they say, but something in it may
+        be why not to leave the mail out, or to warn of it."""
+        return f"{mailtext.FORWARD_MARK.split(self.snippet, maxsplit=1)[0]}\n{self.body}".strip()
 
     def mark(self) -> str:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
@@ -401,6 +411,13 @@ def all_domains(jobs: Iterable[sqlite3.Row], cfg: dict[str, Any], contacts: dict
     return {job["id"]: employer_domains(job, cfg, contacts) for job in jobs}
 
 
+def own_part(company: str, domain: str) -> bool:
+    """Whether a hiring system's address names the employer: its own part of one, as contoso.pinpointhq.com is Contoso's,
+    or the system itself where that's who you applied to."""
+    compact = _compact(_core_name(company))
+    return bool(compact) and compact in domain.lower().split(".")
+
+
 def is_match(job, message: Message, domains: set[str]) -> bool:
     if message.bulk and not HIRING_SUBJECT.search(message.subject):
         return False
@@ -414,7 +431,7 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     if _within(message.domain, ATS_DOMAINS):
         board = job["source_key"].partition(":")[2].lower()
         return (_names_company(message.name, core) or _names_company(message.subject, core)
-                or message.local in {compact, board})
+                or message.local in {compact, board} or own_part(job["company"], message.domain))
     # Only the registered domain counts, so acme.evil.example isn't Acme.
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
@@ -450,7 +467,9 @@ def may_be_from(job, message: Message) -> bool:
     rest = " ".join(rest.split())
     if NOT_YOUR_APPLICATION.search(rest):
         return False
-    return YOUR_APPLICATION.search(rest) is not None or not message.bulk and (titled or AN_APPLICATION.search(rest) is not None)
+    if YOUR_APPLICATION.search(rest):
+        return True
+    return not message.bulk and not A_JOB_LIST.search(rest) and (titled or AN_APPLICATION.search(rest) is not None)
 
 
 def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[int, set[str]]) -> tuple[list[sqlite3.Row], bool]:
@@ -550,7 +569,7 @@ def _search(client, since: date, before: date | None = None) -> list[bytes]:
 
 def _to_look_at(client, since: date, today: date) -> tuple[list[bytes], date | None, int]:
     """The UIDs of the messages to read the headers of. When there are more than MAX_MESSAGES, that's the newest and
-    the oldest, at least a day of them however many it holds, then the day the oldest reach, and how many are between."""
+    the oldest, at least a day of them, up to MAX_IN_A_DAY, then the day the oldest reach, and how many are between."""
     uids = _search(client, since)
     if len(uids) <= MAX_MESSAGES:
         return uids, None, 0
@@ -562,6 +581,8 @@ def _to_look_at(client, since: date, today: date) -> tuple[list[bytes], date | N
         if len(oldest) <= half:
             break
         if days == 1:
+            if len(oldest) > MAX_IN_A_DAY:
+                oldest, reach = oldest[:half], since
             break  # A day this full is read whole, or no check would ever get past it.
     chosen = set(oldest) | set(uids[-max(MAX_MESSAGES - len(oldest), half):])
     return sorted(chosen, key=int), reach, len(uids) - len(chosen)
@@ -721,7 +742,7 @@ def is_receipt(message: Message, applied: Iterable[datetime]) -> bool:
     at any time. Mail from the employer's shop, such as an order or a delivery, is left out with them."""
     if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
         return True
-    if message.kind() != mailtext.RECEIPT:
+    if not message.kind() == mailtext.reply_kind(message.subject, message.whole) == mailtext.RECEIPT:
         return False
     return (mailtext.ACCOUNT_SUBJECT.search(message.subject) is not None
             or any(abs(message.date - when) <= RECEIPT_WINDOW for when in applied))
