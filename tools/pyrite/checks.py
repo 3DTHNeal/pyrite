@@ -1759,7 +1759,7 @@ def check_text(
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
     where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
-    location: str = "",
+    location: str = "", today: date | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and is blocked, as a resume is, for a term your sources don't use, whether
@@ -1780,7 +1780,8 @@ def check_text(
     A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
     titles_at, when given, gains for each title or win finding the numbers of the lines that claim it, counting from 1, since a
     line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched.
-    location is where the job is listed, whose own towns and states a letter and an answer may name (set_aside_places)."""
+    location is where the job is listed, whose own towns and states a letter and an answer may name (set_aside_places).
+    today, when given, is the day a month still "expected" is held to (overdue_warnings)."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -2072,6 +2073,8 @@ def check_text(
         if kind == "resume":
             warnings += total_warnings(cited_text, sources, label)
     warnings += wording_warnings(body, kind, label)
+    if today is not None:
+        warnings += overdue_warnings(text, label, today)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
         roles_found = prose_role_errors(claimed, cfg, record, company, title, sources, warnings)
@@ -7302,6 +7305,33 @@ def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_
     return list(dict.fromkeys(warnings))
 
 
+# What's said to be still to come, beside the month it was to come by: "expected June 2026", "anticipated graduation: Jun
+# 2026", "June 2026 (expected)", "in progress, June 2026". A month it's in progress since, or a range to the present, is a
+# start, and "the expected June 2026 date" is another thing's (#880).
+_DUE = r"(?:expected|anticipated|in\s+progress)"
+_DUE_BY = rf"(?:(?P<month{{0}}>{_MONTH})\.?,?\s+|(?P<number{{0}}>0?[1-9]|1[0-2])/)?(?P<year{{0}}>(?:19|20)\d\d)"
+OVERDUE = re.compile(rf"(?<!the\s)\b{_DUE}[\s:,(–—-]{{1,4}}(?:to\s+(?:graduate|finish|complete)\s+)?"
+                     r"(?:(?:graduation|completion|graduating|completing|finishing)\b[\s:,]*)?"
+                     rf"(?:(?:date|in|by)\b[\s:,]*)?{_DUE_BY.format(1)}(?=\s*(?:$|[).,;:|·•\]*]))(?!\s*[–—-])"
+                     rf"|(?<!since\s)(?<!from\s)(?<!–\s)(?<!–)\b{_DUE_BY.format(2)}[\s:,(]{{1,3}}(?:{_DUE})\b(?=\s*(?:$|[).,;:|·•\]*]))", re.I)
+
+
+def overdue_warnings(text: str, label: str, today: date) -> list[str]:
+    """A warning for each line that still says something is expected by a month that has passed `today` (#880)."""
+    warnings: list[str] = []
+    for row in text.splitlines():
+        for found in OVERDUE.finditer(row):
+            year = int(found["year1"] or found["year2"])
+            month = int(found["number1"] or found["number2"] or _month_number(found["month1"] or found["month2"], 12))
+            if (year, month) < (today.year, today.month):
+                quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", row).split())[:160]
+                warnings.append(f"{label} says {' '.join(found.group(0).split())!r} in {quoted!r}, which has passed. Say it's done if it is, "
+                                "or change the date" + ("." if label == "Answer" else ", and do the same in your master resume or letter, "
+                                                        "which each new draft starts from."))
+                break
+    return list(dict.fromkeys(warnings))
+
+
 # What says a lack is your own: "I have not ...", or a line of a resume that opens with one, "Not certified to ...", as far as
 # the clause goes. Or after the thing itself, "ISO 26262 was a plus there, and I have not done it".
 _NOT_DONE_YET = (r"(?:(?:have|had|did|do|was|am|can|could)\s+(?:not|never)|(?:have|had|did|do|was|ca|could)n['’]t|cannot|never|lack(?:ed|s)?|"
@@ -9680,14 +9710,16 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
                  claims_out: dict[str, list[str]] | None = None,
                  where_out: dict[str, dict[str, Any]] | None = None,
-                 titles_at: dict[str, set[int]] | None = None, location: str = "") -> dict[str, tuple[list[str], list[str]]]:
+                 titles_at: dict[str, set[int]] | None = None, location: str = "",
+                 today: date | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
     confirmed as honest (see check_text), and claims_out, when given, gains each document's title, role and win findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
     on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
-    starts with its document's label, so the two documents' are apart."""
+    starts with its document's label, so the two documents' are apart. today is the day they're checked, by default this one."""
+    today = today or date.today()
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     claims: dict[str, list[str]] = {name: [] for name in drafts}
@@ -9696,7 +9728,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
                                       terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
-                                      where_out=placed["resume.md"], titles_at=titles_at)
+                                      where_out=placed["resume.md"], titles_at=titles_at, today=today)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -9704,7 +9736,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
                                       confirmed=confirmed, claims_out=claims["cover-letter.md"], location=location,
-                                      where_out=placed["cover-letter.md"], titles_at=titles_at)
+                                      where_out=placed["cover-letter.md"], titles_at=titles_at, today=today)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
@@ -10099,7 +10131,7 @@ def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
                       rebuilding: bool = False, ai: bool | None = None, sent: bool | None = None,
-                      location: str = "") -> dict[str, Any]:
+                      location: str = "", today: date | None = None) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -10120,7 +10152,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     `sent` says whether the folder is the record of an application, as the job's row has it. Left out, for a folder with
     no job, holding a sent copy says so. A draft can hold one too, left from before an older database was put back.
 
-    `location` is the job's location field, for the town a letter may name (check_text)."""
+    `location` is the job's location field, for the town a letter may name (check_text). `today` is as in
+    check_drafts."""
     errors, warnings = [], []
     copies = [] if sent is False else sent_copies(folder)
     confirmed: set[str] = set()
@@ -10161,7 +10194,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     for name, (found_errors, found_warnings) in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                              source_key, source_id, terms_out=blocked_terms,
                                                              confirmed=frozenset(confirmed), claims_out=claimed,
-                                                             where_out=placed, location=location).items():
+                                                             where_out=placed, location=location, today=today).items():
         errors += found_errors
         warnings += found_warnings
         documents[name]["errors"] += found_errors

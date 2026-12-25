@@ -1,6 +1,7 @@
 """What a draft says of a true number or a real honour that its sources don't: a percentage, or a count with no noun after
 it, that measures something else (#595), and a win over an event the record gives as less than one, whatever the verb
 (#603). Each only warns, quoting the source line, so each table has lines that must warn and true ones that mustn't."""
+import datetime
 import unittest
 from unittest import mock
 
@@ -591,6 +592,50 @@ class GapsOnAResume(unittest.TestCase):
         for piece in ("I have not worked under ISO 26262, ", "I have not worked, and ", "ISO 26262 "):
             with self.subTest(piece):
                 assert_linear(self, lambda n, piece=piece: checks.gap_warnings([piece * n], patterns, "", "Resume", []), 400)
+
+
+class Overdue(unittest.TestCase):
+    """#880: what's still "expected" by a month that has passed."""
+
+    TODAY = datetime.date(2026, 7, 1)
+    PASSED = ("M.S., Iowa State University, expected June 2026", "M.S., Iowa State University (expected Jun 2026)", "M.S., expected graduation: May 2026",
+              "M.S., anticipated 06/2026", "M.S., June 2026 (expected)", "M.S. in progress, June 2026", "M.S., expected 2025", "**M.S.** | Expected in June 2026",
+              "M.S., expected to finish in June 2026.", "M.S., completion expected June 2026")
+    LEFT = ("M.S., Iowa State University, expected July 2026", "M.S., expected August 2026", "M.S., expected 2026", "M.S., completed June 2026",
+            "M.S. in progress since June 2025", "M.S. in progress, June 2025 – present", "M.S., Jun 2025 – Jun 2026 (expected)", "Shipped a month before the expected June 2026 date",
+            "Beat the 9 s expected of the 2025 controller", "Anticipated June 2026 demand and staffed for it", "M.S., June 2026")
+
+    def found(self, line, kind="resume", today=TODAY):
+        return [warning for warning in checks.check_text(f"- {line}", kind, CFG, SOURCES, today=today)[1] if "which has passed" in warning]
+
+    def test_each_gets_one_line_that_quotes_it_and_starts_no_call(self):
+        for line in self.PASSED:
+            with self.subTest(line):
+                found = self.found(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(repr(line.replace("**", "")), found[0])
+                self.assertEqual(checks.polish_requests({"warnings": found}), [])
+
+    def test_a_month_to_come_or_a_start_gets_nothing(self):
+        for line in self.LEFT:
+            with self.subTest(line):
+                self.assertEqual(self.found(line), [])
+
+    def test_the_day_is_the_callers(self):
+        self.assertEqual(self.found(self.PASSED[0], today=datetime.date(2026, 6, 30)), [])
+        self.assertEqual(self.found(self.PASSED[0], today=None), [])
+        drafts = {"resume.md": self.PASSED[0], "cover-letter.md": "I expect no more: M.S., expected June 2026."}
+        for today, count in ((datetime.date(2026, 6, 30), 0), (self.TODAY, 1)):
+            found = checks.check_drafts(drafts, CFG, SOURCES, None, "", "", today=today)
+            for name, (errors, warnings) in found.items():
+                with self.subTest(name, today=today):
+                    self.assertEqual(sum("which has passed" in warning for warning in warnings), count)
+                    self.assertFalse([error for error in errors if "which has passed" in error])
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("expected ", "June 2026 ", "expected June 2026 and ", "in progress in "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.overdue_warnings(piece * n, "Resume", self.TODAY), 2000)
 
 
 if __name__ == "__main__":
