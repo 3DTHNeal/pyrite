@@ -302,6 +302,7 @@ class CitiesAndIndustries(Settings):
         for value, says in (("[{name = 'Sunnydale', match = 3}]", r'match for the city "Sunnydale" under \[promote\] is 3, .* counts by its name'),
                             ("[{name = 'Sunnydale', match = '('}]", r"cities under \[promote\] in profile/search.toml has '\(', which isn't a valid pattern"),
                             ("[{name = 'Sunnydale', points = 'a'}]", r'points for the city "Sunnydale" under \[promote\] is "a", .* uses city_points'),
+                            ("[{name = 'Sunnydale', points = '5'}]", r'points for the city "Sunnydale" under \[promote\] is "5", .* uses city_points'),
                             ("[{name = 'Sunnydale', points = 2.5}]", r'points for the city "Sunnydale" under \[promote\] is 2.5, .* uses city_points')):
             with self.subTest(value):
                 self.cities(value)
@@ -319,7 +320,10 @@ class CitiesAndIndustries(Settings):
         for line, says in (("terms = ['(', 'widget']", r"terms of the \[\[promote.industry\]\] named Widgets in profile/search.toml has '\(', which isn't a valid"),
                            ("terms = 'widget'\ncompanies = ['Ternbase']", r'terms for the industry "Widgets" is "widget", which needs to be a list'),
                            ("companies = 3\nterms = ['widget']", r'companies for the industry "Widgets" is 3, which needs to be a list'),
+                           ("companies = {}\nterms = ['widget']", r'companies for the industry "Widgets" is \{\}, which needs to be a list'),
                            ("points = 'a'\nterms = ['widget']", r'points for the industry "Widgets" is "a", .* uses industry_points'),
+                           ("points = '5'\nterms = ['widget']", r'points for the industry "Widgets" is "5", .* uses industry_points'),
+                           ("points = 2.5\nterms = ['widget']", r'points for the industry "Widgets" is 2.5, .* uses industry_points'),
                            ("wants = [{match = 'x'}, {name = 'Python'}]\nterms = ['widget']", r'wants for the industry "Widgets" has .*, which needs a name'),
                            ("wants = 3\nterms = ['widget']", r'wants for the industry "Widgets" is 3, which needs to be a list')):
             with self.subTest(line):
@@ -329,6 +333,7 @@ class CitiesAndIndustries(Settings):
 
     def test_an_industry_with_no_name_or_the_wrong_heading_doesnt_count(self):
         for lines, heading, says in (("terms = ['widget']", "[[promote.industry]]", r"\[\[promote.industry\]\] number 1 has no name"),
+                                     ("", "[[promote.industry]]", r"\[\[promote.industry\]\] number 1 has no name"),
                                      ("name = 3\nterms = ['widget']", "[[promote.industry]]", r"\[\[promote.industry\]\] number 1 has no name"),
                                      ("name = 'Widgets'\nterms = ['widget']", "[promote.industry]", r"the industries need a \[\[promote.industry\]\] heading each")):
             with self.subTest(says, lines=lines):
@@ -355,6 +360,28 @@ class CitiesAndIndustries(Settings):
             with self.assertRaisesRegex(ValueError, r'terms for the industry "Widgets" is "widget".*nothing was saved'):
                 settings.save({"version": shown["version"], "promote": shown["promote"]})
             self.assertEqual(SEARCH.read_text(encoding="utf-8"), was)
+
+
+class GuardLeftPartWritten(Settings):
+    """The rules a draft is checked by matter to a draft. The dashboard, and a prospect with Claude's reason, open without them."""
+
+    def test_the_dashboard_and_a_judged_prospect_open(self):
+        self.conn.execute("UPDATE jobs SET status = 'new', app_folder = NULL, check_result = NULL, fit = 'good', "
+                          "fit_reason = 'You led a team of 12 on ISO 26262 work.' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        cases = {f"no {key}": tomledit.delete_value(GOOD, "guard", key) for key in ("unsupported", "heading_source", "approved_sources", "forbidden")}
+        cases["a bad pattern"] = GOOD.replace("forbidden = [", "forbidden = ['(', ", 1)
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, GOOD)
+                self.write(text)
+                cfg = store.load_config()
+                self.assertTrue(server.build_state(self.conn, cfg)["jobs"])
+                pipeline.queue(self.conn, cfg)
+                health.view(self.conn, cfg)
+                server._settings_page()
+                if name != "no approved_sources":  # A job's page reads them for its draft.
+                    self.assertEqual(server.job_detail(self.conn, self.job, cfg)["fit"], "good")
 
 
 class WhereItsSaid(Settings):
