@@ -51,6 +51,65 @@ def past_day(raw: str, label: str = "The day") -> date:
     return day
 
 
+class BeforeFound(ValueError):
+    """A day applied from before Pyrite found the posting, which is a slip unless you say it isn't (#770)."""
+
+
+def _asked(job, raw: str, anyway: Any) -> date:
+    """The day you say you sent Pyrite's draft. It can't be one to come, nor, unless you've said so, one from before the
+    posting was found, when there was no draft to send."""
+    day, found = past_day(raw, "The day you applied"), store.local_day(job["first_seen"])
+    if day < found and anyway is not True:
+        raise BeforeFound(f"Pyrite found this posting on {found:%b} {found.day}, after the day you gave, {day:%b} {day.day}. "
+                          "Nothing was recorded.")
+    return day
+
+
+def day_sent(job, raw: str, anyway: Any = None) -> date | None:
+    """The day I applied records, as typed, or None to leave it to set_status (#770)."""
+    if job["applied_at"] and raw:
+        raise ValueError(f"This one is already on record as sent, on {store.local_day(job['applied_at'])}. "
+                         "Edit changes the day.")
+    return _asked(job, raw, anyway) if raw else None
+
+
+def move_day_applied(conn, job, raw: str, anyway: Any, follow_up_days: int = 7) -> str | None:
+    """Put the day an application was sent right. What was dated by it alone goes with it: its timeline line, its
+    follow-up, and for an earlier application, whose outcome has no day of its own, the day that came. Undo puts it all
+    back. Answers the timeline line, or None when that's the day already on record."""
+    was = job["applied_at"]
+    if not was:
+        raise ValueError("This one hasn't been sent, so it has no day to change.")
+    if not raw:
+        raise ValueError("The day you applied can't be empty.")
+    # With no draft kept as sent, it's one of your own, which may well have gone before Pyrite found the posting.
+    day, old = _asked(job, raw, anyway if job["sent_files"] else True), store.local_day(was)
+    if day == old:
+        return None
+    for key, what in (("response_at", "the reply"), ("closed_out_at", "the day it closed")):
+        if job[key] and job[key] != was and day > (then := store.local_day(job[key])):
+            raise ValueError(f"The day you applied can't be after {what} on record, {then:%b} {then.day}.")
+    before = before_change(conn, job["id"])
+    ts = now() if day == datetime.now().astimezone().date() else store.noon(day)
+    if job["ready_at"] and store.local_day(job["ready_at"]) == day:
+        ts = max(ts, job["ready_at"])
+    changes = {key: ts for key in ("applied_at", *OUTCOME_STAMPS) if job[key] == was}
+    if job["next_action"] == "Follow up" and job["next_action_date"] == (old + timedelta(days=follow_up_days)).isoformat():
+        changes["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
+    # A timeline line written by the same press, which may have crossed into the next second.
+    at = datetime.fromisoformat(was)
+    marks = ",".join("?" * len(STATUSES))
+    moved = [[row["id"], row["ts"]] for row in conn.execute(
+                 f"SELECT id, ts FROM events WHERE job_id = ? AND kind IN ({marks})", (job["id"], *STATUSES))
+             if abs(datetime.fromisoformat(row["ts"]) - at) <= timedelta(seconds=5)]
+    conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job["id"]))
+    conn.executemany("UPDATE events SET ts = ? WHERE id = ?", [(ts, number) for number, _ in moved])
+    store.read_mail_back(conn, day)
+    line = f"Applied on: {old} → {day}"
+    keep_undo(conn, job["id"], {**before, "moved": moved, "undone": f"Applied on: {day} → {old}, undone"})
+    return line
+
+
 def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 7) -> None:
     """Record an application sent outside Pyrite on the day `on` (today if empty), as `pyrite status <id> applied` does,
     but with that day's date and without freezing the folder, whose draft isn't what went."""
@@ -59,13 +118,13 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
         raise ValueError(f"This one is already on record as sent, on {job['applied_at'][:10]}.")
     day = past_day(on)
     today = datetime.now().astimezone().date()
-    # Only the day is known, and noon UTC falls on that same calendar day across the US, as `pyrite seed` has it.
-    applied_at = now() if day == today else f"{day.isoformat()}T12:00:00+00:00"
+    applied_at = now() if day == today else store.noon(day)
     # Stamped first, so set_status keeps this day and sees the job as sent already, which leaves the folder alone.
     conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied_at, job_id))
     set_status(conn, job_id, "applied", " ".join(part for part in (NO_COPY, note.strip()) if part), follow_up_days)
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
+    store.read_mail_back(conn, day)
     # The timeline line goes on the day you applied too, so it reads in order with what came after.
     conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'applied')", (applied_at, job_id))
 
@@ -130,6 +189,8 @@ def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int 
 # What Edit changes, with the name its timeline line gives it. A board's posting takes only what the board left out.
 EDITABLE = {"company": "Company", "title": "Title", "location": "Location", "url": "Link", "description": "Description",
             "comp": "Pay", "closes_on": "Closing date"}
+# The day you applied, which Edit changes on any application, as the page has it (#770).
+APPLIED_ON = "applied_on"
 ADDED_BY_YOU = ("manual", "seed")
 MAX_NAME = 200
 MAX_LINK = 2000
@@ -176,14 +237,19 @@ def text_is_yours(conn, job) -> bool:
         "SELECT 1 FROM events WHERE job_id = ? AND kind = 'edited' AND detail LIKE 'Description:%'", (job["id"],)).fetchone() is not None
 
 
-def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
+def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway: Any = None) -> list[str]:
     """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay or its
-    text when the posting gave none. One that can move the score has the job scored again, so text pasted into a posting
-    that came with none gives it its place in line (#808). Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
+    text when the posting gave none; and on any you've sent, the day you applied. One that can move the score has the job
+    scored again, so text pasted into a posting that came with none gives it its place in line (#808). Each change goes in
+    the timeline. Answers the timeline lines, none if nothing changed."""
     from . import postings  # Here, since postings records what it adds through this module.
     from . import score as scoring
 
     job = get_job(conn, job_id)
+    fields = {**fields}
+    day = fields.pop(APPLIED_ON, None)
+    if day is not None and not isinstance(day, str):
+        raise ValueError("The day you applied should be text.")
     unknown = sorted(set(fields) - set(EDITABLE))
     if unknown:
         raise ValueError(f"{', '.join(unknown)} can't be changed here.")
@@ -205,8 +271,13 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
             if taken and taken["id"] != job_id:
                 raise ValueError(f"That link is already job {taken['id']}, {taken['company']}: {taken['title']}.")
         changes[field] = value
+    # First, so a day that's refused leaves the rest as it was too.
+    redated = move_day_applied(conn, job, day, anyway, cfg["run"]["follow_up_days"]) if day is not None else None
+    lines = [redated] if redated else []
+    if redated:
+        log_event(conn, job_id, "edited", redated)
     if not changes:
-        return []
+        return lines
     if any(field in changes for field in SCORED):
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
         verdict = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
@@ -217,7 +288,6 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
             changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
                            flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job_id))
-    lines = []
     for field, label in EDITABLE.items():
         if field not in changes:
             continue
@@ -261,7 +331,7 @@ def remove(conn, job_id: int) -> None:
 
 # What a status button can change on the job itself, put back as it was by Undo.
 UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "response_at", "interview_at", "offer_at",
-               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority")
+               "closed_out_at", "next_action", "next_action_date", "sent_files", "priority", "left_out")
 # How long after a change Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
@@ -379,8 +449,9 @@ def undo(conn, job_id: int) -> str:
     conn.execute(f"DELETE FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (job_id, kept["event"], *UNDONE_KINDS))
     # The encouragement logged with a rejection goes with it. A sign logged by itself since stays.
     conn.execute("DELETE FROM company_signs WHERE job_id = ? AND event_id > ?", (job_id, kept["event"]))
+    conn.executemany("UPDATE events SET ts = ? WHERE id = ? AND job_id = ?", [(ts, number, job_id) for number, ts in kept.get("moved") or []])
     was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
-    log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
+    log_event(conn, job_id, UNDONE, kept.get("undone") or (f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change"))
     copies = kept.get("sent")
     if not fields["sent_files"] and job["sent_files"] and job["app_folder"] and copies:
         _take_back(conn, job, copies)

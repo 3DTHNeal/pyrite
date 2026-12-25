@@ -134,9 +134,10 @@ class PublicAddressesOnly(unittest.TestCase):
             self.assertIn("isn't a web address", str(caught.exception))
 
     def test_a_redirect_to_a_private_address_is_refused(self):
-        request = urllib.request.Request("https://jobs.example.com/1")
+        request = net._Request("https://jobs.example.com/1")
+        request.public_only = True
         with self.assertRaises(net.NotPublic):
-            net._PublicRedirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
+            net._Redirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
 
     def test_a_redirect_to_something_that_is_not_a_web_address_is_unreadable(self):
         with mock.patch.object(net, "fetch", side_effect=net.NotWeb("ftp://example.com/x")), addresses("93.184.216.34"), \
@@ -170,6 +171,22 @@ class Workday(unittest.TestCase):
         self.assertEqual(asked, [({"tenant": "acme", "wd": "wd5", "site": "AcmeCareers"}, "/job/Madison-WI/Firmware-Engineer_R-100")])
         self.assertEqual(found, {"company": "", "title": "Firmware Engineer", "location": "Madison, WI",
                                  "description": "Builds motor controllers."})
+
+    def test_its_apply_page_is_read_as_the_posting_itself(self):
+        """The endpoint knows the posting's own path and answers nothing for its apply page's (#900)."""
+        own = "/job/Madison-WI/Firmware-Engineer_R-100"
+        for path, asked_for in ((own, own), (f"{own}/apply", own), (f"{own}/apply/applyManually", own),
+                                ("/job/Apply/Firmware-Engineer_R-100", "/job/Apply/Firmware-Engineer_R-100"),
+                                ("/job/apply/Firmware-Engineer_R-100/apply", "/job/apply/Firmware-Engineer_R-100")):
+            with self.subTest(path):
+                asked = []
+
+                def detail(spec, company, path, asked=asked):
+                    asked.append(path)
+                    return sources.Posting("workday:acme", path, company, "Firmware Engineer", "Madison, WI", "", "", "Builds motor controllers.")
+
+                link.read(f"https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers{path}", fetch=self.fail, workday=detail)
+                self.assertEqual(asked, [asked_for])
 
     def test_when_that_endpoint_fails_the_page_is_read_instead(self):
         def detail(spec, company, path):

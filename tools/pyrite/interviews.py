@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, local_day, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -302,7 +302,82 @@ def _over(at: str, now: datetime) -> bool:
     return "T" in at and datetime.fromisoformat(at) <= now
 
 
-def _day_words(day: date, today: date) -> str:
+def _moment(iso: str) -> datetime:
+    value = datetime.fromisoformat(iso)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def closing_known(job) -> bool:
+    """Whether the day a job closed is on record. An application added after it had ended has only the day it was sent, so
+    its outcome is stamped with that (tracking.record_outcome), and a stamp that's the applied one says nothing (#766)."""
+    return bool(job["closed_out_at"]) and job["closed_out_at"] != job["applied_at"]
+
+
+def reply_known(job) -> bool:
+    """Whether the day an employer first answered is on record: as closing_known, for the reply (#897)."""
+    return bool(job["response_at"]) and job["response_at"] != job["applied_at"]
+
+
+# What says whether a round happened: the round's own columns, and its job's, as ROUND_STATE reads them.
+WITH_JOBS = """SELECT r.*, j.company, j.title, j.status, j.applied_at, j.closed_out_at FROM rounds AS r
+               JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"""
+HELD, AHEAD, CALLED_OFF = "held", "ahead", "called off"
+
+
+def round_state(row, moment: datetime) -> str:
+    """Whether a round, a row of WITH_JOBS, was held by `moment`, the one rule for every count (#766). One that's past was,
+    unless you were rejected or withdrew before its day and it was on the job by then: that one was called off. One added
+    since tells of an interview that happened. Ghosted is a guess, so it calls nothing off."""
+    if (row["status"] in ("rejected", "withdrawn") and closing_known(row)
+            and date.fromisoformat(row["at"][:10]) > local_day(row["closed_out_at"])
+            and _moment(row["created_at"]) <= _moment(row["closed_out_at"])):
+        return CALLED_OFF
+    return HELD if _over(row["at"], moment) else AHEAD
+
+
+def interview_days(conn, moment: datetime | None = None, booked: bool = False) -> dict[int, str]:
+    """The day of each job's first interview, by its rounds: those held and, with `booked`, those still ahead on a job
+    still going. A take-home isn't an interview."""
+    moment = moment or datetime.now()
+    found: dict[int, str] = {}
+    for row in conn.execute(WITH_JOBS):
+        if row["kind"] != "take_home" and ((state := round_state(row, moment)) == HELD
+                                           or booked and state == AHEAD and row["status"] in ACTIVE):
+            found.setdefault(row["job_id"], row["at"][:10])
+    return found
+
+
+def interviewed(conn, moment: datetime | None = None, booked: bool = False) -> set[int]:
+    """The jobs that got you an interview: the ones you moved to Interviewing or an offer, and those with a round held,
+    or `booked` (#768). Every count and judgement of how far an application got goes by this."""
+    moved = conn.execute("SELECT id FROM jobs WHERE interview_at IS NOT NULL OR offer_at IS NOT NULL "
+                         "OR status IN ('interviewing', 'offer', 'accepted')")
+    return {row[0] for row in moved} | set(interview_days(conn, moment, booked))
+
+
+def _unwritten(row, now: datetime) -> bool:
+    """Whether To do asks how a round went: it's over, HOW_IT_WENT_DAYS ago or less, and has no notes."""
+    day = date.fromisoformat(row["at"][:10])
+    return _over(row["at"], now) and not row["notes"] and (now.date() - day).days <= HOW_IT_WENT_DAYS
+
+
+def standing(conn, now: datetime | None = None) -> dict[int, tuple[str, date]]:
+    """Where each job with rounds stands with them, and the day of its last: "ahead" with one still to come, "asked" while
+    To do asks how one went, "noted" once the last has its notes, or "over" with nothing written of it."""
+    now = now or datetime.now()
+    by_job: dict[int, list[Any]] = {}
+    for row in conn.execute("SELECT job_id, at, notes FROM rounds ORDER BY at, id"):
+        by_job.setdefault(row["job_id"], []).append(row)
+    found = {}
+    for job_id, rows in by_job.items():
+        last = rows[-1]
+        stands = ("ahead" if not all(_over(row["at"], now) for row in rows) else "asked" if any(_unwritten(row, now) for row in rows)
+                  else "noted" if last["notes"] else "over")
+        found[job_id] = (stands, date.fromisoformat(last["at"][:10]))
+    return found
+
+
+def day_words(day: date, today: date) -> str:
     """ "Today", "Tomorrow", "Yesterday", or the day as "Thu Dec 23". """
     named = {0: "Today", 1: "Tomorrow", -1: "Yesterday"}.get((day - today).days)
     return named or f"{day:%a %b} {day.day}"
@@ -325,9 +400,9 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
     found = []
     for row in rows:
         day = date.fromisoformat(row["at"][:10])
-        when = _day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
+        when = day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
         if _over(row["at"], now):
-            if row["notes"]:
+            if not _unwritten(row, now):
                 continue
             found.append({"rank": TODO_ROUND, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
                           "text": f"{row['company']}: {label(row)}",
@@ -382,7 +457,7 @@ def step_orders(conn, jobs: list[dict[str, Any]], said: set[int], taken: bool, t
                 rank = TODO_DUE if job["status"] == "responded" else TODO_URGENT if ahead == 1 else TODO_ROUND
                 step = job["next_action"] or "Next step"
                 found.append({**item, "rank": rank, "kind": "Upcoming",
-                              "detail": f"{_day_words(day, today)}. {step}{'' if step[-1:] in '.?!…' else '.'}"})
+                              "detail": f"{day_words(day, today)}. {step}{'' if step[-1:] in '.?!…' else '.'}"})
         elif not taken and last.get(job["id"], "") < today.isoformat():
             # An offer's answer day is one of its terms, which set the next step.
             opens = "round" if job["status"] == "interviewing" else "terms" if job["status"] == "offer" and not job["next_action"] else "step"

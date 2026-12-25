@@ -16,7 +16,7 @@ from assay import seal
 from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
-from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, sent_copies, shorten
+from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
@@ -276,15 +276,16 @@ WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
 
 
 def hand_edited(conn, job_id: int) -> bool:
-    """Whether the draft still holds an edit you made on the dashboard, so a rewrite, which starts again from the
-    posting and the fact bank, would throw the edit away (#569): a file is still as you saved it (handedit). A save
-    made before saves kept a digest is read by time, against the last Claude run that could have written the draft."""
-    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
-    if not edited:
-        return False
+    """Whether the draft still holds an edit of yours, so a rewrite, which starts again from the posting and the fact
+    bank, would throw the edit away (#569): a file is still as you saved it on the dashboard, or as you left it after a
+    run was stopped (handedit). A save made before saves kept a digest is read by time, against the last Claude run that
+    could have written the draft."""
     kept = handedit.edited(conn, get_job(conn, job_id))
     if kept is not None:
         return bool(kept)
+    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
+    if not edited:
+        return False
     wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
                          (job_id, *WRITERS)).fetchone()[0]
     return wrote is None or edited >= wrote
@@ -532,7 +533,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
-                                titles_at=titles_at)
+                                titles_at=titles_at, location=places_listed(conn, job))
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))

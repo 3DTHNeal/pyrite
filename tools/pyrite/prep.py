@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import checks, claude_code, interviews
+from . import checks, claude_code, interviews, prompts
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import collect_files, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -26,7 +26,6 @@ BRIEF = "interview-prep.md"
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
 STALE_MINUTES = TIME_LIMIT_MINUTES + 5
-INSTRUCTIONS = Path(__file__).parent / "interview_prep.md"
 
 
 def states(conn) -> dict[int, dict[str, Any]]:
@@ -98,7 +97,7 @@ def command(claude: str, cfg: dict[str, Any] | None = None) -> list[str]:
 def prompt(job, folder: str, feedback: str = "", last: str = "", rounds: str = "") -> str:
     """The instructions and the files. A retry carries what went wrong and, if the checker blocked it, the last brief.
     `rounds` is your notes from earlier interview rounds at this employer, from `interviews.earlier_rounds_text`."""
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{folder}", folder)
+    text = prompts.fill("interview_prep.md", folder=folder)
     # An earlier brief isn't given: this run writes a new one.
     text += claude_code.files_section(ROOT, folder, ("resume.md", "cover-letter.md", "notes.md"), models=False)
     text += claude_code.job_line(job)

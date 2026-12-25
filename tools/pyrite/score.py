@@ -18,7 +18,7 @@ from .util import FileStamp
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
 # The line says why it was last raised, so two branches that both raise it conflict when they merge, rather than sharing
 # one number (#831).
-VERSION = 11  # 11: a city counts with its suburbs, and a title near home needs no senior word
+VERSION = 12  # 12: each place a posting lists is read alone, and a far job you'd relocate for is marked as one
 # The first that keeps a posting naming your town with no state (names_your_town). One left out before it is read again.
 TOWN_ALONE_VERSION = 10
 # The first that counts a city as its area, keeps a preferred city's postings outside yours, and takes a title with no
@@ -89,7 +89,43 @@ COUNTRY_CODES = {
     "AR": ("argentina",),
     "ID": ("indonesia",),
 }
-MULTI_LOCATION = re.compile(r"^\s*\d+\s+locations?\s*$", re.I)
+# What boards write for a posting in more than one place, or anywhere in the country, that names none of them.
+_SITES = r"(?:locations?|sites?|offices?|cities|places|states)"
+MULTI_LOCATION = re.compile(rf"^\s*(?:\d+\s+(?:more\s+)?{_SITES}|(?:multiple|various|several|many)(?:\s+(?:u\.?s\.?|united states))?"
+                            rf"(?:\s+{_SITES})?|nation-?wide|country-?wide)\s*$", re.I)
+# A board's own words for where the work is done, read one choice at a time: "Remote or hybrid" offers both.
+_CHOICE = re.compile(r"\s+or\s+|\s*[/|]\s*", re.I)
+_AT_HOME = r"(?:remote(?:ly)?|virtual(?:ly)?|(?:work(?:ing)?|based) (?:from|at) home|wfh|tele-?(?:work|commut)\w*|home[- ]based|distributed|anywhere)"
+WORKPLACES = (
+    ("onsite", re.compile(rf"\b(?:not?|non|never|without|isn['’]t)\b[\s-]*(?:\w+\s+){{0,2}}{_AT_HOME}\b|"
+                          rf"\b{_AT_HOME}(?:\s+(?:work|option|eligible))?\s*[-–:]?\s*(?:is\s+)?(?:no|not|none)\b|\bineligible\b", re.I)),
+    ("hybrid", re.compile(r"\b(?:hybrid|partial(?:ly)?|partly|occasional(?:ly)?|sometimes|(?:\d|one|two|three|four)\s+days?)\b|"
+                          r"(?<!\d)\d{1,2}\s?%", re.I)),
+    ("remote", re.compile(rf"\b{_AT_HOME}\b", re.I)),
+    ("onsite", re.compile(r"\b(?:on-?\s?site|in[- ]?(?:office|person)|office)\b", re.I)),
+)
+
+
+def workplace_kind(said: str) -> str:
+    """A board's workplace field as one of remote, hybrid, onsite or "": employers on Workday write their own words in
+    it, as "Fully Remote" and "Non-Remote Posting" (#763). The best of the choices it offers, for one that offers more."""
+    found = [next((kind for kind, words in WORKPLACES if words.search(part)), "") for part in _CHOICE.split((said or "")[:nearby.MAX_READ].replace("_", "-"))]
+    return next((kind for kind in ("remote", "hybrid", "onsite") if kind in found), "")
+
+
+# "Boston, MA +2 more", "Boston, MA & New York, NY" and "boston, ma" as places listed the usual way.
+_MORE = re.compile(rf"\s*(?:\+|&|\band\b|,)\s*(\d+)\s+(?:more|others?)(?:\s+{_SITES})?\s*(?=$|[|;)])", re.I)
+_AND = re.compile(rf"(,\s*{_STATE})\s+(?:&|and)\s+(?=[A-Z])")
+_LOWER_CODE = re.compile(r"(?<=[a-z]),\s*([a-z]{2})(?=\s*(?:$|[|;,/]))")
+
+
+def _as_listed(location: str) -> str:
+    """A posting's place with each place it lists apart and its states in capitals, as the filters read them."""
+    if len(location) > nearby.MAX_READ:
+        return location  # Nobody lists places at this length, and reading it this way would be slow.
+    if location.islower():
+        location = _LOWER_CODE.sub(lambda found: f", {found[1].upper()}" if found[1].upper() in US_STATES else found[0], location)
+    return _AND.sub(r"\1 | ", _MORE.sub(r" | \1 locations", location))
 # Countries a place you list may end in, with the other ways boards write each: its codes, in capitals so "in", "it"
 # and "no" stay words, and its own name for itself. A place such as "Berlin, Germany" matches "Berlin", "Berlin, DE"
 # and "DE-Berlin" too (plain_pattern).
@@ -217,6 +253,11 @@ def _city_pattern(name: str, _places: FileStamp) -> str:
     return plain_pattern(name, place=True) if _qualified(name) else _named(name)
 
 
+def _city_name(item: dict[str, Any]) -> str:
+    """What a preferred city is called: its name, or its pattern when that's all search.toml gives it (#900)."""
+    return str(item.get("name") or item.get("match"))
+
+
 def _city_said(item: dict[str, Any]) -> bool:
     """Whether a preferred city says which one of its name it is: by its state, its country, or a pattern."""
     name = str(item.get("name") or "")
@@ -237,7 +278,7 @@ def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False, des
             continue
         if (_names_city(item, location, stamp)
                 or (nearby.city(name) and (nearby.area(location, (name,), loc_cfg, stamp)
-                                           or _only_your_town(location, (name,), description, link)))):
+                                           or lists_your_town(location, (name,), description, link)))):
             found.append(item)
     return found
 
@@ -257,7 +298,7 @@ def _city_that_counts(cities: list[dict[str, Any]], location: str, cfg: dict[str
     def key(item: dict[str, Any]) -> tuple[bool, float]:
         name = str(item.get("name") or "")
         near = nearby.area(location, (name,), loc_cfg, stamp) if nearby.city(name) else None
-        return not (_names_city(item, location, stamp) or _only_your_town(location, (name,))), near[1] if near else math.inf
+        return not (_names_city(item, location, stamp) or lists_your_town(location, (name,))), near[1] if near else math.inf
     return min(cities, key=key)
 
 
@@ -277,9 +318,9 @@ def promotion(job: dict[str, Any], cfg: dict[str, Any]) -> tuple[int, list[str],
         gained = max(given)
         points += gained
         one = _city_that_counts([c for c, its in zip(cities, given, strict=True) if its == gained], location, cfg)
-        names.append(one["name"])
-        too = [c["name"] for c in cities if c is not one]
-        reasons.append(f"Preferred city {one['name']} {gained:+d}")
+        names.append(_city_name(one))
+        too = [_city_name(c) for c in cities if c is not one]
+        reasons.append(f"Preferred city {_city_name(one)} {gained:+d}")
 
     needed = rules.get("mentions_needed", 3)
     industries = [i for i in rules.get("industry", []) if _in_industry(i, job, needed)]
@@ -460,6 +501,14 @@ def _place_code(phrase: str, code: str, _places: FileStamp) -> tuple[str, str]:
     return ("either" if found else "state" if found is False else "unsure"), US_STATES[code]
 
 
+# A state before a town is the town's only when no other town comes before the state: "WI - Madison" and "US, WI, Madison",
+# but not "Cleveland, OH, Columbus, GA", which names no Columbus, OH (#762). So a state just after a word that isn't one
+# boards put there is that word's, however the two are set apart.
+_BEFORE_STATE = ("US", "USA", "U.S.", "States", "America", "Remote", "Hybrid", "site", "Office")
+_STATE_FIRST = "".join("(?:" + "|".join([rf"(?<![\w.]{sep})", *(rf"(?<=\b{re.escape(word)}{sep})" for word in _BEFORE_STATE)]) + ")"
+                       for sep in (r",\s", ",", r"\s", r"\s[-–]\s", "[-–]", r"\s\(", r"\s/\s", "/"))
+
+
 @lru_cache(maxsize=4096)
 def _plain_pattern(phrase: str, place: bool, reading: str = "", _places: FileStamp = ("", 0.0, 0)) -> str:
     words = _place_words(phrase)
@@ -478,7 +527,7 @@ def _plain_pattern(phrase: str, place: bool, reading: str = "", _places: FileSta
         return rf"(?<!\w){_words(words)}(?!\w)"
     town, abbr = split
     state = rf"(?:{re.escape(abbr)}|{_words(US_STATES[abbr].split())})"
-    pattern = rf"(?<!\w)(?:{_words(town)}{_BETWEEN}{state}|{state}{_BETWEEN}{_words(town)})(?!\w)"
+    pattern = rf"(?<!\w)(?:{_words(town)}{_BETWEEN}{state}|{_STATE_FIRST}{state}{_BETWEEN}{_words(town)})(?!\w)"
     if reading == "either":
         pattern = rf"(?:{pattern})|(?:{_town_abroad(town, _BY_CODE[abbr])})"
     return pattern
@@ -616,9 +665,10 @@ def _readings(location: str, description: str = "", link: str = "", cfg: dict[st
               yours: tuple[str, ...] | None = None, stamp: FileStamp | None = None) -> tuple[str, str]:
     """read_place's place, without and with `states`."""
     from . import deadline  # Imported here, as it imports this module.
+    location = _as_listed(location or "")
     if yours is None:
         yours = tuple(_plain(((cfg or {}).get("location") or {}).get("places")))
-    return deadline.readings(location or "", description or "", link or "", yours, stamp)
+    return deadline.readings(location, description or "", link or "", yours, stamp)
 
 
 @lru_cache(maxsize=1024)
@@ -707,8 +757,19 @@ def names_your_town(location: str, loc_cfg: dict[str, Any], description: str = "
     sure of, and not even that where something says it's another: a town better known abroad, as Dublin is to someone in
     Dublin, OH; the posting's link or pay, as in `deadline.state_or_country`; or the town written with another state's
     code in the posting, and never with yours."""
+    return _only_your_town(location, _your_places(loc_cfg), description, link)
+
+
+def _your_places(loc_cfg: dict[str, Any]) -> tuple[str, ...]:
+    """The places you list, and your home with miles set."""
     home = [str(loc_cfg["home"])] if loc_cfg.get("home") and nearby.radius(loc_cfg) is not None else []
-    return _only_your_town(location, (*_plain(loc_cfg.get("places")), *home), description, link)
+    return (*_plain(loc_cfg.get("places")), *home)
+
+
+def lists_your_town(location: str, places: tuple[str, ...], description: str = "", link: str = "") -> bool:
+    """Whether one of the places a posting lists, read alone, is only a town of `places` with no state, as "Boston | Atlanta |
+    Denver (United States)" has your Denver (#763). Enough to keep it, and less than names_your_town says of its place."""
+    return any(_only_your_town(place, places, description, link) for place in nearby._LISTED.split(location[:nearby.MAX_READ]))
 
 
 def _only_your_town(location: str, places: tuple[str, ...], description: str = "", link: str = "") -> bool:
@@ -731,31 +792,65 @@ def _only_your_town(location: str, places: tuple[str, ...], description: str = "
     return True
 
 
-# What boards write for a posting in more than one place, once it's named none of them.
-_NO_TOWN = re.compile(r"\s*(?:\d+|multiple|various|several)\s+locations?\s*", re.I)
-
-
 def maybe_local(kind: str, location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> bool:
     """Whether a posting Pyrite isn't sure is in your area may be, by what it says of its place: only your town, with no
     state, or no town at all, as "2 Locations", "Hybrid" and an empty place don't. `kind` is its classify_location kind.
     One kept only since you'd relocate names somewhere else, so it isn't, and nor is a remote one."""
     if kind != "unknown" or REMOTE.search(location):
         return False
-    return (bool(_NO_TOWN.fullmatch(location)) or nearby.names_nowhere(location)
+    return (bool(MULTI_LOCATION.match(location)) or nearby.names_nowhere(location)
             or names_your_town(location, _table(cfg.get("location")), description, link))
+
+
+def names_no_town(location: str, loc_cfg: dict[str, Any]) -> bool:
+    """Whether a posting's place leaves open where it is: it says nothing, or one of the places it lists is only a count
+    or "Multiple Locations", your own country, or your own state. "Multiple Locations, Germany" says enough (#763)."""
+    if len(location) > nearby.MAX_READ:
+        return False
+    yours = _your_places(loc_cfg)
+    states = {state for towns in _your_towns(yours).values() for _, state in towns}
+    countries = {found[1] for place in yours if (words := _place_words(place)) and (found := _country_at_end(words))}
+    # Someone whose places are all abroad doesn't live in the US, which `_said` leaves out as saying nothing.
+    away = bool(countries) and not states
+    places = [place for place in nearby._LISTED.split(location) if place.strip()]
+    said = [nearby._said(place) for place in places]
+    if not any(said):
+        return not (away and US_MARKER.search(location))
+    return any(all(MULTI_LOCATION.match(part) or nearby._state(part) in states or _BY_NAME.get(part.lower()) in countries for part in parts)
+               and (bool(parts) or (not away and bool(US_MARKER.search(place)))) for place, parts in zip(places, said, strict=True))
+
+
+def _onsite(location: str) -> str:
+    """The places a posting lists, less those that are only remote in a state, as "US, WI, Remote" is."""
+    return "|".join(place for place in nearby._LISTED.split(location)
+                    if not (REMOTE.search(place) and _US_STATE.search(place) and not nearby.towns_beside(place)))
 
 
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
     """Return local, remote, unknown or out. A code a US state shares with a country is read by the posting's pay
     (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
+    kind = placed(location, workplace, cfg, description, link)
+    return kind if kind != FAR else "unknown" if cfg["location"].get("accept_relocation") else "out"
+
+
+def placed(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
+    """classify_location's answer before whether you'd relocate comes into it: FAR for an onsite job in a town or a country
+    that isn't yours, so each is one you'd move for, whichever setting keeps it (#763)."""
     loc_cfg = cfg["location"]
     raw = location or ""
     stamp = nearby._stamp("place")
     text, states = _readings(raw, description, link, cfg, stamp=stamp)
     seen = (raw, text) if text != raw else (raw,)
-    if (matched_place(place_matchers(tuple(_plain(loc_cfg.get("places"))), stamp), raw, text, states)
-            or any(_any(loc_cfg.get("local", []), each) for each in seen)
-            or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
+
+    def yours(raw: str, text: str, states: str) -> bool:
+        return bool(matched_place(place_matchers(tuple(_plain(loc_cfg.get("places"))), stamp), raw, text, states)
+                    or any(_any(loc_cfg.get("local", []), each) or _any(loc_cfg.get("local_exact", []), each, flags=0)
+                           for each in dict.fromkeys((raw, text))))
+    in_yours = yours(raw, text, states)
+    # Offices far away and "WI, Remote" is a remote role open in your state, not one near home (#762).
+    remote_there = (in_yours and loc_cfg.get("accept_remote", True) and bool(REMOTE.search(raw)) and bool(onsite := _onsite(raw))
+                    and not yours(onsite, _onsite(text), _onsite(states)))
+    if in_yours and not remote_there:
         return "local"
     # In the area of a city you name, by the same list.
     if nearby.area(text, _plain(loc_cfg.get("places")), loc_cfg, stamp):
@@ -764,8 +859,10 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
     # radius, so it counts by name before then.
     if nearby.within(text, loc_cfg) or nearby.at_home(text, loc_cfg):
         return "local"
+    if remote_there:
+        return "remote"
 
-    is_remote = workplace.lower() == "remote" or bool(REMOTE.search(text))
+    is_remote = workplace_kind(workplace) == "remote" or bool(REMOTE.search(text))
     if is_remote and loc_cfg.get("accept_remote", True):
         home, elsewhere = loc_cfg.get("remote_home"), loc_cfg.get("remote_elsewhere")
         if home is not None or elsewhere is not None:
@@ -787,9 +884,24 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
 
     if not text.strip() or MULTI_LOCATION.match(text):
         return "unknown"
-    if not is_remote and names_your_town(raw, loc_cfg, description, link):
-        return "unknown"
-    return "unknown" if loc_cfg.get("accept_relocation") else "out"
+    if is_remote:
+        return "unknown" if loc_cfg.get("accept_relocation") else "out"
+    return "unknown" if names_no_town(text, loc_cfg) or lists_your_town(_as_listed(raw), _your_places(loc_cfg), description, link) else FAR
+
+
+def miles(location: str, kind: str, cfg: dict[str, Any]) -> float | None:
+    """How far a job is from home, or None for one with nothing to measure, as a remote one. A local job is as far as the
+    nearest of its places that make it local, so a posting also open far away never shows those miles (#762)."""
+    if kind == "remote":
+        return None
+    loc_cfg = _table(cfg.get("location"))
+    location = _as_listed((location or "")[:nearby.MAX_READ])
+    places = nearby._LISTED.split(location)
+    if kind == "local" and len(places) > 1 and loc_cfg.get("home"):
+        near = [place for place in places if placed(place, "", cfg) == "local"]
+        if near:
+            return min((far for place in near if (far := nearby.distance(place, loc_cfg)) is not None), default=None)
+    return nearby.distance(location, loc_cfg)
 
 
 def _in_any_industry(names: list[str], job: dict[str, Any], cfg: dict[str, Any]) -> bool:
@@ -814,6 +926,8 @@ def unknown_industries(cfg: dict[str, Any]) -> list[tuple[str, str, str | None]]
 
 
 ELSEWHERE_FLAG = "Outside your area"
+# An onsite job in a town or a country that isn't yours, before what keeps it (placed).
+FAR = "far"
 
 
 def _abroad(location: str, loc_cfg: dict[str, Any]) -> bool:
@@ -848,12 +962,12 @@ def kept_for_city(location: str, cfg: dict[str, Any], description: str = "", lin
     place abroad is kept only for a city that is abroad, whatever a pattern matches."""
     text = read_place(location or "", description, link, cfg)
     loc_cfg = _table(cfg.get("location"))
-    if not loc_cfg.get("accept_remote", True) and (workplace.lower() == "remote" or REMOTE.search(text)):
+    if not loc_cfg.get("accept_remote", True) and (workplace_kind(workplace) == "remote" or REMOTE.search(text)):
         return []
     cities = preferred_cities(text, cfg, sure=True, description=description, link=link)
     if cities and _abroad(text, loc_cfg):
         cities = [item for item in cities if _foreign(str(item.get("name") or ""))]
-    return [str(item.get("name") or item.get("match")) for item in cities]
+    return [_city_name(item) for item in cities]
 
 
 def whereabouts(kind: str, location: str, cfg: dict[str, Any], cities: list[str], description: str = "", link: str = "") -> str:
@@ -1089,6 +1203,19 @@ ELSEWHERE = "elsewhere"
 ADDED_TRACK = "Added by you"
 
 
+def place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
+               description: str = "", link: str = "") -> str:
+    """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
+    area because you'd relocate, or it's in a preferred city or an industry kept anywhere."""
+    kind = placed(location, workplace, cfg, description, link)
+    if kind == FAR:
+        kind = ELSEWHERE if cfg["location"].get("accept_relocation") else "out"
+    if kind == "out" and (kept_for_city(location, cfg, description, link, workplace)
+                          or (company and kept_anywhere(company, title, location, cfg, description, link))):
+        return ELSEWHERE
+    return kind
+
+
 def evaluate(title: str, location: str, workplace: str, description: str, cfg: dict[str, Any], company: str = "",
              added: bool = False, link: str = "") -> Verdict:
     """Whether a posting passes the filters, and its score with the reasons for it.
@@ -1102,7 +1229,10 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     # Most postings' titles match nothing wherever they are, and are left out before their place is read.
     if not match_track(title, cfg, job, place=ANY) and not added:
         return Verdict(False, "title")
-    kind = classify_location(location, workplace, cfg, description, link)
+    kind = placed(location, workplace, cfg, description, link)
+    # You said you'd relocate, so an onsite job anywhere is kept, as one you'd move for.
+    moving = kind == FAR and bool(cfg["location"].get("accept_relocation"))
+    kind = "out" if kind == FAR else kind
     cities = kept_for_city(location, cfg, description, link, workplace) if kind in ("out", "unknown") else []
     matched = match_track(title, cfg, job, place=whereabouts(kind, location, cfg, cities, description, link))
     if not matched and not added:
@@ -1110,10 +1240,10 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     track, level_points = matched or ("", LEVEL_POINTS.get(level(title, cfg), 0))
 
     anywhere = kept_anywhere(company, title, location, cfg, description, link) if kind == "out" else []
-    if kind == "out" and not anywhere and not cities and not added:
+    if kind == "out" and not anywhere and not cities and not moving and not added:
         return Verdict(False, "location", track=track)
     least = cfg["run"]["min_score"]
-    if kind == "out" and cities and not anywhere:
+    if kind == "out" and cities and not anywhere and not moving:
         least = max(least, moving_score(cfg))
 
     reasons = [f"{track} title +{TITLE_POINTS}"] if track else ["no track for this title +0"]
@@ -1129,7 +1259,11 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
         # role of the same kind still ranks above it.
         kind = ELSEWHERE
         kept_for = [*anywhere, *cities]
-        reasons.append(f"outside your area, kept for {', '.join(kept_for)} +0" if kept_for else "outside your area +0")
+        # Where you'd relocate, a far job has what an unclear place has, as it always did, so marking it drops none.
+        location_points = PLACE_POINTS["unknown"] if moving else 0
+        score += location_points
+        said = f", kept for {', '.join(kept_for)}" if kept_for else ", kept since you'd relocate" if moving else ""
+        reasons.append(f"outside your area{said} +{location_points}")
     else:
         location_points = PLACE_POINTS[kind]
         score += location_points

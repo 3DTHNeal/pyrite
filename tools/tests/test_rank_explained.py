@@ -27,6 +27,11 @@ def doubted(name, fit, rank, ghost="", unseen=False, read=True):
     return {**draft(name, fit, rank), "ghost_risk": bool(ghost), "ghost_reason": ghost, "unconfirmed": unseen, "off_its_board": unseen and read}
 
 
+def closed(name, fit, rank, place="Remote - TX", **kw):
+    """A draft whose place today's rules read as closed to you (pipeline.place_now)."""
+    return {**draft(name, fit, rank, **kw), "location": place, "location_kind": scoring.ELSEWHERE, "out_of_reach": True}
+
+
 class SendReasons(unittest.TestCase):
     """Each draft in line says what decided its place against its neighbour: the first against the second, every other
     one against the one just ahead. A family of cases, each key of send_order in turn, as both places see it."""
@@ -87,6 +92,14 @@ class SendReasons(unittest.TestCase):
         ("the same deadline", draft("Quill", "good", 60, soon=True, days=2),
          dict(doubted("Fenwick", "strong", 90, ghost="listed for 90 days"), decide_soon=True, days_to_deadline=2),
          "Fenwick may be a ghost (listed for 90 days)."),
+        ("closed to you, whatever its fit", draft("Brightwater", None, 40), closed("Quill", "strong", 90), "Quill is outside your area (Remote - TX)."),
+        ("closed to you, though it closes today", draft("Brightwater", "stretch", 40), closed("Quill", "strong", 90, soon=True, days=0),
+         "Quill is outside your area (Remote - TX)."),
+        ("closed to you, behind a possible ghost", doubted("Brightwater", "good", 40, ghost="listed for 90 days"), closed("Quill", "strong", 90),
+         "Quill is outside your area (Remote - TX)."),
+        ("both outside your area, one you'd move for", {**draft("Brightwater", "good", 40), "location_kind": scoring.ELSEWHERE}, closed("Quill", "strong", 90),
+         "you'd move for Brightwater, not for Quill (Remote - TX)."),
+        ("two closed to you go as before", closed("Brightwater", "strong", 60), closed("Quill", "good", 90), "Brightwater is a strong fit, Quill is a good fit."),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
          "the same priority; Kestrel has the higher Score (78 to 72)."),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),
@@ -205,7 +218,7 @@ class OnThePage(Base):
 
     def test_priority_over_a_higher_score_is_said_on_the_job_and_on_to_do(self):
         self.ready("Kestrel", "strong", 75)
-        self.ready("Brightwater", "strong", 70, location="Sunnydale")  # Preferred city +10, so priority 80.
+        self.ready("Brightwater", "strong", 70, location="Sunnydale | Madison, WI")  # Preferred city +10, so priority 80.
         state = server.build_state(self.conn, CFG)
         jobs = {j["company"]: j for j in state["jobs"]}
         self.assertEqual([jobs["Brightwater"]["send_place"], jobs["Kestrel"]["send_place"]], [1, 2])
@@ -259,6 +272,97 @@ class OnThePage(Base):
         self.conn.execute("DELETE FROM jobs WHERE id = ?", (unseen,))
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
         self.assertEqual(jobs[live]["send_why"], "Ahead of Brightwater Motion: Brightwater Motion may be a ghost (listed for 90 days).")
+
+    def everywhere(self, cfg):
+        """Each place that names a draft to send, in order, held to agree: To do, the Pipeline and Ready to send, the
+        field report, and each draft's panel. Answers their companies, with the page's jobs and To do's items by company."""
+        state = server.build_state(self.conn, cfg)
+        jobs = {j["id"]: j for j in state["jobs"]}
+        sends = [o["job_id"] for o in state["orders"] if o["kind"] == "Send"]
+        self.assertEqual(sorted(jobs, key=lambda i: jobs[i]["send_place"]), sends)
+        report = pipeline.ready_to_send(self.conn, cfg)
+        self.assertEqual([j["id"] for j in report], sends)
+        for job in report:
+            panel = server.job_detail(self.conn, job["id"], cfg)
+            for key in ("location_kind", "flags", "rank"):
+                self.assertEqual((panel[key], job[key]), (jobs[job["id"]][key],) * 2, key)
+            self.assertEqual(panel["send_why"], jobs[job["id"]]["send_why"])
+            self.assertIsNone(panel["relocation"])  # Nor does the mark bring Moving for it, and its download of prices.
+        return [jobs[i]["company"] for i in sends], {j["company"]: j for j in jobs.values()}, {jobs[o["job_id"]]["company"]: o for o in state["orders"]}
+
+    def test_a_draft_whose_place_is_closed_to_you_is_marked_and_goes_last_everywhere(self):
+        # Stored as remote, before its posting followed another listing (#749) or by an older reading of its place.
+        quill = self.ready("Quill Robotics", "strong", 95, location="Remote - TX", location_kind="remote", description="Apply by today.",
+                           closes_on=date.today().isoformat())
+        self.ready("Brightwater Motion", "good", 60, location="Remote - US", location_kind="remote")
+        self.ready("Kestrel Controls", "stretch", 50, location="Madison, WI", location_kind="local")
+        before = [tuple(row) for row in self.conn.execute("SELECT * FROM jobs ORDER BY id")]
+        order, jobs, todo = self.everywhere(CFG)
+        self.assertEqual(order, ["Brightwater Motion", "Kestrel Controls", "Quill Robotics"])
+        self.assertEqual((jobs["Quill Robotics"]["location_kind"], jobs["Quill Robotics"]["flags"], jobs["Quill Robotics"]["status"]),
+                         (scoring.ELSEWHERE, [scoring.ELSEWHERE_FLAG], "ready"))
+        self.assertEqual(jobs["Quill Robotics"]["score"], 95)
+        self.assertEqual((jobs["Brightwater Motion"]["location_kind"], jobs["Brightwater Motion"]["flags"]), ("remote", []))
+        self.assertTrue(todo["Quill Robotics"]["detail"].startswith("Outside your area: Remote - TX."), todo["Quill Robotics"])
+        self.assertIn("After Kestrel Controls: Quill Robotics is outside your area (Remote - TX).", todo["Quill Robotics"]["detail"])
+        self.assertTrue(todo["Brightwater Motion"]["first"])
+        self.assertNotIn("Outside", todo["Brightwater Motion"]["detail"])
+        self.assertEqual([tuple(row) for row in self.conn.execute("SELECT * FROM jobs ORDER BY id")], before)
+        # Alone, there's no order to keep, and it's still marked.
+        self.conn.execute("DELETE FROM jobs WHERE id != ?", (quill,))
+        order, jobs, todo = self.everywhere(CFG)
+        self.assertEqual((order, jobs["Quill Robotics"]["flags"]), (["Quill Robotics"], [scoring.ELSEWHERE_FLAG]))
+
+    def test_each_place_as_todays_rules_read_it(self):
+        moves, nowhere = {"accept_relocation": True}, {"home": "", "local": [], "local_exact": []}
+        for place, settings, kind, last in (
+                ("Remote - TX", {}, scoring.ELSEWHERE, True),
+                ("Austin, TX", {}, scoring.ELSEWHERE, True),
+                ("Remote - TX", moves, scoring.ELSEWHERE, False),
+                ("Austin, TX", moves, scoring.ELSEWHERE, False),
+                # One of several places open to you is enough.
+                ("Remote - TX | Remote - WI", {}, "local", False),
+                ("Remote - TX; Remote - US", {}, "remote", False),
+                ("Austin, TX | Madison, WI", {}, "local", False),
+                ("Austin, TX | Denver, CO", {}, scoring.ELSEWHERE, True),
+                ("Remote", {}, "remote", False),
+                ("", {}, "unknown", False),
+                ("3 Locations", {}, "unknown", False),
+                ("Remote - US", nowhere, "remote", False),
+                # Open to one state, and nothing says which is yours.
+                ("Remote - TX", nowhere, "remote", False),
+                ("Austin, TX", nowhere, scoring.ELSEWHERE, True),
+                # Settings the filters can't use leave it as it was found.
+                ("Remote - TX", {"local": ["("]}, "remote", False)):
+            with self.subTest(place=place, settings=settings):
+                self.conn.execute("DELETE FROM jobs")
+                self.ready("Quill Robotics", "strong", 95, location=place, location_kind="remote")
+                self.ready("Brightwater Motion", "good", 60, location="Remote - US", location_kind="remote")
+                order, jobs, _todo = self.everywhere({**CFG, "location": {**CFG["location"], **settings}})
+                self.assertEqual((jobs["Quill Robotics"]["location_kind"], order[-1] == "Quill Robotics"), (kind, last))
+                self.assertEqual(scoring.ELSEWHERE_FLAG in jobs["Quill Robotics"]["flags"], kind == scoring.ELSEWHERE)
+
+    def test_one_also_listed_where_you_can_take_it_isnt_closed_to_you(self):
+        # Its next board check has it follow the listing in Wisconsin (#749). Until then it's no job for other states only.
+        quill = self.ready("Quill Robotics", "strong", 95, location="Remote - TX", location_kind="remote")
+        self.ready("Brightwater Motion", "good", 60, location="Remote - US", location_kind="remote")
+        for place, closed_at, first in (("Remote - CO", None, "Brightwater Motion"), ("Remote - WI", None, "Quill Robotics"),
+                                        ("Remote - WI", store.now(), "Brightwater Motion")):
+            with self.subTest(place=place, closed_at=closed_at):
+                self.conn.execute("DELETE FROM listings")
+                self.conn.execute("INSERT INTO listings (source_key, source_id, job_id, location, first_seen, last_seen, closed_at) VALUES ('greenhouse:acme', 'w', ?, ?, ?, ?, ?)",
+                                  (quill, place, store.now(), store.now(), closed_at))
+                order, jobs, _todo = self.everywhere(CFG)
+                self.assertEqual(order[0], first)
+                self.assertEqual(scoring.ELSEWHERE_FLAG in jobs["Quill Robotics"]["flags"], first != "Quill Robotics")
+
+    def test_a_place_that_opened_loses_the_mark_and_a_sent_one_keeps_its_own(self):
+        self.ready("Quill Robotics", "strong", 95, location="Remote - US", location_kind=scoring.ELSEWHERE, flags='["Outside your area"]')
+        self.add(source_id="sent", company="Halcyon", status="applied", applied_at=store.now(), location="Remote - TX", location_kind="remote")
+        self.add(source_id="blocked", company="Fenwick", status="needs_fix", location="Remote - TX", location_kind="remote")
+        jobs = {j["company"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual({name: (job["location_kind"], job["flags"]) for name, job in jobs.items()}, {
+            "Quill Robotics": ("remote", []), "Halcyon": ("remote", []), "Fenwick": (scoring.ELSEWHERE, [scoring.ELSEWHERE_FLAG])})
 
     def test_a_board_that_couldnt_be_read_says_nothing_about_its_postings(self):
         # One check made offline marks every board posting Not rechecked. A draft added by hand has no board to miss.

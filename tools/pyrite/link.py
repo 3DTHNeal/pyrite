@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import net
+from .postings import workday_posting
 from .sources import Posting, _Text, find_comp, html_to_text, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
@@ -238,7 +239,7 @@ def _from_workday(url: str, detail: Callable[..., Posting]) -> dict[str, Any] | 
     if not found:
         return None
     try:
-        posting = detail({"tenant": found[1], "wd": found[2], "site": found[3]}, "", found[4])
+        posting = detail({"tenant": found[1], "wd": found[2], "site": found[3]}, "", workday_posting(found[4]))
     except (OSError, http.client.HTTPException, KeyError, TypeError, ValueError):
         return None
     if not posting.description:

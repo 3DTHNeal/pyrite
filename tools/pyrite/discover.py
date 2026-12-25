@@ -1,18 +1,19 @@
 """Pull postings from every watched company, filter, rank and store the keepers."""
 import hashlib
 import json
+import queue
 import re
 import sqlite3
-import time
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import closing
+import threading
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, deadline, nearby, quality, sources, store
+from . import backup, checks, deadline, nearby, net, quality, sources, store, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -25,7 +26,6 @@ from .store import (
     SCORING_VERSION,
     STATUSES,
     ConfigError,
-    forget_job,
     get_job,
     get_meta,
     ghosted_by_board_check,
@@ -33,6 +33,7 @@ from .store import (
     local_day,
     log_event,
     now,
+    places_listed,
     possible_replies,
     quiet_days_since,
     record_listing,
@@ -50,6 +51,8 @@ WORKDAY_REQUISITION = re.compile(r"_([A-Za-z]*-?\d[\w-]*?)(?:-\d{1,2})?$")
 # Short forms boards use in titles, so "Sr. Firmware Engr" and "Senior Firmware Engineer" read as one title.
 TITLE_WORDS = {"sr": "senior", "jr": "junior", "mgr": "manager", "engr": "engineer", "eng": "engineer", "dir": "director",
                "assoc": "associate", "tpm": "technical program manager"}
+# The jobs whose posting a pan watches: every one still in play, and the ones your filters left out, which may come back.
+WATCHED = f"(status IN ({','.join('?' * len(ACTIVE))}) OR left_out IS NOT NULL)"
 # Days a sent application's posting can be down, with nothing heard, before it counts as ghosted. 0 turns this off.
 DEFAULT_GHOST_AFTER_DOWN_DAYS = 14
 # How a pass set because a posting's deadline went by starts, so Undo pass sticks: the sweep passes on a job once.
@@ -66,12 +69,31 @@ PLACES_MISSING_SINCE = "places_missing_since"
 # The settings the postings left out for their title or place were last judged with (score.settings_used). Once they
 # change, as a save on the Profile tab changes them, the next pan reads again the ones the change lets in.
 LEFT_OUT_SETTINGS = "left_out_settings"
+# What a rescore logs on a prospect your filters stop taking, with the reason as the detail, and on one they take again. The
+# job is never deleted (#815): while it's left out its status is "passed" and jobs.left_out has the reason, which tells it
+# from one you passed on. set_status clears the reason, so any status you set makes the job yours.
+LEFT_OUT, LET_IN = "left_out", "let_in"
+# The scoring version the postings left out before were last read again for (_read_newer_scoring).
+LEFT_OUT_VERSION = "left_out_version"
+# When postings left out before their places were read one by one (#763) began to be read again and the last day some were,
+# or "done". So many a day at most, since each may cost a board a request.
+PLACES_AGAIN = "places_read_again"
+PLACES_AGAIN_A_DAY = 100
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
 # "limit_cut", a try your limit left for the next run, and a posting Claude gave no clear verdict on or had no text of.
-UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
+MOVED = "listing_moved"  # A job's own listing came down, or a better place turned up, so it follows another of its listings.
+# The best place first: a job open in several is the one nearest what you want.
+BEST_PLACE = ("local", "remote", "unknown", scoring.ELSEWHERE)
+UNPROMPTED_EVENTS = ("found", LEFT_OUT, LET_IN, MOVED, "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
                      "triage_failed", "tailor_failed", "limit_cut", store.NO_VERDICT, store.NO_TEXT)
+
+
+# How many postings stored or left out without their text a day's board checks ask for, and where they keep their place:
+# the day, how many were asked for in it, the last one, and when this began.
+TEXTS_A_DAY = 25
+TEXTS_READ = "texts_read"
 
 
 def dedupe_key(company: str, title: str, description: str) -> str:
@@ -544,7 +566,7 @@ def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, An
     closed: list[str] = []
     live: list[str] = []
     for path in open_ids:
-        if path in hits or time.monotonic() > deadline:
+        if path in hits or net.clock() > deadline:
             continue
         try:
             gone = sources.is_workday_closed(spec, path)
@@ -555,19 +577,27 @@ def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, An
     return closed, live
 
 
+NOT_REACHED = "Not reached before the board check's time limit."
+
+
+def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
+    """What comes of a board that wasn't read."""
+    kind, ident, spec = item
+    return {"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "postings": [], "seen": [], "dates": {},
+            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}}
+
+
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
-               open_ids: list[str] | None = None) -> dict[str, Any]:
+               open_ids: list[str] | None = None, textless: Iterable[str] = ()) -> dict[str, Any]:
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
-    company = _company(ident, spec)
-    result: dict[str, Any] = {"source_key": source_key, "company": company, "postings": [], "seen": [], "dates": {}, "error": "",
-                              "complete": True, "closed": [], "live": [], "near_whole": True}
     # One entry written the wrong way fails only its own source, saying how to write it.
-    result["error"] = watch_problem(kind, ident, spec)
+    result = _unread(item, watch_problem(kind, ident, spec))
+    company = result["company"]
     if result["error"]:
         return result
-    if time.monotonic() > deadline:
-        result["error"] = "Not reached before the board check's time limit."
+    if net.clock() > deadline:
+        result["error"] = NOT_REACHED
         return result
     try:
         if kind == "workday":
@@ -592,18 +622,23 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 workplace = str(hit.get("remoteType") or "").lower()
                 if not _is_candidate(title, listed, cfg, workplace, company):
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
-                elif time.monotonic() < deadline:
+                elif net.clock() < deadline:
                     try:
                         result["postings"].append(sources.workday_detail(spec, company, path))
                     except Exception:
                         pass  # Retried on the next sweep, since it was never recorded as rejected.
             result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
+            site = sources.workday_base(spec)[1]
+            result["links"] = {path: (f"{site}{path}", str((hits.get(path) or {}).get("remoteType") or "").lower())
+                               for path in (*hits, *result["live"])}
+            result["texts"] = _read_texts(textless, lambda path: sources.workday_detail(spec, company, path), deadline)
             return result
 
         postings = _read_feed(kind, ident, spec, company)
         # A board read short may still list what it didn't send, so only what it confirms counts as closed.
         result["complete"] = getattr(postings, "complete", True)
         result["seen"] = [p.source_id for p in postings]
+        result["links"] = {p.source_id: (p.url, p.workplace) for p in postings}
         if kind in REDATED_BOARDS:
             result["dates"] = {p.source_id: p.posted_at for p in postings}
         for posting in postings:
@@ -614,14 +649,76 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             if (posting.description or kind not in sources.DETAILS
                     or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
                 result["postings"].append(posting)
-            elif time.monotonic() < deadline:
+            elif net.clock() < deadline:
                 try:
                     result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
                     pass  # Retried on the next sweep.
+        listed = {posting.source_id: posting for posting in postings}
+
+        def read(source_id: str) -> sources.Posting:
+            whole = bool(listed[source_id].description) or kind not in sources.DETAILS
+            return listed[source_id] if whole else getattr(sources, sources.DETAILS[kind])(ident, company, source_id)
+        result["texts"] = _read_texts([source_id for source_id in textless if source_id in listed], read, deadline)
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.
         result["error"] = f"{type(err).__name__}: {err}"[:300]
     return result
+
+
+def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting], deadline: float) -> dict[str, sources.Posting]:
+    """The postings of jobs stored with no text, read again."""
+    found = {}
+    for source_id in source_ids:
+        if net.clock() > deadline:
+            break
+        with suppress(Exception):  # Asked for again another day.
+            found[source_id] = read(source_id)
+    return found
+
+
+BOARDS_AT_ONCE = 3  # Light on purpose: heavier loads caused DNS failures across whole sources.
+# How long past its limit a board check waits for the boards it's in the middle of: one last answer's own limit, and a
+# little. All of it is less than tasks.STALE_MINUTES gives a board check to say something.
+MARGIN_MINUTES = 6
+
+
+def _as_read(items: list[Any], read: Callable[[Any], dict[str, Any]], until: float) -> Iterator[dict[str, Any]]:
+    """What `read` makes of each board, as each finishes, until `until`, when the ones still being read are given up on.
+    A read that never ends is left behind on a thread that doesn't keep the process from ending, as a pool's would (#820)."""
+    waiting: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    done: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    over = threading.Event()
+    for item in items:
+        waiting.put(item)
+
+    def work() -> None:
+        while not over.is_set():
+            try:
+                item = waiting.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                done.put(read(item))
+            except BaseException as err:  # Raised where the board check itself can see it.
+                done.put(err)
+
+    for _ in range(min(BOARDS_AT_ONCE, len(items))):
+        threading.Thread(target=work, daemon=True).start()
+    try:
+        for _ in items:
+            while True:
+                left = until - net.clock()
+                try:
+                    found = done.get(timeout=max(0.01, min(1, left)))  # A second at a time, so Ctrl+C is heard on Windows.
+                    break
+                except queue.Empty:
+                    if left <= 0:
+                        return
+            if isinstance(found, BaseException):
+                raise found
+            yield found
+    finally:
+        over.set()  # Stopped, failed or given up on: the boards not yet started are dropped.
 
 
 # The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
@@ -637,18 +734,22 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+    conn.commit()  # So the check is seen to have begun, and nothing else waits on this one's write (#822).
     try:
         if fresh:
             conn.execute("DELETE FROM rejected")
         _places_measured(conn, unmeasured, started)
+        _read_newer_scoring(conn, cfg)
         read_again = _let_in_again(conn, cfg)
         boards = _watchlist(cfg)
         if only:
             boards = [item for item in boards if only.lower() in f"{item[0]}:{item[1]}".lower()]
         untitled = _read_untitled_again(conn, {f"{kind}:{ident}" for kind, ident, _ in boards})
+        conn.commit()
         _fill_in_existing(conn, cfg)
-        # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
+        # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
+        _read_places_again(conn, cfg)
         conn.commit()
 
         known_rows = conn.execute(
@@ -657,20 +758,23 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         known: dict[str, set[str]] = {}
         for row in known_rows:
             known.setdefault(row["source_key"], set()).add(row["source_id"])
+        textless, unread = _without_text(conn, cfg, {f"{kind}:{ident}" for kind, ident, _ in boards}, started)
         rejected: dict[str, set[str]] = {}
         for row in conn.execute("SELECT source_key, source_id FROM rejected"):
-            rejected.setdefault(row["source_key"], set()).add(row["source_id"])
+            if row["source_id"] not in unread.get(row["source_key"], ()):
+                rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
         # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
         open_ids: dict[str, list[str]] = {}
         for row in conn.execute(
-            f"SELECT source_key, source_id FROM jobs WHERE posting_closed_at IS NULL AND status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
+            "SELECT listings.source_key, listings.source_id FROM listings JOIN jobs ON jobs.id = listings.job_id "
+            f"WHERE listings.closed_at IS NULL AND jobs.posting_closed_at IS NULL AND {WATCHED}", ACTIVE
         ):
             open_ids.setdefault(row["source_key"], []).append(row["source_id"])
 
         items = boards
 
-        deadline = time.monotonic() + max_minutes * 60
+        deadline = net.clock() + max_minutes * 60
         stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
                  "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
                  # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
@@ -684,41 +788,31 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         if read_again:
             stats["read_again"] = read_again
 
-        # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
         # What this pan knows that the database doesn't: the boards it has yet to save, the ones it read, the ones you
         # watch, and the listings left until every board is read.
         pan: dict[str, Any] = {"pending": {f"{kind}:{ident}" for kind, ident, _ in items}, "read": set(),
                                "watched": {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}, "deferred": []}
-        pool = ThreadPoolExecutor(max_workers=3)
-        try:
-            futures = [
-                pool.submit(
-                    _fetch_one, item, cfg,
-                    known.get(f"{item[0]}:{item[1]}", set()),
-                    rejected.get(f"{item[0]}:{item[1]}", set()),
-                    deadline,
-                    open_ids.get(f"{item[0]}:{item[1]}", []),
-                )
-                for item in items
-            ]
-            for future in as_completed(futures):
-                result = future.result()
-                before = _pan_copy(pan)
-                try:
-                    _save_result(conn, result, cfg, started, stats, pan)
-                    saved.append(result)
-                except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
-                    conn.rollback()
-                    pan.clear()
-                    pan.update(before)
-                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
-        except BaseException:
-            # Stopped, or failed: the boards not yet started are dropped, rather than read while the pan waits to end.
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
-        pool.shutdown()
+
+        def read(item: tuple[str, str, Any]) -> dict[str, Any]:
+            key = f"{item[0]}:{item[1]}"
+            return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_ids.get(key, []),
+                              textless.get(key, ()))
+
+        for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60):
+            before = _pan_copy(pan)
+            try:
+                _save_result(conn, result, cfg, started, stats, pan)
+                saved.append(result)
+            except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                conn.rollback()
+                pan.clear()
+                pan.update(before)
+                _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
+        for item in items:
+            if f"{item[0]}:{item[1]}" in pan["pending"]:
+                _save_result(conn, _unread(item, NOT_REACHED), cfg, started, stats, pan)
         _take_in_deferred(conn, pan, items, cfg, stats, started)
         # Only the ones a board still lists were read again. The rest are gone from the boards, so there was nothing to read.
         reread = sum(len(untitled.get(result["source_key"], set()) & set(result["seen"])) for result in saved)
@@ -730,10 +824,11 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             if result["error"]:
                 continue
             try:
-                _close_missing(conn, result, cfg, started, stats, now())
+                _close_missing(conn, result, started, now())
                 conn.commit()
             except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
+        _settle(conn, cfg, pan["watched"], started, stats)
 
         stats["expired"] = len(settle_expired(conn, cfg=cfg))
         conn.execute(
@@ -798,6 +893,26 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     return len(gone)
 
 
+def _read_newer_scoring(conn, cfg: dict[str, Any]) -> None:
+    """Forget each posting left out before that a newer scoring may let in, so this pan reads it again. No setting changed,
+    so nothing else would (_let_in_again). Not a rescore's to do, since that removes nothing (#815): one by hand keeps the
+    version it found, for the next pan."""
+    was = int(get_meta(conn, LEFT_OUT_VERSION) or scoring_version(conn))
+    gone: list[tuple[str, str]] = []
+    if was < scoring.TOWN_ALONE_VERSION:
+        gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
+            "SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall()
+            if scoring.names_your_town(row["location"] or "", cfg.get("location") or {})]
+    if was < scoring.AREA_VERSION:
+        judged = _gate_cfg(cfg)
+        gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
+            "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
+            "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
+            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
+    set_meta(conn, LEFT_OUT_VERSION, str(scoring.VERSION))
+
+
 def _read_untitled_again(conn, boards: set[str]) -> dict[str, set[str]]:
     """Forget each posting on these boards left out for its title or place before Pyrite kept those, so this pan reads
     it again, once, as a new one. Returns them by board. Nothing kept says what it was, so no setting could ever let it
@@ -811,6 +926,75 @@ def _read_untitled_again(conn, boards: set[str]) -> dict[str, set[str]]:
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(board, source_id) for board, ids in found.items() for source_id in ids])
     return found
+
+
+def _today() -> str:
+    return date.today().isoformat()
+
+
+def _without_text(conn, cfg: dict[str, Any], boards: set[str], started: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """The postings on these boards whose text this pan should ask for, by board: of the prospects stored without it, and
+    of those left out for the score they got without it. Until #750 a board's remote role under a far town was judged by
+    its title alone. Each is asked for until it's read once, TEXTS_A_DAY at most, in turn, so one that can't be read
+    doesn't hold up the rest. One you've sent keeps the record it was sent with."""
+    kept = json.loads(get_meta(conn, TEXTS_READ) or "{}")
+    since = kept.get("since") or started
+    used = kept.get("used", 0) if kept.get("day") == _today() else 0
+    waiting = [("job", row["source_key"], row["source_id"]) for row in conn.execute(
+        "SELECT jobs.source_key, jobs.source_id FROM jobs JOIN listings USING (source_key, source_id) "
+        f"WHERE TRIM(jobs.description) = '' AND jobs.posting_closed_at IS NULL AND listings.read_at IS NULL "
+        f"AND (jobs.status IN ({','.join('?' * len(NOT_SENT))}) OR jobs.left_out IS NOT NULL)", NOT_SENT)]
+    judged = _gate_cfg(cfg)
+    for row in conn.execute("SELECT * FROM rejected WHERE reason = 'score' AND workplace != '' AND ts < ?", (since,)):
+        place = (row["title"] or "", row["location"] or "", judged)
+        if (row["source_key"].partition(":")[0] in sources.DETAILS and _is_candidate(*place, row["workplace"], row["company"] or "")
+                and not _is_candidate(*place, "", row["company"] or "")):
+            waiting.append(("rejected", row["source_key"], row["source_id"]))
+    last = tuple(kept.get("last") or ())
+    waiting = sorted((found for found in waiting if found[1] in boards), key=lambda found: (found <= last, found))
+    asked = waiting[:max(0, TEXTS_A_DAY - used)]
+    set_meta(conn, TEXTS_READ, json.dumps({"since": since, "day": _today(), "used": used + len(asked),
+                                          "last": asked[-1] if asked else list(last)}))
+    conn.commit()
+    by_board: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
+    for kind, key, source_id in asked:
+        by_board[kind == "rejected"].setdefault(key, []).append(source_id)
+    return by_board
+
+
+def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts: str) -> None:
+    """Give a job stored with no text the one its board has now, and judge a prospect with it."""
+    conn.execute("UPDATE listings SET read_at = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
+    if not posting.description.strip():
+        return
+    changed = conn.execute(
+        "UPDATE jobs SET description = ?, comp = COALESCE(NULLIF(comp, ''), ?), dedupe_key = ? WHERE source_key = ? AND source_id = ? "
+        f"AND TRIM(description) = '' AND (status IN ({','.join('?' * len(NOT_SENT))}) OR left_out IS NOT NULL)",
+        (posting.description, posting.comp, dedupe_key(posting.company, posting.title, posting.description), key, source_id,
+         *NOT_SENT)).rowcount
+    row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
+    if changed and row:
+        _apply(conn, row, *_judgement(row, cfg))
+
+
+def _read_places_again(conn, cfg: dict[str, Any]) -> int:
+    """Forget the newest postings left out for their title or place before each place was read alone, if they'd pass now, so
+    this pan reads them again as new ones: PLACES_AGAIN_A_DAY a day until none is left. Returns how many. One left out
+    again is dated after this began, so it's read once more and never twice."""
+    since, _, last = (get_meta(conn, PLACES_AGAIN) or now()).partition(" ")
+    today = now()[:10]
+    if since == "done" or last == today:
+        return 0
+    judged, gone = _gate_cfg(cfg), []
+    for row in conn.execute("SELECT source_key, source_id, company, title, location, workplace FROM rejected WHERE title IS NOT NULL "
+                            "AND reason IN ('title', 'location') AND ts < ? ORDER BY ts DESC, rowid DESC", (since,)):
+        if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or ""):
+            gone.append((row["source_key"], row["source_id"]))
+            if len(gone) == PLACES_AGAIN_A_DAY:
+                break
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
+    set_meta(conn, PLACES_AGAIN, f"{since} {today}" if len(gone) == PLACES_AGAIN_A_DAY else "done")
+    return len(gone)
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:
@@ -1001,7 +1185,16 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     for source_id in result.get("live", []):
         conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
         conn.execute("UPDATE jobs SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
+    # One recorded before each listing kept its own link has it from here on (#749).
+    conn.executemany("UPDATE listings SET url = ?, workplace = COALESCE(workplace, ?) WHERE source_key = ? AND source_id = ? AND url IS NULL",
+                     [(*link, key, source_id) for source_id, link in result.get("links", {}).items()])
     _note_redates(conn, result, cfg, ts, stats)
+
+    for source_id, posting in result.get("texts", {}).items():
+        _take_text(conn, key, source_id, posting, cfg, ts)
+    # One left out before that was read again is judged as a new one.
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
+                     [(key, posting.source_id) for posting in result["postings"]])
 
     # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
     for posting in result["postings"]:
@@ -1026,7 +1219,9 @@ def _left_out_of(conn, key: str, seen, ts: str) -> dict[str, int]:
     board's 240 postings are left out for their titles."""
     listed = {str(source_id) for source_id in seen}
     counts: dict[str, int] = {}
-    for row in conn.execute("SELECT source_id, reason FROM rejected WHERE source_key = ?", (key,)):
+    # A prospect they stopped taking is left out as much as a posting they never took.
+    for row in conn.execute("SELECT source_id, reason FROM rejected WHERE source_key = ? UNION ALL "
+                            "SELECT source_id, left_out FROM jobs WHERE source_key = ? AND left_out IS NOT NULL", (key, key)):
         if str(row["source_id"]) in listed:
             reason = row["reason"] or "other"
             counts[reason] = counts.get(reason, 0) + 1
@@ -1060,10 +1255,12 @@ def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, An
     that (_let_in_again)."""
     after, was = _gate_cfg(cfg), _gate_cfg(before) if before is not None else None
     since = (datetime.now(UTC) - timedelta(days=LEFT_OUT_DAYS)).isoformat(timespec="seconds")
-    rows = conn.execute("SELECT company, title, location, workplace FROM rejected WHERE reason = ? AND title IS NOT NULL "
-                        "AND COALESCE(listed, ts) >= ? ORDER BY COALESCE(listed, ts) DESC, title", (reason, since)).fetchall()
+    rows = conn.execute("SELECT company, title, location, workplace, COALESCE(listed, ts) AS at FROM rejected "
+                        "WHERE reason = ? AND title IS NOT NULL AND at >= ? UNION ALL "
+                        "SELECT company, title, location, workplace, last_seen FROM jobs WHERE left_out = ? AND last_seen >= ? "
+                        "ORDER BY at DESC, title", (reason, since, reason, since)).fetchall()
     found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
-    for company, title, location, workplace in rows:
+    for company, title, location, workplace, _ in rows:
         named = {"company": company or "", "title": title or "", "location": location or ""}
         if len(found["sample"]) < limit:
             found["sample"].append(named)
@@ -1147,7 +1344,7 @@ def _mark_seen(conn, key: str, source_id: str, ts: str, cfg: dict[str, Any], sta
     job_id = _job_id_for_listing(conn, key, source_id)
     if job_id is None:
         return
-    conn.execute("UPDATE listings SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
+    conn.execute("UPDATE listings SET last_seen = ?, closed_at = NULL WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     job = get_job(conn, job_id)
     if job["posting_closed_at"]:
         if quiet_days_since(job["posting_closed_at"]) >= cfg["freshness"]["came_back_after_days"]:
@@ -1281,11 +1478,11 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
         (key, posting.source_id, ts, row["url"] or posting.url, row["description"] or posting.description,
          row["comp"] or posting.comp, row["location"] or posting.location, posted, row["first_posted_at"] or posted, row["id"]),
     )
-    record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
+    record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
     if posting.description.strip():
         fingerprint = dedupe_key(posting.company, posting.title, posting.description)
-        board_text = None if _same_text(posting.description, row["description"] or "") else posting.description
+        board_text = None if not row["description"] or _same_text(posting.description, row["description"]) else posting.description
         conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
     _fill_in(conn, get_job(conn, row["id"]), cfg)
 
@@ -1296,10 +1493,11 @@ def _text(row) -> str:
 
 
 def _same_text(one: str, other: str) -> bool:
-    """Whether two descriptions share nearly all their vocabulary. With one of them empty there's nothing to compare."""
+    """Whether two descriptions share nearly all their vocabulary. With one of them empty nothing says they're the same: a
+    wrong join is silent, and nothing undoes it (#750)."""
     words, others = set(re.findall(r"\w+", one.lower())), set(re.findall(r"\w+", other.lower()))
     if not words or not others:
-        return True
+        return False
     return len(words & others) / len(words | others) >= NEAR_TWIN_OVERLAP
 
 
@@ -1369,7 +1567,7 @@ def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, starte
     listed = True if baseline or found_together else _still_listed(conn, job, started, pan)
     if listed is None or (not listed and _deciding_later(pan)):
         return False
-    record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
+    record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     if listed:
         conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
         return True
@@ -1431,87 +1629,130 @@ def _unmeasured_place(reason: str, row, cfg: dict[str, Any]) -> bool:
     return reason == "location" or scoring.match_track(row["title"], cfg, job, place=scoring.ANY) is not None
 
 
-def rescore(conn, cfg=None) -> dict[str, Any]:
-    """Re-apply the current scoring and filters to prospects: jobs still new, found on a board.
+# The jobs a rescore judges: a board's prospects, and the ones your filters left out, which come back once they pass.
+_JUDGED = "source_key NOT IN ('seed', 'manual') AND (status = 'new' OR left_out IS NOT NULL)"
 
-    Each one that passes gets its score and reasons again. One that no longer passes is dropped and remembered as
-    rejected, unless you've acted on it: then it's left as it was and counted as held. `removed` names the dropped ones,
-    since the record of each is gone. A posting you added is scored again too, and never dropped. Jobs past new, and
-    ones you imported, keep the score they were decided on.
+
+def _score(conn, job_id: int, verdict: scoring.Verdict) -> None:
+    conn.execute("UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
+                 (verdict.score, json.dumps(verdict.reasons), verdict.track, json.dumps(verdict.flags), verdict.location_kind, job_id))
+
+
+def _leave_out(conn, job, reason: str) -> None:
+    """Pass over a prospect your filters no longer take, keeping the reason and everything about it (#815)."""
+    if job["left_out"] == reason:
+        return
+    ts = now()
+    conn.execute("UPDATE jobs SET left_out = ?, status = 'passed', status_changed_at = ?, closed_out_at = ? WHERE id = ?",
+                 (reason, ts, ts, job["id"]))
+    log_event(conn, job["id"], LEFT_OUT, words.LEFT_OUT.get(reason, reason))
+
+
+def _let_in(conn, job, why: str = "") -> None:
+    """Put one your filters left out back among the prospects, or under Closed if its posting came down meanwhile."""
+    ts, down = now(), bool(job["posting_closed_at"])
+    conn.execute("UPDATE jobs SET left_out = NULL, status = ?, status_changed_at = ?, closed_out_at = ? WHERE id = ?",
+                 ("closed" if down else "new", ts, ts if down else None, job["id"]))
+    log_event(conn, job["id"], LET_IN, why)
+
+
+def _judgement(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str, bool]:
+    """What `judge` makes of a job, and whether its place can't be measured yet."""
+    verdict, reason = judge(row, cfg)
+    return verdict, reason, _unmeasured_place(reason, row, cfg)
+
+
+def _apply(conn, row, verdict: scoring.Verdict, reason: str, unmeasured: bool) -> tuple[str, str]:
+    """Give one of the _JUDGED jobs the score it was judged to have now, and leave it out or let it in. Returns what came
+    of it, "kept", "back", "out", "held" or "dropped", and the reason where it doesn't pass."""
+    if unmeasured:
+        return "out" if row["left_out"] else "kept", reason
+    if not reason:
+        _score(conn, row["id"], verdict)
+        if not row["left_out"]:
+            return "kept", ""
+        _let_in(conn, row)
+        return "back", ""
+    if not row["left_out"] and acted_on(conn, row):
+        return "held", reason
+    _leave_out(conn, row, reason)
+    return "out" if row["left_out"] else "dropped", reason
+
+
+def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
+    """Re-apply the current scoring and filters to prospects: jobs still new, found on a board. Nothing is ever deleted.
+
+    Each one that passes gets its score and reasons again. One that no longer passes is left out, with the reason
+    (_leave_out), unless you've acted on it: then it's left as it was and counted as held. `removed` names the ones left
+    out now, and "dropped" counts them, the name each run's stats have always had for it. One left out before that passes
+    again comes back, counted as `back`. A posting you added is scored again too, and never left out. Jobs past new, and
+    ones you imported, keep the score they were decided on. Ask through tasks.rescore, which copies the database first.
     Records that the prospects now have this code's scoring and these settings, so the next sweep doesn't do it again.
+
+    Every prospect is judged before anything is written, so the database is held only while the results go in. `lists` is
+    False from a board check, which has asked for the Census lists already (#822).
     """
     cfg = cfg or load_config()
     check_patterns(cfg)
-    nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
-    kept = dropped = held = 0
+    conn.commit()  # Never a download with a write open: everything else would wait for it.
+    if lists:
+        nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
+    count = {"kept": 0, "dropped": 0, "held": 0, "back": 0, "out": 0}
     removed = []
     _fill_in_existing(conn, cfg)
-    if scoring_version(conn) < scoring.TOWN_ALONE_VERSION:
-        # No setting changed, so nothing else would have the next pan read these again (_let_in_again).
-        for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall():
-            if scoring.names_your_town(row["location"] or "", cfg.get("location") or {}):
-                conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
-    if scoring_version(conn) < scoring.AREA_VERSION:
-        judged = _gate_cfg(cfg)
-        gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
-            "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
-            "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
-            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
-        conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
-    rows = conn.execute(
-        "SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')"
-    ).fetchall()
-    for row in rows:
-        verdict, reason = judge(row, cfg)
-        if _unmeasured_place(reason, row, cfg):
-            kept += 1
-        elif not reason:
-            conn.execute(
-                "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
-                (verdict.score, json.dumps(verdict.reasons), verdict.track, json.dumps(verdict.flags), verdict.location_kind, row["id"]),
-            )
-            kept += 1
-        elif acted_on(conn, row):
-            held += 1
-        else:
-            conn.execute("DELETE FROM events WHERE job_id = ?", (row["id"],))
-            conn.execute("DELETE FROM listings WHERE job_id = ?", (row["id"],))
-            # A Claude run that failed to judge it still counts toward usage, and a mail warning naming it still stands.
-            conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (row["id"],))
-            conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (row["id"],))
-            forget_job(conn, row["id"])
-            conn.execute(
-                "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (row["source_key"], row["source_id"], reason, now(), row["company"], row["title"], row["location"],
-                 row["workplace"]),
-            )
-            dropped += 1
+    if get_meta(conn, LEFT_OUT_VERSION) is None:
+        set_meta(conn, LEFT_OUT_VERSION, str(scoring_version(conn)))  # For the next pan, before this records the new one.
+    conn.commit()
+    at_best = _at_best(conn, cfg)
+
+    def on_a_board(job) -> tuple[Any, tuple[scoring.Verdict, str, bool]]:
+        row = at_best(job)
+        return row, _judgement(row, cfg)
+
+    def yours(job) -> scoring.Verdict:
+        verdict = scoring.evaluate(job["title"], job["location"], job["workplace"], job["description"], cfg, job["company"],
+                                   added=True, link=job["url"] or "")
+        verdict.track = verdict.track or scoring.ADDED_TRACK
+        return verdict
+
+    prospects, added = f"SELECT * FROM jobs WHERE {_JUDGED}", "SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'"
+    judged = {tuple(job): on_a_board(job) for job in conn.execute(prospects).fetchall()}
+    scored = {tuple(job): yours(job) for job in conn.execute(added).fetchall()}
+    # Read again now that nothing else can write: one you changed meanwhile, or that came in, is judged as it is.
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    for job in conn.execute(prospects).fetchall():
+        row, judgement = judged.get(tuple(job)) or on_a_board(job)
+        if _moves(job, row):
+            _move(conn, job, row)
+        came, reason = _apply(conn, row, *judgement)
+        count[came] += 1
+        if came == "dropped":
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
-    for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'").fetchall():
-        verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
-                                   added=True, link=row["url"] or "")
-        conn.execute(
-            "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
-            (verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK, json.dumps(verdict.flags),
-             verdict.location_kind, row["id"]),
-        )
-        kept += 1
+    for job in conn.execute(added).fetchall():
+        _score(conn, job["id"], scored.get(tuple(job)) or yours(job))
+        count["kept"] += 1
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))
     conn.commit()
-    return {"kept": kept, "dropped": dropped, "held": held, "removed": removed}
+    return {**{came: count[came] for came in ("kept", "dropped", "held", "back")}, "removed": removed}
 
 
 def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     """What `rescore` would do now, worked out without doing it: of the prospects it scores, how many would get another
-    score, role type or place, how many would be dropped, and how many you've acted on would be kept though they no
-    longer pass. The Profile tab offers Rescore now from this once a save leaves prospects out of step. Changes nothing."""
+    score, role type or place, or come back from being left out, how many would be left out ("dropped"), and how many
+    you've acted on would be kept though they no longer pass. The Profile tab offers Rescore now from this once a save
+    leaves prospects out of step. Changes nothing."""
     check_patterns(cfg)
     found = {"total": 0, "changed": 0, "dropped": 0, "held": 0}
-    for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall():
-        found["total"] += 1
+    for row in map(_at_best(conn, cfg), conn.execute(f"SELECT * FROM jobs WHERE {_JUDGED}").fetchall()):
         verdict, reason = judge(row, cfg)
+        if row["left_out"]:
+            back = not reason
+            found["total"] += back
+            found["changed"] += back
+            continue
+        found["total"] += 1
         if _unmeasured_place(reason, row, cfg):
             continue
         if reason:
@@ -1530,7 +1771,8 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
 def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """Rescore when the prospects were scored otherwise than they would be now: by an older version of this code, or
     with search.toml settings that have changed since, as a save in Roles you want or Where you'll work changes them.
-    Returns what `rescore` did, the versions, and whether the settings had changed, or None when the scores are current.
+    For a board check, which has the Census lists. Returns what `rescore` did, the versions, and whether the settings had
+    changed, or None when the scores are current.
 
     A database from before the settings were recorded takes the ones in search.toml now as the ones it was scored with,
     so an update alone doesn't rescore it."""
@@ -1541,29 +1783,29 @@ def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
         had = key
     if before >= scoring.VERSION and had == key:
         return None
-    copy = None
-    if rescore_due(conn, cfg)["dropped"]:
-        # Dropping prospects can't be undone and the database can't be made again, so keep a copy first, as Rescore now
-        # does. A copy that can't be made puts the rescore off to the next pan rather than drop anything without one.
-        try:
-            copy = _backup_first(conn)
-        except ValueError:
-            return None
-    return {**rescore(conn, cfg), "from": before, "to": scoring.VERSION, "settings": had != key, "backup": copy}
+    # The database can't be made again, so a copy comes first, as for Rescore now. One that can't be made puts the rescore
+    # off to the next pan rather than change every prospect without one.
+    conn.commit()
+    try:
+        copy = copy_first(conn)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+    return {**rescore(conn, cfg, lists=False), "from": before, "to": scoring.VERSION, "settings": had != key, "backup": copy and copy["name"]}
 
 
-def _backup_first(conn) -> str | None:
-    """Copy the workspace's database into data/backups before a pan's own rescore, and return the copy's name. Only
-    the workspace's own data/pyrite.db is copied: a connection to any other database, as tests use, makes no copy."""
+def copy_first(conn, kind: str = "auto") -> dict[str, Any] | None:
+    """Copy the workspace's database into data/backups before a rescore, and return the copy, one of Pyrite's own unless
+    `kind` says it's one of yours (backup.make). Only the workspace's own data/pyrite.db is copied: a connection to any
+    other database, as tests use, makes no copy."""
     row = conn.execute("PRAGMA database_list").fetchone()
     path = row[2] if row else ""
-    if store.IS_EXAMPLE or not path or Path(path).resolve() != store.DB_PATH.resolve():
+    if store.IS_EXAMPLE or not path or Path(path).resolve() != (store.ROOT / "data" / "pyrite.db").resolve():
         return None
-    return str(backup.make(store.ROOT, "auto")["name"])
+    return backup.make(store.ROOT, kind)
 
 
 def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
-    """What a sweep's own rescore did, naming the prospects it dropped, since nothing else of them is left."""
+    """What a sweep's own rescore did, naming the prospects it left out."""
     def count(number: int) -> str:
         return f"{number} prospect{'' if number == 1 else 's'}"
 
@@ -1573,7 +1815,9 @@ def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
         said = [f"Scoring changed in this version, so {count(result['kept'])} got new scores."]
     if result["dropped"]:
         named = result["removed"][:names] + ([f"{len(result['removed']) - names} more"] if len(result["removed"]) > names else [])
-        said.append(f"Dropped {count(result['dropped'])} that no longer pass: {'; '.join(named)}.")
+        said.append(f"Left out {count(result['dropped'])} that no longer pass: {'; '.join(named)}.")
+    if result.get("back"):
+        said.append(f"Brought back {count(result['back'])} that pass again.")
     if result.get("held"):
         said.append(f"Kept {count(result['held'])} you've acted on that no longer pass.")
     if result.get("backup"):
@@ -1609,6 +1853,16 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     undecided = False
     if not twin and not baseline:
         twin, undecided = _near_twin(conn, posting, started, pan)
+    if twin and twin["left_out"]:
+        # One your filters left out, listed again in a way they take: a prospect again, as this listing has it (#815).
+        conn.execute("UPDATE jobs SET source_key = ?, source_id = ?, dedupe_key = ?, title = ?, location = ?, workplace = ?, url = ?, "
+                     "description = ?, comp = ?, last_seen = ?, posting_closed_at = NULL WHERE id = ?",
+                     (key, posting.source_id, fingerprint, posting.title, posting.location, posting.workplace, posting.url,
+                      posting.description, posting.comp, ts, twin["id"]))
+        record_listing(conn, twin["id"], key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
+        _score(conn, twin["id"], verdict)
+        _let_in(conn, get_job(conn, twin["id"]), f"Listed again: {posting.location or 'no place given'}")
+        return
     if twin and twin["source_key"] in ("seed", "manual"):
         # A job you added that no board had listed yet, whose text this listing shares: its first sighting, not a repost.
         _link(conn, twin, posting, ts, key, cfg)
@@ -1630,43 +1884,167 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
          posting.posted_at, posting.posted_at, ts, ts, verdict.score, json.dumps(verdict.reasons), verdict.track,
          json.dumps(verdict.flags), ts),
     )
-    record_listing(conn, cursor.lastrowid, key, posting.source_id, posting.location, posting.posted_at, ts)
+    record_listing(conn, cursor.lastrowid, key, posting.source_id, posting.location, posting.posted_at, ts, posting.url, posting.workplace)
     log_event(conn, cursor.lastrowid, "found", f"score {verdict.score}")
     stats["new"] += 1
     stats["new_ids"].append(cursor.lastrowid)
 
 
-def _close_missing(conn, result, cfg, started, stats, ts):
-    """Flag postings that came down, without touching where you are in the process."""
+def _close_missing(conn, result, started: str, ts: str) -> None:
+    """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say."""
     key = result["source_key"]
-    placeholders = ",".join("?" * len(ACTIVE))
-    open_jobs = conn.execute(
-        f"""SELECT id, source_id, status FROM jobs WHERE source_key = ? AND last_seen < ?
-            AND posting_closed_at IS NULL AND status IN ({placeholders})""",
-        (key, started, *ACTIVE),
-    ).fetchall()
-    if not open_jobs:
-        return
-
+    gone = [row["source_id"] for row in conn.execute(
+        "SELECT source_id FROM listings WHERE source_key = ? AND last_seen < ? AND closed_at IS NULL", (key, started))]
     if result["complete"]:
         # An empty feed is more likely an outage or a moved board than every job closing at once.
         if not result["seen"]:
             return
-        gone = list(open_jobs)
     else:
         # Only what the board itself confirmed is gone. That was asked before saving began.
         confirmed = set(result.get("closed", []))
-        gone = [job for job in open_jobs if job["source_id"] in confirmed]
+        gone = [source_id for source_id in gone if source_id in confirmed]
+    conn.executemany("UPDATE listings SET closed_at = ? WHERE source_key = ? AND source_id = ?",
+                     [(ts, key, source_id) for source_id in gone])
 
-    for job in gone:
-        conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (ts, job["id"]))
-        log_event(conn, job["id"], "posting_down", "No longer listed on the company's site")
-        stats["closed"] += 1
-        if job["status"] in CLOSED_BY_SWEEP:
-            conn.execute(
-                "UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?",
-                (ts, ts, job["id"]),
-            )
+
+def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: dict[str, Any]) -> None:
+    """Now that every board is read, work out each job from the listings it has left: close one with none still up,
+    and have the rest follow their best. Done last, so the order the boards and listings came in changes nothing."""
+    listed = _listings(conn, "SELECT job_id FROM listings WHERE closed_at IS NOT NULL UNION "
+                       "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
+    for job_id, listings in listed.items():
+        try:
+            if any(row["closed_at"] is None and row["source_key"] in watched for row in listings):
+                _follow(conn, get_job(conn, job_id), listings, cfg, watched, started)
+            # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last.
+            elif max(row["closed_at"] or "" for row in listings) > max((row["last_seen"] for row in listings if not row["closed_at"]), default=""):
+                _close(conn, get_job(conn, job_id), stats)
+            conn.commit()
+        except Exception:  # Left to the next sweep, which looks again.
+            conn.rollback()
+
+
+def _listings(conn, jobs: str) -> dict[int, list[Any]]:
+    """Every listing of the jobs a query names, by job, oldest first."""
+    found: dict[int, list[Any]] = {}
+    for row in conn.execute(f"SELECT * FROM listings WHERE job_id IN ({jobs}) ORDER BY first_seen, source_key, source_id"):
+        found.setdefault(row["job_id"], []).append(row)
+    return found
+
+
+def _close(conn, job, stats: dict[str, Any]) -> None:
+    """Flag a job whose every listing came down, without touching where you are in the process."""
+    if job["posting_closed_at"] or (job["status"] not in ACTIVE and not job["left_out"]):
+        return
+    ts = now()
+    conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (ts, job["id"]))
+    log_event(conn, job["id"], "posting_down", "No longer listed on the company's site")
+    stats["closed"] += not job["left_out"]
+    if job["status"] in CLOSED_BY_SWEEP:
+        conn.execute("UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?", (ts, ts, job["id"]))
+
+
+def best_listing(job, listings, cfg: dict[str, Any], watched: set[str]) -> dict[str, Any]:
+    """A job as its best listing has it: the board, link and place of the one still up that passes your filters in the best
+    place (BEST_PLACE), and of two as good, the one it follows already. A listing that can't be followed isn't up as far as
+    anyone knows, on a board you don't watch, or has no link yet. With none, or while a town can't be measured, the job is
+    as it was."""
+    now_at = dict(job)
+    options = []
+    for listing in listings:
+        follows = (listing["source_key"], listing["source_id"]) == (job["source_key"], job["source_id"])
+        url = listing["url"] or (job["url"] if follows else "")
+        if listing["closed_at"] or listing["source_key"] not in watched or not (url or follows):
+            continue
+        there = {**now_at, "source_key": listing["source_key"], "source_id": listing["source_id"], "url": url or "",
+                 "location": listing["location"] or "", "workplace": listing["workplace"] or ""}
+        verdict, reason = judge(there, cfg)
+        if _unmeasured_place(reason, there, cfg):
+            return now_at
+        kind = verdict.location_kind or scoring.ELSEWHERE
+        options.append(((bool(reason), BEST_PLACE.index(kind), not follows), there))
+    return min(options, key=lambda option: option[0])[1] if options else now_at
+
+
+FOLLOWED = ("source_key", "source_id", "url", "location", "workplace")
+
+
+def _moves(job, best: dict[str, Any]) -> bool:
+    return any((best[name] or "") != (job[name] or "") for name in FOLLOWED)
+
+
+def _move(conn, job, best: dict[str, Any]) -> None:
+    """Have a job follow the listing `best` has it at. A ready draft that names a place the job was never listed in, as one
+    you typed, is marked to be checked again, since its pass was given for that place."""
+    was = places_listed(conn, job)
+    conn.execute(f"UPDATE jobs SET {', '.join(f'{name} = ?' for name in FOLLOWED)} WHERE id = ?",
+                 (*(best[name] for name in FOLLOWED), job["id"]))
+    if best["location"] != job["location"]:
+        log_event(conn, job["id"], MOVED, f"{job['location'] or 'No place given'} → {best['location'] or 'no place given'}")
+        if job["status"] == "ready" and not job["applied_at"] and job["app_folder"] and job["check_result"]:
+            result = checks.placed_elsewhere(ROOT / job["app_folder"], json.loads(job["check_result"]), was,
+                                             places_listed(conn, get_job(conn, job["id"])))
+            if result:
+                conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(result), job["id"]))
+
+
+def _at_best(conn, cfg: dict[str, Any]) -> Callable[[Any], Any]:
+    """What gives each prospect a rescore judges as its best listing has it, or as it is where it has only one."""
+    watched = {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}
+    listed = _listings(conn, "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
+    return lambda job: best_listing(job, listed[job["id"]], cfg, watched) if job["id"] in listed and not _yours(conn, job) else job
+
+
+def _yours(conn, job) -> bool:
+    """Whether you added a job yourself, before a board's listing of it was found."""
+    return bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'linked'", (job["id"],)).fetchone())
+
+
+def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started: str) -> None:
+    """Have a job you haven't sent follow its best listing, and score it there. One you added keeps the place and score
+    you gave it, and moves only when its listing comes down. One you passed on stays as it was, unless it was far away
+    and this pan saw it listed near you: then it's a prospect again, once, since where you passed on it isn't the only
+    place."""
+    passed = job["status"] == "passed" and not job["left_out"]
+    if job["applied_at"] or job["status"] not in (*NOT_SENT, "passed"):
+        return
+    if passed:
+        listings = [row for row in listings if row["last_seen"] >= started]
+    best = best_listing(job, listings, cfg, watched)
+    if _yours(conn, job):
+        up = [row for row in listings if row["closed_at"] is None and row["source_key"] in watched]
+        if passed or any((row["source_key"], row["source_id"]) == (job["source_key"], job["source_id"]) for row in up):
+            return
+        old = [row["url"] for row in listings if (row["source_key"], row["source_id"]) == (job["source_key"], job["source_id"])]
+        conn.execute("UPDATE jobs SET source_key = ?, source_id = ?, url = ? WHERE id = ?",
+                     (best["source_key"], best["source_id"], best["url"] if job["url"] in old else job["url"], job["id"]))
+        return
+    if not _moves(job, best):
+        return
+    verdict, reason = judge(best, cfg)
+    if passed and (reason or job["location_kind"] != scoring.ELSEWHERE or verdict.location_kind != "local"
+                   or best["location"] == job["location"]):
+        return
+    _move(conn, job, best)
+    if passed:
+        conn.execute("UPDATE jobs SET fit = '', fit_reason = '', fit_advice = '', undo = NULL WHERE id = ?", (job["id"],))
+        _score(conn, job["id"], verdict)
+        _let_in(conn, job, f"You passed on it in {job['location']}, and it's listed near you too: {best['location']}")
+    elif job["status"] == "new" or job["left_out"]:
+        there = get_job(conn, job["id"])
+        _apply(conn, there, *_judgement(there, cfg))
+    elif not reason:
+        _score(conn, job["id"], verdict)
+    else:
+        conn.execute("UPDATE jobs SET location_kind = ? WHERE id = ?", (verdict.location_kind or scoring.ELSEWHERE, job["id"]))
+
+
+def also_listed(conn, job, cfg: dict[str, Any]) -> list[str]:
+    """The other places a job is listed in now, for its panel."""
+    watched = {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}
+    return list(dict.fromkeys(
+        row["location"] for row in conn.execute("SELECT * FROM listings WHERE job_id = ? AND closed_at IS NULL ORDER BY location", (job["id"],))
+        if row["source_key"] in watched and row["location"] and row["location"] != job["location"]))
 
 
 def check_sources(cfg=None) -> list[dict[str, Any]]:

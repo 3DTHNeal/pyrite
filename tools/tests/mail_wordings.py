@@ -7,9 +7,10 @@ other side that it mustn't catch, before changing a rule for it.
 """
 import support  # noqa: F401  Points PYRITE_HOME at a throwaway workspace before anything from pyrite loads.
 
-from pyrite.mailtext import RECEIPT, REJECTION
+from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE
 
 YOURS = "Your application to Contoso"
+INTERVIEWED = "Your interview with Contoso"
 
 REJECTIONS = (
     (YOURS, "Thank you for applying to Contoso. We have filled this position with another candidate.", REJECTION),
@@ -77,7 +78,39 @@ RECEIPTS = (
     (YOURS, "This is an automatic message to confirm that your application was received. If you do not hear from us within four weeks, "
             "you have not been selected.", RECEIPT),
     ("You have successfully applied to Contoso", "", RECEIPT),
+    ("Thank you for applying to Contoso", "Hi Alex,\n\nThank you so much for applying to Contoso.\n\nKind regards,\nThe Contoso Team", RECEIPT),
+    ("Application received", "Thanks for your application!\nThis is an automated message, so please do not reply.", RECEIPT),
+    ("Thank you for applying to Contoso", "We received your application. Could you call me tomorrow?", ""),
+    # Its thanks lead somewhere, so its subject alone doesn't say what it is.
+    ("Thank you for applying to Contoso", "Thank you for applying. The team is on a break until May.", ""),
+    ("Thank you for applying to Contoso", "Thanks for applying, but the team is on a break until May.", ""),
     ("Verify your email", "Use this code to finish creating your candidate account.", RECEIPT),
+)
+
+# After an interview (#846): turned down in softer words, which no rule could list. Read as "" or as a rejection, never as a
+# response, once an interview is logged.
+AFTER_INTERVIEW = (
+    (INTERVIEWED, "Thank you for interviewing with us. The team has decided to pass."),
+    (INTERVIEWED, "Thanks for coming in on Tuesday. After talking it over, we're going to pass this time."),
+    (INTERVIEWED, "It was great to meet you. We went with someone whose background was a closer match."),
+    (INTERVIEWED, "Thank you for your time in the interviews. We've extended an offer to another finalist, who accepted."),
+    (INTERVIEWED, "The panel enjoyed the interview, but felt the level wasn't quite right for this team."),
+    (INTERVIEWED, "Hi Alex, I wanted to follow up after your onsite interview. We've chosen a different path for this hire."),
+    (INTERVIEWED, "Thanks for the time you spent with the team. We won't be continuing the interview process."),
+    (INTERVIEWED, "We loved meeting you. Sadly it's a no for this role, but let's keep in touch about future openings."),
+    (INTERVIEWED, "I have an update on your interview. The team didn't reach a yes. I'd be happy to talk through the feedback."),
+    (INTERVIEWED, "Thanks again for the phone screen. The hiring manager would like to see more hands-on management experience."),
+    (INTERVIEWED, "Your interviews went well, and it was a close call. In the end the team chose to stop here."),
+    (INTERVIEWED, "Thank you for the technical interview. We're not going to schedule the next round."),
+    (INTERVIEWED, "We appreciated your availability for the interviews. The role is going to an internal candidate."),
+    (INTERVIEWED, "Congratulations on reaching the final round. The team has decided to pass."),
+)
+# The other side of those: still a response then, since it asks for something or makes an offer.
+STILL_RESPONSES = (
+    (INTERVIEWED, "We'd love to have you meet the hiring manager next week. What times work?"),
+    (INTERVIEWED, "Congratulations! We are pleased to offer you the position."),
+    (INTERVIEWED, "Can we schedule a call on Friday to discuss next steps?"),
+    (INTERVIEWED, "The feedback was great. Are you free on Monday for the final interview?"),
 )
 
 # What neither side may take: someone answering, in words that brush against both.
@@ -88,6 +121,8 @@ RESPONSES = (
     (YOURS, "The other role has gone, but we'd love to interview you for this one. Are you free on Tuesday?"),
     ("Quick question", "Hi Alex, I saw you applied. Do you have 15 minutes this week?"),
     (YOURS, "We received your application and would love to meet you. Let me know if Tuesday works for an interview."),
+    # A receipt's subject over someone who wants something (#845).
+    ("Thank you for applying to Contoso", "Thank you for applying. We'd like to meet you on Thursday."),
     (YOURS, "We are moving forward with your candidacy, and other candidates have already booked. Pick a time for your interview."),
 )
 # A real answer beside a word that rejections use: shown, and never called a rejection.
@@ -116,4 +151,83 @@ STILL_REJECTIONS = (
     (YOURS, "The position has been filled. If another role opens, we'd love to talk with you."),
     (YOURS, "Following your interview on Monday, we've decided to go with another candidate. We want to wish you well."),
     (YOURS, "Your application was not successful. We're pleased to invite you to our open day in May."),
+)
+
+# Someone asking for a talk, in the ways a call is set up: how long, what sort, and what it's called (t3-realdata).
+SETTING_UP = (
+    (YOURS, "Could we set up a 30-minute call this week to talk about the role?"),
+    (YOURS, "Could we set up a 30 minute call this week?"),
+    (YOURS, "I'd like to set up a short call with the hiring manager."),
+    (YOURS, "Let's set up a quick chat on Thursday."),
+    (YOURS, "We want to set up an initial conversation with you."),
+    (YOURS, "I'm setting up a first call for next week. Tuesday or Wednesday?"),
+    (YOURS, "Can we arrange a call for Friday?"),
+    (YOURS, "I'd be glad to arrange a brief Zoom call."),
+    (YOURS, "Shall we organise a short meeting with the team?"),
+    (YOURS, "Please book a 20-minute slot with me."),
+    (YOURS, "Would you hop on a quick call tomorrow?"),
+    (YOURS, "Could you jump on a call with Sam and me?"),
+    (YOURS, "Can we find 15 minutes on Monday?"),
+    (YOURS, "I'd love to grab thirty minutes with you this week."),
+    (YOURS, "Can we have a quick call about the role?"),
+    (YOURS, "Would you like to have a brief conversation with our director?"),
+)
+# What shares those words and asks for no talk, which stays as it was: something else set up, or a meeting of theirs.
+NOT_SETTING_UP = (
+    (YOURS, "We received your application. Please set up a candidate profile to follow it.", RECEIPT),
+    (YOURS, "We received your application. You can set up a new job alert at any time.", RECEIPT),
+    (YOURS, "We received your application. Set up your account to track it.", RECEIPT),
+    (YOURS, "We received your application. The team has a weekly meeting to review applications.", RECEIPT),
+    (YOURS, "We received your application. We set up a short weekly meeting to review applications.", RECEIPT),
+    (YOURS, "We received your application. If it's a match, we will set up a 30-minute call.", RECEIPT),
+    (YOURS, "We received your application. Please find 10 minutes to complete our survey.", RECEIPT),
+    (YOURS, "We received your application to set up a new call center in Dayton.", RECEIPT),
+    (YOURS, "We received your application. We've set up a new call for papers too.", RECEIPT),
+    (YOURS, "We won't be moving forward. I'd be happy to set up a short call to give feedback, as you asked.", ""),
+    (YOURS, "Thank you for applying. We've decided to go with another candidate, who can set up a new test lab in a short time.", REJECTION),
+)
+
+COLLEAGUE = "Wen Okonkwo-Hale <wen@contoso.com>"
+CANDIDATE = "Jordan Ellis <jordan.ellis@example.com>"
+LETTER = ("Dear Hiring Manager,\n\nI'd love to talk about the role, and I'm available for an interview next week. "
+          "Unfortunately I missed your open day.\n\nJordan")
+ASKED = "Happy to meet Jordan. Can you arrange an interview with the bench team next week?"
+
+
+def _gmail(who, text):
+    return f"---------- Forwarded message ---------\nFrom: {who}\nDate: Mon, Nov 9, 2026 at 9:00 AM\nSubject: Staff Engineer\nTo: Sam Lee <sam@contoso.com>\n\n{text}"
+
+
+def _apple(who, text):
+    return f"Begin forwarded message:\n\nFrom: {who}\nSubject: Staff Engineer\nDate: November 9, 2026 at 9:00:00 AM EST\nTo: Sam Lee <sam@contoso.com>\n\n{text}"
+
+
+def _outlook(who, text):
+    return f"________________________________\nFrom: {who}\nSent: Monday, November 9, 2026 9:00 AM\nTo: Sam Lee <sam@contoso.com>\nSubject: Staff Engineer\n\n{text}"
+
+
+ABOVE = "See below, and sorry for the wait."
+# Mail from sam@contoso.com that forwards another, as (subject, text, its kind, words the page shows, words it doesn't).
+# What a colleague wrote is the news. What anyone else did, such as the candidate's own letter, isn't an answer.
+FORWARDS = (
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail(COLLEAGUE, ASKED)}", RESPONSE, "Happy to meet Jordan", "From:"),
+    ("Fwd: Staff Engineer", _gmail(COLLEAGUE, ASKED), RESPONSE, "Happy to meet Jordan", "Nov 9"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_apple(COLLEAGUE, ASKED)}", RESPONSE, "Happy to meet Jordan", "wen@"),
+    ("FW: Staff Engineer", f"{ABOVE}\n\n{_outlook(COLLEAGUE, ASKED)}", RESPONSE, "Happy to meet Jordan", "Sent:"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail(COLLEAGUE, 'We have decided to go with another candidate for this one.')}", REJECTION, "another candidate", "From:"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail('Wen <wen@eu.contoso.com>', ASKED)}", RESPONSE, "Happy to meet Jordan", "From:"),
+    # The letter under a colleague's answer stays out, whichever way it was quoted.
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail(COLLEAGUE, f'Let me check the budget.{chr(10)}{chr(10)}On Mon, Jordan Ellis <jordan.ellis@example.com> wrote:{chr(10)}{LETTER}')}",
+     "", "check the budget", "open day"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail(COLLEAGUE, f'What do you think?{chr(10)}{chr(10)}{_gmail(CANDIDATE, LETTER)}')}", "", "What do you think?", "open day"),
+    # The candidate's own letter, sent on or sent back.
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail(CANDIDATE, LETTER)}", "", ABOVE, "open day"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_apple(CANDIDATE, LETTER)}", "", ABOVE, "open day"),
+    ("FW: Staff Engineer", f"{ABOVE}\n\n{_outlook(CANDIDATE, LETTER)}", "", ABOVE, "open day"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail('Jordan Ellis', LETTER)}", "", ABOVE, "open day"),
+    ("Fwd: Staff Engineer", f"{ABOVE}\n\n{_gmail('wen@contoso.com <jordan.ellis@example.com>', LETTER)}", "", ABOVE, "open day"),
+    # A reply's history is what was said before, whoever said it.
+    ("Re: Staff Engineer", f"The role has gone quiet, and I'll write in May.\n\n{_outlook(COLLEAGUE, ASKED)}", "", "gone quiet", "Happy to meet"),
+    ("Re: Staff Engineer", f"The role has gone quiet.\n\nOn Mon, {COLLEAGUE} wrote:\n> {ASKED}\n>\n> {_gmail(COLLEAGUE, ASKED)}", "", "gone quiet", "Happy to meet"),
+    ("Re: Staff Engineer", f"The role has gone quiet.\n-----Original Message-----\nFrom: {COLLEAGUE}\n{ASKED}", "", "gone quiet", "Happy to meet"),
 )

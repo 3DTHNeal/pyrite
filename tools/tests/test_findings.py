@@ -13,7 +13,8 @@ from pyrite import checks, claude_code, daily, findings, generic, refresh, store
 from test_build_set import Built
 
 # What only you can act on: your record, your settings, and the dashboard's buttons.
-YOURS = re.compile(r"approved-terms|add (?:it|them) (?:to|there)|search\.toml|with Edit|Draft again|Check again|fact bank; if not")
+YOURS = re.compile(r"approved-terms|add (?:it|them) (?:to|there)|search\.toml|with Edit|Draft again|Check again|fact bank; if not|your fact bank (?:that says|has to)|"
+                   r"[Yy]ou held it, (?:it can stay|your)")
 # Faults of the workspace, which stop a check rather than ask for a rewrite, and words said on the page.
 NOT_OF_A_DRAFT = re.compile(r"heading_source|approved_sources|isn't one of the|so nothing checks it now|offered at once|"
                             r"so the line can't be said|^search\.toml \[guard\]$|from before Pyrite noted|under a heading for them, such as|^ with Edit|^, such as")
@@ -51,6 +52,12 @@ class ForClaude(unittest.TestCase):
             ("Resume gives 40 in 'Led 40. If so, fine', but your sources give 40 only for something else: 'x'. If 40 is true of people, add it "
              "to your fact bank; if not, change the line.",
              "Resume gives 40 in 'Led 40. If so, fine', but your sources give 40 only for something else: 'x'. Change the line."),
+            (checks._unsure_message("Cover letter", "VP of Labs", "I met the VP of Labs."),
+             "Cover letter names a title your record doesn't hold, 'VP of Labs', in 'I met the VP of Labs.', without saying whose it is. If "
+             "it's someone else's, it can stay as it is. If it reads as yours and you didn't hold it, say whose it is, as in reported to the "
+             "VP of Labs, or use a title your record holds."),
+            ("Use a title from your role headings. If you held it, your fact bank has to say so, as in Served as Sr. Lead.",
+             "Use a title from your role headings."),
             ("Use one it holds, or add it to headline_titles under [guard] in profile/search.toml.", "Use one it holds."),
             ("Resume uses an em dash", "Resume uses an em dash"),
             ("Built add it to your fact bank; if not, x", "Built add it to your fact bank; if not, x"),  # A draft's own words, not advice.

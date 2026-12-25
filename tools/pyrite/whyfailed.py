@@ -33,6 +33,10 @@ RATE = re.compile(r"\b429\b|rate_limit_error", re.I)
 # When Claude Code says a plan's limit lifts: "resets 3pm (America/Chicago)", "will reset at 3pm", or seconds after a bar.
 RESETS = re.compile(r"\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\.?\s+)?(?:\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m\b(?:\s*\([\w/+-]+\))?)")
 RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
+# The causes nothing else asked of Claude gets past until they're put right, so a run stops at the first (#781). The rest,
+# such as a busy or unreachable Claude, can clear in minutes. A call that stopped for one of these never reached the model.
+STOPS = ("signin", "limit", "credit", "model", "missing")
+ONE_MODELS = re.compile(r"\b(?:opus|sonnet) limit\b|\byour (?:opus|sonnet) limit\b", re.I)
 NO_USE = "Claude answered, but not with what was asked for. Run it again."
 AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
 
@@ -44,6 +48,13 @@ def moment(at: datetime) -> str:
 def cause(message: str) -> str:
     """Which family what Claude Code said belongs to, or "other"."""
     return next((name for name, pattern in FAMILIES if pattern.search(message or "")), "other")
+
+
+def stops(message: str, other_model: bool = False) -> bool:
+    """Whether what Claude Code said stops everything asked after it. `other_model` says what's asked next may use another
+    model than this did, so what only this one can't do stops nothing."""
+    found = cause(message)
+    return found in STOPS and not (other_model and (found == "model" or ONE_MODELS.search(message)))
 
 
 def _resets(message: str) -> str:
@@ -85,6 +96,11 @@ def one_call(message: str) -> str:
     """A failed call's cause and the step that fits it, for one that was no daily run's or batch's (#618)."""
     why, following = _said(cause(message), message)
     return f"{why}. {'Run it again later.' if cause(message) == 'other' else following.replace(NEXT_RUN, '')}"
+
+
+def unasked() -> tuple[str, ...]:
+    """How one_call() begins for each cause that keeps a call from the model, to tell those calls among the ones kept."""
+    return tuple(f"{_said(name, '')[0]}. " for name in STOPS)
 
 
 def outcome(message: str, at: datetime, worked: bool = False, name: str = "The run") -> dict[str, Any]:

@@ -3,25 +3,20 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from assay import factbank
 from assay.names import term_pattern
 
-from .. import checks, factsdoc, profile, store, tomledit, unenforced
+from .. import checks, factsdoc, forms, profile, store, tomledit, unenforced
 from ..steps import Draft, Plan, _list, _one_line, _pattern, _reader, _section_end, drafter, view_part
 
 DO_NOT_USE_TITLE = "Do not use"
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
 
 
-def _excluded(doc: factsdoc.Doc, kind: str) -> factsdoc.Section | None:
-    """The fact bank's Do not use section (never) or its Unsupported one (nottrue)."""
-    for section in doc.sections():
-        if section.kind != "excluded":
-            continue
-        is_never = bool(factbank.DO_NOT_USE_SECTION.match(section.title))
-        if is_never == (kind == "never"):
-            return section
-    return None
+def _excluded(doc: factsdoc.Doc, kind: str) -> tuple[factsdoc.Section | None, list[factsdoc.Item]]:
+    """The fact bank's Do not use section (never) or its Unsupported one (nottrue), where a new line goes, and the
+    lines of every section like it."""
+    found = doc.excluded(never=kind == "never")
+    return next(iter(found), None), [item for section in found for item in doc.items(section)]
 
 
 def _by_name(cfg: dict[str, Any], read: Callable[[str], str]) -> dict[str, Any]:
@@ -47,12 +42,12 @@ def _offlimits(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
         change = edits.get(kind) or {}
         if not isinstance(change, dict):
             raise ValueError("Nothing to change.")
-        section = _excluded(doc, kind)
-        items = {item.line: item for item in doc.items(section)} if section else {}
+        section, listed = _excluded(doc, kind)
+        items = {item.line: item for item in listed}
         for line in _list(change.get("drop_items"), "Items to remove", int):
             if line not in items:
                 raise ValueError("A line in facts.md has moved since the page read it. Reload and try again.")
-            plan.delete(line, items[line].end)
+            plan.remove(doc, line, items[line].end)
             count += 1
         drop = set(_list(change.get("drop_patterns"), "Patterns to remove", str))
         patterns = [p for p in guard.get(key, []) if p not in drop]
@@ -60,16 +55,16 @@ def _offlimits(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
         remaining = [item.text for line, item in items.items() if line not in set(change.get("drop_items") or [])]
         adds[kind] = []
         for raw in _list(change.get("add"), "Terms to block"):
-            term = _one_line(raw, "A term")
+            term = forms.outside_comments(_one_line(raw, "A term"), "A term")
             if not term:
                 continue
             made = term_pattern(term)
-            listed = any(re.search(made, text, re.I) for text in remaining + adds[kind])
+            there = any(re.search(made, text, re.I) for text in remaining + adds[kind])
             blocked = any(re.search(p, term, re.I) for p in patterns)
-            if listed and blocked:
+            if there and blocked:
                 notes.append(f"“{term}” is blocked already.")
                 continue
-            if not listed:
+            if not there:
                 adds[kind].append(term)
             if not blocked:
                 patterns.append(made)
@@ -89,11 +84,11 @@ def _offlimits(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
         lists[key] = patterns
         if section and adds[kind]:
             found = doc.items(section)
-            at = max((item.end for item in found), default=_section_end(doc, section))
+            at = doc.below(found) if found else _section_end(doc, section)
             plan.insert(at, [f"- {term}" for term in adds[kind]])
     plan.apply(doc)
     for kind, title in (("never", DO_NOT_USE_TITLE), ("nottrue", UNSUPPORTED_TITLE)):
-        if adds[kind] and not _excluded(doc, kind):
+        if adds[kind] and not doc.excluded(never=kind == "never"):
             doc.add_section(title, adds[kind])
     out["facts"] = doc.render()
     out["config"] = config
@@ -120,10 +115,10 @@ def _offlimits_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any
     guard = cfg.get("guard", {})
     lists = {}
     for kind, key in (("never", "forbidden"), ("nottrue", "unsupported")):
-        section = _excluded(doc, kind)
+        section, listed = _excluded(doc, kind)
         lists[kind] = {
             "section": section.title if section else None,
-            "items": [{"line": item.line, "text": item.text} for item in doc.items(section)] if section else [],
+            "items": [{"line": item.line, "text": item.text} for item in listed],
             "patterns": list(guard.get(key, [])),
         }
     return {"off_limits_lists": {**lists, "by_name": _by_name(cfg, _reader(texts)),

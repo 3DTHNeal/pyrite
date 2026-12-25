@@ -71,7 +71,7 @@ class TheMailCheck(ClaudeRun):
 
     def test_held_to_the_prompt(self):
         from pyrite import mail
-        text = mail.prompt({"COMPANY-MARK": {"company-mark.example"}}, datetime.now(UTC))
+        text = mail.prompt({"COMPANY-MARK": {"company-mark.example"}}, mail.search_query(datetime.now(UTC)))
         self.assertIn("COMPANY-MARK", text)
         self.assertIn("company-mark.example", text)
         self.assertIn("the names of the companies you've applied to", sends.SENDS["mail"])

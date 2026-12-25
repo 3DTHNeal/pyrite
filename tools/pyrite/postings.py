@@ -43,15 +43,22 @@ def _tracking(name: str, host: str = "") -> bool:
     return name.startswith("utm_") or name in TRACKING_PARAMS or (name in WORKDAY_TRACKING and bool(_WORKDAY.search(host)))
 
 
+def workday_posting(path: str) -> str:
+    """A Workday path without what the posting's apply page adds to it: /apply, then maybe how, as /apply/applyManually,
+    after the posting's own part, which ends in an underscore and its number, so a place or a title called Apply isn't
+    one."""
+    steps = path.split("/")
+    at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
+    return "/".join(steps[:at])
+
+
 def _path(parts) -> str:
     """A link's path as two copies of it share: without a trailing slash, a Workday locale, or what the posting's apply
-    page adds to it (#866). Workday's is /apply, then maybe how, as /apply/applyManually, after the posting's own part,
-    which ends in an underscore and its number, so a place or a title called Apply isn't one."""
+    page adds to it (#866)."""
     path, host = parts.path.rstrip("/"), parts.hostname or ""
-    steps = path.split("/")
     if _WORKDAY.search(host):
-        at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
-        return _LOCALE.sub("", "/".join(steps[:at]))
+        return _LOCALE.sub("", workday_posting(path))
+    steps = path.split("/")
     return "/".join(steps[:3]) if len(steps) == 4 and steps[3] == APPLY_PAGES.get(host) else path
 
 
@@ -84,11 +91,12 @@ def tracked_by_url(conn, url: str):
 
 
 def tracked_by_role(conn, company: str, title: str):
-    """The newest job already tracked with this company and title, in any status, or None. Titles are compared as the
+    """The newest job already tracked with this company and title, in any status, or None. One your filters left out
+    isn't one you've dealt with, so it doesn't count. Titles are compared as the
     sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
     otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
     wanted = discover.norm_title(title)
-    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) ORDER BY id DESC",
+    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) AND left_out IS NULL ORDER BY id DESC",
                         (company.strip(),)).fetchall()
     return next((row for row in rows if discover.norm_title(row["title"]) == wanted), None)
 
@@ -117,6 +125,9 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     url = safe_url(url)
     known = tracked_by_url(conn, url)
     if known:
+        if store.get_job(conn, known["id"])["left_out"]:
+            # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
+            store.set_status(conn, known["id"], "new", "Added by you")
         return known["id"]
     text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
     source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]

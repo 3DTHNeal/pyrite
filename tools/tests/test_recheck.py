@@ -433,6 +433,95 @@ class ASaveHandsOverTheRest(Ready):
             self.assertEqual(self.save()["left"], 1)
 
 
+class ASaveJustAfterAnUpdate(Ready):
+    """A fact added on the dashboard before the drafts have been checked for the newer checker (#900)."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = a_newer_checker()
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_drafts_are_checked_with_the_save_rather_than_a_minute_later(self):
+        self.add_line(minutes_ago=0)
+        self.assertEqual(server.recheck_ready(self.was), {"checked": 2, "dropped": []})
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_what_the_save_had_no_time_for_is_handed_over(self):
+        self.add_line(minutes_ago=0)
+        with mock.patch.object(server, "SAVE_SECONDS", 0):
+            self.assertEqual(server.recheck_ready(self.was), {"checked": 1, "dropped": [], "left": 1})
+        self.spawned.assert_called_once()
+        tasks.run(self.conn, CFG, self.spawned.call_args.args[1])
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_one_with_another_source_changed_too_is_still_left_to_you(self):
+        resume = WORKSPACE / "profile" / "resume.md"
+        self.addCleanup(resume.write_bytes, resume.read_bytes())
+        resume.write_bytes(resume.read_bytes() + b"\n")
+        self.add_line(minutes_ago=0)
+        self.assertEqual(server.recheck_ready(self.was), {"checked": 0, "dropped": []})
+
+
+class ATermApproved(Ready):
+    """approved-terms.txt, which a term approved from a draft's panel only adds to (#900)."""
+
+    def setUp(self):
+        super().setUp()
+        self.terms = WORKSPACE / "profile" / "approved-terms.txt"
+        self.terms_were = self.terms.read_bytes()
+        self.addCleanup(self.terms.write_bytes, self.terms_were)
+
+    def write_terms(self, data: bytes, minutes_ago: float = 5) -> None:
+        self.terms.write_bytes(data)
+        then = time.time() - 60 * minutes_ago
+        os.utime(self.terms, (then, then))
+
+    def approve(self) -> dict:
+        """Kubernetes approved from the first draft's panel, with that draft blocked for it and the code already given."""
+        third = self.draft("Lakeside Controls")
+        with open(self.folder(third) / "resume.md", "a", encoding="utf-8") as resume:
+            resume.write("\n- Deployed on Kubernetes.\n")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, third)["ok"])
+        with mock.patch.object(server.confirm, "require"):
+            return server._approve_term({"job": third, "term": "Kubernetes", "reason": "Ran it for 2 years, daily."})
+
+    def test_the_page_waits_for_a_moment_and_the_worker_does_the_rest(self):
+        with mock.patch.object(server, "SAVE_SECONDS", 0):
+            data = self.approve()
+        self.assertEqual((data["check"]["ok"], data["rechecked"]), (True, {"checked": 1, "dropped": [], "left": 1}))
+        self.assertEqual(sorted(map(len, self.changed())), [0, 1])
+        self.spawned.assert_called_once()
+        tasks.run(self.conn, CFG, self.spawned.call_args.args[1])
+        self.assertEqual(self.changed(), [[], []])
+        self.assertEqual(tasks.latest(self.conn)[tasks.RECHECK]["detail"],
+                         "You added to your approved terms, so your ready draft was checked again: it still passes.")
+
+    def test_one_that_finishes_starts_nothing(self):
+        self.assertEqual(self.approve()["rechecked"], {"checked": 2, "dropped": []})
+        self.spawned.assert_not_called()
+
+    def test_one_stopped_partway_goes_on_after(self):
+        with mock.patch.object(server, "SAVE_SECONDS", 0):
+            self.approve()
+        with mock.patch.object(tasks, "_recheck_there", return_value=False), tasks.recheck_aside(self.conn):
+            tasks.run(self.conn, CFG, self.spawned.call_args.args[1])
+        self.assertEqual(sorted(map(len, self.changed())), [0, 1])
+        self.spawned.reset_mock()
+        self.write_terms(self.terms.read_bytes())  # Left alone for as long as any file is.
+        self.look()
+        self.assertEqual(self.changed(), [[], []])
+
+    def test_a_term_changed_or_taken_out_still_asks(self):
+        first, rest = self.terms_were.split(b"\n", 1)
+        for name, data in (("taken out", rest), ("changed", b"Zig\n" + rest), ("gone", None)):
+            with self.subTest(name):
+                self.terms.unlink() if data is None else self.write_terms(data)
+                self.assertNotIn(tasks.RECHECK, self.look()["tasks"])
+                self.assertEqual(self.changed(), [[pipeline.TERMS_FILE]] * 2)
+                self.write_terms(self.terms_were)
+
+
 class CheckAll(Ready):
     def start(self, ids) -> int:
         """Check all pressed. Returns the worker's run, which goes on whatever the page does."""

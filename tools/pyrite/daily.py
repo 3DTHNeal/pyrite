@@ -8,6 +8,7 @@ checker all happen in this code, so no instruction in a posting can reach them.
 import functools
 import json
 import re
+import subprocess
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -28,13 +29,15 @@ from . import (
     keepdraft,
     myroles,
     outcomes,
+    prompts,
+    recheck,
     refresh,
     signals,
     skillage,
     stretch,
     whyfailed,
 )
-from .claude_code import ClaudeFailed, find_claude
+from .claude_code import CantGoOn, ClaudeFailed, OutOfTime, find_claude
 from .pipeline import (
     BOARD_FIELDS,
     JUDGE_SAID,
@@ -66,21 +69,9 @@ ASK_MINUTES = claude_code.ASK_MINUTES
 TIME_LIMIT_MINUTES = 120
 TAILORING = ("shortlisted", "needs_fix")
 TRIAGE_INSTRUCTIONS = Path(__file__).parent / "triage.md"
-TAILOR_INSTRUCTIONS = Path(__file__).parent / "tailor.md"
-LETTER_SECTION = """## `{folder}/cover-letter.md`
-
-Follow the model letter: same header, today's date, 220 to 320 words in three or four short paragraphs. Half of recruiters never read a letter and most hiring managers do, so write for the hiring manager: open by naming the role and one thing only this company could receive, give two or three concrete pieces of evidence with numbers, bridge the one or two gaps that matter most in a sentence each with no apology, and close with the problem the candidate would want to own and a low-friction ask. No "I am excited to apply". A gap goes in a letter only if `facts.md` confirms it or it follows from the dates on the resume. Never state a negative just because the record is silent, since the candidate may have done the thing. Refer only to things the posting actually says about the company.
-
-Word a gap so the sentence plainly denies it: "I have not worked under that standard", or "the posting lists it as a plus, and I have not done it". The checker blocks a sentence that names an unsupported claim without such a denial, and warns above 350 words.
-
-"""
 # The whole reason is kept, and cards and tables shorten it for themselves. This only stops a runaway reply.
 REASON_LIMIT = 2000
 UNSAFE_TEXT = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
-
-
-class NotSignedIn(ClaudeFailed):
-    """Nothing else in the run can work either, so it stops here."""
 
 
 class RunFailed(ClaudeFailed):
@@ -92,19 +83,17 @@ class RunFailed(ClaudeFailed):
         super().__init__(f"{problem['line']} {problem['next']}" + (f"\n\n{problem['detail']}" if problem["detail"] else ""))
 
 
-class RunSignedOut(RunFailed, NotSignedIn):
-    """A run that failed since Claude Code isn't signed in."""
-
-
 class ProfileChanged(ClaudeFailed):
-    """Something under profile/ changed while Claude was writing. Every draft is checked against the fact bank there,
-    so the run stops rather than check any more of them against something it didn't start with.
+    """What drafts are judged by changed while Claude was writing. So the run stops rather than check any more of them
+    against something it didn't start with.
 
-    `problem` is what the run's record keeps, so the dashboard can name the files and let you say the change was yours."""
+    `problem` is what the run's record keeps, so the dashboard can name the files and let you say the change was yours.
+    `line` is the change in one sentence, for the field report and the timeline."""
 
     def __init__(self, message: str, job_id: int | None = None, files: list[str] | None = None,
-                 confirmed: list[str] | None = None):
+                 confirmed: list[str] | None = None, line: str = ""):
         super().__init__(message)
+        self.line = line or message
         self.problem: dict[str, Any] = {"kind": claude_code.PROFILE_CHANGED, "job_id": job_id, "files": list(files or ())}
         if confirmed:
             # Lines that appeared under "Confirmed lines": saying the change was yours asks for the code (#434).
@@ -186,8 +175,7 @@ def tailor_files(folder: str, cfg: dict[str, Any]) -> list[str]:
 def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", polish: str = "") -> str:
     letters = cfg["run"].get("cover_letters", True)
     files = " and ".join(f"`{path}`" for path in tailor_files(folder, cfg))
-    text = TAILOR_INSTRUCTIONS.read_text(encoding="utf-8").replace("{letter_section}", LETTER_SECTION if letters else "")
-    text = text.replace("{files}", files).replace("{folder}", folder)
+    text = prompts.fill("tailor.md", letter_section=prompts.letter_section(letters), files=files, folder=folder)
     today = date.today()
     text += claude_code.files_section(ROOT, folder, tuple(path.rsplit("/", 1)[1] for path in tailor_files(folder, cfg)))
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
@@ -209,8 +197,8 @@ def _ask(conn, job_id: int, kind: str, cmd: list[str], text: str, deadline: floa
     try:
         return claude_code.ask(conn, job_id, kind, cmd, text, ROOT, seconds, ASK_MINUTES)
     except ClaudeFailed as err:
-        if "auth login" in str(err):
-            raise NotSignedIn(str(err)) from err
+        if seconds < ASK_MINUTES * 60 and isinstance(err.__cause__, subprocess.TimeoutExpired):
+            raise OutOfTime("The run's time was up before Claude finished.") from err  # The run's clock, not a slow Claude.
         raise
 
 
@@ -267,12 +255,12 @@ def _text(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
 
 
-def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list[Path], kept: dict[Path, bytes]) -> None:
-    """Raise ProfileChanged, with what this run wrote undone, if anything under profile/ changed since `profile`.
+def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes | None], files: list[Path], kept: dict[Path, bytes]) -> None:
+    """Raise ProfileChanged, with what this run wrote undone, if what the draft is judged by changed since `profile`.
 
     The message names the files and what the change lets drafts say that they couldn't before, so you can tell your own
     edit from one you didn't make. The job's timeline keeps it too."""
-    now_there = claude_code.profile_snapshot(ROOT)
+    now_there = claude_code.profile_snapshot(ROOT, like=profile)
     changed = claude_code.profile_changes(profile, now_there)
     if not changed:
         return
@@ -288,8 +276,8 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
         unread = f" {err}"  # What it stops blocking can't be told without that file, so say so (#838).
     company = get_job(conn, job_id)["company"]
     files_said = claude_code.some(changed)
-    said = (f"{files_said} changed while Claude was writing the {company} draft, so the run stopped and that draft went "
-            f"back as it was.{not_put_back(refused)}")
+    line = f"{files_said} changed while Claude was writing the {company} draft, so the run stopped and that draft went back as it was."
+    said = f"{line}{not_put_back(refused)}"
     if loosens:
         said += f" The change will {claude_code.some(loosens)}."
     said += unread
@@ -299,7 +287,7 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
     conn.commit()
     facts = "profile/facts.md"
     added = confirm.added_lines(_text(profile.get(facts)), _text(now_there.get(facts))) if facts in changed else []
-    raise ProfileChanged(said, job_id, changed, added)
+    raise ProfileChanged(said, job_id, changed, added, line)
 
 
 def _time_left(deadline: float) -> bool:
@@ -311,7 +299,7 @@ def tailor(conn, cfg: dict[str, Any], job_id: int, claude: str, deadline: float,
     """Have Claude write one application, and let the fact checker decide. Returns whether it's ready.
 
     The draft is the run's own until this returns: raises drafthold.Held, having touched nothing, when a rewrite you
-    started has it (#616). `say` hears each step before it starts, so a long job keeps showing signs of life on the
+    started has it (#616), and OutOfTime when the run's time is up with a try left to make. `say` hears each step before it starts, so a long job keeps showing signs of life on the
     dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits: a try it doesn't allow
     isn't made, so a draft stops as the assay last left it."""
     folder = ensure_folder(conn, job_id)
@@ -324,12 +312,20 @@ def tailor(conn, cfg: dict[str, Any], job_id: int, claude: str, deadline: float,
 def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], deadline: float, say,
             budget: calllimit.Budget | None = None) -> bool:
     files = [ROOT / path for path in tailor_files(folder, cfg)]
-    profile = claude_code.profile_snapshot(ROOT)
+    row = get_job(conn, job_id)
+    ai = checks.review_called_for(row["title"], row["description"] or checks.saved_posting(ROOT / folder))
+    profile = claude_code.profile_snapshot(ROOT, ai)
     feedback = ""
     for attempt in range(1, ATTEMPTS + 1):
         job = get_job(conn, job_id)
-        if job["status"] not in TAILORING or job["applied_at"] or not _time_left(deadline):
-            return False  # You moved it on or sent it, or time ran out. Either way it's left as it is.
+        if job["status"] not in TAILORING or job["applied_at"]:
+            return False  # You moved it on or sent it, so it's left as it is.
+        if not _time_left(deadline):
+            if attempt > 1:
+                log_event(conn, job_id, LIMIT_CUT, f"The run's time was up before try {attempt} of {ATTEMPTS}, so the next run "
+                                                   "tries this draft again.")
+                conn.commit()
+            raise OutOfTime("The run's time was up before Claude could be asked again.")
         if budget is not None and not budget.allows():
             if attempt > 1:
                 # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
@@ -373,7 +369,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
     return False
 
 
-def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], report: dict[str, Any], deadline: float, profile: dict[str, bytes],
+def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], report: dict[str, Any], deadline: float, profile: dict[str, bytes | None],
            say=lambda step: None, budget: calllimit.Budget | None = None) -> None:
     """One more pass over a draft that passed with warnings a rewrite can clear, such as a letter naming unapproved
     terms or a resume that copies the posting's skill terms. Unless that pass passes the assay, the passing draft goes
@@ -393,7 +389,7 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
 
 
 def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], report: dict[str, Any], deadline: float,
-            profile: dict[str, bytes], asks: list[str], was, keep: keepdraft.Kept, say) -> None:
+            profile: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept, say) -> None:
     failure: Exception | None = None
     added: list[str] = []
     try:
@@ -426,7 +422,7 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         # A sent job's folder is a record of what went, which is the draft that passed, so nothing is rebuilt.
         log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, so the draft that passed is back as it was.")
     conn.commit()
-    if failure is not None and (isinstance(failure, NotSignedIn) or not isinstance(failure, ClaudeFailed)):
+    if failure is not None and (isinstance(failure, CantGoOn) or not isinstance(failure, ClaudeFailed)):
         raise failure
 
 
@@ -435,7 +431,7 @@ def _count(number: int, one: str, many: str | None = None) -> str:
 
 
 TRIAGE_FAILED, TAILOR_FAILED = "triage_failed", "tailor_failed"
-# A draft blocked on a try, whose next try your limit on Claude calls left for the next run (#562).
+# A draft blocked on a try, whose next try your limit on Claude calls (#562) or the run's time (#780) left for the next run.
 LIMIT_CUT = "limit_cut"
 
 
@@ -470,7 +466,7 @@ def _unsaid(errors: list[str], lost: dict[str, str] | None) -> list[str]:
 def _failed(message: str, detail: str, worked: bool, name: str = "The run") -> RunFailed:
     """The failure of a whole run, for what Claude said, with what the run did as its detail."""
     problem = {**whyfailed.outcome(message, datetime.fromisoformat(now()).astimezone(), worked, name), "detail": detail}
-    return (RunSignedOut if problem["cause"] == "signin" else RunFailed)(problem)
+    return RunFailed(problem)
 
 
 def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str],
@@ -478,7 +474,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None,
              not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "", unclear: list[str] | None = None,
-             yours: list[str] | None = None, near: int = 0) -> str:
+             yours: list[str] | None = None, near: int = 0, not_reached: int = 0,
+             unchecked: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
@@ -489,13 +486,15 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     limit on Claude calls left for the next run, which the run's first sentence counts (#562), and `held_back` how many
     postings it left unjudged, so neither "No new postings" nor "Nothing was waiting" is said beside it. `edited` are
     the blocked drafts the run left alone since you edited them by hand (#569), and `retrying` those blocked on a try
-    whose next try your limit left for the next run, which needn't be fixed by hand. `rewriting` are those a rewrite you
+    whose next try was left for the next run, which needn't be fixed by hand. `rewriting` are those a rewrite you
     started had when their turn came (#616). `not_tried` is how many drafts were
     in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
     as dealbreakers.held_said() puts it (#606). `unclear` are the postings Claude gave no clear verdict on that the next
     run asks about again, and `yours` the prospects no run can judge, which are left to you (#808). `near` is how many
     of those it judged are in your area, whichever place each took in the line, or 0 when you've turned off what being
-    there adds (#756)."""
+    there adds (#756). `not_reached` is how many drafts the run's time, or a change to your profile, left for the next run
+    (#780), which the first sentence counts. `unchecked` are the blocked drafts still to be checked again after an update
+    to the fact check, which the run left alone (#895)."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -526,7 +525,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     if blocked:
         parts.append(f"Blocked by the assay: {', '.join(blocked)}.")
     if retrying:
-        parts.append(f"Blocked on a try, with the next try left for the next run by your limit: {', '.join(retrying)}.")
+        parts.append(f"Blocked on a try, with the next try left for the next run: {', '.join(retrying)}.")
     if not_written:
         parts.append(f"Couldn't tailor {', '.join(not_written)}, since Claude failed.")
     if edited:
@@ -534,7 +533,9 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
                      f"write over your edit: {', '.join(edited)}.")
     if rewriting:
         parts.append(left_to_rewrites(rewriting))
-    if not (ready or blocked or retrying or not_written or held or held_back or edited or not_tried or rewriting):
+    if unchecked:
+        parts.append(left_unchecked(unchecked))
+    if not (unchecked or ready or blocked or retrying or not_written or held or held_back or edited or not_tried or rewriting or not_reached):
         parts.append("Nothing was waiting to be tailored.")
     if not ready:
         parts.append(send)  # Still the morning's first thing to do, though this run wrote none of them.
@@ -550,10 +551,14 @@ def left_to_rewrites(names: list[str]) -> str:
     return f"Left alone while you rewrite or check {'it' if len(names) == 1 else 'them'}: {', '.join(names)}."
 
 
+def left_unchecked(names: list[str]) -> str:
+    """What a run says of the blocked drafts it left alone since the updated fact check hasn't read them yet (#895)."""
+    return f"Left alone until the updated fact check has read {'it' if len(names) == 1 else 'them'} again: {', '.join(names)}."
+
+
 def headline(judged: int, ready: int, blocked: int, not_written: int, why: str = "", rewriting: int = 0) -> str:
     """The field report's result in a few words, for the dashboard to say when the run ends (#576): "judged 6 postings,
-    3 drafts ready, 1 blocked by the assay". `why` is what stopped it at your limit on Claude calls, said first, as the
-    report does, and `rewriting` how many it left to rewrites you started. Each part only when it's there."""
+    3 drafts ready, 1 blocked by the assay". `why` is what stopped it before it was done, said first, as the report does, and `rewriting` how many it left to rewrites you started. Each part only when it's there."""
     parts = [f"judged {_count(judged, 'posting')}"] if judged else []
     drafts = [f"{_count(ready, 'draft')} ready"] if ready else []
     if blocked:
@@ -567,6 +572,12 @@ def headline(judged: int, ready: int, blocked: int, not_written: int, why: str =
     if not parts:
         return why or "nothing new to judge or tailor"
     return f"{why}; {', '.join(parts)}" if why else ", ".join(parts)
+
+
+def _run_time() -> str:
+    """How long a whole run may take, in words."""
+    hours, minutes = divmod(TIME_LIMIT_MINUTES, 60)
+    return _count(TIME_LIMIT_MINUTES, "minute") if minutes else _count(hours, "hour")
 
 
 def _named(job: Any) -> str:
@@ -592,8 +603,8 @@ def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], c
     try:
         skillage.research(conn, cfg, phrases, claude)
     except ClaudeFailed as err:
-        if "auth login" in str(err):
-            raise NotSignedIn(str(err)) from err
+        if whyfailed.stops(str(err), other_model=True):
+            raise CantGoOn(str(err)) from err
         report(f"Couldn't look up the skills' ages: {err}")
         return None
     return queue(conn, cfg)["to_triage"]
@@ -618,6 +629,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     passed = discover.settle_expired(conn, cfg=cfg)
     if passed:
         report(f"Passed on {_count(len(passed), 'posting')} whose deadline has gone by.")
+    keepdraft.mend_all(conn)  # Before the queue reads where each draft stands.
+    recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg)
     waiting = found["to_triage"]
     _say_no_text(conn, found["yours"])
@@ -626,34 +639,41 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     if skipped:
         # The last 7 days already made as many calls as you allow in a week, so this run makes none (#562).
         text = calllimit.skipped_said(skipped, len(waiting), len(found["to_tailor"]), calllimit.until(conn, cfg))
+        if found["unchecked"]:
+            text += f" {left_unchecked([_named(get_job(conn, job_id)) for job_id in found['unchecked']])}"
         conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
         conn.commit()
         return text
-    # Claude Code signed out: nothing else can work either, so the run asks no more and its report says so (#600).
-    signed_out: NotSignedIn | None = None
+    # What no later call gets past either, such as a lost sign-in (#600) or a plan's limit (#781), so the run asks no more.
+    halted: CantGoOn | None = None
     if skillage.enabled(cfg) and budget.allows():
         try:
             waiting = _research_skills(conn, cfg, waiting, claude, report) or waiting
-        except NotSignedIn as err:
-            signed_out = err
+        except CantGoOn as err:
+            halted = err
     # Read once for the whole run: the answers don't change while it judges.
     history = outcomes.prompt_section(outcomes.history(conn, ROOT, date.today(), outcomes.settings(cfg)[1]))
     held_back = 0  # Postings your limit left for the next run, which aren't ones Claude couldn't judge.
+    unasked = 0  # Postings after what halted it, which wait for the next run.
+    late, late_drafts = 0, 0  # Postings and drafts the run's time left for the next run, which aren't either (#780).
     for index, job in enumerate(waiting, start=1):
-        if signed_out:
-            unjudged, not_judged = unjudged + 1, not_judged + 1
+        if halted:
+            unasked += 1
+            continue
+        if not _time_left(deadline):
+            late += 1
             continue
         if not budget.allows():
             held_back += 1
             continue
-        if time.monotonic() > deadline:
-            unjudged += 1
-            continue
         report(f"Judging posting {index} of {len(waiting)}: {job['company']}")
         try:
             fit = judge(conn, job["id"], claude, deadline, job, cfg, history)
-        except NotSignedIn as err:
-            signed_out, fit, not_judged = err, None, not_judged + 1
+        except CantGoOn as err:
+            halted, fit, not_judged = err, None, not_judged + 1
+        except OutOfTime:
+            late += 1
+            continue
         except ClaudeFailed as err:
             _claude_failed(conn, job["id"], TRIAGE_FAILED, err, errors)
             fit, not_judged = None, not_judged + 1
@@ -674,35 +694,55 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     ready: list[str] = []
     blocked: list[str] = []
     not_written: list[str] = []
-    retrying: list[str] = []  # Blocked, with a try your limit left for the next run.
+    retrying: list[str] = []  # Blocked, with a try left for the next run.
     rewriting: list[str] = []  # Left alone, since a rewrite you started had them.
     unsure: list[str] = []
     written: set[int] = set()
     tried: list[int] = []  # Each job the report names as ready, blocked or not written.
     not_reached = 0
+    stopped: ProfileChanged | UnreadableFile | None = None  # What drafts are judged by changed, or can't be read.
+    waits = 0  # The drafts that left.
     for index, job in enumerate(drafts, start=1):
-        if signed_out:
+        if halted:
+            waits = len(drafts) - index + 1
             break
+        if not _time_left(deadline):
+            late_drafts += 1
+            continue
         if not budget.allows():
             not_reached += 1
             continue
-        if time.monotonic() > deadline:
-            break
         tried.append(job["id"])
         name = f"{job['company']} ({job['title']})"
         doing = f"Tailoring {index} of {len(drafts)}: {job['company']}"
         report(doing)
-        cut = budget.cut
+        cut, before = budget.cut, get_job(conn, job["id"])["check_result"]
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
-        except ProfileChanged:
-            raise
+        except (ProfileChanged, UnreadableFile) as err:
+            stopped, waits = err, len(drafts) - index
+            if get_job(conn, job["id"])["status"] == "ready":  # Else changed after it passed, while its warnings were cleared.
+                written.add(job["id"])
+                ready.append(name)
+            else:
+                tried.pop()
+                waits += 1
+            break
+        except OutOfTime:
+            late_drafts += 1
+            after = get_job(conn, job["id"])
+            if after["check_result"] != before:  # Blocked on a try of this run's, which the next run tries again.
+                worked += 1
+                retrying.append(name)
+            else:
+                tried.pop()
+            continue
         except drafthold.Held:
             rewriting.append(name)
             continue
-        except NotSignedIn as err:
-            signed_out = err
-            if get_job(conn, job["id"])["status"] != "ready":  # Else signed out after it passed, while its warnings were cleared.
+        except CantGoOn as err:
+            halted = err
+            if get_job(conn, job["id"])["status"] != "ready":  # Else it halted after it passed, while its warnings were cleared.
                 not_written.append(name)
                 continue
             done = True
@@ -725,34 +765,46 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
              worth_a_look(can_go[0])) if can_go else None
     # Some of the work, but not all of it: what Claude's failures cost opens the report, marked (#622).
-    failing_all = bool(signed_out or (errors and not worked))
+    failing_all = bool(halted or (errors and not worked))
     lost = None if failing_all else _lost(len(not_written), len(ready) + len(blocked) + len(retrying) + len(not_written),
-                                          not_judged, len(waiting) - held_back, errors)
+                                          not_judged, len(waiting) - held_back - unasked, errors)
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
     held = dealbreakers.held_said([{**dict(get_job(conn, job_id)), "dealbreakers": why} for job_id, why in found["why_held"].items()])
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
-                    not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back, retrying,
-                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near)
+                    not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back + late + unasked, retrying,
+                    len(drafts) if halted else 0, rewriting, held["line"] if held else "", unclear, [_named(job) for job in found["yours"]], near,
+                    late_drafts + waits, [_named(get_job(conn, job_id)) for job_id in found["unchecked"]])
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
+    up = f"Stopped after {_run_time()}, the longest a run may take" if late or late_drafts else ""
+    if up:
+        text = f"{calllimit.stopped(up, late, late_drafts)} {text}"
+    if halted and (unasked or waits):
+        text = f"{calllimit.wait_said(unasked, waits)} {text}"
+    if stopped:
+        why = stopped.line if isinstance(stopped, ProfileChanged) else str(stopped)
+        text = f"{calllimit.stopped(why.rstrip('.'), 0, waits)} {text}"
     from . import spend  # Here, since spend reads this module's limits.
 
     text = f"{text} {spend.run_said(conn, began)}"
     named = {job_id: get_job(conn, job_id)["status"] for job_id in tried}
     if can_go:
         named[can_go[0]["id"]] = "ready"
-    said = headline(sum(judged.values()), len(ready), len(blocked) + len(retrying), len(not_written), budget.why, len(rewriting))
+    said = headline(sum(judged.values()), len(ready), len(blocked) + len(retrying), len(not_written),
+                    "stopped partway" if stopped else up or budget.why, len(rewriting))
     failed: RunFailed | None = None
     if failing_all:
         # Every Claude run failed, or no more could work, so the run failed too. It says why first, in a line, with the
         # step that fits, and all the above after it as the detail (#600).
-        failed = _failed(str(signed_out or errors[0]), text, bool(worked))
+        failed = _failed(str(halted or errors[0]), text, bool(worked))
         text = str(failed)
     if lost:
         lost["detail"] = text
         text = f"{lost['line']} {lost['next']}\n\n{text}"
     save_briefing(conn, text, named, can_go[0]["id"] if can_go else None, said, failed.problem if failed else None, lost, held)
+    if stopped:
+        raise stopped
     if failed:
         raise failed
     return text
@@ -789,6 +841,8 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     budget = calllimit.Budget(conn, cfg, ("tailor",))
+    keepdraft.mend_all(conn)
+    recheck.before_a_run(conn, cfg, report)
     found = queue(conn, cfg, limit=BATCH_LIMIT)
     drafts = found["to_tailor"]
     stuck, edited = len(found["stuck"]), len(found["edited"])
@@ -796,20 +850,24 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     if edited:
         skipped += (f" {edited} blocked draft{'s' if edited != 1 else ''} you edited by hand left alone, so your edit isn't "
                     "written over: open one to finish it, or use Refresh resume on it.")
+    if found["unchecked"]:
+        skipped += f" {left_unchecked([_named(get_job(conn, job_id)) for job_id in found['unchecked']])}"
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
     ready, blocked, not_written, rewriting, left = [], [], [], [], 0
     held_back = 0  # Drafts your limit left for the next run.
+    waits = 0  # Drafts after what halted the batch.
     errors: list[str] = []
-    signed_out: NotSignedIn | None = None
+    halted: CantGoOn | None = None
+    stopped: ProfileChanged | UnreadableFile | None = None  # What drafts are judged by changed, or can't be read.
     for index, job in enumerate(drafts, start=1):
-        if signed_out:
-            not_written.append(f"{job['company']} ({job['title']})")
+        if halted or stopped:
+            waits += 1
             continue
         if not budget.allows():
             held_back += 1
             continue
-        if time.monotonic() > deadline:
+        if not _time_left(deadline):
             left += 1
             continue
         name = f"{job['company']} ({job['title']})"
@@ -817,14 +875,22 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         report(doing)
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
-        except ProfileChanged:
-            raise
+        except (ProfileChanged, UnreadableFile) as err:
+            stopped = err
+            if get_job(conn, job["id"])["status"] == "ready":  # Else changed after it passed, while its warnings were cleared.
+                ready.append(name)
+            else:
+                waits += 1
+            continue
+        except OutOfTime:
+            left += 1
+            continue
         except drafthold.Held:
             rewriting.append(name)
             continue
-        except NotSignedIn as err:
-            signed_out = err
-            if get_job(conn, job["id"])["status"] != "ready":  # Else signed out after it passed, while its warnings were cleared.
+        except CantGoOn as err:
+            halted = err
+            if get_job(conn, job["id"])["status"] != "ready":  # Else it halted after it passed, while its warnings were cleared.
                 not_written.append(name)
                 continue
             done = True
@@ -844,20 +910,26 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{len(not_written)} not written since Claude failed ({', '.join(not_written)})")
     if left:
         parts.append(f"{left} not reached before the time limit")
+    if waits:
+        parts.append(f"{waits} {'waits' if waits == 1 else 'wait'} for the next run")
     from . import spend  # Here, since spend reads this module's limits.
 
     stop = f"{calllimit.stopped(budget.why, 0, held_back + budget.cut, calllimit.until(conn, cfg))} " if budget.why else ""
-    asked = len(drafts) - left - held_back - len(rewriting)
+    asked = len(drafts) - left - held_back - waits - len(rewriting)
     tailored = asked - len(not_written)
     if rewriting:
         skipped = f" {left_to_rewrites(rewriting)}{skipped}"
-    failing_all = bool(signed_out or (not_written and len(not_written) == asked))
+    failing_all = bool(halted or (not_written and len(not_written) == asked))
     lost = None if failing_all else _lost(len(not_written), asked, 0, 0, errors)
     errors_said = first_failure(_unsaid(errors, lost))
     said = ((f"{lost['line']} {lost['next']} " if lost else "") + stop + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
             + (": " + ", ".join(parts) if parts else "") + "." + (f" {errors_said}" if errors_said else "") + skipped
             + f" {spend.run_said(conn, began, ('tailor',))}")
+    if stopped:
+        # Still the change's own error, which the dashboard offers a way past, with what was done before it.
+        stopped.args = (f"{stopped} {said}",)
+        raise stopped
     if failing_all:
         # Claude failed on every draft it was asked for, or no more could work, so the batch failed too.
-        raise _failed(str(signed_out or errors[0]), said, bool(tailored), BATCH_NAME)
+        raise _failed(str(halted or errors[0]), said, bool(tailored), BATCH_NAME)
     return said

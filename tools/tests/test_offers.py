@@ -289,7 +289,7 @@ class Shown(unittest.TestCase):
         page = (server.STATIC / "index.html").read_text(encoding="utf-8")
         filters = set(re.findall(r'<option value="(\w+)">', re.search(r'<select id="archive-outcome".*?</select>', page, re.S).group(0)))
         self.assertEqual(labels, set(server.CLOSED_STATUSES))
-        self.assertEqual(filters, set(server.CLOSED_STATUSES))
+        self.assertEqual(filters, {*server.CLOSED_STATUSES, "left_out"})  # A reason for being passed on, which gets a filter of its own.
         self.assertEqual(icons, set(store.STATUSES))
 
 

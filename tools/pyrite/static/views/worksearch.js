@@ -129,6 +129,18 @@ function workUndated(data) {
       ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
 }
 
+// Rounds dated after the job was rejected or withdrawn, which were booked by then, so most likely never held (#766).
+function workCalledOff(data) {
+  const rounds = data.called_off || [];
+  if (!rounds.length) return null;
+  return h("div", { class: "callout", id: "work-called-off" },
+    h("p", {}, `${rounds.length === 1 ? "A round dated after its job closed isn't" : `${rounds.length} rounds dated after their jobs closed aren't`} counted. `
+      + "If one was held, take it off the job and add it again."),
+    h("ul", {}, rounds.map((round) => h("li", {},
+      h("button", { class: "linkish", type: "button", title: "Open the job this round is on", onclick: () => openJob(round.job_id) }, `Job ${round.job_id}`),
+      ` ${dayName(round.day)}: ${round.employer}${round.position ? `, ${round.position}` : ""}`))));
+}
+
 // Takes an activity off the record, with Undo at the top of the tab.
 const workTakeOff = (item, data, title) => h("button", { class: "btn small", type: "button", disabled: !data.editable, title, onclick: async () => {
   try {
@@ -453,6 +465,7 @@ function renderWorkSearch() {
     workTiles(data),
     workTwice(data),
     workUndated(data),
+    workCalledOff(data),
     workRulePanel(data),
     workLogPanel(data),
     h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),

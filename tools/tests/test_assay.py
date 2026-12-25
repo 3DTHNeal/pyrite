@@ -100,6 +100,18 @@ class FactChecker(unittest.TestCase):
         self.assertNotIn("2026", factbank.claimable(text))
         self.assertIn("- Python", factbank.claimable(text))
 
+    def test_a_bracket_in_the_jobs_own_title_is_no_placeholder(self):
+        """Some boards number an opening in its title, as "[R228]", and the letter names the title whole."""
+        title = "Staff (L6) Motion Control Engineer — Tide Gate [R228]"
+        letter = LETTER.replace("Principal Robotics Software Engineer", title)
+        self.assertIn(title, letter)
+        for draft, named, found in ((letter, title, []), (letter, "Motion Control Engineer", ["'[R228]'"]),
+                                    (letter + "\nI led [X] of them.\n", title, ["'[X]'"]),
+                                    (letter.replace(title, "[Job title]"), "[Job title]", ["'[Job title]'"])):
+            with self.subTest(named=named, found=found):
+                errors, _ = checks.check_text(draft, "letter", CFG, SOURCES, "Acme Robotics", named)
+                self.assertEqual([e.partition(": ")[2] for e in errors if "unfilled placeholder" in e], found)
+
     def test_a_placeholder_is_named_once_not_again_as_a_term(self):
         errors = resume_errors(RESUME + "\n- Led a [X] migration.\n")
         self.assertTrue(any("unfilled placeholder: '[X]'" in e for e in errors), errors)

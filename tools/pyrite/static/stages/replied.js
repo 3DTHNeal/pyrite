@@ -97,7 +97,7 @@ function repliedThread(detail) {
       pending = pending.filter((entry) => !entry.dropped);
     } else if (event.kind === "reached_out") {
       entries.push({ ts: event.ts, them: false, wrote: event.detail || "" });
-    } else if (REPLIED_SETTLES.has(event.kind)) {
+    } else if (REPLIED_SETTLES.has(event.kind) && !event.settles_nothing) {
       const afterMail = pending.length > 0;
       pending = [];
       if (event.kind === "applied") entries.push({ ts: event.ts, them: false, applied: true, note: event.detail || "" });
@@ -165,7 +165,9 @@ function repliedNewMail(ctx, job) {
       h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null,
     h("p", { class: "muted" }, `An automatic match on the sender and company, which changes nothing by itself.${more}`),
     h("div", { class: "row" },
-      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")] : null,
+      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")]
+        : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", note: "" }, {
+          cls: "btn small primary", done: `Logged the reply from ${job.company}.` }), repliedRejected(job, "Log the rejection", "btn small")] : null,
       stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
         done: `Dismissed. The mail stays in ${job.company}'s timeline.` })));
 }
@@ -329,12 +331,12 @@ function repliedPrep(ctx, job, detail) {
 // ---- What happened, and reaching out ----
 
 const repliedEncouraged = (job, cls) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" }, {
-  cls, undo: true, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
-  done: `Logged the rejection. ${job.company} is under Interested in you on Companies.` });
+  cls, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
+  done: `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` });
 
 const repliedRejected = (job, label, cls) => stageAct(job, label, { action: "heard_back", kind: "rejected", note: "" }, {
   cls, ask: `Log that ${job.company} turned you down?\n\nIt moves to Closed, and still counts as hearing back.`,
-  done: `${job.company} moved to Closed as rejected.` });
+  done: `${stageNamed(job)} moved to Closed as rejected.` });
 
 function repliedFoot(ctx, job) {
   const heard = (kind) => ({ action: "heard_back", kind, note: "" });
@@ -343,13 +345,13 @@ function repliedFoot(ctx, job) {
     h("div", { class: "row replied-moves", role: "group", "aria-label": `What happened with ${job.company}` },
       h("span", { class: "replied-label", "aria-hidden": "true" }, "What happened"),
       stageAct(job, "Interview", heard("interview"), { cls: "btn primary", title: "An interview is set. Moves it to Interviewing, next step and all.",
-        undo: true, done: `${job.company} moved to Interviewing.` }),
-      stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${job.company} moved to Offer.` }),
+        done: `${stageNamed(job)} moved to Interviewing.` }),
+      stageAct(job, "Offer", heard("offer"), { title: "They made an offer. Moves it to Offer.", done: `${stageNamed(job)} moved to Offer.` }),
       repliedRejected(job, "Rejected", "btn"),
       repliedEncouraged(job, "btn"),
       stageAct(job, "Withdraw", { action: "status", status: "withdrawn", note: "" }, {
         ask: `Withdraw from ${job.company}: ${job.title}?\n\nIt moves to Closed. Pyrite doesn't write to anyone, so tell them yourself.`,
-        done: `${job.company} moved to Closed as withdrawn.` })),
+        done: `${stageNamed(job)} moved to Closed as withdrawn.` })),
     // The form takes this button's place while it's open, and Cancel brings it back.
     writing ? null : h("button", { class: "btn small replied-write", type: "button",
       title: "Note a message you sent them, such as your answer to this reply",

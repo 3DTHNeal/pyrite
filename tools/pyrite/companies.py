@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import store
+from . import interviews, store
 from .outcomes import company_key
 
 # What each kind of sign says, as a sentence whose subject is the employer.
@@ -229,16 +229,14 @@ def _names(jobs: list[dict[str, Any]], given: str) -> list[str]:
 
 
 def _touched(conn) -> tuple[set[int], dict[int, str]]:
-    """The jobs with an interview round, and the last day each job had one, or you logged reaching out."""
+    """The jobs with an interview, held or booked, and the last day each job had one, or you logged reaching out."""
     days: dict[int, str] = {row[0]: store.local_day(row[1]).isoformat() for row in conn.execute(
         "SELECT job_id, MAX(ts) FROM events WHERE kind = ? GROUP BY job_id", (store.REACHED_OUT,))}
-    booked = set()
     today = datetime.now().astimezone().date().isoformat()
     for job_id, at in conn.execute("SELECT job_id, at FROM rounds"):
-        booked.add(job_id)
         if at[:10] <= today:
             days[job_id] = max(days.get(job_id, ""), at[:10])
-    return booked, days
+    return interviews.interviewed(conn, booked=True), days
 
 
 def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]], touched: dict[int, str]) -> str:
@@ -252,7 +250,7 @@ def _last(jobs: list[dict[str, Any]], signs: list[dict[str, Any]], touched: dict
 
 
 def _one(key: str, jobs: list[dict[str, Any]], word: dict[str, Any] | None, touched: tuple[set[int], dict[int, str]]) -> dict[str, Any]:
-    booked, days = touched
+    talked, days = touched
     name, *also = _names(jobs, (word or {}).get("name", ""))
     word = word or {"name": "", "you": None, "signs": []}
     sent = [job for job in jobs if job["applied_at"]]
@@ -261,7 +259,7 @@ def _one(key: str, jobs: list[dict[str, Any]], word: dict[str, Any] | None, touc
         "key": key, "name": name, "also": also, "jobs": len(jobs), "sent": len(sent),
         "in_play": sum(job["status"] in WAITING for job in jobs), "new": len(new),
         "unseen": sum(not job.get("seen") for job in new),
-        "interviews": sum(bool(job["interview_at"]) or job["id"] in booked for job in sent),
+        "interviews": sum(job["id"] in talked for job in sent),
         "signs": word["signs"], "they_want": bool(word["signs"]),
         "lately": any(_lately(date.fromisoformat(sign["day"]), datetime.now().astimezone().date()) for sign in word["signs"]),
         # `often` is what the count alone says, so the page knows whether unticking needs a no on record.

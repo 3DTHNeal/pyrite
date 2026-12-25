@@ -183,7 +183,7 @@ profileStep("my_roles", {
         // Drawn on whichever card is on the page now: a save meanwhile draws the section again.
         const box = document.querySelector(".my-roles");
         if (box && box.drawAsked) box.drawAsked(asked);
-        if (!box || !box.getClientRects().length) toast(asked.error ? `My roles got no picks for ${asked.name.trim()}: ${asked.error}` : `My roles has Claude's picks for ${asked.name.trim()}.`);
+        if (!box || !box.getClientRects().length) toastInTurn(asked.error ? `My roles got no picks for ${asked.name.trim()}: ${asked.error}` : `My roles has Claude's picks for ${asked.name.trim()}.`);
       } }, "Suggest picks");
 
       const redraw = () => {

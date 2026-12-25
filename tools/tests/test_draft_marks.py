@@ -211,7 +211,7 @@ class WholeReason(Browser):
     def setUp(self):
         super().setUp()
         self.quill, self.halcyon = self.job("Quill Robotics", RESUME), self.job("Halcyon Instruments", RESUME)
-        for job, score, place in ((self.quill, 70, "Sunnydale"), (self.halcyon, 75, "")):
+        for job, score, place in ((self.quill, 70, "Sunnydale | Madison, WI"), (self.halcyon, 75, "")):
             self.conn.execute("UPDATE jobs SET fit = 'strong', score = ?, location = ?, fit_reason = ? WHERE id = ?",
                               (score, place, "Motor-control firmware and test automation are the core of both the job and the "
                                              "record, down to the same field bus and the same bench.", job))

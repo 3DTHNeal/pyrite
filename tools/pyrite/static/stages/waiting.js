@@ -7,8 +7,8 @@
 // follow-up, reads at a glance down the page.
 //
 // The thresholds behind it (follow_up_days, quiet_days, ghost_after_down_days) live in search.toml and the state
-// doesn't carry them, so the page goes by what each job says: its next step's date, and the server's quiet and
-// follow_up_due flags.
+// doesn't carry them, so the page goes by what each job says: its next step's date, and the server's
+// word for why it needs you, `chase`, which To do and the counts go by too.
 
 // Why an application needs you, in the to-do list's order: a possible reply, a follow-up that's due, a posting that came
 // down, one gone quiet, then a note to send in the first days. Each has its tag, its tone, how the heading's line counts
@@ -28,13 +28,13 @@ const WAITING_KINDS = {
 
 // What each status button sends, and what the toast says once it has gone through.
 const WAITING_OUTCOMES = {
-  reply: { label: "Got a reply", body: { action: "heard_back", kind: "reply" }, done: (job) => `Logged a reply from ${job.company}. It's under Replied now.` },
-  interview: { label: "Interview", body: { action: "heard_back", kind: "interview" }, done: (job) => `${job.company} is under Interviewing now.` },
-  rejected: { label: "Rejected", body: { action: "heard_back", kind: "rejected" }, done: (job) => `Logged the rejection from ${job.company}. It's under Closed now.` },
+  reply: { label: "Got a reply", body: { action: "heard_back", kind: "reply" }, done: (job) => `Logged a reply from ${stageNamed(job)}. It's under Replied now.` },
+  interview: { label: "Interview", body: { action: "heard_back", kind: "interview" }, done: (job) => `${stageNamed(job)} is under Interviewing now.` },
+  rejected: { label: "Rejected", body: { action: "heard_back", kind: "rejected" }, done: (job) => `Logged the rejection from ${stageNamed(job)}. It's under Closed now.` },
   encouraged: { label: ENCOURAGED_LABEL, title: ENCOURAGED_MEANS, body: { action: "heard_back", kind: "rejected", encouraged: true },
-    done: (job) => `Logged the rejection. ${job.company} is under Interested in you on Companies.` },
-  ghosted: { label: "Ghosted", body: { action: "status", status: "ghosted" }, done: (job) => `Marked ${job.company} ghosted. Reopen it from Closed if they get in touch.` },
-  withdrawn: { label: "Withdraw", body: { action: "status", status: "withdrawn" }, done: (job) => `Withdrew from ${job.company}. It's under Closed now.` },
+    done: (job) => `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` },
+  ghosted: { label: "Ghosted", body: { action: "status", status: "ghosted" }, done: (job) => `Marked ${stageNamed(job)} ghosted. Reopen it from Closed if they get in touch.` },
+  withdrawn: { label: "Withdraw", body: { action: "status", status: "withdrawn" }, done: (job) => `Withdrew from ${stageNamed(job)}. It's under Closed now.` },
 };
 
 // The shortest and longest the bars' scale goes, in days. Two weeks fits a first week's follow-up with room to see it
@@ -49,7 +49,7 @@ stagePage("waiting", {
       .map(([kind, jobs]) => `${jobs.length} ${WAITING_KINDS[kind].count[jobs.length === 1 ? 0 : 1]}`);
     const needs = Object.values(groups).reduce((sum, jobs) => sum + jobs.length, 0);
     if (needs) return `Out of your hands. ${needs} ${needs === 1 ? "needs" : "need"} you now: ${listed(parts)}.`;
-    const next = ctx.jobs.filter((j) => j.next_action_date).sort((a, b) => a.next_action_date.localeCompare(b.next_action_date))[0];
+    const next = ctx.jobs.filter((j) => j.next_action_date >= localToday()).sort((a, b) => a.next_action_date.localeCompare(b.next_action_date))[0];
     if (!next) return "Out of your hands. Nothing needs you now.";
     return `Out of your hands. Nothing needs you until ${dayName(next.next_action_date)}, when ${next.company} is due ${next.next_action === "Follow up" ? "a follow-up" : "its next step"}.`;
   },
@@ -66,7 +66,7 @@ stagePage("waiting", {
   },
   empty: "Nothing is waiting to hear back. A job comes here when you click I applied on it under Ready to send.",
   render(ctx) {
-    const { groups, rest, reachOn } = waitingSplit(ctx);
+    const { groups, rest } = waitingSplit(ctx);
     const scale = waitingScale(ctx.jobs);
     const needs = Object.entries(groups).filter(([, jobs]) => jobs.length);
     const median = ctx.state.stats && ctx.state.stats.median_days_to_reply;
@@ -75,43 +75,25 @@ stagePage("waiting", {
       h("div", { class: "waiting-meta" }, waitingMailLine(ctx.state), waitingLegend()),
       needs.length ? stageSection("Needs you", "Most urgent first, and the oldest first within each.",
         waitingTable(scale, needs.flatMap(([kind, jobs]) => [waitingGroupHead(kind, jobs.length),
-          ...jobs.map((job) => waitingRow(ctx, job, scale, kind, reachOn))]))) : null,
+          ...jobs.map((job) => waitingRow(ctx, job, scale, kind))]))) : null,
       rest.length ? stageSection(needs.length ? "Still waiting" : "Waiting",
         `Nothing to do on these until their next step comes, oldest first.${replies}`,
-        waitingTable(scale, rest.map((job) => waitingRow(ctx, job, scale, "", reachOn)))) : null);
+        waitingTable(scale, rest.map((job) => waitingRow(ctx, job, scale, "")))) : null);
   },
 });
 
 // ---- Sorting them out ----
 
-// A sent application whose posting came down and that you haven't updated since: no reply, decision or next step of
-// your own. The daily pan marks these ghosted after a while, as discover.waiting_on_gone has it.
-const waitingGone = (job) => Boolean(job.posting_closed_at) && ["", "Follow up"].includes(job.next_action || "");
-
-// Why a job needs you, apart from mail: the same order the to-do list goes by, so each job is in one group only. ""
-// when it's simply waiting. `reachOn` says whether the to-do list reminds you to reach out at all.
-function waitingState(job, reachOn) {
-  if (waitingGone(job)) return "down";
-  if (job.quiet) return "quiet";
-  if (job.follow_up_due) return "due";
-  const days = job.days_since_applied;
-  if (reachOn && !job.reached_out && days >= 1 && days <= 3) return "reach";
-  return "";
-}
-
 // The jobs that need you, by why, and the rest, each oldest first. A possible reply comes first whatever else is true.
 function waitingSplit(ctx) {
-  // `reach_out = false` in search.toml turns the reminder off, and the state says so only by leaving its item off the
-  // to-do list. An application in its first days always makes one otherwise.
-  const reachOn = (ctx.state.orders || []).some((o) => o.kind === "Reach out");
   const groups = Object.fromEntries(Object.keys(WAITING_KINDS).map((kind) => [kind, []]));
   const rest = [];
   const oldest = [...ctx.jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || ""));
   for (const job of oldest) {
-    const kind = job.possible_reply ? "reply" : waitingState(job, reachOn);
+    const kind = job.possible_reply ? "reply" : job.chase;
     (kind ? groups[kind] : rest).push(job);
   }
-  return { groups, rest, reachOn };
+  return { groups, rest };
 }
 
 // ---- Time ----
@@ -139,7 +121,7 @@ function waitingStrip(job, scale) {
   const parts = [h("span", { class: "waiting-bar", style: `width: ${at(out)}%` })];
   const step = waitingStepDay(job);
   if (step !== null) {
-    if (job.follow_up_due) {
+    if (job.step_due) {
       const from = Math.min(step, out);
       parts.push(h("span", { class: "waiting-over", style: `left: ${at(from)}%; width: ${at(out) - at(from)}%` }));
     }
@@ -164,11 +146,13 @@ function waitingMailLine(state) {
     return h("p", { class: "waiting-mail-line" }, "Pyrite isn't reading your mail, so log each reply with the buttons here. ",
       h("button", { class: "linkish", type: "button", onclick: () => showTab("settings/mail") }, "Set up mail"));
   }
+  const read = mail.map((source) => source.last_ok).filter(Boolean).sort().at(-1);
   if (mail.some((source) => source.last_error)) {
-    return h("p", { class: "waiting-mail-line bad" }, "Mail couldn't be read on the last check, so a reply may be waiting that isn't shown here. ",
+    return h("p", { class: "waiting-mail-line bad" },
+      read ? `The last mail check failed. Mail was last read ${ago(read)}, so a newer reply may be missing here. `
+        : "The last mail check failed, and no mail has been read yet. ",
       h("button", { class: "linkish", type: "button", onclick: () => showTab("sources") }, "Open Sources"));
   }
-  const read = mail.map((source) => source.last_ok).filter(Boolean).sort().at(-1);
   return h("p", { class: "waiting-mail-line" }, read
     ? `Mail read ${ago(read)}. Mail that looks like a reply shows here.`
     : "Mail hasn't been read yet. Mail that looks like a reply will show here.");
@@ -213,7 +197,7 @@ function waitingNext(job) {
       h("span", { class: "waiting-next-when" }, "No date"));
   }
   const what = job.next_action === "Follow up" || !job.next_action ? "Follow up" : job.next_action;
-  return h("span", { class: `waiting-next${job.follow_up_due ? " due" : ""}`, title: what },
+  return h("span", { class: `waiting-next${job.step_due ? " due" : ""}`, title: what },
     h("span", { class: "waiting-next-what" }, what),
     h("span", { class: "waiting-next-when" }, `${shortDate(job.next_action_date)}, ${dueText(job.next_action_date)}`));
 }
@@ -253,7 +237,7 @@ function waitingToggle(ctx, job, name, label, part, cls = "btn small") {
 }
 
 const waitingOutcome = (job, key, cls = "btn small") => stageAct(job, WAITING_OUTCOMES[key].label, WAITING_OUTCOMES[key].body,
-  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null, undo: ["interview", "encouraged"].includes(key),
+  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null,
     askNote: key === "encouraged" ? encouragedAsk(job) : "" });
 
 // Logs a note sent today, as Reached out in the job's panel does, but in one click. While the reminder is the automatic
@@ -311,11 +295,11 @@ function waitingStepFor(ctx, job, kind) {
     }
     case "due":
       // A next step you wrote yourself: it's yours to do, then to change.
-      if (job.next_action && job.next_action !== "Follow up") {
+      if (job.next_action && job.next_action !== "Follow up" && !job.round_step) {
         return { says: [h("p", { class: "waiting-says" }, `Your next step: ${job.next_action}`)], buttons: [step("Change next step")], folds };
       }
       return { buttons: [waitingReached(job, "I followed up", "Followed up.",
-        `Logged your follow-up to ${job.company}. The next reminder counts from today.`, "btn small primary")] };
+        `Logged your follow-up to ${stageNamed(job)}. The next reminder counts from today.`, "btn small primary")] };
     case "down": {
       // The server's words say when it will count as ghosted, from ghost_after_down_days, which the state doesn't carry.
       const order = (ctx.state.orders || []).find((o) => o.kind === "Posting down" && o.job_id === job.id);
@@ -338,8 +322,7 @@ function waitingStepFor(ctx, job, kind) {
 
 // One application: what it is and when it went, its bar, its next step, and Update status, which opens every status
 // button. A job that needs you also says why and has the step it needs under it.
-function waitingRow(ctx, job, scale, kind, reachOn) {
-  const state = waitingState(job, reachOn);
+function waitingRow(ctx, job, scale, kind) {
   const { says, buttons, covers, folds } = waitingStep(ctx, job, kind);
   const outcomes = Object.keys(WAITING_OUTCOMES).filter((key) => !covers.includes(key)).map((key) => waitingOutcome(job, key));
   const statusPart = h("div", { class: "row waiting-status" }, outcomes);
@@ -348,7 +331,7 @@ function waitingRow(ctx, job, scale, kind, reachOn) {
     h("div", { class: "waiting-line" },
       h("div", { class: "waiting-who" },
         stageOpen(job, { class: "waiting-open" }, h("span", { class: "waiting-co" }, job.company), " ", h("span", { class: "waiting-ti" }, job.title)),
-        h("span", { class: "waiting-sub" }, h("span", {}, `Applied ${shortDate(job.applied_at)}`), waitingPills(job, kind, state))),
+        h("span", { class: "waiting-sub" }, h("span", {}, `Applied ${shortDate(job.applied_at)}`), waitingPills(job, kind, job.chase))),
       h("div", { class: "waiting-time", title: `Applied ${dayName(job.applied_at)}` },
         waitingStrip(job, scale), h("span", { class: "waiting-age" }, waitingAge(job.days_since_applied))),
       waitingNext(job),

@@ -257,8 +257,68 @@ class InterviewRounds(Base):
         job = self.interviewing()
         kept = interviews.add_round(self.conn, job, {"at": "2026-11-05", "kind": "phone_screen"})
         interviews.add_round(self.conn, job, {"at": "2026-11-16", "kind": "onsite"})
-        self.conn.execute("UPDATE jobs SET status = 'withdrawn', closed_out_at = ? WHERE id = ?", (local_noon("2026-11-10"), job))
+        self.conn.execute("UPDATE rounds SET created_at = ?", (local_noon("2026-11-04"),))
+        self.close(job, "withdrawn")
         self.assertEqual(self.interviews(), [(f"round-{kept}", "interview", date(2026, 11, 5))])
+
+    def close(self, job, status, on="2026-11-10"):
+        self.conn.execute("UPDATE jobs SET status = ?, closed_out_at = ? WHERE id = ?", (status, local_noon(on), job))
+
+    def test_an_earlier_application_added_with_its_outcome_keeps_its_rounds(self):
+        # #766: its closing is stamped with the day it was sent, the only one known, so every round looked too late.
+        for outcome in ("rejected", "withdrawn", "ghosted"):
+            with self.subTest(outcome):
+                job = self.add(company=outcome, source_id=outcome)
+                tracking.readd_applied(self.conn, job, "2026-11-02", outcome)
+                number = interviews.add_round(self.conn, job, {"at": "2026-11-12", "kind": "phone_screen"})
+                self.assertIn((f"round-{number}", "interview", date(2026, 11, 12)), self.interviews())
+                self.assertEqual(worksearch.called_off(self.conn, None, THURSDAY), [])
+
+    def test_a_withdrawn_application_added_again_as_rejected_keeps_its_interview(self):
+        job = self.interviewing()
+        number = interviews.add_round(self.conn, job, {"at": "2026-11-05", "kind": "phone_screen"})
+        self.conn.execute("UPDATE rounds SET created_at = ?", (local_noon("2026-11-04"),))
+        self.close(job, "withdrawn")
+        self.assertEqual(tracking.readd_applied(self.conn, job, "", "rejected"), "moved")
+        self.assertEqual(self.interviews(), [(f"round-{number}", "interview", date(2026, 11, 5))])
+
+    def test_which_rounds_after_a_closing_day_count(self):
+        booked, since = local_noon("2026-11-04"), local_noon("2026-11-17")
+        for status, added, counts in (("rejected", booked, False), ("withdrawn", booked, False), ("rejected", since, True),
+                                      ("withdrawn", since, True), ("ghosted", booked, True), ("closed", booked, True)):
+            with self.subTest(status=status, added=added):
+                self.conn.execute("DELETE FROM rounds")
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                job = self.interviewing()
+                interviews.add_round(self.conn, job, {"at": "2026-11-16", "kind": "onsite"})
+                self.conn.execute("UPDATE rounds SET created_at = ?", (added,))
+                self.close(job, status)
+                self.assertEqual(len(self.interviews()), int(counts))
+                named = worksearch.view(self.conn, config(), THURSDAY)["called_off"]
+                self.assertEqual([(row["job_id"], row["day"]) for row in named], [] if counts else [(job, "2026-11-16")])
+
+    def test_a_round_left_out_is_named_and_counts_once_its_added_again(self):
+        job = self.interviewing()
+        first = interviews.add_round(self.conn, job, {"at": "2026-11-16", "kind": "onsite"})
+        ahead = interviews.add_round(self.conn, job, {"at": "2026-11-25", "kind": "onsite"})
+        self.conn.execute("UPDATE rounds SET created_at = ?", (local_noon("2026-11-04"),))
+        self.close(job, "rejected")
+        named = worksearch.view(self.conn, config(), THURSDAY)["called_off"]
+        self.assertEqual([row["day"] for row in named], ["2026-11-16"], "one whose day hasn't come isn't missing")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli._print_called_off(named)
+        self.assertIn("Nov 16", out.getvalue())
+        # One logged by hand that day is the interview.
+        logged = worksearch.add(self.conn, {"day": "2026-11-16", "kind": "interview", "employer": "Initech"}, today=THURSDAY)
+        self.assertEqual(worksearch.called_off(self.conn, None, THURSDAY), [])
+        worksearch.remove(self.conn, logged["id"])
+        interviews.delete_round(self.conn, job, first)
+        interviews.delete_round(self.conn, job, ahead)
+        again = interviews.add_round(self.conn, job, {"at": "2026-11-16", "kind": "onsite"})
+        self.assertEqual(self.interviews(), [(f"round-{again}", "interview", date(2026, 11, 16))])
+        self.assertEqual(worksearch.called_off(self.conn, None, THURSDAY), [])
 
     def test_an_interview_you_logged_by_hand_is_not_counted_twice(self):
         job = self.interviewing()
@@ -1091,6 +1151,33 @@ class TwiceOnThePage(Panel):
         self.assertIn("If you applied once, take one off.", said)
         for job in ids:
             self.assertIn(f"Job {job} ", said)
+
+
+class CalledOffOnThePage(Panel):
+    """The tab names a round it doesn't count, and Closed doesn't show a day it doesn't know (#766)."""
+
+    def test_both_are_said(self):
+        ago = lambda days: local_noon(date.today() - timedelta(days=days))
+        job = self.add(source_id="off", company="Brightwater Motion", title="Controls Lead", status="rejected", applied_at=ago(20), closed_out_at=ago(3))
+        interviews.add_round(self.conn, job, {"at": (date.today() - timedelta(days=1)).isoformat(), "kind": "onsite"})
+        self.conn.execute("UPDATE rounds SET created_at = ?", (ago(5),))
+        added = self.add(source_id="old", company="Initech", title="Firmware Lead")
+        tracking.readd_applied(self.conn, added, (date.today() - timedelta(days=40)).isoformat(), "rejected")
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            page.evaluate("() => { closeDrawer(); showTab('worksearch'); }")
+            page.wait_for_selector("#work-called-off")
+            said, fits = page.inner_text("#work-called-off"), page.evaluate("document.body.scrollWidth <= innerWidth")
+            page.evaluate("() => showTab('archive')")
+            page.wait_for_selector(f"#archive tr[data-id='{added}']")
+            return said, fits, [page.inner_text(f"#archive tr[data-id='{number}'] td:nth-child(5)") for number in (job, added)]
+        said, fits, closed = self.panel(look, "Overview", width=390)
+        self.assertTrue(fits)
+        self.assertIn("take it off the job and add it again", said)
+        self.assertIn(f"Job {job} ", said)
+        self.assertNotEqual(closed[0], "Not known")
+        self.assertEqual(closed[1], "Not known")
 
 
 class AfterAChange(unittest.TestCase):

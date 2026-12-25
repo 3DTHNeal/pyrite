@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, myroles, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, myroles, prompts, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import built_now, differs, document_names, finish_job, judge_put_back, not_put_back, polish_undone, put_back, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -61,8 +61,6 @@ TIME_LIMIT_MINUTES = 20
 # it: once for the last rewrite, and once more to put the passing one back after a failed polish, each up to five
 # minutes. Only past all of that has a run died.
 STALE_MINUTES = TIME_LIMIT_MINUTES + 15
-HERE = Path(__file__).parent
-INSTRUCTIONS = HERE / KINDS[RESUME_KIND].instructions
 # Draft again follows the daily run's own instructions, less what's about tools this run doesn't have. Each sentence
 # here must be in tailor.md, which a test checks, so a change there can't quietly leave a run told to use tools.
 TOOL_SENTENCES = (
@@ -273,6 +271,8 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     folder = ROOT / job["app_folder"] if job["app_folder"] else None
     drafted = bool(folder and (folder / DRAFT).exists())
     if not job["applied_at"]:  # Nothing was sent, so the reason is where the job is, and what to press (#500).
+        if job["left_out"]:
+            return "Your filters left this job out. Use Undo pass first."
         if job["status"] == "passed":
             return "You passed on this job. Use Undo pass or Reopen first."
         if job["status"] not in store.ACTIVE:
@@ -294,6 +294,7 @@ def begin(conn, job_id: int, which: str = RESUME_KIND, ask: str = "") -> None:
     if which not in KINDS:
         raise ValueError(f"Unknown kind of rewrite {which!r}.")
     ask = clean_ask(ask)
+    keepdraft.mend(conn, job_id)  # Now, or the line saying an earlier one was killed would come after this one's start and read as this one's (#898).
     claude_code.claim(conn, job_id, lambda c, job: refusal(c, job, which), KINDS[which].started, f"{ASKED}{ask}" if ask else "")
 
 
@@ -331,14 +332,11 @@ def changes(which: str, cfg: dict[str, Any] | None) -> tuple[str, ...]:
 
 
 def _again_text(folder: str, cfg: dict[str, Any] | None) -> str:
-    from .daily import LETTER_SECTION  # The daily run imports this module's neighbours, so this waits until needed.
-
-    text = (HERE / "tailor.md").read_text(encoding="utf-8")
+    text = prompts.template("tailor.md")
     for sentence in TOOL_SENTENCES:
         text = text.replace(sentence, "")
     files = " and ".join(f"`{folder}/{name}`" for name in wanted(AGAIN_KIND, cfg))
-    text = text.replace("{letter_section}", LETTER_SECTION if letters_on(cfg) else "").replace("{files}", files)
-    return AGAIN_OPENING + text.replace("{folder}", folder)
+    return AGAIN_OPENING + prompts.fill("tailor.md", text, letter_section=prompts.letter_section(letters_on(cfg)), files=files, folder=folder)
 
 
 def _your_line(ask: str) -> str:
@@ -361,7 +359,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str 
         today = date.today()
         text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     else:
-        text = (HERE / kind.instructions).read_text(encoding="utf-8").replace("{folder}", folder)
+        text = prompts.fill(kind.instructions, folder=folder)
         given = (DRAFT, LETTER, NOTES) if which == LETTER_KIND else (DRAFT, NOTES)
         text += claude_code.files_section(ROOT, folder, given)
         today = date.today()

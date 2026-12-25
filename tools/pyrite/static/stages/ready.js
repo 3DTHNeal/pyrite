@@ -1,7 +1,8 @@
 "use strict";
 // Ready to send: drafts that passed the assay. Nothing in Pyrite submits an application, so this page is a desk for
 // doing it yourself on each employer's own site, one at a time. A list down the left has every draft at the stage, and
-// clicking one puts it on the desk. The desk starts with the draft to send next, says why it leads, and has everything
+// clicking one puts it on the desk. The desk starts with the draft to send next, says why it leads, keeps it while the
+// page refreshes, whatever becomes of the order, and has everything
 // it needs in the order you'd use it: what to settle first, the posting, the files in the format that site takes, the
 // checklist, then I applied. The list numbers the drafts that can go in the order to send them, with whatever would
 // stop or slow each one. Drafts that can't go as they are, because their files changed after the assay passed them or
@@ -28,7 +29,7 @@ function readyGroups(jobs) {
 // In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
 // "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
 // them, so a deadline is never lost behind a better fit. Then postings that look live before those that may not be open, then
-// strong fits before good before stretch, then priority.
+// strong fits before good before stretch, then priority. One whose place is closed to you goes after them all.
 const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
 const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 
@@ -37,7 +38,8 @@ const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 function readyLineNote() {
   const days = state && state.run ? state.run.decide_days : null;
   const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
-  return `Closing ${within} first, then postings that look live, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
+  const last = state && state.jobs.some((job) => job.send_place && job.out_of_reach) ? " Any closed to where you live go last." : "";
+  return `Closing ${within} first, then postings that look live, then strong fits before good and stretch, then by priority.${last} Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
@@ -103,7 +105,7 @@ function readyHolds(job) {
 // you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...historyPills(job), ...rest].filter(Boolean);
+  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.
@@ -168,7 +170,7 @@ function readyOverlap(job) {
 function readyHead(job) {
   return h("header", { class: "ready-desk-head" },
     h("div", { class: "ready-desk-title" },
-      h("h4", {}, h("span", { class: "ready-desk-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
+      h("h4", { tabindex: "-1" }, h("span", { class: "ready-desk-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
         h("span", { class: "ready-desk-ti" }, job.title)),
       h("button", { class: "btn small", type: "button", title: "The notes, the posting's text and the timeline, at the side",
         onclick: () => openJob(job.id, stageOrder().length ? stageOrder() : [job.id]) }, "Open job panel")),
@@ -180,7 +182,7 @@ function readyHead(job) {
       // At the limit it's under Before you apply. Below it, it's worth knowing, as a card says.
       job.applied_here && !job.over_limit
         ? h("span", { title: `Applications already sent to ${job.company}. ${sentLimit(job)}` }, `${job.applied_here} sent here before`) : null),
-    h("div", { class: "signals" }, deadlinePill(job),
+    h("div", { class: "signals" }, deadlinePill(job), outsidePills(job),
       job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }
@@ -211,7 +213,7 @@ function readyDesk(ctx, job) {
 
   // The brass button is always the next thing to do: Open posting until you have, then I applied.
   const postingOpened = opened.has(job.url);
-  const applied = stageApplied(job, postingOpened ? "btn primary" : "btn");
+  const applied = stageApplied(job, postingOpened ? "btn primary" : "btn", () => readyNext(ctx, job));
   const openPosting = href ? h("a", { class: `btn${postingOpened ? "" : " primary"}`, href, target: "_blank", rel: "noopener noreferrer",
     onclick: () => {
       opened.add(job.url);
@@ -266,7 +268,7 @@ function readyDesk(ctx, job) {
 
   const recordStep = readyStep(4, "Submit it there, then record it", false,
     h("p", {}, "Once you've clicked Submit on their site. I applied keeps a read-only copy of what was sent, freezes the folder and sets a follow-up reminder."),
-    h("div", { class: "row" }, applied, stageTriage(job, "pass", "Pass")));
+    h("div", { class: "row" }, applied, readyPass(ctx, job)));
 
   return readyCard(job, readyStops(job), h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep));
 }
@@ -298,7 +300,7 @@ function readyCheckButton(ids, label, cls = "btn small") {
 // in line only once it's checked again.
 // A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
 // the drafts, so it says what will (#364).
-function readyRecheckDesk(job) {
+function readyRecheckDesk(ctx, job) {
   const stale = readyStale(job);
   const said = stale.length
     ? `${stale.join(", and ")}, not as Name and contact has it now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
@@ -309,30 +311,94 @@ function readyRecheckDesk(job) {
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${job.changed_said} That pass no longer covers what you'd send. ${said}`),
-    h("div", { class: "row" }, act, stageTriage(job, "pass", "Pass"))));
+    h("div", { class: "row" }, act, readyPass(ctx, job))));
 }
 
 // A draft whose posting came down. It can't be sent, and it comes back into line if the posting does.
-function readyDownDesk(job) {
+function readyDownDesk(ctx, job) {
   const href = safeHref(job.url);
   return readyCard(job, h("div", { class: "callout bad ready-held" },
     h("strong", {}, "The posting came down"),
     h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next board check puts the draft back in line. Pass moves it to Closed.`),
     h("div", { class: "row" },
       href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
-      stageTriage(job, "pass", "Pass"))));
+      readyPass(ctx, job))));
 }
 
 // Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Above it, on a
 // narrow screen, the desk comes back into view. Focus stays on the list, so J and K go on from there.
 function readyChoose(ctx, job) {
-  ctx.memo.picked = job.id;
+  Object.assign(ctx.memo, { picked: job.id, gone: null });
   ctx.redraw();
+  readyShowDesk();
+}
+
+function readyShowDesk() {
   const desk = $("stage-page").querySelector(".ready-main > .stage-section");
   if (!desk) return;
   const top = desk.getBoundingClientRect().top;
   if (top < 0 || top > window.innerHeight * 0.6) desk.scrollIntoView({ block: "start" });
 }
+
+// Once `job` has left the desk, sent or passed, the next draft is shown from its name, with focus there, rather than at
+// the step the last one had reached, where a second press would have recorded an application nobody made (#876). It
+// keeps the desk while the new state comes, and Undo puts `job` back on it.
+function readyNext(ctx, job) {
+  // A page not drawn since, as you'd gone elsewhere by the time it was recorded, starts with the first in line.
+  const drawn = ctx.memo.desk && ctx.memo.desk.id !== job.id;
+  Object.assign(ctx.memo, { left: { id: job.id, at: changesMade }, gone: null, picked: drawn ? ctx.memo.desk.id : null });
+  readyFromName(ctx);
+}
+
+// Shows the draft now on the desk from its name, with focus there, or on the line that says there's none left. Focus
+// you've moved elsewhere meanwhile, such as to a job's panel, stays there, over a desk that's at the name all the same.
+function readyFromName(ctx) {
+  const root = $("stage-page");
+  if (stageAt !== ctx.slug) return;
+  readyShowDesk();
+  if (!(focusLost() || root.contains(document.activeElement))) return;
+  const next = root.querySelector(".ready-desk-title h4, .empty-state");
+  if (next) next.focus();
+}
+
+// Which draft is on the desk, of `all` that are ready. The one on show stays until you pick another or it's no longer
+// ready, so a refresh changes the list beside it and never what you're sending. One you sent or passed gives way to the
+// first in line, and comes back if you undo that. One gone any other way, as another window or a board check does it, is
+// named with where it went, for as long as the draft shown in its place is on the desk.
+function readyOnDesk(ctx, all) {
+  const memo = ctx.memo;
+  const was = memo.desk;
+  if (memo.picked && !all.some((job) => job.id === memo.picked)) {
+    memo.picked = null;
+    // What you do here moves the job in the state the page already has. Anything else comes with a new one.
+    if (memo.state === ctx.state) Object.assign(memo, { left: { id: was.id, at: changesMade }, gone: null });
+    else {
+      memo.gone = { id: was.id, said: readyGone(ctx, was) };
+      announce(memo.gone.said);
+    }
+    queueMicrotask(() => readyFromName(ctx));  // Once it's drawn.
+  }
+  // Undo is a change of yours made since. Another window's reopening isn't, and leaves the desk as it is.
+  const back = memo.left && changesMade > memo.left.at && all.find((job) => job.id === memo.left.id);
+  if (back) Object.assign(memo, { picked: back.id, left: null });
+  if (memo.gone && all.some((job) => job.id === memo.gone.id)) memo.gone = null;
+  const desk = all.find((job) => job.id === memo.picked) || all[0] || null;
+  Object.assign(memo, { desk, state: ctx.state });
+  // The copy kept from last time shows a draft, but today's state picks the one to start with.
+  if (desk && !keptAt) memo.picked = desk.id;
+  return desk;
+}
+
+// Which draft left the desk by itself, and where it is now.
+function readyGone(ctx, was) {
+  const job = ctx.state.jobs.find((each) => each.id === was.id);
+  // One passed on with no reason given has its fit's as its note, which isn't why.
+  const note = job && job.closing_note && job.closing_note !== was.fit_reason ? `: ${clip(job.closing_note, CARD_REASON)}` : "";
+  const now = !job ? "It's no longer in Pyrite" : `It's now ${jobStatus(job)}${job.status === "needs_fix" ? ", blocked by the assay" : note}`;
+  return `${was.company}: ${was.title} left the desk. ${now}${/[.!?…]$/.test(now) ? "" : "."}`;
+}
+
+const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => readyNext(ctx, job));
 
 // A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
 // what would stop or slow it, or why it can't go.
@@ -370,20 +436,21 @@ stagePage("ready", {
     return able.length > 1 ? [readyCheckButton(able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
   },
 
-  empty: "Nothing to send. A draft comes here once it passes the assay.",
+  empty(ctx) {
+    readyOnDesk(ctx, []);
+    return `${ctx.memo.gone ? `${ctx.memo.gone.said} ` : ""}Nothing to send. A draft comes here once it passes the assay.`;
+  },
 
   // Every draft at the stage is in the list beside the desk, and clicking one puts it on the desk: those that can go in
   // the order to send them, then those to check again first, then those whose posting came down. The desk starts with
-  // the first that can go. Its own panel opens from the desk's Open job panel.
+  // the first that can go, and keeps it (readyOnDesk). Its own panel opens from the desk's Open job panel.
   render(ctx) {
     const { send, recheck, down } = readyGroups(ctx.jobs);
     const all = [...send, ...recheck, ...down];
-    // A pick that has been sent or passed is forgotten, so it doesn't jump the line if it ever comes back.
-    if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
-    const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
+    const desk = readyOnDesk(ctx, all);
     const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
-      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(desk))
-        : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
+      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
+        : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(ctx, desk));
     const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
     const list = all.length < 2 ? [] : [
       send.length ? stageSection("In line", readyLineNote(),
@@ -394,6 +461,7 @@ stagePage("ready", {
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);
     // The desk first, as the narrow layout shows it. Beside the list, the stylesheet puts it on the right.
+    if (ctx.memo.gone) main.querySelector(".ready-desk").before(h("p", { class: "callout ready-gone" }, ctx.memo.gone.said));
     return h("div", { class: "ready-wrap" }, h("div", { class: `ready-page${list.length ? "" : " alone"}` },
       h("div", { class: "ready-main" }, main),
       list.length ? h("div", { class: "ready-picker", role: "group", "aria-label": "Drafts at this stage" }, list) : null));

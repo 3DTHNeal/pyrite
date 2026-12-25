@@ -11,7 +11,6 @@ two numbers the other way round, it's shown with a warning (#787). Those are a f
 read each line against its quote. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
 with its diff and History, and the assay still judges every draft against what was saved.
 """
-import functools
 import itertools
 import json
 import re
@@ -140,13 +139,9 @@ SENTENCE_REACH = 600
 MAX_MENTIONS = 20  # Of one word in one sentence, which only a pasted wall of text reaches.
 FIGURE = re.compile(r"\d[\d,.]*\b")
 WORD = re.compile(r"[A-Za-z][\w'’-]*")
-# Verbs a fact often opens with whose past isn't the verb with an ending.
-PAST = {"built": "build", "led": "lead", "wrote": "write", "written": "write", "ran": "run", "made": "make", "taught": "teach",
-        "brought": "bring", "took": "take", "taken": "take", "gave": "give", "given": "give", "held": "hold", "grew": "grow",
-        "grown": "grow", "drove": "drive", "driven": "drive", "chose": "choose", "chosen": "choose", "sold": "sell", "won": "win",
-        "found": "find", "oversaw": "oversee", "overseen": "oversee", "began": "begin", "kept": "keep", "spoke": "speak",
-        "did": "do", "done": "do", "got": "get", "bought": "buy", "sped": "speed"}
-# More of them, whose root this doesn't need.
+_root = checks._root
+PAST = checks.PAST
+# More verbs in the past, whose root this doesn't need.
 OTHER_PAST = frozenset((
     "got", "sent", "spent", "drew", "flew", "left", "met", "paid", "rose", "saw", "sat", "shot", "stood", "swam",
     "threw", "tore", "understood", "wound", "dealt", "drawn", "shown", "rewrote", "rewritten", "rebuilt", "fought",
@@ -265,23 +260,6 @@ def is_past(word: str) -> bool:
     """Whether a verb is in the past by its form: "led" and "managed", not "run" or "cut", which could be either."""
     word = word.lower()
     return word in PAST or word in OTHER_PAST or (word.endswith("ed") and word not in ("need", "feed", "speed", "seed"))
-
-
-@functools.lru_cache(maxsize=4096)
-def _root(word: str) -> str:
-    """A word without its ending, so "built", "building" and "build" are one, and "managed" and "managing"."""
-    word = word.lower().replace("’", "'")
-    word = PAST.get(word, word)
-    if len(word) > 4 and word.endswith("ing"):
-        word = word[:-3]
-    elif len(word) > 3 and word.endswith("ed"):
-        word = word[:-2]
-    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-        word = word[:-1]
-    if len(word) > 3 and word[-1] == word[-2]:
-        word = word[:-1]
-    word = word[:-1] if len(word) > 3 and word.endswith("e") else word
-    return word[:-1] + "i" if word.endswith("y") else word
 
 
 def _changes(text: str) -> set[tuple[str, str]]:
@@ -671,7 +649,7 @@ def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
             continue
         have.add(_plain(text))
         line = f"{text} {{#{factsdoc.new_id(text, taken)}}}" if using else text
-        home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
+        home = next((s for s in doc.sections() if s.kind == "facts" and s.title.lower() == title.lower()), None)
         if home is None:
             doc.add_section(title, [line])
         else:

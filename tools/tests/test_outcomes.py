@@ -7,7 +7,7 @@ from typing import Any
 
 from support import CFG, Base, local_noon  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import daily, outcomes, server, signals, store
+from pyrite import daily, interviews, outcomes, server, signals, store, tracking
 
 TODAY = date(2026, 11, 8)
 NOTES = """# Acme - Staff Firmware Engineer
@@ -85,6 +85,70 @@ class FromTheDatabase(Base):
         self.add(source_id="g1", company="Hooli", status="ghosted", applied_at=day(30))  # Silence isn't a no.
         found = outcomes.turned_down(self.conn, date.today(), outcomes.TURNED_DOWN_DAYS)
         self.assertEqual(list(found), ["acme"])
+
+    def test_a_round_held_counts_as_an_interview_everywhere(self):
+        # #768: a phone screen on record, without the Interview button, then a no. Ranking and triage blamed the resume.
+        from pyrite import companies, export, market
+
+        def found(kind, days_ago=5, booked=True):
+            self.conn.execute("DELETE FROM rounds")
+            self.conn.execute("DELETE FROM events")
+            self.conn.execute("DELETE FROM jobs")
+            job = self.reject("r1")
+            interviews.add_round(self.conn, job, {"at": (date.today() - timedelta(days=days_ago)).isoformat(), "kind": kind})
+            if booked:
+                self.conn.execute("UPDATE rounds SET created_at = ?", (day(8),))
+            robots = {**CFG, "promote": {**CFG["promote"], "industry": [{"name": "Any", "terms": ["."]}]}}
+            state = server.build_state(self.conn, CFG)
+            return (bool(outcomes.turned_down(self.conn, date.today(), 180)), outcomes.history(self.conn, self.root, date.today())[0]["answer"],
+                    state["stats"]["interviews"], companies.of_job(self.conn, store.get_job(self.conn, job))["interviews"],
+                    market.view(self.conn, robots)["industries"][0]["seen"]["interviews"], export.rows(self.conn)[0]["Outcome"])
+        reached = (False, "interview", 1, 1, 1, "Turned down after an interview")
+        never = (True, "turned down before an interview", 0, 0, 0, "Turned down before an interview")
+        self.assertEqual(found("phone_screen"), reached)
+        self.assertEqual(found("take_home"), never)
+        self.assertEqual(found("onsite", days_ago=0), never, "booked before the no, for a day after it")
+        self.assertEqual(found("onsite", days_ago=1, booked=False), reached, "added since")
+
+    def test_an_earlier_applications_answer_doesnt_say_it_came_the_day_it_was_sent(self):
+        self.reject("r1", days_ago=30)
+        self.conn.execute("UPDATE jobs SET closed_out_at = applied_at, status_changed_at = applied_at")
+        entry = outcomes.history(self.conn, self.root, date.today())[0]
+        self.assertIsNone(entry["days_to_answer"])
+        self.assertIn("Turned down, before any interview: Acme", outcomes.prompt_section([entry]))
+
+    def test_days_to_reply_leave_out_an_earlier_application_whose_reply_has_no_day(self):
+        """Its reply is stamped with the day it was sent, so it counted as an answer the same day (#897)."""
+        earlier = self.add(source_id="e1", company="Initech", status="new")
+        tracking.record_applied(self.conn, earlier, (date.today() - timedelta(days=30)).isoformat(), "")
+        for outcome, answer in (("responded", "Got a reply:"), ("interviewing", "Led to an interview:")):
+            with self.subTest(outcome):
+                tracking.record_outcome(self.conn, earlier, outcome)
+                stats = server.build_state(self.conn, CFG)["stats"]
+                self.assertEqual((stats["replied"], stats["median_days_to_reply"]), (1, None))
+                entry = outcomes.history(self.conn, self.root, date.today())[0]
+                self.assertIsNone(entry["days_to_answer"])
+                self.assertIn(answer, outcomes.prompt_section([entry]))
+        dated = self.add(source_id="a1", company="Hooli", status="responded", applied_at=day(10), response_at=day(4))
+        store.log_event(self.conn, dated, "responded", "")
+        self.assertEqual(server.build_state(self.conn, CFG)["stats"]["median_days_to_reply"], 6)
+
+    def test_an_interview_on_record_is_a_reply_without_the_interview_button(self):
+        """A round added to a job still waiting to hear counted as an interview and not as a reply (#897)."""
+        from pyrite import market
+        robots = {**CFG, "promote": {**CFG["promote"], "industry": [{"name": "Any", "terms": ["."]}]}}
+        for days, kind, replied in ((-3, "phone_screen", 1), (3, "phone_screen", 1), (-3, "take_home", 0), (None, "", 0)):
+            with self.subTest(days=days, kind=kind):
+                for table in ("rounds", "events", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                job = self.add(source_id="w1", status="applied", applied_at=day(10))
+                self.add(source_id="w2", company="Initech", status="applied", applied_at=day(10))
+                if days is not None:
+                    interviews.add_round(self.conn, job, {"at": (date.today() + timedelta(days=days)).isoformat(), "kind": kind})
+                stats = server.build_state(self.conn, CFG)["stats"]
+                self.assertEqual((stats["replied"], stats["heard"], stats["interviews"], stats["reply_rate"]), (replied, replied, replied, 50 * replied))
+                self.assertIsNone(stats["median_days_to_reply"])
+                self.assertEqual(market.view(self.conn, robots)["industries"][0]["seen"]["replied"], replied)
 
     def test_another_opening_there_ranks_lower_and_says_why(self):
         self.reject("r1")

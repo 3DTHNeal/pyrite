@@ -116,7 +116,7 @@ class Panel(Base):
 
 class AppliedQuestion(unittest.TestCase):
     """I applied's question, word for word, on each kind of draft (#596)."""
-    CLEAN = ("Record that you applied to Acme today?\n\nThis keeps a read-only copy of the documents as what was sent, "
+    CLEAN = ("Record that you applied to Acme?\n\nThis keeps a read-only copy of the documents as what was sent, "
              "freezes the folder and sets a follow-up reminder.")
 
     def ask(self, **job) -> str:
@@ -131,7 +131,7 @@ class AppliedQuestion(unittest.TestCase):
     def test_warnings_are_counted_and_the_first_quoted(self):
         said = self.ask(check_result={"warnings": ["Resume gives you the credit for 450", "Another one"]})
         self.assertEqual(said, "The assay passed this draft with 2 things worth a look. The first: Resume gives you the "
-                               "credit for 450.\n\nRecord that you applied to Acme today anyway?\n\nThis keeps a read-only copy of "
+                               "credit for 450.\n\nRecord that you applied to Acme anyway?\n\nThis keeps a read-only copy of "
                                "the documents as what was sent, freezes the folder and sets a follow-up reminder.")
         one = self.ask(check_result={"warnings": ["Uses an em dash. Use a comma."]})
         self.assertTrue(one.startswith("The assay passed this draft with 1 thing worth a look: Uses an em dash. Use a comma.\n\n"), one)
@@ -139,11 +139,11 @@ class AppliedQuestion(unittest.TestCase):
     def test_a_line_you_confirmed_is_named(self):
         said = self.ask(confirmed_in_draft=["Firmware lead on 3 launches."])
         self.assertTrue(said.startswith("It passed with a line you confirmed as honest: “Firmware lead on 3 launches.”\n\n"
-                                        "Record that you applied to Acme today?"), said)
+                                        "Record that you applied to Acme?"), said)
         # "Anyway" is for a warning: confirming a true line is nothing to go against (#637).
         both = self.ask(confirmed_in_draft=["A lead.", "B lead.", "C lead."], check_result={"warnings": ["w"]})
         self.assertIn("worth a look: w.\n\nIt passed with 3 lines you confirmed as honest: “A lead.”, “B lead.” and 1 more\n\nRecord", both)
-        self.assertIn("today anyway?", both)
+        self.assertIn("Acme anyway?", both)
 
     def test_a_long_warning_is_cut_at_a_word(self):
         said = self.ask(check_result={"warnings": ["Resume " + "word " * 200, "x"]})
@@ -206,14 +206,13 @@ class IApplied(Panel):
         self.assertEqual(len(report["warnings"]), 1, report["warnings"])
 
         def look(page, dialogs):
-            page.click("#drawer .job-actions .btn.primary")
+            asked = support.i_applied(page)
             page.wait_for_selector("#toast:not([hidden])")
-            return dialogs
+            return asked
         asked = self.panel(look, "Overview")
-        self.assertEqual(len(asked), 1, asked)
-        self.assertIn("with 1 thing worth a look: Resume uses an em dash", asked[0])
-        self.assertIn(f"a line you confirmed as honest: “{HONEST[2:]}”", asked[0])
-        self.assertIn("today anyway?", asked[0])
+        self.assertIn("with 1 thing worth a look: Resume uses an em dash", asked)
+        self.assertIn(f"a line you confirmed as honest: “{HONEST[2:]}”", asked)
+        self.assertIn("applied to Acme Robotics anyway?", asked)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
 
     def test_the_ready_to_send_desks_button_asks_the_same(self):
@@ -221,14 +220,12 @@ class IApplied(Panel):
         self.assertTrue(self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "\n" + WARNED)["ok"])
 
         def look(page, dialogs):
-            page.click("#drawer .job-actions .btn.primary")
+            panel = support.i_applied(page, answer="Cancel")
             page.click("#drawer button:text-is('Close')")
             page.evaluate("() => { location.hash = '#pipeline/ready'; }")
-            page.locator("button:visible:text-is('I applied')").first.click()
-            page.wait_for_timeout(200)
-            return dialogs
-        asked = self.panel(look, "Overview", accept=False)
-        self.assertEqual(len(asked), 2, asked)
+            return panel, support.i_applied(page, ".ready-desk button:text-is('I applied')", "Cancel")
+        asked = self.panel(look, "Overview")
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
         self.assertIn("a line you confirmed as honest", asked[1])
         self.assertEqual(asked[0], asked[1])
 
@@ -957,7 +954,7 @@ class RefusalsAreSaid(Panel):
         def look(page, _dialogs):
             page.evaluate(HEAR)
             self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 77 rigs.\n")["ok"])
-            page.click("#drawer button.primary:text-is('I applied')")
+            support.i_applied(page)
             page.wait_for_selector("#refresh-error .callout")
             page.wait_for_timeout(300)
             return " ".join(page.evaluate("window.heard")), page.inner_text("#refresh-error")

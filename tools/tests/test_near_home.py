@@ -126,6 +126,95 @@ class Line(NearBase):
         self.assertEqual(self.judged(config(triage_per_day=20))[:4], near[2:])
 
 
+class ToMoveFor(NearBase):
+    """Jobs outside your area: a deadline moves one past others like it, not past a local one, and a few of the best are
+    judged each day (#848)."""
+    SOON = "Applications close {day}. Firmware."
+
+    def far(self, name, soon=False, **more):
+        close = {"description": self.SOON.format(day=(date.today() + timedelta(days=2)).isoformat())} if soon else {}
+        return self.post(name, score.ELSEWHERE, **{"location": "Austin, TX", "score": 60, **close, **more})
+
+    def test_a_deadline_moves_a_far_one_only_past_others_not_near_you(self):
+        near = [self.post(f"near{n}", score=70 - n) for n in range(6)]
+        remote = [self.post(f"remote{n}", "remote", score=95) for n in range(3)]
+        weak = self.far("weak", soon=True, score=40)
+        line = self.judged(config(triage_per_day=50))
+        self.assertEqual(line[:7], [*near, weak], "it's one of the best far ones, but after every local one")
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE location_kind = 'local'")
+        self.assertEqual(self.judged(config(triage_per_day=2)), [weak, remote[0]])
+
+    def test_a_weak_far_one_with_a_deadline_doesnt_take_a_local_ones_place(self):
+        near = [self.post(f"near{n}", score=70) for n in range(4)]
+        self.far("weak", soon=True, score=40)
+        self.assertEqual(sorted(self.judged(config(triage_per_day=2))), near[:2])
+        # A local one's own deadline, a remote one's, and your picks go first as ever.
+        closing = self.post("closing", "remote", score=40, description=self.SOON.format(day=(date.today() + timedelta(days=2)).isoformat()))
+        picked = self.far("picked", soon=True, priority=1)
+        added = self.far("added", source_key="manual")
+        self.assertEqual(self.judged(config(triage_per_day=4))[:3], [picked, added, closing])
+
+    def test_the_best_far_ones_are_judged_and_take_the_last_places_not_near_you(self):
+        near = [self.post(f"near{n}", score=70) for n in range(5)]
+        remote = [self.post(f"remote{n}", "remote", score=95) for n in range(20)]
+        far = [self.far(f"far{n}", days=30, score=50 + n) for n in range(5)]
+        line = self.judged(config(triage_per_day=8))
+        self.assertEqual(line[:6], [*near[:4], far[4], far[3]])
+        self.assertEqual(len(set(line) & set(remote)), 2)
+        for places, share in ((0, 0), (1, 0), (2, 0), (3, 1), (5, 1), (6, 2), (50, 5)):
+            with self.subTest(places=places):
+                line = self.judged(config(triage_per_day=places)) if places else pipeline.judging_line([], config(), 0)
+                self.assertEqual(len(line), min(places, 30))
+                self.assertEqual(len(set(line) & set(far)), share)
+
+    def test_with_the_setting_at_0_a_deadline_counts_the_same_anywhere(self):
+        for n in range(4):
+            self.post(f"near{n}", score=70)
+        weak = self.far("weak", soon=True, score=40)
+        self.assertEqual(self.judged(config(0, triage_per_day=2))[0], weak)
+
+    def days(self, cfg, days=8):
+        """The day each posting is judged on, as `days` of new ones come in: more than a run takes, most of them remote."""
+        for n in range(30):
+            self.far(f"wait{n}", days=5, score=55 + n % 10)
+        when = {}
+        strong = self.far("strong", days=5, score=97)
+        for day in range(days):
+            for n in range(4):
+                self.post(f"near{day}-{n}", days=0, score=70 + n)
+            for n in range(10):
+                self.post(f"remote{day}-{n}", "remote", days=0, score=75 + n)
+            self.far(f"soon{day}", soon=True, days=0, score=45)
+            for job in self.judged(cfg):
+                when[job] = day
+                self.conn.execute("UPDATE jobs SET status = 'passed' WHERE id = ?", (job,))
+        near = {row["id"]: (when.get(row["id"]), int(row["source_id"][4:].split("-")[0]))
+                for row in self.conn.execute("SELECT id, source_id FROM jobs WHERE location_kind = 'local'")}
+        return when.get(strong), near
+
+    def test_over_eight_days_the_strong_far_one_is_judged_in_its_first_week_and_local_ones_the_day_they_come(self):
+        strong, near = self.days(config(triage_per_day=8))
+        self.assertIsNotNone(strong)
+        self.assertLess(strong, 7)
+        self.assertEqual({judged - came for judged, came in near.values()}, {0})
+
+    def test_a_draft_isnt_written_ahead_of_a_local_one_for_its_deadline(self):
+        made = {name: self.post(name, status="shortlisted", fit="good", score=70) for name in ("near", "near2")}
+        made["remote"] = self.post("remote", "remote", status="shortlisted", fit="strong", score=60, days=40)
+        made["far"] = self.far("far", soon=True, status="shortlisted", fit="good", score=60)
+        names = {number: name for name, number in made.items()}
+
+        def line(cfg):
+            return [names[job["id"]] for job in pipeline.queue(self.conn, cfg)["to_tailor"]]
+        self.assertEqual(line(config(tailor_per_day=9)), ["remote", "near", "near2", "far"])
+        self.assertEqual(line(config(0, tailor_per_day=9))[0], "far")
+        state = server.build_state(self.conn, config(tailor_per_day=9))
+        placed = {names[job["id"]]: job["queue_place"] for job in state["jobs"] if job.get("queue_place")}
+        self.assertEqual(sorted(placed, key=lambda name: placed[name]), ["remote", "near", "near2", "far"], "In line numbers them so too")
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE location_kind = 'local'")
+        self.assertEqual(line(config(tailor_per_day=9)), ["far", "remote"])
+
+
 class Report(NearBase):
     def setUp(self):
         super().setUp()

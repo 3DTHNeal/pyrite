@@ -54,7 +54,7 @@ async function gapChatTurn(said) {
     chat.asking = false;
   }
   if (chat.draw(true)) return;
-  toast(answered ? "Your agent answered, on Profile › Gaps to answer." : "Your agent couldn't answer. Profile › Gaps to answer says why.");
+  toastInTurn(answered ? "Your agent answered, on Profile › Gaps to answer." : "Your agent couldn't answer. Profile › Gaps to answer says why.");
 }
 
 function gapChatPanel(ctx, { form, groups, changed }) {

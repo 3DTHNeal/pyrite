@@ -28,7 +28,7 @@ Pyrite's own markings for the listing, under "Pyrite's markings" just before the
 
 The markings can also give the deadline, what the pay says against what postings for the same kind of role pay, and whether a role like it is rare near them. A deadline only a few days off is no reason to lower the verdict. Pay that's well above similar roles often means the job is a level above its title: weigh that. Under "How old the skills it asks for are", Pyrite gives how long each young skill it asks years of has existed. An ask for more years than a skill has existed isn't a gap: nobody meets it, so judge the candidate's experience against the skill's whole life instead.
 
-A listing marked as outside the candidate's area was kept only because its city or industry is one they'd move for. Moving is a lot to ask, so the role has to be close to perfect for them: give it strong only if it is, and skip it otherwise, unless `run-notes.md` says they'd move for less.
+A listing marked as outside the candidate's area would mean a move. Moving is a lot to ask, so the role has to be close to perfect for them: give it strong only if it is, and skip it otherwise, unless `run-notes.md` says they'd move for less.
 
 ## What came back before
 

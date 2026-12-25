@@ -57,12 +57,6 @@ def _terms(text: str) -> set[str]:
             for word in re.split(r"[\s,;]+", line) if word}
 
 
-def _excluded(text: str) -> dict[str, set[str]]:
-    doc = factsdoc.Doc(text)
-    return {section.title: {item.text.strip() for item in doc.items(section)}
-            for section in doc.sections() if section.kind == "excluded"}
-
-
 def _toml(text: str) -> dict[str, Any]:
     """search.toml's settings as Pyrite reads them, so a \\b reads the same in either kind of quotes (#407)."""
     text = text.removeprefix("\ufeff")
@@ -90,11 +84,11 @@ def loosening(key: str, old: str, new: str) -> list[str]:
         for term in sorted(_terms(new) - _terms(old)):
             found.append(f"approve “{term}” for every draft")
     elif key == "facts":
-        listed_before, listed_after = _excluded(old), _excluded(new)
-        for title, items in listed_before.items():
-            gone = items - listed_after.get(title, set())
+        before_doc, still = factsdoc.Doc(old), factsdoc.Doc(new).off_limits()
+        for section in before_doc.sections():
+            gone = {line for line in before_doc.listed(section) if (section.never, line) not in still} if section.kind == "excluded" else set()
             if gone:
-                found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
+                found.append(f"take {_quoted(gone)} off “{section.rule}” in facts.md")
         # A line you confirm as honest passes as written (#417), so adding one is yours to do, never a run's.
         found += [confirmed_line(line) for line in added_lines(old, new)]
     elif key == "config":

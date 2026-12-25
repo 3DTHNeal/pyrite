@@ -17,7 +17,7 @@ from pathlib import Path
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from assay import factbank
-from pyrite import cli, confirm, factsdoc, gaps, profile, server, steps, store
+from pyrite import cli, confirm, factsdoc, gaps, profile, prompts, server, steps, store
 
 ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
 GLOBEX = "applications/2026-11-globex-automation-staff-firmware-engineer"
@@ -129,7 +129,7 @@ class Reading(unittest.TestCase):
         self.assertLessEqual(counted.call_count, lines + found_gaps * 2)
 
     def test_the_tailor_is_told_the_shape_the_count_reads(self):
-        text = (Path(gaps.__file__).parent / "tailor.md").read_text(encoding="utf-8")
+        text = prompts.template("tailor.md")
         self.assertIn("## Gaps to prepare for", text)
         self.assertIn("*Record silent*", text)
 

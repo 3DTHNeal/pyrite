@@ -56,7 +56,7 @@ def by_track(conn, cfg: dict[str, Any], facts: str, now: datetime | None = None)
     patterns = _patterns(cfg)
     tracks = [str(track.get("name", "")) for track in cfg.get("track", []) if isinstance(track, dict)]
     # Cheap to read, and changed by a new posting, a rescore that moves postings between tracks, or another database.
-    stamp = (*conn.execute("SELECT COUNT(*), MAX(id), MAX(last_seen) FROM jobs").fetchone(),
+    stamp = (*conn.execute("SELECT COUNT(*), COUNT(left_out), MAX(id), MAX(last_seen) FROM jobs").fetchone(),
              *(tuple(row) for row in conn.execute("SELECT track, COUNT(*) FROM jobs GROUP BY track")),
              *(row[2] for row in conn.execute("PRAGMA database_list")))
     key = (stamp, since[:10], facts, tuple(p.pattern for p in patterns), tuple(tracks))
@@ -66,7 +66,7 @@ def by_track(conn, cfg: dict[str, Any], facts: str, now: datetime | None = None)
     backing = {pattern.pattern: [title for title, text in lines if pattern.search(text)] for pattern in patterns}
     postings: dict[str, list[str]] = {}
     for row in conn.execute("SELECT track, description FROM jobs WHERE track IS NOT NULL AND track != '' "
-                            "AND description IS NOT NULL AND description != '' AND first_seen >= ? ORDER BY id DESC", (since,)):
+                            "AND left_out IS NULL AND description IS NOT NULL AND description != '' AND first_seen >= ? ORDER BY id DESC", (since,)):
         texts = postings.setdefault(row["track"], [])
         if len(texts) < MAX_POSTINGS:
             texts.append(row["description"])

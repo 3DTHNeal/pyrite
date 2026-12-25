@@ -171,7 +171,7 @@ class PutBack(Workspace):
             self.add(conn, "2")
             conn.commit()
         with mock.patch.object(tasks, "going", side_effect=going):
-            with self.assertRaisesRegex(ValueError, "started"):
+            with self.assertRaisesRegex(ValueError, "board check"):
                 backup.restore(self.root, old["name"])
         self.assertEqual(self.ids(), ["1", "2"])
 
@@ -568,7 +568,7 @@ class ACopyMadeDuringARun(Workspace):
             self.going(conn, tasks.SWEEP)
             conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
             conn.commit()
-            copy = discover._backup_first(conn)
+            copy = discover.copy_first(conn)["name"]
         self.put_back(copy)
         with closing(store.connect()) as conn:
             self.assertNothingFailed(conn, tasks.SWEEP)
@@ -706,7 +706,7 @@ class CopiesPyriteMakes(Workspace):
         mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
         backup.restore(self.root, mine[-1])
         with closing(store.connect()) as conn:
-            self.assertTrue(discover._backup_first(conn))
+            self.assertTrue(discover.copy_first(conn))
         self.assertTrue(set(mine) <= set(self.names()))
         self.assertEqual(len(self.names()), backup.KEEP + 2)
 
