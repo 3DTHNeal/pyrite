@@ -1062,6 +1062,14 @@ def schedule_checks() -> list[dict[str, Any]]:
     return found
 
 
+def log_check() -> dict[str, Any]:
+    """Where what goes wrong in the dashboard, or in a run it starts, is kept, since neither has a window (#789)."""
+    from . import errorlog
+
+    path = errorlog.path()
+    return {"ok": True, "what": f"Errors in the dashboard and the runs it starts are kept in {path}", "fix": "" if path.is_file() else "None so far."}
+
+
 def updates_check(cfg: dict[str, Any] | None = None, repo: Path | None = None) -> dict[str, Any]:
     """Whether this copy can update itself from the dashboard, a git clone with git installed, and whether it asks
     GitHub for a newer version, what that carries, and where it's turned off (#566). Optional."""

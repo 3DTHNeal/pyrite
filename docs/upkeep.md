@@ -96,6 +96,7 @@ This is the whole list of what Pyrite keeps outside its own folder, so work thro
 - The scheduled runs: **Remove** under **Settings › Daily run** for each, before anything else. They're tasks in Task Scheduler on Windows, files in `~/Library/LaunchAgents/` on a Mac and in `~/.config/systemd/user/` on Linux.
 - Anything set up to start at sign-in, as above.
 - The dashboard's key, `~/.config/pyrite/dashboard-key`, which every install makes.
+- The log of errors beside it, `~/.config/pyrite/errors.log`, if there is one.
 - The IMAP login file, `~/.config/pyrite/imap.env`, if there is one. Revoke its app password with your mail provider too.
 - On a Mac, run logs in `~/Library/Logs/Pyrite/`.
 - What your browser keeps: a copy of what the dashboard last showed, and its key. Clear the site data for the dashboard's address, `127.0.0.1`, in each browser you opened it in.
@@ -107,14 +108,18 @@ Your job search is yours, and nothing in it is needed to remove Pyrite, so keep 
 - The backups in your second folder, and in any you named before it: the `pyrite-backups-…` folder there has copies of the database, and zips of your profile and applications. In a synced folder, such as a cloud drive's, what you delete also stays in that service's trash or version history until you clear it there.
 - Any spreadsheet you saved somewhere else.
 
+## When something breaks
+
+The dashboard, and the runs it starts, have no window to say an error in, so what goes wrong is kept in one small log, `~/.config/pyrite/errors.log`. The dashboard's message names it, and so does `pyrite doctor`. It holds when each error was, its type and where in the code it happened, and what it said only when those are Pyrite's own words. It never holds the dashboard's key, or anything from a posting, your mail or your profile, so it can go with a bug report; read it first all the same. The oldest errors go once it reaches 200 KB, and no backup takes it.
+
 ## Pyrite's own health
 
 Pyrite watches job boards and Claude, and it watches itself too. Nine checks say whether each part is working:
 
 | Check | Fails or warns when |
 |---|---|
-| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. So does a run going now that has said nothing for longer than any of its steps takes: the warning comes at a second look, ten minutes or more after the first, since a computer that has just woken finds every run silent, and gives the process to end if it's stuck. Pyrite never ends it itself. One still going when the next was to start warns too, until it ends. |
-| Runs on one job | An interview prep, draft answers, facts for a first note or a rewrite has gone on past its time limit and its process is still there, so every update waits for it. It warns at a second look, ten minutes or more after the first, and gives the command that ends it if it's stuck. The line names the run and not the employer; **Update and restart** names both. |
+| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run just set up, or moved to another time, is judged from its next time on, and so is one Pyrite finds already scheduled. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. So does a run going now that has said nothing for longer than any of its steps takes: the warning comes at a second look, ten minutes or more after the first, since a computer that has just woken finds every run silent, and gives the process to end if it's stuck, or restarting the computer ends it too. Pyrite never ends it itself. One still going when the next was to start warns too, until it ends. |
+| Runs on one job | An interview prep, draft answers, facts for a first note or a rewrite has gone on past its time limit and its process is still there, so every update waits for it. It warns at a second look, ten minutes or more after the first, and gives the command that ends it if it's stuck, or restarting the computer ends it too. The line names the run and not the employer; **Update and restart** names both. |
 | Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
 | Job boards | A board you watch, still tried, hasn't been read for three days (a warning), or none has (a failure). One that hasn't been tried in that time is said to be, and isn't a fault of the board's. |
 | Mail | Reply detection is set up and hasn't read mail for two days. |
@@ -144,7 +149,7 @@ It prints each check and exits 0 when all is well, 1 for a warning, 2 for a fail
 
 The computer must be on at the time. A run missed while it was asleep starts when it wakes, and on Windows and Linux one missed while it was off starts once it's back.
 
-**The dashboard won't open.** `pyrite open` replaces a dashboard that holds its port but has stopped answering, and says when it does: "The dashboard on port 8787 stopped answering, so it's being replaced." If it says the port is in use by another program, close that program, or set `port` under `[dashboard]` in `profile/search.toml`. If it starts and stops at once, it runs again in the window so you can read why.
+**The dashboard won't open.** `pyrite open` replaces a dashboard that holds its port but has stopped answering, and says when it does: "The dashboard on port 8787 stopped answering, so it's being replaced." It replaces one that has another workspace open too, as after you edit `.pyrite-home`, unless a run is going there: it then says so and stops nothing. If it says the port is in use by another program, close that program, or set `port` under `[dashboard]` in `profile/search.toml`. If it starts and stops at once, it runs again in the window so you can read why.
 
 **It says its database is missing, empty or damaged.** The dashboard still opens, on the Profile tab's **Workspace and backup** section: press **Put back** beside the newest copy. Nothing is changed until you do. With no copy listed, look in the second folder if you named one, then for the file itself, in the recycle bin or in what an antivirus set aside. Pyrite never starts an empty database where there was one, since each day's copy of it would push out a good one. To start over on purpose, make a new workspace, or move `data/backups/` and the `applications/` folders with a `sent/` in them somewhere else first.
 

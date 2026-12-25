@@ -49,6 +49,7 @@ from . import (
     doctor,
     drafthold,
     drafts,
+    errorlog,
     export,
     facts,
     factsuggest,
@@ -1531,9 +1532,9 @@ def _state_now() -> dict[str, Any]:
         for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
             try:
                 settles()
-            except Exception:
+            except Exception as err:
                 conn.rollback()
-                traceback.print_exc()
+                _kept(err)
         return build_state(conn, cfg)
 
 
@@ -2082,6 +2083,14 @@ def resolve_file(rel: str) -> Path | None:
     return None
 
 
+def _kept(err: BaseException) -> str:
+    """Keep what went wrong, in full in the window the dashboard runs in if it has one, and in the log, which holds nothing
+    private. Returns where to look, as a sentence."""
+    traceback.print_exc()
+    log = errorlog.note(err, "The dashboard")
+    return f"The details are in {log}." if log else "The details are in the window the dashboard is running in."
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Pyrite"
     sys_version = ""
@@ -2156,10 +2165,8 @@ class Handler(BaseHTTPRequestHandler):
             if "locked" in str(err) or "busy" in str(err):
                 self._json({"error": "The database is busy, probably with a sweep. Try again in a moment."}, 503)
             else:
-                # The details go to the window, as below: an error's text can quote the query that failed.
-                traceback.print_exc()
-                self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
-                                     "running in."}, 500)
+                # The details are kept, as below, and not answered: an error's text can quote the query that failed.
+                self._json({"error": f"The database couldn't do that. {_kept(err)}"}, 500)
         except store.Unusable as err:
             # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
             # `put_back` has it open where a copy is put back, when that's the way out (#797).
@@ -2169,10 +2176,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as err:
             if store.damaged(err):  # Its header was whole, so it opened.
                 return self._json({"error": store.damaged_said(err), "put_back": True}, 500)
-            # The details go to the window the dashboard runs in, not to whatever sent the request.
-            traceback.print_exc()
-            self._json({"error": "Something went wrong on the server, so that didn't work. The details are in the window "
-                                 "the dashboard is running in."}, 500)
+            # The details go to the log, not to whatever sent the request.
+            self._json({"error": f"Something went wrong on the server, so that didn't work. {_kept(err)}"}, 500)
 
     def _send(self, status: int, body: bytes, content_type: str, extra: dict[str, Any] | None = None) -> None:
         self.send_response(status)
@@ -2771,9 +2776,8 @@ def _auto_updates(httpd: Any, stop: threading.Event) -> None:
         try:
             if auto_update(httpd, cfg):
                 return
-        except Exception:
-            # The next look tries again, and the details go to the window the dashboard runs in.
-            traceback.print_exc()
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 # How often the dashboard checks Pyrite's health while it runs, and how long after it starts it first does (#511).
@@ -2790,8 +2794,8 @@ def _health_watch(stop: threading.Event) -> None:
             cfg = load_config()
             with closing(connect()) as conn:
                 health.watch(conn, cfg)
-        except Exception:
-            traceback.print_exc()  # The next look tries again.
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 def _settings_page() -> dict[str, Any]:
@@ -3397,8 +3401,8 @@ def recheck_ready(before: bytes | None) -> dict[str, Any] | None:
             if found and found.get("left"):
                 recheck.hand_over(conn, cfg)
             return found
-    except Exception:  # Anything here only leaves the drafts marked "Changed since checked", as before.
-        traceback.print_exc()
+    except Exception as err:  # Anything here only leaves the drafts marked "Changed since checked", as before.
+        _kept(err)
         return None
 
 
