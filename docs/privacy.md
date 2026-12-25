@@ -87,7 +87,7 @@ Recruiter and employer mail can include other people's names and email addresses
 ## Your choices
 
 - Each outside service is optional. Without Claude Code, the board check, dashboard and assay still work. Without mail settings, no mailbox is read.
-- To remove everything, delete your workspace, and `~/.config/pyrite/imap.env` if you created it. Then sign out of Claude Code and revoke any Gmail connector or app password you set up for Pyrite.
+- To remove everything, go through both lists under [Uninstalling](upkeep.md#uninstalling), which name each thing Pyrite keeps outside its own folder: your workspace, a second backup folder, the dashboard's key and your browser's copy among them. Then sign out of Claude Code and revoke any Gmail connector or app password you set up for Pyrite.
 - Your IMAP credentials live in `~/.config/pyrite/imap.env`, never in this repository or the workspace. Pyrite refuses that file until only your account can read it.
 
 ## Questions

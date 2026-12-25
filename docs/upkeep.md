@@ -91,15 +91,21 @@ The **Work search** tab saves the applications, contacts and interviews of each 
 
 ## Uninstalling
 
-Pyrite installs nothing outside its own folder except what you set up. To remove it:
+This is the whole list of what Pyrite keeps outside its own folder, so work through all of it before you pass a computer on. To remove Pyrite:
 
-- The scheduled runs: **Remove** under **Settings › Daily run** for each, before anything else.
+- The scheduled runs: **Remove** under **Settings › Daily run** for each, before anything else. They're tasks in Task Scheduler on Windows, files in `~/Library/LaunchAgents/` on a Mac and in `~/.config/systemd/user/` on Linux.
 - Anything set up to start at sign-in, as above.
+- The dashboard's key, `~/.config/pyrite/dashboard-key`, which every install makes.
 - The IMAP login file, `~/.config/pyrite/imap.env`, if there is one. Revoke its app password with your mail provider too.
 - On a Mac, run logs in `~/Library/Logs/Pyrite/`.
+- What your browser keeps: a copy of what the dashboard last showed, and its key. Clear the site data for the dashboard's address, `127.0.0.1`, in each browser you opened it in.
 - Pyrite's own folder, with its `.venv`.
 
-Keep the workspace folder unless you mean to delete your job search too. It's yours, and nothing in it is needed to remove Pyrite.
+Your job search is yours, and nothing in it is needed to remove Pyrite, so keep these unless you mean to delete it too:
+
+- The workspace folder, which `pyrite where` names, with your profile, drafts, database and its backups.
+- The backups in your second folder, and in any you named before it: the `pyrite-backups-…` folder there has copies of the database, and zips of your profile and applications. In a synced folder, such as a cloud drive's, what you delete also stays in that service's trash or version history until you clear it there.
+- Any spreadsheet you saved somewhere else.
 
 ## Pyrite's own health
 

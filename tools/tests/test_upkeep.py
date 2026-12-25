@@ -1,4 +1,5 @@
 """Looking after Pyrite without a terminal (#167): stopping the dashboard, putting a backup back, and a backup a day."""
+import ast
 import io
 import json
 import os
@@ -947,6 +948,46 @@ class ANumberIsNeverReused(Workspace):
                 path.write_text(text, encoding="utf-8")
                 self.put_back()
         self.assertEqual(self.next_one(), 2)
+
+
+class WhatTheGuideRemoves(unittest.TestCase):
+    """One list of what's outside the workspace, for someone who removes Pyrite or passes the computer on (#814)."""
+
+    GUIDE = (store.CODE_ROOT / "docs" / "upkeep.md").read_text(encoding="utf-8")
+    READ_ONLY = {"~/.local/bin"}  # Where Claude Code is looked for.
+
+    def outside(self):
+        """Each path under your home folder that the code names, as the guide would write it."""
+        def path(node):
+            if isinstance(node, ast.Call) and ast.unparse(node) == "Path.home()":
+                return "~"
+            if isinstance(node, ast.IfExp):
+                return path(node.body) or path(node.orelse)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and (left := path(node.left)):
+                return f"{left}/{node.right.value}" if isinstance(node.right, ast.Constant) else left
+            return None
+        found = set()
+        for source in (store.CODE_ROOT / "tools" / "pyrite").glob("*.py"):
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            inner = {id(node.left) for node in ast.walk(tree) if isinstance(node, ast.BinOp)} | {
+                id(part) for node in ast.walk(tree) if isinstance(node, ast.IfExp) for part in (node.body, node.orelse)}
+            found |= {named for node in ast.walk(tree) if id(node) not in inner and (named := path(node)) and named != "~"}
+        return found - self.READ_ONLY
+
+    def test_the_list_names_every_path_outside_the_workspace(self):
+        section = self.GUIDE.split("\n## Uninstalling\n")[1].split("\n## ")[0]
+        named = self.outside()
+        self.assertLessEqual({"~/.config/pyrite/dashboard-key", "~/.config/pyrite/imap.env", "~/.config/systemd/user"}, named)
+        for path in sorted(named | {f"{secondcopy.PREFIX}…"}):
+            with self.subTest(path):
+                self.assertIn(f"`{path}", section)
+        self.assertRegex(section, r"browser")
+
+    def test_what_leaves_this_computer_leads_to_it_and_keeps_no_list_of_its_own(self):
+        privacy = (store.CODE_ROOT / "docs" / "privacy.md").read_text(encoding="utf-8")
+        (line,) = re.findall(r"^- To remove everything.*$", privacy, re.M)
+        self.assertIn("(upkeep.md#uninstalling)", line)
+        self.assertNotIn("imap.env", line)
 
 
 class Commands(Workspace):
