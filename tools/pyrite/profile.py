@@ -354,10 +354,7 @@ def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
     facts.md, which a pattern only stands behind, or with none, the patterns under [guard] (#373)."""
     from .sections.offlimits import _excluded
 
-    doc = factsdoc.Doc(facts)
-    section = _excluded(doc, kind)
-    lines = len(doc.items(section)) if section else 0
-    return lines or (len(patterns) if isinstance(patterns, list) else 0)
+    return len(_excluded(factsdoc.Doc(facts), kind)[1]) or (len(patterns) if isinstance(patterns, list) else 0)
 
 
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],

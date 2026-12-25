@@ -340,8 +340,14 @@ def _replaced(found: dict[str, Any], rows: list[dict[str, Any]], match: dict[str
 
 def _unsupported(facts: str) -> list[str]:
     doc = factsdoc.Doc(facts)
-    section = next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
-    return [item.text for item in doc.items(section)] if section else []
+    return [item.text for section in doc.excluded(never=False) for item in doc.items(section)]
+
+
+def _kept_fact(lines: list[str], have: list[str]) -> str:
+    """The fact an answer was given with, as facts.md has it. One kept before a wrapped fact was read whole holds only
+    its first line (#786)."""
+    return next((line for line in lines if line in have), "") or \
+        next((fact for line in lines for fact in have if line and fact.startswith(f"{line} ")), "")
 
 
 def _fact_lines(facts: str) -> list[str]:
@@ -417,7 +423,7 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
             "kinds": dict(kinds), "answer": answer, "unsupported": listed,
             "hint": covered(found, fact_lines) if state == "open" else None,
             # The fact its answer rests on, while facts.md still has it, so a change of size can keep it.
-            "fact": next((line for line in answer.get("lines") or [] if line in have), "") if answer and answer["answer"] != "no" else "",
+            "fact": _kept_fact(answer.get("lines") or [], have) if answer and answer["answer"] != "no" else "",
             "raised_again": any(m["after_answer"] for m in members) and state == "answered",
             "members": members,
         })
@@ -502,17 +508,17 @@ def _put_away(facts: str, match: dict[str, Any], given: Reply | None) -> str:
     if given is None or before.get("answer") != "no" or (given.answer == "no" and given.text in before.get("lines", [])):
         return facts
     doc = factsdoc.Doc(facts)
-    section = _unsupported_section(doc)
     # Another complete gap may have been given the same words, and still needs them.
     shared = {line for row in answers() if row.get("id") != before.get("id") and row.get("answer") == "no" for line in row.get("lines", [])}
-    gone = [item for item in doc.items(section) if item.text in before.get("lines", []) and item.text not in shared] if section else []
+    gone = [item for section in doc.excluded(never=False) for item in doc.items(section)
+            if item.text in before.get("lines", []) and item.text not in shared]
     for item in reversed(gone):
         doc.remove_item(item)
     return doc.render()
 
 
 def _unsupported_section(doc: factsdoc.Doc) -> factsdoc.Section | None:
-    return next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
+    return next(iter(doc.excluded(never=False)), None)
 
 
 def apply(facts: str, found: dict[str, Any], match: dict[str, Any], given: Reply) -> str:
@@ -547,7 +553,7 @@ def _add_fact(doc: factsdoc.Doc, facts: str, text: str, title: str) -> None:
     taken = factsdoc.ids_in(facts)
     if taken and not factsdoc.split_id(text)[1]:
         text = f"{text} {{#{factsdoc.new_id(text, taken)}}}"
-    home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
+    home = next((s for s in doc.sections() if s.kind == "facts" and s.title.lower() == title.lower()), None)
     if home is None:
         doc.add_section(title, [text])
     else:

@@ -44,7 +44,7 @@ Each suggestion shows its quote. **Keep** it as it is or edited into your own wo
 
 ### Achievements
 
-This section edits the themed sections of `facts.md` a fact at a time, keeping any lines under a fact with it, and adds sections before "Do not use". The **achievement builder** turns what you did, the before and after, and where it was measured into one fact line, and points out filler words, a percentage with no setting, and "Led" or "Managed" on a role whose title doesn't support it. Where it was measured is saved under **Wording** in `run-notes.md`, so drafts keep it. A fact that names something on Off limits is pointed out before you save.
+This section edits the themed sections of `facts.md` a fact at a time, keeping any lines under a fact with it, and adds sections before "Do not use". A fact wrapped over several lines is shown whole, and changing it puts it on one. What counts as a fact here is what the assay counts: nothing in a `<!-- comment -->`, nor under "Do not use" or "Unsupported" at any level of heading. A comment beside a fact stays when the fact changes. The **achievement builder** turns what you did, the before and after, and where it was measured into one fact line, and points out filler words, a percentage with no setting, and "Led" or "Managed" on a role whose title doesn't support it. Where it was measured is saved under **Wording** in `run-notes.md`, so drafts keep it. A fact that names something on Off limits is pointed out before you save.
 
 ![Achievements, with the achievement builder closed above a section of five facts, one to a line](screenshots/profile-achievements.png)
 

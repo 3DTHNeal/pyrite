@@ -2,7 +2,7 @@
 import re
 from typing import Any
 
-from .. import factsdoc, nearfact, runnotes
+from .. import factsdoc, forms, nearfact, runnotes
 from ..steps import Draft, Plan, _fact_notes, _list, _one_line, _section_end, drafter, view_part
 
 WORDING = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+\*\*Wording:?\*\*:?")
@@ -23,7 +23,10 @@ def _wording(text: str) -> list[str]:
         for sub in lines[index + 1:]:
             if not sub.strip() or len(sub) - len(sub.lstrip()) <= len(match["indent"]):
                 break
-            rules.append(sub.strip().lstrip("-*").strip())
+            if rules and not factsdoc.BULLET.fullmatch(sub):
+                rules[-1] += f" {sub.strip()}"  # The line above, wrapped.
+            else:
+                rules.append(sub.strip().lstrip("-*").strip())
         return rules
     return []
 
@@ -81,6 +84,16 @@ def _fact_text(raw) -> str:
     return re.sub(r"^[-*]\s+", "", text).strip()
 
 
+def _still_said(before: str, after: str, facts: list[str]) -> None:
+    """Refuse a save that would leave a fact on the form other than as it says there or where drafts can't claim it, or
+    change what's off limits, as taking out a heading can when a list that approves nothing is right above."""
+    was, now = factsdoc.Doc(before), factsdoc.Doc(after)
+    said = {factsdoc.split_id(item.text)[0] for section in now.sections() if section.kind == "facts" for item in now.items(section)}
+    if any(text not in said for text in facts) or was.off_limits() != now.off_limits():
+        raise ValueError("That would change what the lines around it in facts.md count as, so nothing was changed. "
+                         "Make this change in the file itself.")
+
+
 @drafter("achievements")
 def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
     out = dict(texts)
@@ -96,6 +109,7 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
     # Ids a draft cites facts by (#210). Once the bank uses any, a new fact gets one, so it can be cited too.
     taken = factsdoc.ids_in(texts["facts"])
     using = bool(taken)
+    wanted_facts: list[str] = []
 
     def with_id(text: str) -> str:
         wording, typed = factsdoc.split_id(text)
@@ -113,11 +127,16 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                 raise ValueError("A section should be a title and facts.")
             title = _one_line(raw.get("title"), "A section's title").lstrip("#").strip()
             line = raw.get("line")
+            section = sections.get(line) if isinstance(line, int) else None
+            shown = {item.line: factsdoc.split_id(item.text)[0] for item in doc.items(section)} if section else {}
             facts = []
             for item in _list(raw.get("items"), "Facts"):
                 if not isinstance(item, dict):
                     raise ValueError("A fact should be its text.")
-                text = _fact_text(item.get("text"))
+                if item.get("line") is not None and shown.get(item["line"]) == item.get("text"):
+                    facts.append((item["line"], shown[item["line"]]))
+                    continue  # As it was, whatever it holds.
+                text = forms.outside_comments(_fact_text(item.get("text")), "A fact")
                 if not text:
                     if item.get("line") is None:
                         continue
@@ -125,10 +144,13 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                 facts.append((item.get("line"), text))
                 if item.get("blocked") is True:
                     blocked.append(factsdoc.split_id(text)[0])
-            if not title:
+            wanted_facts += [factsdoc.split_id(text)[0] for _, text in facts]
+            if not title and not (section and not section.title):
                 if line is None and not facts:
                     continue
                 raise ValueError("Every section needs a title.")
+            if section is None or title != section.title:
+                forms.outside_comments(title, "A section's title")
             kind = factsdoc.Section(title, 0, 0).kind
             if kind != "facts":
                 what = {"excluded": "list of what drafts may not claim", "confirmed": "list of lines you confirmed"}.get(kind, f"{kind} section")
@@ -141,55 +163,59 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                 touched += [factsdoc.split_id(text)[0] for _, text in facts]
                 count += 1 + len(facts)
                 continue
-            section = sections.get(line)
             if section is None:
                 raise ValueError("A section has moved in facts.md since the page read it. Reload and try again.")
             seen.add(line)
             if title != section.title:
-                plan.set(line, f"## {title}")
+                plan.change(doc.retitled(section, title))
                 count += 1
-            items = {item.line: item for item in doc.items(section) if item.level == 0}
             every = doc.items(section)
+            items = {item.line: item for item in every if item.level == 0}
             wanted = {at for at, _ in facts if at is not None}
             for existing, item in items.items():
                 if existing not in wanted:
-                    plan.delete(item.line, item.end)
+                    plan.remove(doc, item.line, item.end)
                     count += 1
             for index, (at, text) in enumerate(facts):
                 if at is not None:
-                    bullet = factsdoc.BULLET.fullmatch(doc.bare(at)) if at in items else None
-                    if bullet is None:
+                    if at not in items:
                         raise ValueError("A fact has moved in facts.md since the page read it. Reload and try again.")
-                    shown, kept = factsdoc.split_id(items[at].text)
-                    if text != shown:
+                    was, kept = factsdoc.split_id(items[at].text)
+                    if text != was:
                         # The page shows a fact without its id, so an edit keeps the id unless it types another.
                         typed = factsdoc.split_id(text)[1]
-                        plan.set(at, doc.bare(at)[:bullet.start("text")] + (text if typed or not kept else f"{text} {{#{kept}}}"))
+                        plan.change(doc.said(items[at], text if typed or not kept else f"{text} {{#{kept}}}"))
                         touched.append(factsdoc.split_id(text)[0])
                         count += 1
                     continue
                 following = next((x for x, _ in facts[index + 1:] if x is not None), None)
-                where = items[following].line if following is not None else \
-                    max((item.end for item in every), default=_section_end(doc, section))
+                where = items[following].own[0].start if following in items else \
+                    doc.below(every) if every else _section_end(doc, section)
                 plan.insert(where, [f"- {with_id(text)}"])
                 touched.append(factsdoc.split_id(text)[0])
                 count += 1
         for start, section in sections.items():
             if start not in seen:
-                plan.delete(section.start, section.end)
+                plan.remove(doc, section.start, section.end)
                 count += 1
     plan.apply(doc)
     for title, new_facts in added:
         doc.add_section(title, new_facts)
     if edits.get("ids"):
+        ids = Plan()
         for section in doc.sections():
             if section.kind != "facts":
                 continue
             for item in doc.items(section):
-                if item.level == 0 and not factsdoc.split_id(item.text)[1]:
-                    doc.set_line(item.line, f"{doc.bare(item.line).rstrip()} {{#{factsdoc.new_id(item.text, taken)}}}")
+                if factsdoc.uncited(item):
+                    # On one line first, if it's wrapped: the assay reads an id by line.
+                    wording, had = factsdoc.split_id(item.text)
+                    ids.change(doc.said(item, f"{wording} {{#{had or factsdoc.new_id(wording, taken)}}}"))
                     count += 1
+        ids.apply(doc)
     out["facts"] = doc.render()
+    if out["facts"] != texts["facts"]:
+        _still_said(texts["facts"], out["facts"], wanted_facts)
 
     rules = []
     for raw in _list(edits.get("wording"), "Wording rules"):

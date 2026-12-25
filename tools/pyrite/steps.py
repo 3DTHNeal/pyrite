@@ -132,6 +132,16 @@ class Plan:
     def delete(self, start: int, end: int) -> None:
         self.deletes.append((start, end))
 
+    def change(self, changes: tuple[dict[int, str], list[tuple[int, int]]]) -> None:
+        """The lines to set and to take out, as Doc.said() and Doc.retitled() give them."""
+        self.replace.update(changes[0])
+        self.deletes += changes[1]
+
+    def remove(self, doc: factsdoc.Doc, start: int, end: int) -> None:
+        """Take lines out of facts.md, unless that would leave a comment there open."""
+        doc.removable(start, end)
+        self.delete(start, end)
+
     def insert(self, at: int, texts: list[str]) -> None:
         self.inserts.setdefault(at, []).extend(texts)
 

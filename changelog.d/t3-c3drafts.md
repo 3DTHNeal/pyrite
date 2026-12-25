@@ -1,0 +1,8 @@
+### Fixed
+
+- A fact wrapped onto a second line in `facts.md` shows in full in Achievements and Off limits, and changing it leaves none of its old words behind for drafts to claim. **Give every fact an id** now covers every number in one. The same goes for a wrapped line under Education and for what a role type's drafts lead with (#786).
+- Achievements and Off limits now read `facts.md` as the assay does: a line in a `<!-- comment -->`, or under "Do not use" or "Unsupported" at any level of heading, is never listed or counted as a fact, and a new fact is never saved where it couldn't be claimed (#785).
+
+### Security
+
+- Taking any line off "Do not use" or "Unsupported" now asks for a code, including one under a sub-heading or in a second section with the same title (#785).

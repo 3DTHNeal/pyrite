@@ -63,11 +63,6 @@ def _key(prefix: str, label: str, taken: set[str]) -> str:
     return key
 
 
-def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
-    """The facts under a section, without their ids."""
-    return [text for item in doc.items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
-
-
 def leanings() -> list[dict[str, Any]]:
     """What a generic resume can lean towards, from the candidate's own record, in the order it's written there: each
     section of facts that holds a fact, then each track under Emphasis by track. Each has a key, which stays the same
@@ -75,14 +70,11 @@ def leanings() -> list[dict[str, Any]]:
     their ids, or the track's guidance."""
     found: list[dict[str, Any]] = []
     taken: set[str] = set()
-    doc = factsdoc.Doc(factsdoc.approved(_read("profile/facts.md")))
-    for section in doc.sections():
-        if section.kind != "facts":
-            continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
-        lines = _facts_in(doc, section)
+    # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
+    for title, items in factsdoc.Doc(_read("profile/facts.md")).themes():
+        lines = [text for item in items if (text := factsdoc.split_id(item.text)[0].strip())]
         if lines:
-            found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
-                          "lines": lines})
+            found.append({"key": _key("facts", title, taken), "label": title, "source": "facts", "lines": lines})
     for name, text in runnotes.emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
     review = aiusage.fact_lines(root=store.ROOT)

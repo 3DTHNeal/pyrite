@@ -130,17 +130,22 @@ def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], rem
             continue
         line, was = at
         want = was if said is None else said
+        item = found["items"].get(old)
         if not want:
-            plan.delete(line, line + 1)
+            plan.delete(line, item.end if item else line + 1)
             count += 1
         elif new != old or want != was:
             match = runnotes.LINE.fullmatch(doc.bare(line))
             assert match is not None  # It was found by this pattern.
-            plan.set(line, f"{match['lead']}*{new}:* {want}")
+            if item:
+                plan.change(doc.said(item, f"*{new}:* {want}"))
+            else:
+                plan.set(line, f"{match['lead']}*{new}:* {want}")
             count += 1
     for old in removed:
         if old in lines:
-            plan.delete(lines[old][0], lines[old][0] + 1)
+            item = found["items"].get(old)
+            plan.delete(lines[old][0], item.end if item else lines[old][0] + 1)
             count += 1
     if adds and found["line"] is not None:
         plan.insert(found["end"], [found["lead"] + line for line in adds])

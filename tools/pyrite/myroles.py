@@ -65,23 +65,13 @@ def _start(text: str) -> str:
     return text if len(text) <= NAMED_CHARS else text[:NAMED_CHARS].rsplit(" ", 1)[0].rstrip() + "…"
 
 
-def _whole(doc: factsdoc.Doc, item: factsdoc.Item) -> str:
-    """A bullet's text with the lines it wraps onto, since a limit on a claim can be on the second."""
-    parts = [factsdoc.split_id(item.text)[0]]
-    for index in range(item.line + 1, item.end):
-        if factsdoc.BULLET.fullmatch(doc.bare(index)):
-            break
-        parts.append(factsdoc.split_id(doc.bare(index).strip())[0])
-    return " ".join(part.strip() for part in parts if part.strip())
-
-
 def _credentials(doc: factsdoc.Doc) -> list[dict[str, Any]]:
     """Each Timeline line such as Education, with what's listed under it. Two with one label are named by their text too."""
     home = doc.section("timeline")
     items = doc.items(home) if home else []
     rows = []
     for line in doc.timeline()[1]:
-        under = [_whole(doc, item) for item in items if line.line < item.line < next(i.end for i in items if i.line == line.line)]
+        under = [factsdoc.split_id(item.text)[0] for item in items if line.line < item.line < next(i.end for i in items if i.line == line.line)]
         text = "; ".join(part for part in (factsdoc.split_id(line.text)[0], *under) if part)
         if text:
             rows.append((line.label, text))
@@ -93,20 +83,18 @@ def _credentials(doc: factsdoc.Doc) -> list[dict[str, Any]]:
 def options(facts: str) -> list[dict[str, Any]]:
     """Everything a role can lead with, in the fact bank's order: each credential in the Timeline, then each section
     that holds a fact, followed by its facts. `ref` is how run-notes.md names it."""
-    doc = factsdoc.Doc(factsdoc.approved(facts))
+    doc = factsdoc.Doc(facts)
     found = _credentials(doc)
-    for home in doc.sections():
-        if home.kind != "facts":
-            continue
-        rows = [(_whole(doc, item), factsdoc.split_id(item.text)[1]) for item in doc.items(home) if item.level == 0]
+    for home, items in doc.themes():
+        rows = [factsdoc.split_id(item.text) for item in items if item.level == 0]
         rows = [row for row in dict.fromkeys(rows) if row[0]]
         if not rows:
             continue
-        found.append({"ref": home.title, "kind": "section", "group": home.title, "text": home.title, "id": ""})
+        found.append({"ref": home, "kind": "section", "group": home, "text": home, "id": ""})
         starts = [_start(text) for text, _ in rows]
         for (text, fact_id), start in zip(rows, starts, strict=True):
             said = (start if starts.count(start) == 1 else text) + (f" {{#{fact_id}}}" if fact_id else "")
-            found.append({"ref": f"{home.title}{JOIN}{said}", "kind": "fact", "group": home.title, "text": text, "id": fact_id})
+            found.append({"ref": f"{home}{JOIN}{said}", "kind": "fact", "group": home, "text": text, "id": fact_id})
     return list({option["ref"]: option for option in reversed(found)}.values())[::-1]
 
 

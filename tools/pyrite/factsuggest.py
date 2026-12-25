@@ -649,7 +649,7 @@ def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
             continue
         have.add(_plain(text))
         line = f"{text} {{#{factsdoc.new_id(text, taken)}}}" if using else text
-        home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
+        home = next((s for s in doc.sections() if s.kind == "facts" and s.title.lower() == title.lower()), None)
         if home is None:
             doc.add_section(title, [line])
         else:

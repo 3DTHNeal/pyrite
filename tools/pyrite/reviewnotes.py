@@ -51,12 +51,12 @@ def _key(line: str) -> str:
 
 
 def _unsupported(doc: factsdoc.Doc) -> factsdoc.Section | None:
-    return next((s for s in doc.sections() if s.kind == "excluded" and s.title.lower().startswith("unsupported")), None)
+    return next(iter(doc.excluded(never=False)), None)
 
 
 def _item(doc: factsdoc.Doc, line: str) -> factsdoc.Item | None:
-    section = _unsupported(doc)
-    return next((item for item in doc.items(section) if _key(factsdoc.split_id(item.text)[0]) == _key(line)), None) if section else None
+    return next((item for section in doc.excluded(never=False) for item in doc.items(section)
+                 if _key(factsdoc.split_id(item.text)[0]) == _key(line)), None)
 
 
 def without_line_note(facts: str, line: str) -> str:

@@ -327,15 +327,15 @@ def facts(text: str) -> list[Fact]:
         rows = range(section.start + 1, section.end)
         end = next((row for row in rows if doc.bare(row).lstrip().startswith("#")), section.end)
         items = [item for item in doc.items(section) if item.line < end]
-        bullets = {row for item in items for row in range(item.line, item.end)}
+        # A line that isn't indented is one of its own here, though Markdown would run it on from the bullet above.
+        bullets = {row for item in items for row in range(item.line, item.end) if row == item.line or doc.bare(row)[:1] in " \t"}
         if any(doc.bare(row).strip() for row in rows if row < end and row not in bullets):
             continue
         lines = []
         for item, below in zip(items, [*items[1:], None], strict=False):
             if item.level or below and below.level:
                 continue
-            whole = " ".join([item.text, *(doc.bare(row) for row in range(item.line + 1, item.end))])
-            line, fact_id = factsdoc.split_id(" ".join(whole.split()))
+            line, fact_id = factsdoc.split_id(" ".join(item.text.split()))
             lines.append(Fact(re.sub(r"\*\*|`", "", line).removeprefix("I "), fact_id, section.title))
         # A line that opens as something you did speaks for itself alone, whatever it takes back.
         if not any((QUALIFIED.search(fact.text) or fact.text.endswith(":")) and not _says_what_you_did(fact.text) for fact in lines):
