@@ -157,19 +157,18 @@ function repliedNewMail(ctx, job) {
   const mail = repliedMail(reply.detail);
   const looks = REPLY_LOOKS[reply.kind];
   const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
-  return h("div", { class: "callout replied-mail" },
+  return h("div", { class: "callout replied-mail", "data-job": String(job.id) },
     h("strong", {}, `New mail since the reply${looks ? `, which ${looks}` : ""}`),
     h("p", { class: "reply-detail" }, mail.subject),
     mail.sender ? h("p", { class: "muted" }, `From ${mail.sender}`) : null,
-    reply.excerpt ? repliedFold(ctx.memo, `mail-${job.id}`, "replied-mail-text", "Read its text",
-      h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null,
     h("p", { class: "muted" }, `An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
     h("div", { class: "row" },
       reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")]
         : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", note: "" }, {
           cls: "btn small primary", done: `Logged the reply from ${job.company}.` }), repliedRejected(job, "Log the rejection", "btn small")] : null,
-      stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", title: "It isn't about this job, or there's nothing in it to act on",
-        done: `Dismissed. The mail stays in ${job.company}'s timeline.` })));
+      replyDismiss(job)),
+    reply.excerpt ? repliedFold(ctx.memo, `mail-${job.id}`, "replied-mail-text", "Read its text",
+      h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
 
 // ---- The next step ----

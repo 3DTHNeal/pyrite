@@ -104,6 +104,7 @@ function interviewingEntry(ctx, job, when, opensFirst) {
           job.company, h("span", { class: "interviewing-role" }, ` · ${job.title}`))),
         h("p", { class: "muted interviewing-meta" }, interviewingMeta(job, when))),
       h("div", { class: "interviewing-side" }, interviewingPills(job, detail, when), toggle)),
+    replyStrip(job),
     open ? interviewingDossier(ctx, job, detail, dossierId) : null,
     after ? interviewingAfter(job, when) : null);
 }
@@ -142,7 +143,7 @@ function interviewingPills(job, detail, when) {
   const pills = [];
   if (when === "past") pills.push(pill("bad", "Act now", "Its date has passed. Log what came of it: the next step, or the outcome."));
   if (when === "today") pills.push(pill("bad", "Act now", "It's today. To do lists it under Act now, or under How it went once a round on it is over."));
-  if (job.possible_reply) pills.push(pill("warn", "Possible reply", `${replyDetailShown(job.possible_reply.detail)} Open the job to read it.`));
+  if (job.possible_reply) pills.push(pill("warn", "Possible reply", replyDetailShown(job.possible_reply.detail)));
   if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
   pills.push(interviewingBriefPill(job, detail));
   const gaps = detail ? interviewingGapLabels(detail.notes_md) : [];

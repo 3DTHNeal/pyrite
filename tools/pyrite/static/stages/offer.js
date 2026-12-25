@@ -235,14 +235,15 @@ function offerHead(job, level) {
     : job.location_kind === "remote" ? "Remote" : job.location_kind === "elsewhere" ? "Outside your area" : "";
   const flags = [
     job.status === "accepted" ? pill("good", `Accepted ${shortDate(job.closed_out_at || job.status_changed_at)}`, job.closing_note || null) : null,
-    job.possible_reply ? pill("warn", "Possible reply", "Mail that may be about this job. Open its panel to read it.") : null,
+    job.possible_reply ? pill("warn", "Possible reply", "Mail that may be about this job") : null,
     job.scam_alert ? pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`) : null,
   ].filter(Boolean);
   return h("header", { class: "offer-head" },
     h(level, { class: "offer-title" }, stageOpen(job, { class: "offer-name", title: "Open its panel" },
       h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title))),
     h("p", { class: "offer-where muted" }, shortPlace(job.location), where ? ` · ${where}` : ""),
-    flags.length ? h("div", { class: "row" }, flags) : null);
+    flags.length ? h("div", { class: "row" }, flags) : null,
+    replyStrip(job));
 }
 
 // The date you set as the next step, which To do raises from a week before, and under Act now on the day. Without one, the editor shows

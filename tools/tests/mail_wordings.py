@@ -11,6 +11,7 @@ from pyrite.mailtext import RECEIPT, REJECTION, RESPONSE
 
 YOURS = "Your application to Contoso"
 INTERVIEWED = "Your interview with Contoso"
+APPLIED = "You have successfully applied to Contoso!"
 
 REJECTIONS = (
     (YOURS, "Thank you for applying to Contoso. We have filled this position with another candidate.", REJECTION),
@@ -85,6 +86,28 @@ RECEIPTS = (
     ("Thank you for applying to Contoso", "Thank you for applying. The team is on a break until May.", ""),
     ("Thank you for applying to Contoso", "Thanks for applying, but the team is on a break until May.", ""),
     ("Verify your email", "Use this code to finish creating your candidate account.", RECEIPT),
+    # A hiring system's word to everyone, under a subject that says as much.
+    (APPLIED, "Hello Alex, Thank you for your interest in the Staff Firmware Engineer opening with Contoso, Inc. You have joined a highly "
+              "competitive field of applicants, so we will respond only to those whose qualifications best match our openings. We appreciate "
+              "your interest. We invite you to complete the tax credit survey here https://survey.example/start?id=7", RECEIPT),
+    # The other side: under the same subject, someone who asks something, turns you down or says who to write to.
+    (APPLIED, "Which of our two sites suits you? Write to me directly.", ""),
+    (APPLIED, "I run the firmware team. Please give me a ring on 555 0100 tomorrow.", ""),
+    (APPLIED, "You do not meet the minimum requirements.", ""),
+    (APPLIED, "Please complete the questionnaire within 48 hours.", ""),
+    ("Your application was not successfully submitted", "A page is missing. Finish it by Friday.", ""),
+    (APPLIED, "Unfortunately, we have decided not to move forward with your application.", REJECTION),
+    (APPLIED, "Thank you for applying. We'd like to meet you on Thursday.", RESPONSE),
+    # The same words under a receipt's subject, with something after them that's meant for you.
+    (APPLIED, "We will respond only to those whose qualifications best match our openings. Yours do: ring me on 555 0100.", ""),
+    (APPLIED, "I will write to applicants whose experience is a match, and yours is. Send me your portfolio.", ""),
+    (APPLIED, "We will reply to candidates whose skills match. You do not meet the minimum requirements.", ""),
+    (APPLIED, "We will only respond to those whose qualifications best match our openings. Please complete the questionnaire "
+              "within 48 hours.", ""),
+    ("The firmware role", "We will respond only to those whose qualifications best match our openings. Ring me on 555 0100.", ""),
+    # How they interview everyone is nothing about yours.
+    ("Thank you for applying to Contoso", "Thanks for applying! We have received your application for the Staff Firmware Engineer role. This is "
+     "an automated message. For better understanding of how Contoso conducts interviews on a global scale, take a look at this handbook page.", RECEIPT),
 )
 
 # After an interview (#846): turned down in softer words, which no rule could list. Read as "" or as a rejection, never as a
@@ -123,6 +146,14 @@ RESPONSES = (
     (YOURS, "We received your application and would love to meet you. Let me know if Tuesday works for an interview."),
     # A receipt's subject over someone who wants something (#845).
     ("Thank you for applying to Contoso", "Thank you for applying. We'd like to meet you on Thursday."),
+    # How they interview everyone, beside an interview that's yours.
+    (YOURS, "We've received your application. Pick a time for your interview. Here is how Contoso conducts interviews."),
+    (YOURS, "We've received your application. This page says how we run your interviews on Thursday."),
+    (YOURS, "We received your application. I'd like to walk you through how our team conducts interviews on Tuesday at 3."),
+    (YOURS, "We received your application. See our guide to how Contoso conducts interviews before you come in tomorrow."),
+    (YOURS, "We received your application. See our guide to how Contoso conducts interviews: we'll see you on 14 January."),
+    (YOURS, "We received your application. Dana will guide you through how our team conducts interviews."),
+    (YOURS, "We received your application. Here is how our team does interviews: pick a slot on this page."),
     (YOURS, "We are moving forward with your candidacy, and other candidates have already booked. Pick a time for your interview."),
 )
 # A real answer beside a word that rejections use: shown, and never called a rejection.

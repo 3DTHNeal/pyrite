@@ -1000,9 +1000,9 @@ function renderOrders() {
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
-    const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
+    const why = refused || (o.kind === "Possible reply" ? replyDetailShown(o.detail) : grouped && o.own !== undefined ? o.own : o.detail);
     // A Send item with nothing of its place to open has its few words whole at any width, since nothing would open them.
-    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" || o.kind === "Possible reply" || (o.kind === "Send" && !o.whole) ? "whole-reason reason-open"
         : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -1017,6 +1017,7 @@ function renderOrders() {
           o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
+      o.kind === "Possible reply" ? replyDismiss(state.jobs.find((job) => job.id === o.job_id), "btn dismiss") : null,
       o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
@@ -1465,7 +1466,10 @@ function renderBoard() {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
         "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || `Have Claude write ${tailorNowSaid()}. Uses your Claude plan.`,
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
-      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
+      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => {
+        if (job.possible_reply) drawerTab = "overview";  // Where the mail its mark speaks of is, whichever tab was open last.
+        openJob(job.id, jobs.map((j) => j.id));
+      } },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title),
         col.batch ? h("span", { class: "next-up" }, tailorNext(job)) : null, h("span", { class: "meta" }, cardMeta(job))))));
   }));
@@ -5080,6 +5084,40 @@ function replyDetailShown(line) {
 // Dismiss settles only the message shown, which it names, so the next one then shows (#861).
 const dismissReply = (job) => ({ action: "dismiss_reply", reply: job.possible_reply.detail });
 
+// The one Dismiss a possible reply has, on every page that shows one: beside the message's line and over its text, which
+// may be long.
+const replyDismissed = (job) => `Dismissed for ${stageNamed(job)}.${job.possible_reply.count > 1 ? ` ${plural(job.possible_reply.count - 1, "message")} left there.` : ""}`;
+
+// A second press at the same spot this soon is a double click's, or a key held down: the next message's Dismiss is drawn
+// right under it, so it does nothing.
+const REPLY_AGAIN_MS = 700;
+let replyPress = { x: 0, y: 0, at: -Infinity };
+function replyGuard(button) {
+  button.addEventListener("click", (event) => {
+    const last = replyPress;
+    replyPress = { x: event.clientX, y: event.clientY, at: performance.now() };
+    if (replyPress.at - last.at < REPLY_AGAIN_MS && Math.hypot(replyPress.x - last.x, replyPress.y - last.y) < 12) event.stopImmediatePropagation();
+  }, { capture: true });
+  return button;
+}
+function replyDismiss(job, cls = "btn small") {
+  if (!job || !job.possible_reply) return null;
+  return replyGuard(stageAct(job, "Dismiss", dismissReply(job), { cls,
+    title: "It isn't a reply to this application, or there's nothing in it to act on. The timeline keeps it.",
+    done: replyDismissed(job) }));
+}
+
+// A possible reply on a page whose other buttons already say what came of the job: its line, Dismiss, then its text.
+function replyStrip(job) {
+  const reply = job.possible_reply;
+  if (!reply) return null;
+  return h("div", { class: "callout reply-strip", "data-job": String(job.id) },
+    h("strong", {}, REPLY_LOOKS[reply.kind] ? `Possible reply: ${REPLY_LOOKS[reply.kind]}` : "Possible reply"),
+    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
+    h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, `One of ${reply.count} messages: Dismiss shows the next.`) : null),
+    reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
+}
+
 function replyBlock(job) {
   const reply = job.possible_reply;
   if (!reply) return null;
@@ -5100,11 +5138,11 @@ function replyBlock(job) {
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
-    reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null,
+    h("div", { class: "row reply-actions" }, quick, replyGuard(h("button", { class: "btn", type: "button",
+      onclick: async () => { if (await tryAct(job.id, dismissReply(job))) toast(replyDismissed(job)); } }, "Dismiss"))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
-    h("div", { class: "row reply-actions" }, quick, h("button", { class: "btn", type: "button",
-      onclick: () => tryAct(job.id, dismissReply(job)) }, "Dismiss")));
+    reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);
 }
 
 // Each number and term a finding lists, with the line of the draft it's on, as a quoted claim already shows its own

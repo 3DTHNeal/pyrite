@@ -170,6 +170,13 @@ RECEIPT_SUBJECT = re.compile(
     rf"|{ACCOUNT_SUBJECT.pattern}",
     re.I,
 )
+# A pointer to a page on how an employer interviews everyone, which is nothing about an interview of yours: "to see how
+# Contoso conducts interviews, take a look at this handbook page". A day, a number or "your" beside it may make it yours.
+HOW_THEY_INTERVIEW = re.compile(r"\bhow (?:(?!your\b)[\w'&.-]{1,30} ){1,4}?(?:conducts?|runs?|holds?|approach(?:es)?|do|does) interviews\b", re.I)
+SEE_A_PAGE = re.compile(
+    r"\b(?:take a look at|see|read|visit|check out|refer to) (?:this|the|our) (?:[\w-]{1,20} ){0,2}"
+    r"(?:page|handbook|guide|article|website)\b", re.I)
+MAY_BE_YOURS = re.compile(r"\d|\byours?\b|\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|tonight|week)\b", re.I)
 _MATCHES = (r"if (?:your|you(?:'re| are)|there(?:'s| is)|it's|we (?:feel|think|believe|decide|find))\b[^.\n]{0,60}"
             r"\b(?:match(?:es)?|fit|selected|shortlisted)")
 _PROMISE = r"(?:\bwill|'ll)\b[^.\n]{0,30}\b(?:in touch|contact|reach out|get back|let you know|hear)"
@@ -186,6 +193,17 @@ RECEIPT_TEXT = re.compile(
     rf"|{_MATCHES}\b[^.\n]{{0,40}}{_PROMISE}|{_PROMISE}\b[^.\n]{{0,40}}\b{_MATCHES})\b",
     re.I,
 )
+
+# "We will respond only to those whose qualifications best match our openings", which is a receipt's under a receipt's subject.
+ONLY_THE_BEST = re.compile(
+    r"\b(?:will|'ll) (?:only )?(?:respond|reply|write|get back) (?:only )?to (?:only )?(?:those|candidates|applicants) whose"
+    r" (?:qualifications|experience|skills|background)\b[^.\n]{0,20}\bmatch(?:es)?\b", re.I)
+
+# Beside those words, what may be meant for you: a request, a phone number, a time limit, or "yours does" and "you don't".
+MEANT_FOR_YOU = re.compile(
+    r"\d{3}|\bwithin \w+ (?:hour|day|week)s?\b|\byours\b|\byou (?:do not|don['’]t|are not|aren['’]t|did not|didn['’]t|have not|haven['’]t)\b"
+    r"|\b(?:send|ring|call|phone|text|email|write to|reply to) (?:me|us|back)\b"
+    r"|\bplease (?:\w+ly )?(?:send|complete|fill|provide|submit|reply|respond|answer|confirm|pick|choose|book|schedule|upload|return|take)\b", re.I)
 
 # What a mail can say around its thanks and still say nothing: a greeting, a sign-off, that it's automatic. A word such as
 # "but" after the thanks leads somewhere, so then it isn't only that.
@@ -264,6 +282,13 @@ def excerpt(raw: str, limit: int = MAX_EXCERPT) -> str:
     return text[:limit].rsplit(None, 1)[0].rstrip(",;:") + " …"
 
 
+def _without_their_page(sentence: str) -> str:
+    """A sentence without its words on how the employer interviews everyone, where it points to a page about that."""
+    if SEE_A_PAGE.search(sentence) and not MAY_BE_YOURS.search(LINK.sub("", sentence)):
+        return HOW_THEY_INTERVIEW.sub("", sentence)
+    return sentence
+
+
 def _said(text: str) -> tuple[str, str]:
     """What the message says of your application now, twice over: as read for a rejection, and as read for a response.
     A sentence about every applicant is in neither. One that hangs on an "if" isn't in the second, and only the clauses
@@ -275,7 +300,7 @@ def _said(text: str) -> tuple[str, str]:
         hangs = CONDITIONAL.search(part)
         if not hangs:
             bad.append(part)
-            good.append(LATER_NEXT_STEPS.sub("", part))
+            good.append(LATER_NEXT_STEPS.sub("", _without_their_page(part)))
             continue
         ends = [end.start() for end in CLAUSE_END.finditer(part, 0, hangs.start())]
         if ends:
@@ -320,6 +345,7 @@ def reply_kind(subject: str, text: str, interviewed: bool = False) -> str:
         return RESPONSE if not interviewed or _asks_or_offers(good) else ""
     if ACCOUNT_SUBJECT.search(subject):
         return RECEIPT
-    receipt = RECEIPT_TEXT.search(text) or RECEIPT_SUBJECT.search(subject) and all(
-        map(_says_nothing, filter(None, map(str.strip, SENTENCE_END.split(text)))))
+    receipt = RECEIPT_TEXT.search(text) or RECEIPT_SUBJECT.search(subject) and (
+        ONLY_THE_BEST.search(text) and not MEANT_FOR_YOU.search(LINK.sub("", text)) or all(
+        map(_says_nothing, filter(None, map(str.strip, SENTENCE_END.split(text))))))
     return RECEIPT if receipt and not ASKS_YOU.search(good) else ""
