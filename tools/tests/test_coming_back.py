@@ -440,6 +440,30 @@ class ItsClosingDateMoved(Boards):
             self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
             self.assertEqual(self.shown(), (self.later.isoformat(), False))
 
+    def noted(self, on):
+        """A draft ready to send whose notes give this closing date, and the board's text the one it was found with."""
+        folder = tempfile.TemporaryDirectory(dir=store.ROOT)
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "notes.md").write_text(f"- **Deadline:** {on.isoformat()}\n", encoding="utf-8")
+        self.conn.execute("UPDATE jobs SET status = 'ready', app_folder = ?", (Path(folder.name).name,))
+        self.conn.commit()
+
+    def test_a_date_in_the_notes_gives_way_to_one_ahead_that_its_board_never_moved(self):
+        self.check(self.closing(self.later))
+        self.noted(self.first)
+        self.wait(5)
+        self.assertEqual(self.shown(), (self.first.isoformat(), True))
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
+        self.assertEqual((self.job()["status"], self.shown()), ("ready", (self.later.isoformat(), False)))
+        self.assertEqual(self.said("closing_moved"), [f"Its board says {self.later:%b} {self.later.day}, not {self.first:%b} {self.first.day}"])
+
+    def test_a_date_in_the_notes_passes_a_job_whose_board_gives_none(self):
+        self.check(self.closing(None))
+        self.noted(self.first)
+        self.wait(5)
+        self.assertEqual(self.check(self.closing(None))["expired"], 1)
+        self.assertEqual((self.job()["status"], self.said("closing_moved")), ("passed", []))
+
     def test_one_whose_text_did_not_come_waits_for_the_next_check(self):
         listed = self.closing(self.first, board="greenhouse")
         self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["new"], 1)

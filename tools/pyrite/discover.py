@@ -1317,17 +1317,20 @@ def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
     return not at["closed_at"] and at["last_seen"] >= _unseen_since(cfg)
 
 
-def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
-    """The closing date a job's posting gives today where that isn't the one it's known by and hasn't gone by, "" where it
-    gives no firm one any more, or None where nothing changed."""
-    def read(text: str) -> tuple[str | None, bool]:
-        return deadline.in_posting(text, today, job["location"] or "", places, job["url"] or "")
+def _known_by(job, today: date, places: tuple[str, ...]) -> tuple[str | None, bool]:
+    """The closing date a job's board is known to give it, and whether it's firm."""
+    return ((job["board_closes_on"], True) if job["board_closes_on"]
+            else deadline.in_posting(_text(job), today, job["location"] or "", places, job["url"] or ""))
 
-    when, firm = read(posting.description)
-    known = (job["board_closes_on"], True) if job["board_closes_on"] else read(_text(job))
-    if (when, firm) == known or (when and firm and when < today.isoformat()):
-        return None
-    return when if when and firm else ""
+
+def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
+    """The closing date to act on in place of one that has gone by, from the job's posting as it is today: the one it gives,
+    if that hasn't gone by too, though it may never have moved, as where your notes had another. "" where it gives no firm
+    one any more, or None where it has nothing to say against the one gone by."""
+    when, firm = deadline.in_posting(posting.description, today, job["location"] or "", places, job["url"] or "")
+    if when and firm:
+        return when if when >= today.isoformat() else None
+    return None if (when, firm) == _known_by(job, today, places) else ""
 
 
 def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None = None,
@@ -1343,12 +1346,14 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
             posting = (read_today or {}).get((job["source_key"], job["source_id"]))
             if posting is None or not posting.description.strip():
                 continue
-            moved = _moved_to(job, posting, today, deadline.your_places(cfg))
+            places = deadline.your_places(cfg)
+            moved = _moved_to(job, posting, today, places)
             if moved is not None:
                 conn.execute("UPDATE jobs SET board_closes_on = ? WHERE id = ?", (moved, job["id"]))
                 was = deadline.label(info["deadline"])
-                log_event(conn, job["id"], CLOSING_MOVED, f"The board moved it from {was} to {deadline.label(moved)}" if moved
-                          else f"The posting no longer says it closes on {was}")
+                log_event(conn, job["id"], CLOSING_MOVED, f"The posting no longer says it closes on {was}" if not moved
+                          else f"Its board says {deadline.label(moved)}, not {was}" if moved == _known_by(job, today, places)[0]
+                          else f"The board moved it from {was} to {deadline.label(moved)}")
                 continue
         set_status(conn, job["id"], "passed",
                    f"{AUTO_PASSED}, {deadline.label(info['deadline'])}, has gone by. Undo the pass if it's still taking applications.")
