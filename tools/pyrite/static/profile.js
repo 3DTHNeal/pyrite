@@ -82,7 +82,7 @@ let profileStays = () => ""; // Why Save and continue should stay on the open se
 let profileLanded = () => {}; // What the open section does once its save is on file and its form stays on show.
 let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
 // The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
-const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting());
+const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting() || each.stuck());
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
@@ -197,13 +197,34 @@ document.addEventListener("pointerdown", () => { profilePressed = true; }, true)
 // Adding moves the page, so with the mouse it waits for the press to land, and comes before what was pressed acts on it.
 document.addEventListener("click", (e) => profileAddLeft(e.target), true);
 
-// Whether text is words and not a pattern, for a box that takes either.
-const profilePlainWords = (text) => !/[\\^$*+?()[\]{}|]/.test(text);
+// Whether text is words and not a pattern, for a box that takes either. "C++ intern" and "engineer (contract)" are words: a
+// + or a bracket is a pattern's only beside another of its signs (#724).
+const profilePlainWords = (text) => /[\p{L}\p{N}]/u.test(text) && !/[\\^$*?[\]{}|]|[.)]\+/.test(text);
+// The same words as a pattern for a list that's matched as whole words, with \b at each end, which a + or a bracket at
+// an end would never meet: what's past the last letter is looked for and not taken.
+const profileWordsPattern = (text) => {
+  if (!profilePlainWords(text) || !/[+()]/.test(text)) return text;
+  const [, head, words, tail] = text.match(/^([^\p{L}\p{N}_]*)(.*?)([^\p{L}\p{N}_]*)$/u);
+  const plain = (part) => part.replace(/[.+()]/g, "\\$&");
+  return `${head && `(?<=${plain(head)})`}${plain(words)}${tail && `(?=${plain(tail)})`}`;
+};
+// Such a pattern as the words it was made from, and any other as it is.
+const profilePatternWords = (pattern) => {
+  const words = pattern.replace(/^\(\?<=((?:\\.|[^\\)])+)\)/, "$1").replace(/\(\?=((?:\\.|[^\\)])+)\)$/, "$1").replace(/\\([.+()])/g, "$1");
+  return profileWordsPattern(words) === pattern ? words : pattern;
+};
 
 // Adds what's in every box but the one `target` is in.
 function profileAddLeft(target) {
   profileAddBoxes = profileAddBoxes.filter((each) => each.box.isConnected);
   profileAddBoxes.filter((each) => !target || !each.box.contains(target)).forEach((each) => each.left());
+}
+
+// Whether a pattern left in its box keeps you here, which it says beside the box (#724).
+function profilePatternLeft() {
+  const left = profileAddBoxes.find((each) => each.stuck());
+  if (left) left.show();
+  return Boolean(left);
 }
 
 function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} } = {}) {
@@ -222,13 +243,22 @@ function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} 
   const box = h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
   const waiting = () => box.isConnected && Boolean(field.value.trim()) && whole(field.value.trim());
   const left = () => { if (waiting()) put(); };
+  // What reads as a pattern isn't added by itself, so it would go with the page.
+  const stuck = () => box.isConnected && Boolean(field.value.trim()) && !whole(field.value.trim());
+  const show = () => {
+    for (let fold = field.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
+    if (lookOn) lookOpen(field);
+    field.scrollIntoView({ block: "center" });
+    field.focus({ preventScroll: true });
+    toast(`“${field.value.trim()}” reads as a pattern, so it isn't added until you press ${button}. Press it, or clear the box.`);
+  };
   field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
   field.addEventListener("input", () => ctx.typing());
   box.addEventListener("focusout", () => {
     // Its button is still in the box, and so is the box when another window comes to the front.
     if (!profilePressed) setTimeout(() => { if (!box.contains(document.activeElement)) left(); });
   });
-  profileAddBoxes.push({ box, waiting, left, text: () => (box.isConnected ? field.value.trim() : "") });
+  profileAddBoxes.push({ box, waiting, left, stuck, show, text: () => (box.isConnected ? field.value.trim() : "") });
   return box;
 }
 
@@ -1221,6 +1251,7 @@ function profileSetupFoot(step, built) {
     const answered = await profileSettled();
     if (!foot.isConnected) return;
     update();
+    if (profilePatternLeft()) return;
     // The preview of the latest edits failed, and says why above: moving on would lose them without a word.
     if (!answered) {
       profileShowRefusal();
@@ -1269,6 +1300,10 @@ async function profileSave(step, foot, button, error, then) {
   const answered = await profileSettled();
   while (profileSending) await profileSending;
   if (!foot.isConnected) return;
+  if (profilePatternLeft()) {
+    foot.update();
+    return;
+  }
   if (!answered || !profilePending) {
     foot.update();
     if (!answered || profileHolding()) profileShowRefusal();

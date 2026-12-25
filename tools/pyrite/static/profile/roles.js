@@ -94,9 +94,10 @@ profileStep("roles", {
         fill(box, shown.length ? shown.map((value) => {
           const isNew = !before.includes(value);
           const going = !current.includes(value);
-          const label = going ? `Keep ${value}` : isNew ? `Don't add ${value}` : `Take off ${value}`;
+          const words = opts.plain || opts.pattern ? value : profilePatternWords(value);
+          const label = going ? `Keep ${words}` : isNew ? `Don't add ${words}` : `Take off ${words}`;
           return h("span", { class: `profile-chip${opts.pattern ? " pattern" : ""}${isNew ? " new" : ""}${going ? " going" : ""}` },
-            h("span", {}, value),
+            h("span", {}, words),
             h("button", { type: "button", "aria-label": label, title: label, disabled: off, onclick: () => {
               if (going) current.push(value);
               else current.splice(current.indexOf(value), 1);
@@ -114,7 +115,8 @@ profileStep("roles", {
     const editable = (current, before, opts) => {
       const [box, draw] = chips(current, before, opts);
       if (opts.redraw) opts.redraw.push(draw);
-      return h("div", { class: "stack" }, box, profileAdder(ctx, opts.placeholder, opts.button || "Add", (value) => {
+      return h("div", { class: "stack" }, box, profileAdder(ctx, opts.placeholder, opts.button || "Add", (text) => {
+        const value = opts.plain ? text : profileWordsPattern(text);
         if (!current.includes(value)) current.push(value);
         draw();
         if (opts.redraw) opts.redraw.forEach((again) => again());
@@ -374,12 +376,12 @@ profileStep("roles", {
       changed(true);
     };
     const takeOffButton = (pattern) => h("button", { class: "btn small", type: "button", disabled: off, onclick: () => takeOff(pattern) },
-      `Take ${pattern} off Never these titles`);
+      `Take ${profilePatternWords(pattern)} off Never these titles`);
     const blockedBox = h("div", { class: "stack", "aria-live": "polite" });
     function showBlocked() {
       const blocked = (last && last.blocked) || [];
       profileFillLive(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
-        h("p", {}, `“${b.title}” has ${b.pattern} in it, which is under Never these titles, so ${b.track} will never take it.`),
+        h("p", {}, `“${b.title}” has ${profilePatternWords(b.pattern)} in it, which is under Never these titles, so ${b.track} will never take it.`),
         h("div", {}, takeOffButton(b.pattern)))));
     }
 
@@ -406,7 +408,7 @@ profileStep("roles", {
       }
       const level = { top: "a top-level title", mid: "a senior title", "": "neither top-level nor senior" }[t.level];
       profileFillTried(tested, form.test,
-        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
+        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${profilePatternWords(t.excluded)}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
           : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere.`)
