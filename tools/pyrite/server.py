@@ -1823,12 +1823,14 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
+        sent = store.reply_sent(conn, job, kind == "rejected")
         if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
             # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
             if store.open_replies(conn).get(job_id):
                 log_event(conn, job_id, "responded", note)
+                conn.execute("UPDATE events SET ts = COALESCE(?, ts) WHERE id = last_insert_rowid()", (sent,))
         elif job["status"] != HEARD_BACK[kind]:
-            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up, at=sent)
         if encouraged:
             # Tied to the rejection, whichever tab logged it, so Undo takes both.
             said_no = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'rejected'", (job_id,)).fetchone()[0]

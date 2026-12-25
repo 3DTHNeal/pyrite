@@ -1242,6 +1242,84 @@ class OneEmailAtATime(InboxBase):
         self.assertIn("1 possible reply", mailcheck.summary({**found, "alerts": []}))
 
 
+class TheMailsOwnDay(InboxBase):
+    """A reply, an interview or a rejection logged over a mail is dated when the mail was sent, not when you pressed (#909)."""
+
+    def setUp(self):
+        super().setUp()
+        self.started = datetime.now(UTC).replace(microsecond=0)
+
+    def ago(self, days):
+        return self.started - timedelta(days=days)
+
+    def waiting(self, job, days, kind, subject="Your application"):
+        line = f"From Dana <dana@contoso.com> | Subject: {subject} | Date: {self.ago(days):%Y-%m-%d %H:%M:%S} UTC"
+        self.conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, '')", (line, store.now(), kind))
+        store.log_event(self.conn, job, store.REPLY_DETECTED, line)
+
+    def sent(self, days=20, **kw):
+        job = self.add(source_id=f"day-{self.conn.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]}", company="Contoso", **kw)
+        store.set_status(self.conn, job, "applied", on=self.ago(days).astimezone().date())
+        return job
+
+    def log(self, job, kind):
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind}, CFG)
+        return store.get_job(self.conn, job)
+
+    def said(self, job, status):
+        return self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = ? ORDER BY id DESC", (job, status)).fetchone()[0]
+
+    def test_each_kind_takes_it_on_the_job_and_its_timeline(self):
+        for kind, reads, status, stamps in (("reply", "response", "responded", ["response_at"]), ("interview", "response", "interviewing", ["response_at", "interview_at"]),
+                                            ("offer", "", "offer", ["response_at", "offer_at"]), ("rejected", "rejection", "rejected", ["response_at", "closed_out_at"])):
+            with self.subTest(kind):
+                job, day = self.sent(), self.ago(6).isoformat()
+                self.waiting(job, 6, reads)
+                row = self.log(job, kind)
+                self.assertEqual(row["status"], status)
+                self.assertEqual({row[stamp] for stamp in [*stamps, "status_changed_at"]} | {self.said(job, status)}, {day})
+
+    def test_with_no_mail_or_one_that_says_otherwise_its_today(self):
+        for kind, reads in (("reply", None), ("rejected", None), ("interview", "rejection"), ("rejected", "response")):
+            with self.subTest(kind=kind, reads=reads):
+                job = self.sent()
+                if reads:
+                    self.waiting(job, 6, reads)
+                self.assertEqual(store.local_day(self.log(job, kind)["response_at"]), date.today())
+
+    def test_the_mail_that_says_it_is_the_one(self):
+        job = self.sent()
+        self.waiting(job, 9, "rejection")
+        self.waiting(job, 4, "response", "Next steps")
+        self.waiting(job, 2, "", "Your monthly statement")
+        self.assertEqual(self.log(job, "rejected")["closed_out_at"], self.ago(9).isoformat())
+
+    def test_never_ahead_of_now_nor_before_what_the_job_reached(self):
+        ahead = self.sent()
+        self.waiting(ahead, -3, "response")
+        self.assertEqual(store.local_day(self.log(ahead, "reply")["response_at"]), date.today())
+        late = self.sent(days=2)  # Sent, as you say, after the day of the mail.
+        self.waiting(late, 6, "response")
+        row = self.log(late, "reply")
+        self.assertEqual(store.local_day(row["response_at"]), store.local_day(row["applied_at"]))
+        self.assertTrue(interviews.reply_known(row))
+        self.assertGreater(row["response_at"], row["applied_at"])
+
+    def test_another_reply_goes_in_the_timeline_on_its_day_and_undo_takes_a_move_back(self):
+        job = self.sent()
+        before = dict(store.get_job(self.conn, job))
+        self.waiting(job, 8, "response")
+        self.log(job, "reply")
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual({key: value for key, value in dict(store.get_job(self.conn, job)).items() if key != "undo"},
+                         {key: value for key, value in before.items() if key != "undo"})
+        self.log(job, "reply")
+        self.waiting(job, 5, "response", "Next steps")
+        self.log(job, "reply")
+        self.assertEqual(self.said(job, "responded"), self.ago(5).isoformat())
+        self.assertEqual(store.open_replies(self.conn), {})
+
+
 class WhichReplyShows(InboxBase):
     """#861: an answer isn't hidden by later mail from the same employer, and Dismiss settles only the message shown."""
 

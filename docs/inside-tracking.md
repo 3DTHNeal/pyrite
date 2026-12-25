@@ -43,7 +43,7 @@ Nearly every move goes through `store.set_status()`; the exception is a board ch
 | A board check | `closed` for any job not yet sent whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
-The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
+The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). One logged over a waiting email takes the email's own time (`store.reply_sent()`, #909). [How reply detection works](inside-mail.md) has the matching.
 
 ### Moving back
 
