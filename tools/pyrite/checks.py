@@ -6207,6 +6207,7 @@ LOWER_PLACE = re.compile(
     rf"(?:(?!(?:{'|'.join(sorted(COUNT_STOP - {'a', 'an', 'the', 'my', 'our', 'his', 'her', 'their'}))}|\w+ing)\b)[\w'’-]+\s+){{0,7}}?{_LOWER_PRIZE}"
     rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&|as\s+well\s+as)\s+(?:(?:the\s+)?(?:first|1st|gold|top\s+(?:spot|honou?rs))\s+(?:at|in)\s+)?(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
     rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
+_CAME_LOWER = re.compile(r"placed|came|finished|ranked", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -6361,7 +6362,10 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
         for sentence in _sentences(row):
             if LESSER.search(sentence):
                 continue  # It says the lesser honour, as the record does, or names both.
-            whole, sentence = sentence, LOWER_PLACE.sub(lambda m: f" took {m['both']} " if m["both"] else " ", sentence)
+            # A contest that "came second" keeps a verb of its own, so no "won" before it is said of it: "Won Best Paper; the
+            # hackathon came second".
+            whole, sentence = sentence, LOWER_PLACE.sub(
+                lambda m: f" took {m['both']} " if m["both"] else " placed " if _CAME_LOWER.match(m[0]) else " ", sentence)
             wins_said = list(WIN.finditer(sentence))
             undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
             if wins_said and not undenied:

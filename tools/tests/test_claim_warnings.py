@@ -325,7 +325,8 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "I won Best Paper at IROS 2022 and I also won the Robotics Hackathon.",
                      "Won Best Paper at IROS 2022, first place at the 2022 Robotics Hackathon and a travel grant.",
                      "Never won a grant but won Best Paper at IROS 2022 and the 2022 Robotics Hackathon.",
-                     "Won Best Paper at IROS 2022 for a slip model and the 2022 Robotics Hackathon."):
+                     "Won Best Paper at IROS 2022 for a slip model and the 2022 Robotics Hackathon.",
+                     "Came second in 2021 at the Madison Open; won Best Paper at IROS 2022 and the 2022 Robotics Hackathon."):
             with self.subTest(line):
                 found = self.found(f"- {line}", self.BOTH)
                 self.assertEqual(len(found), 1, found)
@@ -349,7 +350,9 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "Won Best Paper at IROS 2022, not the 2022 Robotics Hackathon.",
                      "After the 2022 Robotics Hackathon, won Best Paper at IROS 2022.",
                      "Won Best Paper at IROS 2022, ahead of the 2022 Robotics Hackathon winners.",
-                     "Won Best Paper at IROS 2022 and entered the 2022 Robotics Hackathon."):
+                     "Won Best Paper at IROS 2022 and entered the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022; the 2022 Robotics Hackathon came second.",
+                     "Won Best Paper at IROS 2022, and the 2022 Robotics Hackathon finished third."):
             with self.subTest(line):
                 self.assertEqual(self.found(f"- {line}", self.BOTH), [])
         won = self.BOTH + "- Won the 2023 Robotics Hackathon\n"
