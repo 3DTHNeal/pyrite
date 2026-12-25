@@ -1262,8 +1262,8 @@ class TheMailsOwnDay(InboxBase):
         store.set_status(self.conn, job, "applied", on=self.ago(days).astimezone().date())
         return job
 
-    def log(self, job, kind):
-        server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind}, CFG)
+    def log(self, job, kind, **body):
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": kind, **body}, CFG)
         return store.get_job(self.conn, job)
 
     def said(self, job, status):
@@ -1271,16 +1271,29 @@ class TheMailsOwnDay(InboxBase):
 
     def test_each_kind_takes_it_on_the_job_and_its_timeline(self):
         for kind, reads, status, stamps in (("reply", "response", "responded", ["response_at"]), ("interview", "response", "interviewing", ["response_at", "interview_at"]),
-                                            ("offer", "", "offer", ["response_at", "offer_at"]), ("rejected", "rejection", "rejected", ["response_at", "closed_out_at"])):
+                                            ("offer", "response", "offer", ["response_at", "offer_at"]), ("rejected", "rejection", "rejected", ["response_at", "closed_out_at"])):
             with self.subTest(kind):
                 job, day = self.sent(), self.ago(6).isoformat()
                 self.waiting(job, 6, reads)
                 row = self.log(job, kind)
                 self.assertEqual(row["status"], status)
-                self.assertEqual({row[stamp] for stamp in [*stamps, "status_changed_at"]} | {self.said(job, status)}, {day})
+                self.assertEqual({row[stamp] for stamp in stamps} | {self.said(job, status)}, {day})
+                self.assertGreaterEqual(datetime.fromisoformat(row["status_changed_at"]), self.started)
 
-    def test_with_no_mail_or_one_that_says_otherwise_its_today(self):
-        for kind, reads in (("reply", None), ("rejected", None), ("interview", "rejection"), ("rejected", "response")):
+    def test_a_later_mail_you_had_seen_isnt_listed_again(self):
+        # The job's last update is the press, so a check goes on passing over mail from before it.
+        job = self.sent()
+        first, second = (mail("dana@contoso.com", subject, date=f"{self.ago(days):%a, %d %b %Y %H:%M:%S} +0000", body="We'd love to schedule an interview with you.")
+                         for subject, days in (("Next steps", 6), ("Next steps, continued", 5)))
+        self.scan(first)
+        self.log(job, "interview")
+        self.assertEqual(store.local_day(store.get_job(self.conn, job)["interview_at"]), store.local_day(self.ago(6).isoformat()))
+        self.scan(first, second)
+        self.assertEqual(store.open_replies(self.conn), {})
+
+    def test_with_no_mail_or_one_that_doesnt_say_so_its_today(self):
+        for kind, reads in (("reply", None), ("rejected", None), ("interview", "rejection"), ("rejected", "response"),
+                            ("reply", ""), ("interview", ""), ("offer", ""), ("rejected", "")):
             with self.subTest(kind=kind, reads=reads):
                 job = self.sent()
                 if reads:
@@ -1293,6 +1306,22 @@ class TheMailsOwnDay(InboxBase):
         self.waiting(job, 4, "response", "Next steps")
         self.waiting(job, 2, "", "Your monthly statement")
         self.assertEqual(self.log(job, "rejected")["closed_out_at"], self.ago(9).isoformat())
+
+    def test_a_press_on_the_message_takes_its_day_whatever_it_reads_as(self):
+        for kind, stamp in (("rejected", "closed_out_at"), ("reply", "response_at")):
+            with self.subTest(kind):
+                job = self.sent()
+                self.waiting(job, 9, "rejection" if kind == "rejected" else "response")
+                self.waiting(job, 4, "", "About our call")
+                line = next(one["detail"] for one in store.open_replies(self.conn)[job] if not one["kind"])
+                self.assertEqual(self.log(job, kind, reply=line)[stamp], self.ago(4).isoformat())
+
+    def test_a_press_on_a_message_settled_since_is_dated_as_any_other(self):
+        job = self.sent()
+        self.waiting(job, 9, "")
+        self.assertEqual(store.local_day(self.log(job, "rejected", reply="From nobody | Date: 2026-01-01 00:00:00 UTC")["closed_out_at"]), date.today())
+        with self.assertRaises(ValueError):
+            self.log(self.sent(), "rejected", reply=["x"])
 
     def test_never_ahead_of_now_nor_before_what_the_job_reached(self):
         ahead = self.sent()

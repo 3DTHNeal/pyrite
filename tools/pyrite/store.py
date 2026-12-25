@@ -1965,7 +1965,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
                on: date | None = None, at: str | None = None) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
     dated `on`, the day you say it happened (#770), or `at`, when the mail that says so was sent (#909), or else today; for
-    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
+    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). With `at`, the job's
+    last update is still now: mail is read from there on, and you'd seen what came before."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
@@ -1983,7 +1984,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
             ts = max(ts, job["ready_at"])
     # Whatever sets a status, it's no longer one only your filters left out (#815).
-    fields: dict[str, Any] = {"status": status, "status_changed_at": ts, "left_out": None}
+    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at else ts, "left_out": None}
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
@@ -2108,12 +2109,14 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
     return found
 
 
-def reply_sent(conn, job, rejected: bool) -> str | None:
-    """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the one shown first of those waiting
-    on the job, passing over any that reads as the other. None if there's none, or it gives no time. It's never ahead of
-    now, whatever the mail says, nor before what the job had reached, which it answers."""
-    other = "response" if rejected else "rejection"
-    mail = next((message for message in open_replies(conn).get(job["id"], []) if message["kind"] != other), None)
+def reply_sent(conn, job, rejected: bool, pressed: str = "") -> str | None:
+    """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the message you pressed the button
+    on, by its line, or else the first waiting on the job that reads as what you log. Mail that reads as neither, such as
+    a newsletter, says nothing of when you heard. None if there's none, or it gives no time. It's never ahead of now,
+    whatever the mail says, nor before what the job had reached, which it answers."""
+    waiting = open_replies(conn).get(job["id"], [])
+    mail = (next((message for message in waiting if message["detail"] == pressed), None)
+            or next((message for message in waiting if message["kind"] == ("rejection" if rejected else "response")), None))
     try:
         sent = datetime.fromisoformat(reply_date(mail["detail"]).replace(" UTC", "+00:00")) if mail else None
     except ValueError:

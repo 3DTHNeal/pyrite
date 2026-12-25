@@ -15,6 +15,6 @@
 - The Offer page says your answer is due tomorrow when that's what's tomorrow, not the interview after it (#908).
 - A page left with a right press, or a press let go in another window, no longer stops refreshing by itself until the next press (#908).
 - A blocked draft on To do says when its job is outside your area, as its card does (#908).
-- A reply, interview, offer or rejection you log for an email is dated when the email was sent, not when you pressed the button, and never in the future (#909).
+- A reply, interview, offer or rejection you log for an email is dated when that email was sent, not when you pressed the button, and never in the future. Any other mail waiting on the job, such as a newsletter, says nothing of the day, so what you log is dated today (#909).
 - With no answer from Pyrite, **I applied** says it may not be recorded and to look at the job once it's back, where it said only "Failed to fetch" (#734).
 - **Refresh resume** isn't offered on a draft whose letter is blocked too, since it leaves the letter as it is and each try would fail. The job's main button is **Edit the draft** (#734).

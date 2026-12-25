@@ -5351,7 +5351,7 @@ function replyBlock(job) {
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => {
-      const body = { action: "heard_back", kind, ...more };
+      const body = { action: "heard_back", kind, reply: reply.detail, ...more };
       const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
       const what = kind === "reply" ? "reply" : "rejection";
       tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });

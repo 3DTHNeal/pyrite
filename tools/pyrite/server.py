@@ -1811,7 +1811,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
-        sent = store.reply_sent(conn, job, kind == "rejected")
+        # The message the button was on, if it was on one.
+        if not isinstance(body.get("reply", ""), str):
+            raise ValueError("The mail it was logged for should be its line, as the page showed it.")
+        sent = store.reply_sent(conn, job, kind == "rejected", body.get("reply", ""))
         if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
             # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
             if store.open_replies(conn).get(job_id):
