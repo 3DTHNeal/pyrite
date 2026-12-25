@@ -2565,8 +2565,9 @@ RESTART_DEMO = "This is the demo, so it isn't restarted from here. Stop it and s
 
 
 def updates_on(cfg: dict[str, Any]) -> bool:
-    """Whether the dashboard may ask GitHub for a newer Pyrite: anything but `check_updates = false` under [dashboard]."""
-    return cfg.get("dashboard", {}).get("check_updates", True) is not False
+    """Whether the dashboard may ask GitHub for a newer Pyrite: yes, unless `check_updates` under [dashboard] is there and
+    isn't true. One written as "false", in quotes, is meant as off, so it is (#800)."""
+    return cfg.get("dashboard", {}).get("check_updates", True) is True
 
 
 # How long an update, a restart or Put back waits for a save that's under way before it refuses (#794).

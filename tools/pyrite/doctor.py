@@ -24,7 +24,7 @@ from . import discover, factsdoc, inbox, mail, nearby, score, store, tomledit, u
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, ConfigError, backspaced, command_line, parse_config
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, ConfigError, backspaced, command_line, config_warnings, parse_config, read_config
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -221,6 +221,25 @@ def _blank_fix(blank: list[str]) -> str:
     if "profile/resume.md" in blank:
         fix += " `pyrite import-resume <file>` drafts the master resume from the .docx, PDF or .txt one you have."
     return fix
+
+
+def _setting_todos(root: Path) -> list[dict[str, Any]]:
+    """Settings in search.toml that aren't what they need to be, and that Pyrite goes on with all the same (#800)."""
+    from . import options  # Here, since it's built on this module.
+
+    try:
+        found = config_warnings(read_config(root / "profile" / "search.toml"))
+    except (OSError, ConfigError):
+        return []
+    sections = {field["id"]: section for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]}
+    todos = []
+    for id, said in found:
+        section = sections.get(id)
+        place = f"under Settings › {section['label']}, or " if section else ""
+        fix = f"Set it {place}in profile/search.toml with a text editor."
+        todos.append({"what": said, "title": said, "fix": fix, "detail": fix,
+                      **({"tab": f"settings/{section['id']}"} if section else {})})
+    return todos
 
 
 def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -422,6 +441,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _master_todos(root, cfg)
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
+    todos += _setting_todos(root)
     todos += _backspace_todos(root)
     todos += _seed_todos(root)
     todos += _private_todos(root)
@@ -1013,7 +1033,7 @@ def update_check_said(cfg: dict[str, Any] | None, source: str = "GitHub") -> dic
     and what making a workspace says once. `check_updates` and `auto_update` are under [dashboard] in search.toml."""
     dashboard = (cfg or {}).get("dashboard") or {}
     where = "Settings › Dashboard › Updates"
-    if dashboard.get("check_updates", True) is False:
+    if dashboard.get("check_updates", True) is not True:  # As server.updates_on() reads it.
         return {"what": f"Pyrite never asks {source} for a newer version, since check_updates = false",
                 "fix": f"Update with git pull in Pyrite's code folder, or turn the check on under {where}."}
     when = ("while the dashboard runs, open or not, for a newer version, and installs one it finds"

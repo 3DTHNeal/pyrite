@@ -650,7 +650,7 @@ check_updates = false
 
 To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once nothing is going: no run, no scheduled run waiting its turn, no rewrite or other Claude work, and no web research. The button, a restart, **Put back** and **Rescore now** wait for the same things, and say which one is in the way.
 
-It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it.
+It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it. Write both without quotes: a value that isn't `true` or `false`, such as `"false"`, counts as off, and `pyrite doctor` says so.
 
 When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved, text typed in a form or a dialog open, so nothing you've typed is lost.
 

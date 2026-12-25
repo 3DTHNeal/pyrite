@@ -262,7 +262,7 @@ def _config(text: str) -> tuple[dict[str, Any] | None, str]:
     except store.ConfigError as err:
         return None, str(err)
     problems = store.config_problems(cfg)
-    return cfg, f"{FILES['config']}: {problems[0]}" if problems else ""
+    return store.settled(cfg), f"{FILES['config']}: {problems[0]}" if problems else ""
 
 
 def view() -> dict[str, Any]:
