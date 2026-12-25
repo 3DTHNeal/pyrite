@@ -12,7 +12,7 @@ from pathlib import Path
 from support import CFG, Base, Clock
 
 import test_announce
-from pyrite import discover, net, pipeline, postings, score, server, signals, sources, store, tasks, words
+from pyrite import discover, health, net, pipeline, postings, score, server, signals, sources, store, tasks, words
 from pyrite.sections import companies
 
 DESC = "firmware embedded c++ python robot hardware"
@@ -22,6 +22,12 @@ KEY = "greenhouse:acme"
 
 def failure(code):
     return urllib.error.HTTPError("https://x.test", code, "No", None, None)
+
+
+def companies_status(case):
+    """The board as Companies to watch has it."""
+    with mock.patch.object(store, "DB_PATH", case.db):
+        return companies._companies_view(case.cfg)["boards"][0]["status"]
 
 
 class Boards(Base):
@@ -92,6 +98,52 @@ class Unread(Boards):
         self.assertTrue(row["last_ok"])
         self.assertIn("Acme: 2 of 4 postings that fit", words.discover(stats, []))
 
+    def test_a_board_some_of_whose_texts_were_ever_read_is_working_with_the_count_of_all_that_fit(self):
+        self.listed = [self.post(n) for n in range(4)] + [self.post(9, title="Head Gardener")]
+        self.texts = {"1": failure(500), "3": failure(500)}
+        for _ in range(3):  # The same two each day, with the other two saved.
+            stats = self.check()
+            row = self.row()
+            self.assertEqual((row["state"], row["last_error"], stats["failed"]), ("working", "", 0))
+            self.assertIn("2 of 4 postings that fit", row["about"])
+            self.assertEqual(row["last_ok"], row["last_run"])
+        # One left out for what its text said was read as well, and one its title left out doesn't fit.
+        gone = self.conn.execute("SELECT id FROM jobs WHERE source_id = '0'").fetchone()[0]
+        for table, column in (("events", "job_id"), ("listings", "job_id"), ("jobs", "id")):
+            self.conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (gone,))
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, title, location) VALUES (?, '0', 'score', ?, ?, 'Madison, WI')",
+                          (KEY, store.now(), f"{FITS} 0"))
+        self.check()
+        self.assertIn("2 of 4 postings that fit", self.row()["about"])
+        # Forty saved and one new one that can't be read.
+        self.listed, self.texts = [self.post(n) for n in range(100, 140)], {}
+        self.check()
+        self.listed.append(self.post(200))
+        self.texts = {"200": failure(500)}
+        self.check()
+        self.assertEqual(self.row()["state"], "working")
+        self.assertIn("1 of 41 postings that fit", self.row()["about"])
+        # Even with the ones it read all down since.
+        self.listed = [self.post(200)]
+        self.check()
+        self.assertEqual(self.row()["state"], "working")
+        self.assertIn("1 of 1 posting that fits", self.row()["about"])
+
+    def test_a_board_that_gives_no_text_for_days_was_still_read(self):
+        self.listed, self.texts = [self.post(n) for n in range(3)], {str(n): failure(403) for n in range(3)}
+        for day in range(5):
+            self.check()
+            with mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(discover, "unread_boards", return_value=[]):
+                found = health._boards(self.conn, self.cfg, datetime.fromisoformat(store.now()))
+            with self.subTest(day=day):
+                self.assertNotIn("been read", found["detail"])
+                self.assertEqual(found["state"], health.OK if day < 4 else health.FAIL)
+        self.assertEqual(found["detail"], "1 of 1 job boards gave no text for any posting that fits in the last 3 days. The Sources tab says why.")
+        # And one whose address then goes away answered before.
+        self.listed = failure(404)
+        self.check()
+        self.assertIn("though one did before", companies_status(self)["gone"])
+
     def test_the_time_limit_cutting_some_says_so(self):
         now = 0.0
 
@@ -122,12 +174,12 @@ class Unread(Boards):
     def test_a_board_whose_texts_fail_still_closes_what_came_down_and_keeps_what_is_up(self):
         self.listed = [self.post(1), self.post(2)]
         self.check()
-        good = self.row()["last_ok"]
         self.listed, self.texts = [self.post(1), self.post(3)], {"3": failure(403)}
         self.check()
         up = {row["source_id"]: row["posting_closed_at"] is None for row in self.conn.execute("SELECT * FROM jobs")}
         self.assertEqual(up, {"1": True, "2": False})
-        self.assertEqual((self.row()["state"], self.row()["last_ok"]), ("failing", good))
+        self.assertEqual((self.row()["state"], self.row()["last_error"]), ("working", ""))
+        self.assertIn("1 of 2 postings that fit", self.row()["about"])
         # A board that then can't be read at all says only that.
         self.listed = failure(503)
         self.check()
@@ -447,6 +499,8 @@ class OnSources(test_announce.InTheBrowser):
         self.assertIn("1 of 3 postings that fit by title and place couldn't be read", rows["Acme"][2])
         self.assertIn("3 of 3 postings that fit by title and place couldn't be read", rows["Stark"][2])
         self.assertIn("Not read: Controls Lead <b>", rows["Stark"][2])
+        self.assertIn("its list only", rows["Stark"][4])
+        self.assertNotIn("its list only", rows["Acme"][4] + rows["Initech"][4])
         # Its name under Companies to watch isn't at fault, as it may be for a board that refuses its list.
         self.assertEqual({name: "Companies to watch" in row[2] for name, row in rows.items()}, {"Acme": False, "Stark": False, "Initech": True})
 

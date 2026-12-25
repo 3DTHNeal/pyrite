@@ -98,7 +98,7 @@ def _source_status() -> dict[str, dict[str, Any]]:
             rows = conn.execute("SELECT * FROM source_status").fetchall()
     except sqlite3.Error:
         return {}
-    return {row["source_key"]: {"count": row["last_count"], "error": row["last_error"] or "", "ok_at": row["last_ok"],
+    return {row["source_key"]: {"count": row["last_count"], "error": row["last_error"] or "", "ok_at": row["last_ok"] or row["listed_at"],
                                 "run_at": row["last_run"], **discover.board_verdict(row)} for row in rows}
 
 

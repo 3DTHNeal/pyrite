@@ -2042,7 +2042,8 @@ function renderSources() {
         // which its address is no reason for. Mail's way to its fix is its own help.
         r.last_error && r.mend_in_companies && !r.gone && !r.about ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
-      h("td", {}, r.unread ? "Not yet" : ago(r.last_ok) || "Never")))));
+      // One whose list was read and none of its texts, which `about` names, was read, so it's never said not to have been.
+      h("td", {}, r.unread ? "Not yet" : r.last_error && r.about ? `${ago(r.last_run)}, its list only` : ago(r.last_ok) || "Never")))));
   if (lookOn) lookSources(rows);
   renderUsage();
 }
