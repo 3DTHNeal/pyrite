@@ -7081,13 +7081,16 @@ def _near(sentence: str, patterns: tuple[str, ...]) -> bool:
 
 
 # The reader's hiring, "Dear Hiring Manager" and "your hiring team", and people already hired, "trained new hires", claim
-# no hiring of yours. "Was the hiring manager" and "interviewed new hires" may, so they're read.
+# no hiring of yours. "Was the hiring manager", "I served as your hiring manager" and new hires you did anything with but
+# teach may, so they're read.
 _THEIR_HIRING = re.compile(
-    r"(?:^\W*(?:dear|to|attn|attention|hello|hi)\b[^\w\n]*(?:the\s+|our\s+)?|\byour\s+|\b(?:speak|talk|meet|connect|chat)(?:ing)?\s+(?:(?:with|to)\s+)?the\s+)"
+    r"(?:^\W*(?:dear|to|attn|attention|hello|hi)\b[^\w\n]*(?:the\s+|our\s+)?|(?<!\bas )(?<!\bwas )(?<!\bam )(?<!\bbeen )\byour\s+"
+    r"|\b(?:speak|talk|meet|connect|chat)(?:ing)?\s+(?:(?:with|to)\s+)?the\s+)"
     r"hiring\s+(?:manager|team|committee|panel)s?\b", re.I)
 _NEW_HIRES = re.compile(r"\bnew\s+hires?\b", re.I)
 _CHOSE_THEM = re.compile(r"\b(?:interview(?:ed|ing)|select(?:ed|ing)|chose|choosing|picked|approved|screened|brought|bringing|made|making|"
                          r"add(?:ed|ing)|sourced|found|signed|recruit\w*|hired|hiring)\b", re.I)
+_TAUGHT_THEM = re.compile(r"\b(?:train|onboard|mentor|teach|coach|guid|show|read|welcom)(?:e?d|ing|s)?\b|\b(?:taught|guide|welcome)\b", re.I)
 
 
 def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_aside_text: Callable[[str], str],
@@ -7102,7 +7105,7 @@ def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_
             continue
         for sentence in _sentences(row):
             read = _THEIR_HIRING.sub(" ", _ONLY_PLANNED.sub(" ", set_aside_text(sentence)))
-            if not _CHOSE_THEM.search(read):
+            if _TAUGHT_THEM.search(read) and not _CHOSE_THEM.search(read):
                 read = _NEW_HIRES.sub(" ", read)
             if _SOMEONE_ELSES.search(read) or any(repr(sentence.strip()[:140]) in error for error in blocked):
                 continue

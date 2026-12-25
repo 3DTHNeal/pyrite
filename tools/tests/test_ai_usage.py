@@ -1350,7 +1350,7 @@ class Source495(Sealed495):
     def test_editing_a_draft_on_the_dashboard_is_judged_the_same_way(self):
         from pyrite import drafts
         for posting, ok in ((AI_POSTING, True), (PLAIN_POSTING, False)):
-            job = {"app_folder": self.folder.relative_to(self.root).as_posix(), "description": posting,
+            job = {"id": 1, "app_folder": self.folder.relative_to(self.root).as_posix(), "description": posting,
                    "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": "", "location": ""}
             with mock.patch.object(drafts, "ROOT", self.root), mock.patch.object(drafts, "get_job", return_value=job):
                 found = drafts.preview(self.conn, self.settings, 1, {"resume": self.stating})

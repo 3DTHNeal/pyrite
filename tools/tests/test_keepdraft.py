@@ -1,6 +1,7 @@
 """A draft survives whatever stops the run that was writing it (#779), and a pass to clear warnings changes only the file
 a warning named (#862): one table over the daily run, the rewrites and generic resumes, stopped at each step."""
 import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -14,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from support import CFG, CODE_ROOT, LETTER
 
-from pyrite import checks, claude_code, daily, drafthold, drafts, generic, keepdraft, launch, pipeline, refresh, secondcopy, server, store, util
+from pyrite import checks, claude_code, daily, drafthold, drafts, generic, handedit, keepdraft, launch, pipeline, refresh, secondcopy, server, store, util
 from test_build_set import DASHED, Built
 
 HALF = "# Jordan Ellis\nhalf writ"  # What was on disk when it stopped.
@@ -348,6 +349,8 @@ class NeverOverSomethingNewer(Stopping):
                 # Only the clock told it from the run's own, which goes on while the computer sleeps, so it says so (#898).
                 self.assertEqual("If you didn't change it, the run did" in self.lines()[-1], tools)
                 self.assertSettled()
+                # And it stays yours to the run that comes next, as an edit saved on the dashboard does.
+                self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["resume.md"])
                 self.resume.write_text(self.draft, encoding="utf-8")
                 self.pass_it()
 
@@ -552,6 +555,15 @@ class TheListAfterAKill(Stopping):
             keepdraft.mend_all(self.conn)
         keepdraft.mend_all(self.conn)
         self.assertReady(self.draft + DASHED)
+
+    def test_a_record_that_cant_be_followed_stops_no_run(self):
+        self.killed_clearing()
+        record = self.folder / keepdraft.KEPT / keepdraft.RECORD
+        whole = json.loads(record.read_text(encoding="utf-8"))
+        for broken in ({key: value for key, value in whole.items() if key != "event"}, {**whole, "names": None}):
+            record.write_text(json.dumps(broken), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                keepdraft.mend_all(self.conn)
 
 
 class ARewriteAfterAKilledOne(Stopping):

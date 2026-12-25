@@ -237,7 +237,8 @@ class AppliedWithoutADraftInThePanel(Browsing):
             self.until(page, [job], "withdrawn")
             return said, status, page.text_content("#drawer .job-number")
 
-        said, status, number = self.browse(look)
+        with mock.patch.object(server.link, "read", side_effect=server.link.Unreadable("Nothing there.")):  # The page reads a link as it's typed.
+            said, status, number = self.browse(look)
         self.assertEqual(status, "applied")
         self.assertIn("one application", said)
         self.assertEqual(number, f"Job {job}")

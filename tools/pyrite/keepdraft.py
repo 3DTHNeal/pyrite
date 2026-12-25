@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import sys
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -314,7 +315,11 @@ def mend_all(conn) -> None:
     for job_id, folder in conn.execute(f"SELECT id, app_folder FROM jobs WHERE applied_at IS NULL AND app_folder != '' AND status IN ({marks})",
                                        tuple(store.ACTIVE)).fetchall():
         if (store.ROOT / folder / KEPT / RECORD).is_file():
-            mend(conn, job_id)
+            try:
+                mend(conn, job_id)
+            except Exception as err:  # One record that can't be read mustn't stop the day's run, today or tomorrow.
+                conn.rollback()
+                print(f"What a stopped run left of the draft in {folder} couldn't be settled: {type(err).__name__}: {err}", file=sys.stderr)
 
 
 def mend_generic(folder: Path, verdict: str) -> None:
@@ -387,6 +392,8 @@ def _mend(conn, folder: Path, job_id: int | None, verdict: Callable[[], str], ke
         # Told by the clock, which goes on while the computer sleeps, so it can be the run's own after all (#898).
         unsure = (f" If you didn't change {it}, the run did, as it can once the computer has slept, and may have left {it} half "
                   "written.") if record["wrote"] is None else ""
+        if job:  # As a save on the dashboard is kept, so the run that comes next leaves it to you too.
+            handedit.remember(conn, job, [name for name in differ if (folder / name).is_file()])
         _log(conn, job_id, [(kind, f"{' and '.join(differ)} changed after a run on this draft stopped, so your version stays.{unsure}{there}")])
         _settle(folder)
         return

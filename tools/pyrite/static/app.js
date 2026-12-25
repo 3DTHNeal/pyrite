@@ -3784,8 +3784,8 @@ async function act(id, body, saves = [], shown = null) {
   await thenRefresh(() => holdButtons($("drawer"), async () => {
     await jobAction(id, body);
     forgetDraft(id, saves);
-    await openJob(id);
-    if (shown) shown();
+    const drawn = await openJob(id);
+    if (shown && drawn) shown();
     return true;
   }));
 }

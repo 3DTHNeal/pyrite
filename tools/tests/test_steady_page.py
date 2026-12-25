@@ -129,6 +129,19 @@ class OnePressOneJob(Steady):
         self.browse(look, "#radar")
         self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
 
+    def test_a_pass_whose_panel_cant_be_read_isnt_said_with_the_old_stage(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.evaluate("(id) => openJob(id)", ids[0])
+            page.wait_for_selector("#drawer h2")
+            page.route(f"**/api/job/{ids[0]}", lambda route: route.abort() if route.request.method == "GET" else route.continue_())
+            page.evaluate("(id) => act(id, { action: 'status', status: 'passed' }, [], () => { window.movedShown = true; })", ids[0])
+            page.wait_for_function("(id) => state.jobs.find((job) => job.id === id).status === 'passed'", arg=ids[0])
+            return page.evaluate("Boolean(window.movedShown)")
+        self.assertFalse(self.browse(look, "#radar"))
+
     def test_nor_in_the_lists_of_the_stages_and_to_do(self):
         old = (date.today() - timedelta(days=9)).isoformat() + "T12:00:00+00:00"
         due = {"applied_at": old, "next_action": "Follow up", "next_action_date": date.today().isoformat()}

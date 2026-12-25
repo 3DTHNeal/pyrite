@@ -5,7 +5,7 @@ import tomllib
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from assay.names import term_pattern
-from pyrite import profile, steps
+from pyrite import factsdoc, profile, steps
 
 lf = support.lf
 
@@ -77,6 +77,14 @@ class OffLimits(support.ProfileSection):
         result = self.draft("offlimits", {"nottrue": {"drop_items": [line], "drop_patterns": ["ISO 26262"]}})
         self.assertNotIn("Safety certification, including ISO 26262", lf(result, "facts"))
         self.assertEqual(len(result["code"]), 2, result["code"])
+
+    def test_a_line_and_one_nested_under_it_taken_off_together_take_no_other(self):
+        doc = factsdoc.Doc("## Do not use\n- Project Nimbus\n  - Nimbus mark two\n- Acme Data\n- Quill\n")
+        plan = steps.Plan()
+        for start, end in ((1, 3), (2, 3), (1, 3)):
+            plan.delete(start, end)
+        plan.apply(doc)
+        self.assertEqual(doc.render(), "## Do not use\n- Acme Data\n- Quill\n")
 
     def test_a_term_for_the_unsupported_list_goes_there(self):
         result = self.draft("offlimits", {"nottrue": {"add": ["Kubernetes"]}})
