@@ -169,5 +169,40 @@ class OnePressOneJob(Steady):
         self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
 
 
+class AMessageWithUndoStays(Steady):
+    def test_a_check_that_ends_by_itself_waits_its_turn(self):
+        ids = self.jobs()
+
+        def look(page):
+            page.clock.install()
+            page.reload()
+            self.up(page)
+            ended = """() => runEnded("recheck", { state: "done", detail: "Your 3 ready drafts still pass." }, "")"""
+            page.click(f"#radar tr[data-id='{ids[0]}'] button:text-is('Pass')")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            page.evaluate(ended)
+            stays = page.inner_text("#toast"), page.locator("#toast button:visible").count()
+            page.clock.run_for(9000)
+            still = page.locator("#toast button:visible").count()
+            page.clock.run_for(1500)
+            after = page.inner_text("#toast")
+            page.clock.run_for(10500)
+            gone = page.locator("#toast:visible").count()
+            # With nothing to undo on show, it's said at once, and Undo pressed leaves it its turn.
+            page.evaluate(ended)
+            at_once = page.inner_text("#toast")
+            page.click(f"#radar tr[data-id='{ids[1]}'] button:text-is('Pass')")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            page.evaluate(ended)
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_selector("#toast:has-text('still pass')")
+            return stays, still, after, gone, at_once
+        (words, undo), still, after, gone, at_once = self.browse(look, "#radar")
+        self.assertIn("Passed on Halcyon", words)
+        self.assertEqual((undo, still, gone), (1, 1, 0))
+        self.assertEqual((after, at_once), ("Your 3 ready drafts still pass.",) * 2)
+        self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
+
+
 if __name__ == "__main__":
     unittest.main()

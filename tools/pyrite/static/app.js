@@ -3399,7 +3399,7 @@ function runEnded(kind, task, focusWas) {
   if (task.state !== "done") return;
   if (CHECKS.includes(kind)) {
     // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
-    if ($("view-todo").hidden) toast(task.detail);
+    if ($("view-todo").hidden) toastInTurn(task.detail);
     else announce(task.detail);
     return;
   }
@@ -3409,7 +3409,7 @@ function runEnded(kind, task, focusWas) {
   else {
     const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
     announce(said || `${run.name} finished: ${task.detail}`);
-    if (said) toast(said, null, false);
+    if (said) toastInTurn(said, false);
   }
   if (!focusWas) return;
   const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
@@ -3808,7 +3808,7 @@ async function recheck(job) {
 // A check's end, shown for a moment and said once.
 function sayChecked(said) {
   announce(said);
-  toast(said, null, false);
+  toastInTurn(said, false);
 }
 
 // What a check found, for a job that was at `was` before it, read from its own record, which has the verdict's box.
@@ -4358,6 +4358,7 @@ function toast(text, undo, heard = true) {
     }
     await refresh();
     if (openJobId) await openJob(openJobId);
+    if (box.hidden) toastDone();
     announce(`Undone: ${text}`);
     const title = openJobId ? $("drawer").querySelector(".drawer-title h2") : null;
     if (title) {
@@ -4369,7 +4370,23 @@ function toast(text, undo, heard = true) {
   toastClear();
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
+  toastTimer = setTimeout(toastDone, 10000);
+}
+
+// What a run said when it ended while a message with Undo was on show, in order.
+const toastsWaiting = [];
+
+function toastDone() {
+  $("toast").hidden = true;
+  if (toastsWaiting.length) toast(...toastsWaiting.shift());
+}
+
+// A message nobody just pressed for, such as a run's end. It never takes the place of one with Undo, which has its whole
+// ten seconds: it shows once that one goes.
+function toastInTurn(text, heard = true) {
+  const box = $("toast");
+  if (!box.hidden && box.querySelector("button")) toastsWaiting.push([text, null, heard]);
+  else toast(text, null, heard);
 }
 
 // ---- Saying what finished, for a screen reader (#576, #577, #578) ----
