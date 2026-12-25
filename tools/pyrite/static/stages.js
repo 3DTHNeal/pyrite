@@ -122,41 +122,69 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 
 // A button that sends one action for a job, as the panel's buttons do, without opening it. `done` is what the toast
 // says afterwards, and `ask` a question to confirm first, or a function that asks it and answers what to add to `body`, or
-// null for no. While the request is out, the button is disabled.
+// null for no. The button is off until the page has what the press did, however often it's drawn meanwhile, or while `off`.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
 // said to a screen reader as well as shown, and `left` is called as soon as a move has taken the job off the page. One
 // that moves the job offers Undo, as the panel's do (#877). Interview goes on to ask its day, in the job's panel.
-function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "" } = {}) {
-  const button = h("button", { class: cls, type: "button", title, onclick: async () => {
+function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "", off = false } = {}) {
+  const press = async () => {
     const more = typeof ask === "function" ? await ask() : !ask || window.confirm(ask) ? {} : null;
     if (!more) return;
     const note = askNote ? window.prompt(askNote, "") : "";
     if (note === null) return;
     const moves = movesTo(job, body);
-    button.disabled = true;
+    let refused = null;
+    await pressOnce(job.id, body, async () => {
+      try {
+        await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
+      } catch (err) {
+        refused = err;
+        return;
+      }
+      // Those on show stay off: the page isn't drawn while you type on it, and until it is it can't show what this did.
+      pressButtons(job.id, body).forEach((button) => { button.off = true; });
+      if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
+      if (left) left();
+      if (asksRoundDay(body)) {
+        await thenRefresh(async () => {
+          await askRoundDay(job.id);
+          return true;
+        });
+        return;
+      }
+      await refresh();
+      if (focus) {
+        if (done) announce(done);
+        focusWhenDrawn(focus);
+      }
+    });
+    if (!refused) return;
+    toast(`${job.company}: ${refused.message}`);
+    if (refused.status === 409) await refresh();
+  };
+  return pressButton(h("button", { class: cls, type: "button", title, onclick: press }, label), job.id, body, off);
+}
+
+// A Save of a page's own, for what's in the boxes of `fields`. It's off while it's out, and the boxes never are, so what's
+// typed meanwhile stays unsaved. `then` runs once it's on file, up to the page having it. Answers whether it went through.
+async function stageSave(job, button, fields, body, then = refresh) {
+  if (button.disabled) return;
+  button.disabled = true;
+  let saved = false;
+  await pressOnce(job.id, body, async () => {
     try {
-      await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
+      await saveDrafts(job.id, fields, () => jobAction(job.id, body));
     } catch (err) {
-      button.disabled = false;
       toast(`${job.company}: ${err.message}`);
-      if (err.status === 409) await refresh();
       return;
     }
-    if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
-    if (left) left();
-    if (asksRoundDay(body)) {
-      return void await thenRefresh(async () => {
-        await askRoundDay(job.id);
-        return true;
-      });
-    }
-    await refresh();
-    if (focus) {
-      if (done) announce(done);
-      focusWhenDrawn(focus);
-    }
-  } }, label);
-  return button;
+    saved = true;
+    await then();
+  });
+  // Still the one on show, where the page isn't drawn under what you're typing. One that logged something waits for
+  // something new in its boxes, which are empty again.
+  button.disabled = saved && fields.every((field) => SENT_BOXES.test(field)) && !drafted(job.id, ...fields);
+  if (button.disabled) fields.forEach((field) => draftBoxes(job.id, field).forEach((box) => box.addEventListener("input", () => { button.disabled = false; }, { once: true })));
 }
 
 // An application as a message names it: its employer, and its title too where you've sent more than one there (#877).
@@ -185,23 +213,9 @@ function stageNextStep(job, { placeholder = "e.g. Phone screen with the hiring m
   keepDraft(job.id, "nextText", text, job.next_action || "");
   const day = h("input", { type: "date", "aria-label": `Next step date for ${job.company}` });
   keepDraft(job.id, "nextDate", day, job.next_action_date || "");
-  const unsaved = () => {
-    status.textContent = text.value !== (job.next_action || "") || day.value !== (job.next_action_date || "") ? "Not saved yet" : "";
-  };
-  [text, day].forEach((el) => el.addEventListener("input", unsaved));
-  unsaved();
-  const save = h("button", { class: "btn small", type: "button", onclick: async () => {
-    save.disabled = true;
-    try {
-      await api(`/api/job/${job.id}/action`, { action: "next_action", text: text.value, date: day.value, was: nextStepBase(job) });
-      forgetDraft(job.id, ["nextText", "nextDate"]);
-    } catch (err) {
-      save.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    await refresh();
-  } }, "Save");
+  sayUnsaved(status, job.id, { nextText: text, nextDate: day });
+  const save = h("button", { class: "btn small", type: "button", onclick: () => stageSave(job, save, ["nextText", "nextDate"],
+    { action: "next_action", text: text.value, date: day.value, was: () => nextStepBase(job.id, text, day) }) }, "Save");
   return h("div", { class: "stage-next" }, text, h("div", { class: "row" }, day, save, ...extra, status));
 }
 

@@ -168,7 +168,7 @@ class OnlyHere(unittest.TestCase):
         "test_prospects_narrow.py": 8,
         "test_resume_import.py": 1,
         "test_sub_menus.py": 10,
-        "test_typed_text.py": 19,
+        "test_typed_text.py": 16,
     }
 
     def test_no_test_holds_a_read_to_a_number_of_seconds(self):

@@ -321,11 +321,11 @@ function renderCompany(c) {
 // ---- Interest, yours and theirs ----
 
 // Says one thing about a company. The page, and an open job's panel, are drawn again from what the server then says.
-// `saves` are the draft fields it stores, dropped once it's through and before the redraw that would bring them back.
+// `saves` are the draft fields it stores, dropped once it's through and before the redraw that would bring them back. The
+// form they're in stays open on what you've typed since.
 async function companySay(body, draft = "", saves = []) {
-  const answer = await api("/api/company", body);
-  forgetDraft(draft, saves);
-  SIGN_FORMS.forEach((name) => forgetFold(draft, name));
+  const answer = await saveDrafts(draft, saves, () => api("/api/company", body));
+  if (!drafted(draft, ...saves)) SIGN_FORMS.forEach((name) => forgetFold(draft, name));
   await refresh();
   if (openJobId) await redrawKeeping(openJobId);
   return answer;
@@ -411,18 +411,15 @@ function companySignForm(c, job) {
   const boxes = companySignBoxes(turned && !c.they_want ? "encouraged" : "recruiter");
   const begun = keepForm(id, boxes);
   const error = h("p", { class: "error", role: "alert" });
-  const add = h("button", { class: "btn small primary", type: "button", onclick: async () => {
-    add.disabled = true;
+  const add = pressButton(h("button", { class: "btn small primary", type: "button", onclick: async () => {
     error.textContent = "";
     try {
       const body = { action: "sign", company: c.name, kind: boxes.kind.value, day: boxes.day.value, note: boxes.note.value, job: job ? job.id : null };
-      await companySay(body, id, Object.keys(boxes));
-      announce(`Logged. ${c.name} is under Interested in you.`);
+      if (await pressOnce(id, "sign", () => companySay(body, id, Object.keys(boxes)))) announce(`Logged. ${c.name} is under Interested in you.`);
     } catch (err) {
-      add.disabled = false;
       error.textContent = err.message;
     }
-  } }, "Add");
+  } }, "Add"), id, "sign");
   boxes.note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) add.click(); });
   const cancel = h("button", { class: "btn small", type: "button", onclick: () => {
     forgetDraft(id, Object.keys(boxes));
@@ -453,7 +450,8 @@ function companyAddForm() {
   const name = h("input", { type: "text", maxlength: "200", required: true, autocomplete: "off", list: "company-names", placeholder: "The company's name", "aria-label": "The company's name" });
   const boxes = companySignBoxes("recruiter");
   // Kept as a panel's boxes are, so a restart onto newer code waits for them.
-  keepForm("company-add", { name, ...boxes });
+  const kept = { name, ...boxes };
+  keepForm("company-add", kept);
   const theirs = h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note);
   const pick = (value, label, checked) => {
     const input = h("input", { type: "radio", name: "company-add-who", value, checked });
@@ -470,11 +468,17 @@ function companyAddForm() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const mine = form.querySelector("input[value=you]").checked;
+    const sent = name.value.trim();
     add.disabled = true;
     error.textContent = "";
     try {
       const { key } = await companySay(mine ? { action: "you", company: name.value, value: true }
-        : { action: "sign", company: name.value, kind: boxes.kind.value, day: boxes.day.value, note: boxes.note.value });
+        : { action: "sign", company: name.value, kind: boxes.kind.value, day: boxes.day.value, note: boxes.note.value }, "company-add", Object.keys(kept));
+      if (drafts.has("company-add")) {  // Another one, typed since.
+        add.disabled = false;
+        toast(`Added ${sent}. What you've typed since isn't added yet.`);
+        return;
+      }
       close();
       companyPick(key);
       renderCompanies();

@@ -61,7 +61,7 @@ function repliedFold(memo, key, cls, summary, ...children) {
 }
 
 // Whether there's unsaved text in these fields of a job, typed here or in its panel. Its box then stays open to show it.
-const repliedDrafted = (id, fields) => fields.some((field) => field in (drafts.get(id) || {}));
+const repliedDrafted = (id, fields) => drafted(id, ...fields);
 
 const repliedBlock = (title, ...children) => h("div", { class: "replied-block" }, h("h5", {}, title), ...children);
 
@@ -265,8 +265,7 @@ function repliedPrepRun(job, detail) {
   const button = stageAct(job, running ? "Writing interview prep…" : detail.prep_file ? "Redo interview prep" : "Interview prep",
     { action: "interview_prep" }, { cls: "btn small", title: demoTitle(),
       ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`,
-      done: `Claude is writing the interview prep for ${job.company}.` });
-  button.disabled = running || inDemo() || Boolean(detail.prep_blocked);
+      done: `Claude is writing the interview prep for ${job.company}.`, off: running || inDemo() || Boolean(detail.prep_blocked) });
   if (detail.prep_blocked) button.title = detail.prep_blocked;
   const failed = job.prep && job.prep.state === "failed" ? h("p", { class: "muted" }, `The last try failed ${ago(job.prep.at)}. The job's panel says why.`) : null;
   return h("div", { class: "replied-prep-run" },
@@ -379,19 +378,12 @@ function repliedOutreach(ctx, job) {
     delete ctx.memo.writing[job.id];
     forgetDraft(job.id, fields);
   };
-  const send = h("button", { class: "btn small", type: "button", onclick: async () => {
-    send.disabled = true;
-    try {
-      await api(`/api/job/${job.id}/action`, { action: "reached_out", date: day.value, to: to.value, note: note.value });
-    } catch (err) {
-      send.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    close();
-    toast(`Logged in ${job.company}'s timeline.`);
-    await refresh();
-  } }, "Reached out");
+  const send = h("button", { class: "btn small", type: "button", onclick: () => stageSave(job, send, fields,
+    { action: "reached_out", date: day.value, to: to.value, note: note.value }, async () => {
+      delete ctx.memo.writing[job.id];
+      toast(`Logged in ${job.company}'s timeline.`);
+      await refresh();
+    }) }, "Reached out");
   const cancel = h("button", { class: "btn small", type: "button", onclick: () => {
     close();
     ctx.redraw();

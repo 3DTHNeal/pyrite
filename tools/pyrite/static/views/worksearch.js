@@ -191,19 +191,21 @@ function workRulePanel(data) {
     data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
   const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
   const field = (label, input, hint) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input, hint ? h("span", { class: "muted hint" }, hint) : null);
+  const boxes = { state, perWeek, contacts, others, starts, claim };
   const save = h("button", { class: "btn primary", type: "button", disabled: off, title: off ? "The demo can't save the rule" : null, onclick: async () => {
     save.disabled = true;
     error.textContent = "";
     const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
     try {
-      await sendForm($("work-rule-panel"), async () => {
-        await api("/api/work-search/rule", { version: workRuleFrom, state: state.value, per_week: whole(perWeek),
-          employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
-        forgetForm("work-rule");
+      const rule = { state: state.value, per_week: whole(perWeek), employer_contacts: whole(contacts), other_activities: whole(others),
+        week_starts: starts.value, claim_start: claim.value };
+      await pressOnce("work-rule", rule, async () => {
+        // What's typed since began from the rule as this save left it.
+        workRuleFrom = (await saveDrafts("work-rule", Object.keys(boxes), () => api("/api/work-search/rule", { version: workRuleFrom, ...rule }))).version;
         workRuleOpen = false;
         await workSearchChanged();
       });
-      $("work-rule-change")?.focus();
+      if (!drafts.has("work-rule")) $("work-rule-change")?.focus();
     } catch (err) {
       save.disabled = false;
       if (err.status !== 409) {
@@ -217,7 +219,7 @@ function workRulePanel(data) {
       $("worksearch-error").scrollIntoView({ block: "nearest" });
     }
   } }, "Save the rule");
-  keepForm("work-rule", { state, perWeek, contacts, others, starts, claim });
+  keepForm("work-rule", boxes);
   const typed = drafts.has("work-rule");
   if (saved && !workRuleOpen && !typed) return workRuleLine(data, () => fold(true)); // Saved as typed since, elsewhere.
   if (workRuleFrom === null || !typed) workRuleFrom = data.version;
@@ -342,7 +344,8 @@ function workLogPanel(data) {
   const result = text(item.result, "Result", 200, { placeholder: "e.g. Waiting to hear" });
   const note = h("textarea", { rows: "2", maxlength: "1000", disabled: off, "aria-label": "Notes" }, item.note);
   const key = editing ? workLogKey() : "work-log";
-  keepForm(key, { day, kind, employer, position, method, contact, result, note });
+  const boxes = { day, kind, employer, position, method, contact, result, note };
+  keepForm(key, boxes);
   const field = (label, input) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input);
   const submit = h("button", { class: "btn primary", type: "submit", disabled: off, title: off ? "The demo can't log activities" : null }, editing ? "Save changes" : "Log it");
   const save = async (e) => {
@@ -350,11 +353,12 @@ function workLogPanel(data) {
     submit.disabled = true;
     error.textContent = "";
     try {
-      const answer = await sendForm(form, async () => {
-        const logged = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
-          employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
-        forgetForm(key);
-        workEditing = null;
+      const item = { id: editing ? editing.id : null, day: day.value, kind: kind.value, employer: employer.value, position: position.value,
+        method: method.value, contact: contact.value, result: result.value, note: note.value };
+      const answer = await pressOnce(key, item, async () => {
+        const logged = await saveDrafts(key, Object.keys(boxes), () => api("/api/work-search/log", item));
+        // It stays open on what you've typed since, for that activity or the next.
+        if (workLogKey() === key && !drafts.has(key)) workEditing = null;
         await workSearchChanged();
         return logged;
       });

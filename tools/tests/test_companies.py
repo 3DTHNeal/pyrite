@@ -513,6 +513,44 @@ class OnThePage(Browser):
         self.assertGreater(at, 0)
         self.assertEqual((after, focused), (at, "firm 30"))
 
+    def test_a_sign_is_added_once_and_what_you_type_since_waits(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies/abc'")
+            page.wait_for_selector(".company-detail h3:text-is('Abc')")
+            page.click(".company-detail .add-sign summary")
+            page.evaluate("window.asked = 0; const send = api; api = async (path, body) => { if (path !== '/api/company') return send(path, body); asked += 1; "
+                          "await new Promise((go) => { window.go = go; }); return send(path, body); }; null")
+            note, add = ".company-detail .add-sign input[aria-label='Note on the sign']", ".company-detail .add-sign button:text-is('Add')"
+            page.fill(note, "First call")
+            page.click(add)
+            page.wait_for_function("() => window.go")
+            page.evaluate("renderCompanies()")  # As a refresh does.
+            off = page.locator(add).is_disabled()
+            page.locator(add).evaluate("(el) => { el.disabled = false; el.click(); }")
+            page.fill(note, "Second call")
+            page.evaluate("go()")
+            page.wait_for_selector(".company-signs li:has-text('First call')")
+            page.wait_for_function("(at) => !document.querySelector(at).closest('.stack').querySelector('button').disabled", arg=note)
+            return off, page.evaluate("asked"), page.input_value(note), page.locator(".company-signs li").count()
+        self.assertEqual(self.page(look), (True, 1, "Second call", 1))
+
+    def test_a_company_typed_while_another_is_added_waits(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.click("#company-add")
+            page.check("#company-add-form input[value=them]")
+            name, note = "#company-add-form input[aria-label=\"The company's name\"]", "#company-add-form input[aria-label='Note on the sign']"
+            page.evaluate("const send = api; api = async (path, body) => { if (path === '/api/company') await new Promise((go) => { window.go = go; }); return send(path, body); }; null")
+            page.fill(name, "Contoso")
+            page.fill(note, "Met at a fair")
+            page.click("#company-add-form button:text-is('Add')")
+            page.wait_for_function("() => window.go")
+            page.fill(name, "Quillmesh")
+            page.evaluate("go()")
+            page.wait_for_selector("#toast:has-text('Added Contoso')")
+            return page.input_value(name), page.input_value(note), [c for c in page.evaluate("state.companies.map((c) => c.name)") if c in ("Contoso", "Quillmesh")]
+        self.assertEqual(self.page(look), ("Quillmesh", "", ["Contoso"]))
+
     def test_your_word_can_be_given_taken_back_and_confirmed(self):
         def look(page, dialogs):
             said = "(name) => state.companies.find((c) => c.name === name).you_said"

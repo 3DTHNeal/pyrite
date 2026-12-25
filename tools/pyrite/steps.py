@@ -211,8 +211,36 @@ def view() -> dict[str, Any]:
     return found
 
 
-def draft(step: str, edits, based_on) -> dict[str, Any]:
-    """A section's form as the files it would write, without writing them."""
+def _begun_from(key: str, found: str) -> str | None:
+    """The text of a file as the version `found` names it, from the copies History keeps, or None when it isn't kept."""
+    if found == profile.version(""):
+        return ""
+    for entry in profile.history(limit=10_000):
+        if entry["key"] == key and entry["kept"] and profile.version(text := profile.kept(key, entry["stamp"])) == found:
+            return text
+    return None
+
+
+def _before_own_save(texts: dict[str, str], keys, based_on: dict[str, Any], saved: Any) -> dict[str, str]:
+    """The files as a form that has saved once already began from them, for each its save changed. `saved` has the
+    versions that save wrote, of those files alone: one at any other has changed since, and isn't in the answer."""
+    versions = saved.get("versions") if isinstance(saved, dict) else None
+    if not isinstance(versions, dict):
+        return {}
+    found = {}
+    for key in keys:
+        now = profile.version(texts[key])
+        if based_on.get(key) != now == versions.get(key) and (text := _begun_from(key, str(based_on.get(key)))) is not None:
+            found[key] = text
+    return found
+
+
+def draft(step: str, edits, based_on, saved=None) -> dict[str, Any]:
+    """A section's form as the files it would write, without writing them.
+
+    A form edited while its own save was on its way goes on from the files as they were before that save, line numbers
+    and all, so its edits, the saved ones among them, are made to those, and what's left to write is what differs from
+    the files now. `saved` is what that save wrote: the version of each file it changed, and how many changes it made."""
     if step not in DRAFTERS:
         raise ValueError("That section can't be edited here yet.")
     if not isinstance(edits, dict):
@@ -222,20 +250,25 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
     based_on = based_on if isinstance(based_on, dict) else {}
     # The settings may have changed since, as after a save on Settings, where this section only reads them (#887). It's
     # refused if it would write them, since its form still has them as they were.
-    profile.refuse_stale({key: texts[key] for key in keys if key != "config"}, based_on)
-    cfg = _config(texts["config"])
+    earlier = _before_own_save(texts, keys, based_on, saved)
+    profile.refuse_stale({key: texts[key] for key in keys if key != "config" and key not in earlier}, based_on)
+    began = {**texts, **earlier}
+    cfg = _config(began["config"])
     try:
-        result = DRAFTERS[step](texts, cfg, edits)
+        result = DRAFTERS[step](began, cfg, edits)
     except (factsdoc.FactsError, tomledit.EditError) as err:
         raise ValueError(str(err)) from err
-    changes = {key: text for key, text in result.texts.items() if key in keys and text != texts[key]}
-    if "config" in changes:
+    changes = {key: text for key, text in {**earlier, **result.texts}.items() if key in keys and text != texts[key]}
+    count = result.count
+    if earlier and isinstance(saved.get("count"), int):
+        count -= saved["count"]
+    if "config" in changes and "config" not in earlier:
         profile.refuse_stale({"config": texts["config"]}, based_on)
     for key, text in changes.items():
         profile._clean(key, text)  # Refused here as a save would refuse it, before you get as far as saving.
     return {
         "changes": changes,
-        "count": max(result.count, 1) if changes else 0,
+        "count": max(count, 1) if changes else 0,
         "notes": result.notes,
         # A new workspace needs no code until it's set up, as confirm.require says.
         "code": [] if workspace.setting_up() else

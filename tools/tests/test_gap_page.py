@@ -11,6 +11,7 @@ import support  # First, since it points Pyrite at a throwaway workspace.
 from pyrite import claude_code, gapchat, gaps, server, store
 from test_gap_chat import FACT, SAID, reply
 from test_gaps import Workspace
+from test_while_saving import Held
 
 LINE = "Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"
 WHERE = "#profile/gaps"
@@ -108,6 +109,35 @@ class ByHand(Page):
         self.assertIn("Nothing shipped", kept)
         self.assertIn("- Wrote a CAN driver in Rust for the test bench", self.facts())
         self.assertEqual(self.saved()["rust"]["answer"], "partial")
+
+    def test_a_gap_sized_while_another_saves_waits_and_the_first_is_recorded_once(self):
+        rust, team = self.label("rust"), self.label("team-size")
+        recorded = []
+        real = gaps.record
+
+        def record(conn, found, wanted, after):
+            recorded.append([answer["id"] for answer in wanted])
+            return real(conn, found, wanted, after)
+
+        def act(page, dialogs):
+            held = Held(page, "**/api/profile")
+            self.row(page, rust).locator("select").select_option("dismissed")
+            self.row(page, rust).get_by_label("Why it isn't one").fill("A preference")
+            page.locator(".profile-foot .btn.primary").click()
+            held.out()
+            self.row(page, team).locator("select").select_option("dismissed")
+            self.row(page, team).get_by_label("Why it isn't one").fill("Not a skill")
+            held.go()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            marks = [self.row(page, label).get_by_text("not saved yet").is_visible() for label in (rust, team)]
+            first = set(self.saved())
+            self.save_it(page)
+            return marks, first
+
+        with mock.patch.object(gaps, "record", record):
+            self.assertEqual(self.look(act), ([False, True], {"rust"}))
+        self.assertEqual({row["id"]: row["reason"] for row in gaps.answers()}, {"rust": "A preference", "team-size": "Not a skill"})
+        self.assertEqual(recorded, [["rust"], ["team-size"]])
 
     def test_many_at_once(self):
         def act(page, dialogs):

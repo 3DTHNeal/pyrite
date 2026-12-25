@@ -252,9 +252,8 @@ function interviewingPrepButton(job, again) {
     ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?${spendLead("prep")}\n\n${kept}${spendSaid("prep")}${sendsSaid("prep")}`,
     done: `Claude is writing the brief for ${job.company}. It shows here when it's done.`,
     focus: `.interviewing-writing[data-writing="${job.id}"]`,
-    title: why,
+    title: why, off: Boolean(why),
   });
-  if (why) button.disabled = true;
   if (again) return button;
   return h("div", { class: "row" }, button, h("span", { class: "muted interviewing-why" }, why || "Uses your Claude plan for a few minutes."));
 }

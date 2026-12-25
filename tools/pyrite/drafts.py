@@ -625,7 +625,7 @@ def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[
     # Your edit is no try at the draft, so a block uses none of the daily run's tries, which leaves an edited draft to you.
     report = finish_job(conn, cfg, job_id, count_try=False)
     conn.commit()
-    return report
+    return {**report, "draft_hash": hashes(texts(get_job(conn, job_id)))}
 
 
 def _write(job, given: dict[str, str]) -> list[str]:

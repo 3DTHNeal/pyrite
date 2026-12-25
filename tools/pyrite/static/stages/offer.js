@@ -66,7 +66,7 @@ function offerDuePill(iso) {
 const offerMove = (detail) => (detail && detail.relocation && !detail.relocation.problem ? detail.relocation : null);
 
 // Whether a box of the job's panel holds text that hasn't been saved, which keeps its editor open here too.
-const offerDrafted = (job, ...fields) => fields.some((field) => field in (drafts.get(job.id) || {}));
+const offerDrafted = (job, ...fields) => drafted(job.id, ...fields);
 
 // Opens one part's editor and puts the cursor in it, since the click that opened it was drawn away with the page.
 function offerOpenEditor(ctx, job, part, value) {
@@ -294,28 +294,22 @@ function offerTermsForm(job, ctx) {
   };
   const was = { base: terms.base ? String(terms.base) : "", per: terms.per || "year", bonus: terms.bonus || "", equity: terms.equity || "",
     start: terms.start || "", answer_by: terms.answer_by || "" };
+  const fields = Object.values(OFFER_TERM_DRAFTS);
   Object.entries(els).forEach(([key, el]) => keepDraft(job.id, OFFER_TERM_DRAFTS[key], el, was[key]));
   // The terms as they were when you began changing them, which the save sends so it can't replace another tab's.
-  const unsaved = () => {
-    const changed = Object.keys(els).some((key) => els[key].value !== was[key]);
-    holdBase(job.id, "terms", job.offer_terms || null, changed);
-    status.textContent = changed ? "Not saved yet" : "";
-  };
-  Object.values(els).forEach((el) => el.addEventListener("input", unsaved));
+  let filed = job.offer_terms || null;
+  const unsaved = () => holdBase(job.id, "terms", filed, drafted(job.id, ...fields));
+  Object.values(els).forEach((el) => ["input", DRAFT_MOVED].forEach((type) => el.addEventListener(type, unsaved)));
   unsaved();
-  const save = h("button", { class: "btn small", type: "button", onclick: async () => {
-    save.disabled = true;
-    const sent = Object.fromEntries(Object.entries(els).map(([key, el]) => [key, el.value.trim()]));
-    try {
-      await api(`/api/job/${job.id}/action`, { action: "offer_terms", terms: { ...sent, currency }, was: draftBase(job.id, "terms", job.offer_terms || null) });
-    } catch (err) {
-      save.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    forgetDraft(job.id, [...Object.values(OFFER_TERM_DRAFTS), "terms"]);
-    delete (ctx.memo.terms || {})[job.id];
-    await offerSaved(job, "terms", save, "Terms saved.");
+  sayUnsaved(status, job.id, Object.fromEntries(Object.entries(els).map(([key, el]) => [OFFER_TERM_DRAFTS[key], el])));
+  const save = h("button", { class: "btn small", type: "button", onclick: () => {
+    const sent = { ...Object.fromEntries(Object.entries(els).map(([key, el]) => [key, el.value.trim()])), currency };
+    return stageSave(job, save, fields, { action: "offer_terms", terms: sent, was: () => draftBase(job.id, "terms", filed) }, async () => {
+      filed = sent;
+      moveBase(job.id, "terms", sent);
+      delete (ctx.memo.terms || {})[job.id];
+      await offerSaved(job, "terms", save, "Terms saved.");
+    });
   } }, "Save terms");
   const field = (label, ...controls) => h("div", { class: "offer-field" }, h("span", { class: "offer-field-label" }, label), h("div", { class: "row" }, ...controls));
   return h("div", { class: "offer-terms-form" },
@@ -325,7 +319,7 @@ function offerTermsForm(job, ctx) {
       field("Start date", els.start), field("Answer by", els.answer_by)),
     h("div", { class: "row" }, save,
       job.offer_terms ? h("button", { class: "btn small", type: "button",
-        onclick: () => offerCloseEditor(ctx, job, "terms", [...Object.values(OFFER_TERM_DRAFTS), "terms"]) }, "Cancel") : null,
+        onclick: () => offerCloseEditor(ctx, job, "terms", [...fields, "terms"]) }, "Cancel") : null,
       status));
 }
 
@@ -343,19 +337,11 @@ function offerNotes(job, ctx) {
   const box = h("textarea", { rows: 5, "aria-label": `Your notes on the offer from ${job.company}`, maxlength: String(LIMITS.notes),
     placeholder: "Title, benefits, time off, where you'd work, and anything else they said" });
   keepDraft(job.id, "notes", box, job.notes || "", status);
-  const save = h("button", { class: "btn small", type: "button", onclick: async () => {
-    save.disabled = true;
-    try {
-      await api(`/api/job/${job.id}/action`, { action: "note", notes: box.value, was: draftBase(job.id, "notes", job.notes || "") });
-    } catch (err) {
-      save.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    forgetDraft(job.id, ["notes"]);
-    delete open[job.id];
-    await offerSaved(job, "notes", save, "Notes saved.");
-  } }, "Save notes");
+  const save = h("button", { class: "btn small", type: "button", onclick: () => stageSave(job, save, ["notes"],
+    { action: "note", notes: box.value, was: () => boxBase(job.id, "notes", box) }, async () => {
+      delete open[job.id];
+      await offerSaved(job, "notes", save, "Notes saved.");
+    }) }, "Save notes");
   return [job.notes ? null : h("p", { class: "muted" }, "The figures go under Terms. Anything else they offered goes here."),
     box,
     h("div", { class: "row" }, save,
@@ -488,20 +474,11 @@ function offerAccept(job, ctx) {
   const note = h("input", { "aria-label": `A note on taking the offer from ${job.company}`, maxlength: String(LIMITS.note),
     placeholder: "What you agreed, for its timeline (optional)" });
   keepDraft(job.id, "acceptNote", note, "");
-  const go = h("button", { class: "btn primary", type: "button", onclick: async () => {
-    if (!window.confirm(acceptQuestion(job))) return;
-    go.disabled = true;
-    try {
-      await jobAction(job.id, { action: "accept", note: note.value.trim() });
-    } catch (err) {
-      go.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    forgetDraft(job.id, ["acceptNote"]);
-    toast(`Took the offer from ${stageNamed(job)}. This page now lists what's left to wrap up.`, () => undoMove(job.id));
-    await refresh();
-  } }, "Accept");
+  const go = h("button", { class: "btn primary", type: "button", onclick: () => window.confirm(acceptQuestion(job))
+    && stageSave(job, go, ["acceptNote"], { action: "accept", note: note.value.trim() }, async () => {
+      toast(`Took the offer from ${stageNamed(job)}. This page now lists what's left to wrap up.`, () => undoMove(job.id));
+      await refresh();
+    }) }, "Accept");
   const fold = h("details", { class: "offer-decline offer-accept", open: open[job.id] || offerDrafted(job, "acceptNote") },
     h("summary", {}, "Accept this offer"),
     h("div", { class: "offer-decline-form" }, note, go));
@@ -516,20 +493,13 @@ function offerDecline(job, ctx) {
   const note = h("input", { "aria-label": `Why you're declining the offer from ${job.company}`, maxlength: String(LIMITS.note),
     placeholder: "Why, for the Closed tab (optional)" });
   keepDraft(job.id, "update", note, "");
-  const go = h("button", { class: "btn danger", type: "button", onclick: async () => {
+  const go = h("button", { class: "btn danger", type: "button", onclick: () => {
     const why = note.value.trim();
     if (!window.confirm(`Decline the offer from ${job.company}?\n\nThe job moves to Closed as withdrawn${why ? ", with your note" : ""}.`)) return;
-    go.disabled = true;
-    try {
-      await jobAction(job.id, { action: "status", status: "withdrawn", note: why });
-    } catch (err) {
-      go.disabled = false;
-      toast(`${job.company}: ${err.message}`);
-      return;
-    }
-    forgetDraft(job.id, ["update"]);
-    toast(`Declined the offer from ${stageNamed(job)}. It's under Closed now.`, () => undoMove(job.id));
-    await refresh();
+    stageSave(job, go, ["update"], { action: "status", status: "withdrawn", note: why }, async () => {
+      toast(`Declined the offer from ${stageNamed(job)}. It's under Closed now.`, () => undoMove(job.id));
+      await refresh();
+    });
   } }, "Decline");
   const fold = h("details", { class: "offer-decline", open: open[job.id] || offerDrafted(job, "update") },
     h("summary", {}, "Decline this offer"),
