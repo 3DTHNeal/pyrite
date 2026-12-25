@@ -1000,9 +1000,8 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     ...(profileDone ? [setup, resume] : [resume, setup]),
-    profileNeeds(Boolean(resume)),
-    ...profileCards(),
-    profileHistory());
+    ...(lookOn && !profileGuiding() ? lookHub(profileNeeds(Boolean(resume)), profileCards(), profileHistory())
+      : [profileNeeds(Boolean(resume)), ...profileCards(), profileHistory()]));
   if (profileJustDone && setup) {
     const head = setup.querySelector("h2");
     head.tabIndex = -1;
@@ -1518,6 +1517,7 @@ function renderProfileStep(root, step) {
     profileOpening = true;
     try {
       drawn = def.render(ctx);
+      if (lookOn) lookStep(step, drawn);
     } catch (err) {
       drawn = { main: h("p", { class: "error", role: "alert" }, `This section couldn't be shown: ${err.message}`) };
     } finally {

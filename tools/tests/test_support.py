@@ -65,6 +65,14 @@ class Linear(unittest.TestCase):
             with self.subTest(slowed=slowed, quadratic=True):
                 self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
 
+    def test_a_computer_that_slows_down_part_way_costs_a_retry_and_not_the_verdict(self):
+        """One small read from a quiet moment, then everything at half speed, as on a runner that others share."""
+        for quiet in (1, 2, 3):
+            slowed = {number: 2.2 for number in range(quiet, 200)}
+            with self.subTest(quiet=quiet):
+                self.assertEqual(self.verdict(lambda n: 0.1 * n / 1000, slowed=slowed), "linear")
+                self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
+
     def test_a_real_quadratic_function_fails(self):
         support.assert_linear(self, lambda n: sum(map(ord, "a" * n)), 50_000)
         for name, read, size in (("each with every other", lambda n: sum(1 for _ in range(n) for _ in range(n)), 200),

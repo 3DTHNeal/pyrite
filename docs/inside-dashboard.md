@@ -155,3 +155,5 @@ Help serves this guide from the code folder the dashboard runs from, so it match
 ## Colours and icons
 
 Every colour the page uses for meaning comes from the variables at the top of [`style.css`](../tools/pyrite/static/style.css), such as `--good`, `--warn` and `--bad`, each with a light value and a dark one, taken from the icons' palette in `art/icons/palette.py`. The icons are drawn by `art/icons/build.py`, which writes `tools/pyrite/static/icons/`, and a test checks every icon the page asks for is served.
+
+The [new look](dashboard.md#new-look) is a preview, off by default, in two files: [`look.js`](../tools/pyrite/static/look.js), which reads this browser's choice in the page's head and sets `data-look` before anything draws, and [`look.css`](../tools/pyrite/static/look.css), where every rule waits for it. With it on, the pages draw as they always do and `look.js` then moves what they drew, so a control is never written twice. `test_look.py` holds it to that: off, none of it is in the page, and on, every control on every page of the three is still there.
