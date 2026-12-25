@@ -10,6 +10,7 @@ has its text read, so the dashboard can show its start and say whether it looks
 like a rejection, a receipt or a response. Everything a sender wrote is made plain
 text by `mailtext` before it's kept, shown as text only, and cleared after a while.
 """
+import dataclasses
 import email
 import email.policy
 import getpass
@@ -35,7 +36,19 @@ from . import hosts, interviews, mailtext
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, SETTLES_NOTHING, STATUSES, get_meta, ghosted_by_board_check, log_event, now, set_meta
+from .store import (
+    ACTIVE,
+    REPLY_DETECTED,
+    SETTLES_NOTHING,
+    STATUSES,
+    get_meta,
+    ghosted_by_board_check,
+    log_event,
+    mail_read_back,
+    mail_was_read_back,
+    now,
+    set_meta,
+)
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -93,6 +106,14 @@ RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
 # A receipt comes by itself, moments after an application goes in. This much room allows for an application logged here
 # a day before or after it was sent. Later mail in a receipt's words may be a rejection in words the rules don't know.
 RECEIPT_WINDOW = timedelta(days=2)
+FREE_MAIL = (
+    "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
+    "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
+    "pm.me", "proton.me", "protonmail.com", "rocketmail.com", "tuta.io", "tutanota.com", "web.de", "yahoo.com", "yandex.com",
+    "ymail.com", "zoho.com", "zohomail.com",
+)
+# Providers with a domain in many countries, such as yahoo.co.uk, hotmail.fr and gmx.at, known by their own name.
+FREE_MAIL_PROVIDERS = ("aol", "gmail", "gmx", "googlemail", "hotmail", "live", "outlook", "protonmail", "yahoo", "yandex", "ymail")
 # An employer that also sells to the public sends its shop's mail from the same domain. An order is never a reply.
 SHOP_SUBJECT = re.compile(
     r"\b(your ([\w.&'-]+ )?(order|package|delivery|shipment|purchase|receipt|invoice|subscription|return)|order (confirmation|confirmed|"
@@ -145,7 +166,7 @@ class Message:
 
     @property
     def text(self) -> str:
-        return f"{self.snippet}\n{self.body}".strip()
+        return f"{mailtext.FORWARD_MARK.split(self.snippet, maxsplit=1)[0]}\n{self.body}".strip()
 
     def mark(self) -> str:
         """What a receipt is remembered by, in any folder: enough to know it again, and nothing it says."""
@@ -269,6 +290,19 @@ def registrable(host: str) -> str:
     labels = host.lower().rstrip(".").split(".")
     keep = 3 if ".".join(labels[-2:]) in TWO_PART_SUFFIXES else 2
     return ".".join(labels[-keep:])
+
+
+def _provider(domain: str) -> str:
+    """A mail domain's own name, without its country: yahoo for yahoo.com, yahoo.co.uk and yahoo.com.ar alike."""
+    labels = domain.lower().split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "ne", "net", "or", "org"):
+        labels = labels[:-1]
+    return labels[-2] if len(labels) >= 2 else ""
+
+
+def free_mail(domain: str) -> bool:
+    """Whether anyone can make an address at this domain for free."""
+    return registrable(domain) in FREE_MAIL or _provider(domain) in FREE_MAIL_PROVIDERS
 
 
 @lru_cache(maxsize=4096)
@@ -444,9 +478,21 @@ def read_messages(client, uids: list[bytes], own_address: str) -> list[Message]:
     return messages
 
 
-def text_of(raw: bytes) -> str:
-    """The plain text of a raw message, or its HTML made plain where it has no plain part. "" when neither can be read,
-    as with one cut off in the middle of its encoding."""
+def colleague(sender: str, own: str = "") -> Callable[[str], bool]:
+    """Whether whoever wrote a message `sender` forwards is on the sender's side: the sender, or someone at the same
+    company's domain. `own` is the mailbox's address, which never is. Anyone may have an address at a free mail domain or
+    a hiring system's, so there only the sender's own counts."""
+    domain = sender.rpartition("@")[2]
+    shared = free_mail(domain) or _within(domain, ATS_DOMAINS)
+
+    def ours(writer: str) -> bool:
+        return writer != own and (writer == sender or not shared and registrable(writer.rpartition("@")[2]) == registrable(domain))
+    return ours
+
+
+def text_of(raw: bytes, subject: str = "", ours: Callable[[str], bool] | None = None) -> str:
+    """The plain text of a raw message, with one it forwards from a colleague (`mailtext.body_text`), or its HTML made
+    plain where it has no plain part. "" when neither can be read, as with one cut off in the middle of its encoding."""
     try:
         parsed = email.message_from_bytes(raw, policy=email.policy.default)
         part = parsed.get_body(preferencelist=("plain", "html"))
@@ -456,10 +502,10 @@ def text_of(raw: bytes) -> str:
         html = part.get_content_subtype() == "html"
     except (ValueError, TypeError, AttributeError, IndexError, LookupError, UnicodeError, AssertionError):
         return ""
-    return mailtext.body_text(content, html=html) if isinstance(content, str) else ""
+    return mailtext.body_text(content, html=html, subject=subject, colleague=ours) if isinstance(content, str) else ""
 
 
-def read_bodies(client, messages: list[Message]) -> list[Message]:
+def read_bodies(client, messages: list[Message], own: str = "") -> list[Message]:
     """Read the start of each message's text, one at a time so each answer is known to be its own. The newest to arrive
     come first, up to MAX_BODIES. Returns the rest, which nothing should be made of until they're read."""
     newest = sorted((message for message in messages if message.uid), key=lambda message: int(message.uid), reverse=True)
@@ -468,7 +514,7 @@ def read_bodies(client, messages: list[Message]) -> list[Message]:
         if typ != "OK":
             raise imaplib.IMAP4.error("Reading a message's text failed.")
         raw = next((part[1] for part in data or () if isinstance(part, tuple) and isinstance(part[1], bytes)), b"")
-        message.body = text_of(raw)
+        message.body = text_of(raw, message.subject, colleague(message.address, own))
     return newest[MAX_BODIES:]
 
 
@@ -525,7 +571,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
             reached += [reach] if reach else []
             newest = max([newest, *(message.date for message in found)])
             matches = [message for message in found if wanted(message)]
-            unread = {message.uid for message in read_bodies(client, matches)}
+            unread = {message.uid for message in read_bodies(client, matches, creds.user.lower())}
             left += len(unread)
             messages += [message for message in matches if message.uid not in unread]
         if since is None:
@@ -758,7 +804,9 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
     contacts = interviews.addresses(conn)
     domains = all_domains(jobs, cfg, contacts)
     seen = _on_timelines(conn, jobs)
-    (known, last), receipts = _last_read(conn), set[str]()
+    (known, last), receipts, back = _last_read(conn), set[str](), mail_read_back(conn)
+    if back and last.start:  # An application recorded late may have been answered before the last check began (#770).
+        last = dataclasses.replace(last, start=min(last.start, back - timedelta(days=1)))
 
     def wanted(message: Message) -> bool:
         """Whether there's anything to read a message for: it may be a reply, and no check has judged it yet."""
@@ -785,6 +833,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         receipts |= known  # One among those not looked at would be read again.
     set_meta(conn, READ_META, json.dumps({"receipts": sorted(receipts), "left": place.left, "unseen": place.unseen,
                                           "start": place.start and place.start.isoformat(), "mailbox": place.mailbox}))
+    mail_was_read_back(conn, back)
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
     return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": headers, "found": found, "left": place.left}

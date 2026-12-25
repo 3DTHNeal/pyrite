@@ -10,6 +10,7 @@ Kind is read by plain rules, not by a model: a rejection, a receipt that an appl
 someone. It's a guess to read beside the text, and it never changes a job by itself.
 """
 import re
+from collections.abc import Callable
 from urllib.parse import urlparse
 
 from .sources import html_to_text, strip_invisible
@@ -29,10 +30,26 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 # Where a reply's quoted history begins: "On Tue, Sam wrote:", an Outlook header block, or a forwarded message.
 QUOTED_HISTORY = re.compile(
     r"^(?:On\b[^\n]{0,200}(?:\n[^\n]{0,200})?\bwrote:[ \t]*$"
-    r"|-{2,}[ \t]*(?:Original Message|Forwarded message)[ \t]*-{2,}"
+    r"|-{2,}[ \t]*(?:Original Message|Forwarded message)[ \t]*-{2,}|Begin forwarded message:"
     r"|From:[^\n]*\n(?:Sent|Date):)",
     re.I | re.M,
 )
+# The line over a forwarded message, which Gmail's preview runs on into who wrote it and what they said. That may be your own
+# letter, so a preview is read up to there.
+FORWARD_MARK = re.compile(r"-{2,20}[ \t]*Forwarded message[ \t]*-{2,20}|Begin forwarded message:", re.I)
+# A forwarded message's own headers, after the line that says it's one where there is such a line. Outlook writes the same
+# block over a reply's history, so without that line only the mail's subject tells the two apart.
+FORWARDED = re.compile(
+    r"(?P<says>-{2,}[ \t]*Forwarded message[ \t]*-{2,}|Begin forwarded message:)?\s{0,20}"
+    r"(?P<headers>(?:[ \t*]{0,4}(?:From|Sent|Date|Subject|To|Cc|Reply-To):[^\n]{0,500}(?:\n[ \t]+[^\n]{0,500}){0,5}(?:\n|\Z)){2,8})", re.I)
+# HTML that breaks each line twice, in its markup and its source, leaves an empty line between every two of those headers.
+HEADER_GAP = re.compile(r"^([ \t*]{0,4}(?:From|Sent|Date|Subject|To|Cc|Reply-To):[^\n]*)\n\n(?=[ \t*]{0,4}(?:Sent|Date|Subject|To|Cc|Reply-To):)",
+                        re.I | re.M)
+FORWARDED_FROM = re.compile(r"^[ \t*]{0,4}From:(.*)$", re.I | re.M)
+FORWARD_SUBJECT = re.compile(r"\s*(?:fwd?|fw)\s*:", re.I)
+ADDRESS = re.compile(r"[\w.+'-]{1,64}@[\w.-]{1,253}")
+# How deep a forward of a forward is read.
+MAX_FORWARDS = 3
 QUOTED_LINE = re.compile(r"^[ \t]*>.*$\n?", re.M)
 # A web address written out, with the angle brackets plain-text mail puts round one. The address itself never reaches
 # the page: only the site's name does.
@@ -106,10 +123,20 @@ REJECTION_TEXT = re.compile(
 # Bad news of some kind. Alone it's most likely a rejection; beside a response's words it may be a call that has to
 # move, so then neither is claimed.
 BAD_NEWS = re.compile(r"\b(?:unfortunately|regret (?:to|that)|sorry to (?:say|tell|inform|let))\b", re.I)
+# Setting up a talk: how it's put, up to three words on its length or its sort, and what it's called. Not something else
+# set up in the same words, such as a call center or a meeting of theirs (tools/tests/mail_wordings.py has both sides).
+_SOME = r"(?:(?:a|an|some|another|our|your) )?(?:(?!(?:to|for|with|and|or|of|in|on|at|by|the|that|which|who)\b)[\w'-]{1,30} ){0,3}"
+_CALL = (r"(?:time|call|chat|meeting|conversation|discussion|slot)\b(?! (?:cent(?:er|re)\b|for (?:papers|applications|entries|candidates)\b"
+         r"|to (?:review|discuss|go over) (?:the |all |your |new )?(?:applications?|candidates?|resumes?)\b"
+         r"|with (?:the |our )?(?:selected|shortlisted|successful|qualified)\b))")
+_SET_UP = (rf"(?:set(?:ting)? up|arrang(?:e|ing)|organi[sz](?:e|ing)|book(?:ing)?|(?:hop|jump|get) on"
+           rf"|(?:can|could|shall) we (?:have|do)|(?:like|love|want) to (?:have|do)) {_SOME}{_CALL}"
+           r"|(?:set up|find|grab|book|spare) (?:(?:a few|a couple of|about|around|\d{1,3}|ten|fifteen|twenty|thirty|forty-five) ){1,2}"
+           r"min(?:ute)?s?\b(?! to (?:complete|finish|fill|take|do|read)\b)")
 RESPONSE_TEXT = re.compile(
     r"\b(?:interview\w*|schedul\w+|availability|are you (?:free|available)|available (?:for|to) (?:a|an|chat|talk|speak|meet|connect)"
     r"|(?:phone|video|recruiter|initial|intro\w*|screening) (?:screen|call|chat|conversation|meeting)"
-    r"|(?:speak|talk|chat|meet|connect) with you|set up (?:a |some )?(?:time|call|meeting|chat)|calendly|book (?:a |some )?time"
+    rf"|(?:speak|talk|chat|meet|connect) with you|{_SET_UP}|calendly"
     r"|time to (?:chat|talk|connect|speak|meet)|(?:like|love|want) to (?:talk|speak|chat|meet|connect|invite you)"
     r"|do you have (?:a few|a|some|\d+) (?:minutes?|moment|time)"
     r"|offer (?:letter|of employment)|(?:pleased|happy|excited|delighted) to (?:offer|extend|invite)"
@@ -181,17 +208,40 @@ def _lines(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def body_text(raw: str, html: bool | None = None, limit: int = MAX_BODY) -> str:
+def _forwarded(text: str, subject: str, colleague: Callable[[str], bool]) -> str | None:
+    """What a forwarded message says, given the text from where its headers begin, or None when it isn't a forward or
+    `colleague` doesn't know who wrote it."""
+    found = FORWARDED.match(text)
+    if not found or not (found["says"] or FORWARD_SUBJECT.match(subject)):
+        return None
+    line = FORWARDED_FROM.search(found["headers"])
+    said = line[1] if line else ""
+    # The address proper is the one in angle brackets: the name before it can be anything, another address included.
+    bracketed = re.findall(r"<([^<>]*)>", said)
+    writers = set(ADDRESS.findall(bracketed[-1] if bracketed else said))
+    return text[found.end():] if len(writers) == 1 and colleague(writers.pop().lower()) else None
+
+
+def body_text(raw: str, html: bool | None = None, limit: int = MAX_BODY, subject: str = "",
+              colleague: Callable[[str], bool] | None = None) -> str:
     """A message's text as plain text, from its start to where any quoted history begins. `html` says whether it's
-    HTML, and None has it judged from the text, since a copy made through Gmail doesn't say."""
+    HTML, and None has it judged from the text, since a copy made through Gmail doesn't say.
+
+    A message it forwards is kept too, without its headers, when `colleague` says its writer's address is one of the
+    sender's own side: that's the news. Your own letter sent on is history, as it is under a reply."""
     text = str(raw or "")
     if html or (html is None and LOOKS_LIKE_HTML.search(text)):
-        text = html_to_text(text)
+        text = HEADER_GAP.sub(r"\1\n", html_to_text(text))
     text = strip_invisible(text.replace("\r\n", "\n").replace("\r", "\n"))
     text = CONTROL.sub("", text)
-    cut = QUOTED_HISTORY.search(text)
-    if cut:
-        text = text[:cut.start()]
+    kept: list[str] = []
+    while cut := QUOTED_HISTORY.search(text):
+        kept.append(text[:cut.start()])
+        inner = _forwarded(text[cut.start():], subject, colleague) if colleague and len(kept) <= MAX_FORWARDS else None
+        text = inner or ""
+        if inner is None:
+            break
+    text = "\n\n".join(part for part in map(str.strip, [*kept, text]) if part)
     text = QUOTED_LINE.sub("", text)
     return _lines(text)[:limit]
 

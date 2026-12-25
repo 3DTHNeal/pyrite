@@ -1135,14 +1135,16 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["build_trouble"] = build_trouble(job)
 
     applied = [j for j in jobs if j["applied_at"]]
-    heard = [j for j in applied if j["response_at"]]
+    # An interview is an answer too, whether or not you pressed anything for it (#897).
+    talked = interviews.interviewed(conn, booked=True)
+    heard = [j for j in applied if j["response_at"] or j["id"] in talked]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
     answered = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM events WHERE kind IN ('responded', 'interviewing', 'offer')")}
-    replied = [j for j in heard if j["id"] in answered or j["interview_at"] or j["offer_at"]]
+    replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
         (datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days
-        for j in replied
+        for j in replied if interviews.reply_known(j)
     ]
     this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
     radar = [j for j in jobs if j["status"] == "new"]
@@ -1179,7 +1181,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
-        "interviews": len(interviews.interviewed(conn, booked=True) & {j["id"] for j in live}),
+        "interviews": len(talked & {j["id"] for j in live}),
         "offers": sum(bool(j["offer_at"]) for j in live),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),
@@ -1446,6 +1448,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A ready draft that passed after blocked tries says what the first was blocked for, beside its pass (#524).
     job["passed_after"] = store.passed_after(conn, job_id) if job["status"] == "ready" else None
     job["reached_out"] = job_id in store.outreach(conn)
+    job["applied_on"] = _as_shown(get_job(conn, job_id), tracking.APPLIED_ON)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
     job["also_listed"] = discover.also_listed(conn, job, cfg)
@@ -1632,7 +1635,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
         # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
         if job["status"] != body["status"]:
-            set_status(conn, job_id, body["status"], note, follow_up, keep=body.get("keep"))
+            on = tracking.day_sent(job, _text(body, "date", "The day you applied", 40), body.get("anyway")) if body["status"] == "applied" else None
+            set_status(conn, job_id, body["status"], note, follow_up, keep=body.get("keep"), on=on)
     elif action == "keep_sent":
         # sent/ isn't what was recorded: put back what was, or with `keep`, record what's there as what you sent.
         if not job["applied_at"]:
@@ -1710,12 +1714,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("Say what to change.")
         if "was" in body:
             was = body["was"]
-            if not isinstance(was, dict) or not all(key in tracking.EDITABLE and isinstance(value, str) for key, value in was.items()):
+            if not isinstance(was, dict) or not all(key in (*tracking.EDITABLE, tracking.APPLIED_ON) and isinstance(value, str) for key, value in was.items()):
                 raise ValueError("What the page loaded should be each field's text.")
             _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, fields.get(key, value)))
                                                      for key, value in was.items()),
                        "This job changed after you opened Edit")
-        tracking.edit(conn, job_id, fields, cfg)
+        tracking.edit(conn, job_id, fields, cfg, body.get("anyway"))
     elif action == "remove":
         tracking.remove(conn, job_id)
     elif action == "applied_without_draft":
@@ -1831,12 +1835,17 @@ def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: st
 
 
 def _as_shown(row: sqlite3.Row, key: str) -> str:
-    """A field Edit offers as the page has it: the link as `_enrich` makes it safe, the rest as stored."""
+    """A field Edit offers as the page has it: the link as `_enrich` makes it safe, the day applied as a day here, the
+    rest as stored."""
+    if key == tracking.APPLIED_ON:
+        return local_day(row["applied_at"]).isoformat() if row["applied_at"] else ""
     return (safe_url(row[key]) if key == "url" else row[key]) or ""
 
 
 def _edited(key: str, raw: Any) -> str:
     """A field as Edit would store it, or "" when that would be refused, which `tracking.edit` then says."""
+    if key == tracking.APPLIED_ON:
+        return raw if isinstance(raw, str) else ""
     try:
         return tracking._clean(key, raw) or ""
     except ValueError:

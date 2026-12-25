@@ -167,7 +167,7 @@ Over IMAP, messages 1 and 2 match on their headers, so their text is read and me
 Whoever sent an email wrote every word of it, so the text is treated as hostile and kept in as few places as the job needs.
 
 - **The timeline is headers only,** cleaned of invisible and control characters by `_clean()` and cut to 80 and 200 characters. A test checks a match's text never reaches `events`.
-- **Only matches and warnings keep text, and only its start.** `mailtext.excerpt()` makes it plain (HTML reduced to what a reader sees, hidden text and scripts dropped), cuts quoted history and footers, turns links into site names so no tracking token reaches the page, and stops at `MAX_EXCERPT` (1,500 characters).
+- **Only matches and warnings keep text, and only its start.** `mailtext.excerpt()` makes it plain (HTML reduced to what a reader sees, hidden text and scripts dropped), cuts quoted history and footers (`body_text()` keeps a forwarded message, without its headers, only when `inbox.colleague()` finds its writer on the sender's side), turns links into site names so no tracking token reaches the page, and stops at `MAX_EXCERPT` (1,500 characters).
 - **It's cleared** by `forget_old_text()` after 30 days. The kind stays; your mailbox keeps the original.
 - **It's never handed to Claude,** and the dashboard draws it as text only.
 - **The login stays apart.** `imap.env` lives in `~/.config/pyrite/`, outside the repository and workspace, refused if others can read it. Settings never shows or writes it.

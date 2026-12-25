@@ -43,15 +43,22 @@ def _tracking(name: str, host: str = "") -> bool:
     return name.startswith("utm_") or name in TRACKING_PARAMS or (name in WORKDAY_TRACKING and bool(_WORKDAY.search(host)))
 
 
+def workday_posting(path: str) -> str:
+    """A Workday path without what the posting's apply page adds to it: /apply, then maybe how, as /apply/applyManually,
+    after the posting's own part, which ends in an underscore and its number, so a place or a title called Apply isn't
+    one."""
+    steps = path.split("/")
+    at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
+    return "/".join(steps[:at])
+
+
 def _path(parts) -> str:
     """A link's path as two copies of it share: without a trailing slash, a Workday locale, or what the posting's apply
-    page adds to it (#866). Workday's is /apply, then maybe how, as /apply/applyManually, after the posting's own part,
-    which ends in an underscore and its number, so a place or a title called Apply isn't one."""
+    page adds to it (#866)."""
     path, host = parts.path.rstrip("/"), parts.hostname or ""
-    steps = path.split("/")
     if _WORKDAY.search(host):
-        at = next((i for i, step in enumerate(steps) if step == "apply" and "_" in steps[i - 1]), len(steps))
-        return _LOCALE.sub("", "/".join(steps[:at]))
+        return _LOCALE.sub("", workday_posting(path))
+    steps = path.split("/")
     return "/".join(steps[:3]) if len(steps) == 4 and steps[3] == APPLY_PAGES.get(host) else path
 
 

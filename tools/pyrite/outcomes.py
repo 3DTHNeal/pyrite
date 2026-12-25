@@ -124,12 +124,13 @@ def history(conn, root: Path, today: date, days: int = TURNED_DOWN_DAYS) -> list
         if row["status"] not in ("rejected", *HEARD) and row["id"] not in talked:
             continue
         rejected = row["status"] == "rejected" and row["id"] not in talked
-        when = _answered(row) if rejected else score.parse_date(
-            row["interview_at"] or rounds.get(row["id"]) or row["response_at"] or row["status_changed_at"])
+        stamp = row["interview_at"] or rounds.get(row["id"]) or row["response_at"] or row["status_changed_at"]
+        when = _answered(row) if rejected else score.parse_date(stamp)
         if not when or not 0 <= (today - when).days <= days:
             continue
         sent = score.parse_date(row["applied_at"])
-        dated = not rejected or interviews.closing_known(row)
+        # An earlier application's answer is stamped with the day it was sent, which says nothing of when it came.
+        dated = interviews.closing_known(row) if rejected else stamp != row["applied_at"]
         entry = {"company": row["company"], "title": row["title"], "track": row["track"] or "",
                  "answer": "turned down before an interview" if rejected else
                  "interview" if row["id"] in talked else "reply",

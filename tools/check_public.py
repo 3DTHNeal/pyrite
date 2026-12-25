@@ -90,7 +90,7 @@ PDF_UTF16_STRING = re.compile(rb"\(\xfe\xff((?:[^()\\]|\\.)*)\)")
 PDF_UTF16_HEX = re.compile(rb"<\s*FEFF([0-9A-Fa-f\s]+)>")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 # Free mail and home internet providers, known by the start of the domain, and those named with a generic word, such as
-# mail.com, only as the whole domain, so mail.example.com isn't one. Every domain in pyrite.mail's FREE_MAIL is here.
+# mail.com, only as the whole domain, so mail.example.com isn't one. Every domain in pyrite.inbox's FREE_MAIL is here.
 PERSONAL_EMAIL_DOMAIN = re.compile(
     r"^(?:(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|proton|protonmail|pm|aol"
     r"|fastmail|gmx|hushmail|tutanota|tuta|yandex|zoho|zohomail|comcast)\."

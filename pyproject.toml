@@ -51,7 +51,7 @@ package-dir = { "" = "tools" }
 packages = ["pyrite", "assay", "drillcore"]
 
 [tool.setuptools.package-data]
-pyrite = ["*.md", "*.toml", "imap.env.example", "static/*", "static/icons/*", "systemd/*", "blank/*"]
+pyrite = ["*.md", "*.toml", "imap.env.example", "static/*", "static/icons/*", "static/profile/*", "static/stages/*", "static/views/*", "systemd/*", "blank/*"]
 # The page drillcore's `review` serves.
 drillcore = ["static/*.html", "static/*.css", "static/*.js"]
 

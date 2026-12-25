@@ -1647,15 +1647,59 @@ def undone_milestones(was: str, status: str) -> list[str]:
     return [stamp for stamp, stage in MILESTONES if back_to < ACTIVE.index(stage) <= back_from]
 
 
-def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None) -> None:
-    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. Applied
-    is dated today, or the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
+def noon(day: date) -> str:
+    """The stamp of a day known without its time. Noon UTC falls on that same calendar day across the US; where it
+    doesn't, such as in New Zealand, it's noon there."""
+    stamp = f"{day.isoformat()}T12:00:00+00:00"
+    return stamp if local_day(stamp) == day else datetime(day.year, day.month, day.day, 12).astimezone(UTC).isoformat(timespec="seconds")
+
+
+# The day the next mail check reads back to, however lately mail was read: an application recorded days after it was sent
+# may have been answered in mail an earlier check passed over, with nothing on record to match it to (#770).
+MAIL_READ_BACK = "mail_read_back"
+MAIL_BACK_DAYS = 90
+
+
+def read_mail_back(conn, day: date) -> None:
+    today = local_day(now())
+    day = max(day, today - timedelta(days=MAIL_BACK_DAYS))
+    held = mail_read_back(conn)
+    if day < today and (held is None or day < held):
+        set_meta(conn, MAIL_READ_BACK, day.isoformat())
+
+
+def mail_read_back(conn) -> date | None:
+    try:
+        return date.fromisoformat(get_meta(conn, MAIL_READ_BACK) or "")
+    except ValueError:
+        return None
+
+
+def mail_was_read_back(conn, to: date | None) -> None:
+    """A check that read back `to` this day is done. A day asked for since it began stays for the next."""
+    if to and mail_read_back(conn) == to:
+        conn.execute("DELETE FROM meta WHERE key = ?", (MAIL_READ_BACK,))
+
+
+def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None,
+               on: date | None = None) -> None:
+    """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
+    dated `on`, the day you say it happened (#770), or else today; for applied, or else the day Pyrite kept the copy in
+    sent/ when that copy is what's recorded (#721)."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
-    ts = kept.astimezone(UTC).isoformat(timespec="seconds") if kept else now()
+    ts, today = now(), local_day(now())
+    day = on or (kept.date() if kept else today)
+    if kept and day == kept.date():
+        ts = kept.astimezone(UTC).isoformat(timespec="seconds")
+    elif day != today:
+        ts = noon(day)
+        # A draft was ready before it was sent, so on that same day the timeline has them in that order.
+        if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
+            ts = max(ts, job["ready_at"])
     # Whatever sets a status, it's no longer one only your filters left out (#815).
     fields: dict[str, Any] = {"status": status, "status_changed_at": ts, "left_out": None}
 
@@ -1664,7 +1708,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "applied":
         fields["applied_at"] = job["applied_at"] or ts
         fields["next_action"] = "Follow up"
-        fields["next_action_date"] = (kept.date() + timedelta(days=follow_up_days)).isoformat() if kept else today_plus(follow_up_days)
+        fields["next_action_date"] = (day + timedelta(days=follow_up_days)).isoformat()
     if status in ("responded", "interviewing", "offer", "accepted"):
         fields["response_at"] = job["response_at"] or ts
         if job["next_action"] == "Follow up":
@@ -1689,14 +1733,16 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     assignments = ", ".join(f"{key} = ?" for key in fields)
     conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields.values(), job_id))
     log_event(conn, job_id, status, note)
-    if kept:
+    if day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
+        if status == "applied":
+            read_mail_back(conn, day)
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
         try:
             freeze_sent(conn, job_id, keep=keep)
         except WhichSent as err:
-            err.day = kept.date().isoformat() if kept else ""
+            err.day = kept.date().isoformat() if kept and not on else ""
             raise
         except OSError as err:
             name = Path(err.filename).name if isinstance(err.filename, str) else "A document"

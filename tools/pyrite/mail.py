@@ -24,7 +24,7 @@ import sqlite3
 import time
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -32,8 +32,8 @@ from urllib.parse import urlparse
 
 from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
-from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, registrable
-from .store import ROOT, get_meta, local_day, now, set_meta
+from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
+from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
 SOURCE_KEY = "inbox:gmail"
@@ -92,14 +92,6 @@ OVERLAP_DAYS = 2
 MAX_PAGES = 15
 GAP_META = "gmail_unread"
 
-FREE_MAIL = (
-    "aol.com", "fastmail.com", "fastmail.fm", "gmail.com", "googlemail.com", "gmx.com", "gmx.de", "gmx.net", "hotmail.com",
-    "hushmail.com", "icloud.com", "inbox.com", "live.com", "mac.com", "mail.com", "mail.ru", "me.com", "msn.com", "outlook.com",
-    "pm.me", "proton.me", "protonmail.com", "rocketmail.com", "tuta.io", "tutanota.com", "web.de", "yahoo.com", "yandex.com",
-    "ymail.com", "zoho.com", "zohomail.com",
-)
-# Providers with a domain in many countries, such as yahoo.co.uk, hotmail.fr and gmx.at, known by their own name.
-FREE_MAIL_PROVIDERS = ("aol", "gmail", "gmx", "googlemail", "hotmail", "live", "outlook", "protonmail", "yahoo", "yandex", "ymail")
 # The first word of a company's name says little on its own when it's one of these, so a domain using it isn't a look-alike.
 GENERIC_WORDS = {
     "american", "bank", "capital", "data", "digital", "east", "first", "general", "global", "group", "health", "international",
@@ -269,19 +261,6 @@ def _domain_of(address: str) -> str:
     """The domain of an address, or nothing if it doesn't look like one."""
     local, _, domain = _address(address).rpartition("@")
     return _ascii_domain(domain) if local else ""
-
-
-def _provider(domain: str) -> str:
-    """A mail domain's own name, without its country: yahoo for yahoo.com, yahoo.co.uk and yahoo.com.ar alike."""
-    labels = domain.lower().split(".")
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "ne", "net", "or", "org"):
-        labels = labels[:-1]
-    return labels[-2] if len(labels) >= 2 else ""
-
-
-def _free(domain: str) -> bool:
-    """Whether anyone can make an address at this domain for free."""
-    return registrable(domain) in FREE_MAIL or _provider(domain) in FREE_MAIL_PROVIDERS
 
 
 def _foreign_letters(domain: str) -> bool:
@@ -542,7 +521,8 @@ def settled(items: list[Item], messages: dict[str, dict[str, Any]], texts: dict[
         gmail = _from_gmail(own)
         if number not in listed and gmail and not NOT_RECEIVED & set(_strings(own.get("labelIds"))):
             found.append(dataclasses.replace(gmail, unread=True))
-    return [dataclasses.replace(item, body=texts.get(item.message_id, item.body), unread=item.unread or item.message_id in refused)
+    return [dataclasses.replace(item, unread=item.unread or item.message_id in refused, body=item.body if (text := texts.get(item.message_id)) is None
+                                else mailtext.body_text(text[:MAX_TEXT * 4], limit=MAX_TEXT, subject=item.subject, colleague=inbox.colleague(item.address)))
             for item in found]
 
 
@@ -605,7 +585,7 @@ def read_texts(reads: list[tuple[dict[str, Any], str]]) -> tuple[dict[str, str],
             continue
         text = next((value for key, value in message.items() if TEXT_KEY.match(key) and isinstance(value, str)), None)
         if text is not None:
-            texts[number] = mailtext.body_text(text[:MAX_TEXT * 4], limit=MAX_TEXT)
+            texts[number] = text
     return texts, refused - set(texts) - {""}
 
 
@@ -822,7 +802,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
             named.append(known)
     site = registrable(item.domain)
     trusted = inbox._within(item.domain, ATS_DOMAINS + JOB_BOARDS)
-    free = _free(item.domain)
+    free = free_mail(item.domain)
     if free:
         site = item.domain  # yahoo.com.ar, not com.ar
     foreign = _foreign_letters(item.domain)
@@ -855,7 +835,7 @@ def assess(item: Item, companies: dict[str, set[str]]) -> list[str]:
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
     reply_site = registrable(item.reply_domain) if item.reply_domain else ""
     if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, ATS_DOMAINS):
-        (strong if _free(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
+        (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")
     if hiring and not trusted and not free and not any(_own_domain(site, core, domains) for core, domains in companies.items()):
@@ -998,7 +978,8 @@ def command(claude: str, model: str = DEFAULT_MODEL) -> list[str]:
 
 def window(conn, cfg: dict[str, Any]) -> datetime:
     """How far back to read: a little past the last good run, however long ago that was, so mail that came during a pause
-    is read. Never further than the lookback, unless an application has waited since before it."""
+    is read, or as far as an application recorded late needs (#770). Never further than the lookback, unless an application
+    has waited since before it."""
     current = datetime.now(UTC)
     since = current - timedelta(days=cfg.get("inbox", {}).get("lookback_days", inbox.DEFAULT_LOOKBACK_DAYS))
     row = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (SOURCE_KEY,)).fetchone()
@@ -1008,7 +989,11 @@ def window(conn, cfg: dict[str, Any]) -> datetime:
     # A day early, since the search goes by the mailbox's own day.
     since = min([since, *(inbox._cutoff(job) - timedelta(days=1) for job in inbox.tracked_jobs(conn))])
     # A clock that was ahead when it ran says nothing of what's been read since.
-    return max(since, min((last if last.tzinfo else last.replace(tzinfo=UTC)), current) - timedelta(days=OVERLAP_DAYS))
+    start = min((last if last.tzinfo else last.replace(tzinfo=UTC)), current) - timedelta(days=OVERLAP_DAYS)
+    back = mail_read_back(conn)
+    if back:
+        start = min(start, datetime(back.year, back.month, back.day, tzinfo=UTC) - timedelta(days=1))
+    return max(since, start)
 
 
 def _day(moment: datetime) -> str:
@@ -1139,12 +1124,12 @@ def failed(conn, cfg: dict[str, Any], message: str) -> dict[str, Any]:
 
 
 def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unproven: int = 0,
-           refused: Collection[str] = (), trouble: str = "") -> dict[str, Any]:
+           refused: Collection[str] = (), trouble: str = "", back: date | None = None) -> dict[str, Any]:
     """Judge exported messages: possible replies to tracked jobs, and warnings about likely scams. `left_out` counts
     the messages Claude listed that Gmail's search didn't vouch for, and `unproven` those kept without text Claude
     copied that Gmail hadn't returned for them. `refused` are the ids of those Gmail wouldn't give the text of, and
     `trouble` says what else wasn't read. Either fails the check, so the next one reads the same days again, and what
-    this one did read still counts."""
+    this one did read still counts. `back` is the day it read back to for an application recorded late."""
     jobs = inbox.tracked_jobs(conn)
     # The people on each job, as the IMAP check reads them, so a recruiter's own address counts whatever its domain. The
     # connector's search can leave out the dots before the @, so each counts without them too.
@@ -1159,6 +1144,8 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
             f"Gmail didn't give the text of {unread} messages that may be replies. They're on Waiting to hear without it.")) if part)
     alerts = record_alerts(conn, items, jobs, known_companies(conn, cfg))
     inbox._record_status(conn, error=trouble, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
+    if not trouble:
+        mail_was_read_back(conn, back)
     conn.commit()
     return {"state": "error" if trouble else "ok", "message": trouble, "jobs": len(jobs), "messages": len(items), "found": found,
             "alerts": alerts, "left_out": left_out, "unproven": unproven}
@@ -1180,7 +1167,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         return _fail(conn, "Claude Code wasn't found on this PC, so mail couldn't be checked.")
     if not claude_code.signed_in(claude):
         return _fail(conn, sign_in_help(claude))
-    since, gap = window(conn, cfg), unread_days(conn)
+    since, gap, back = window(conn, cfg), unread_days(conn), mail_read_back(conn)
     query = search_query(since, gap)
     text = prompt(known_companies(conn, cfg, applied=True), query)
     model = str(cfg.get("inbox", {}).get("model") or DEFAULT_MODEL)
@@ -1212,7 +1199,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
             tried = " It was tried twice." if attempt == 2 else ""
             return _fail(conn, f"Claude didn't hand back a usable list: {err}{tried} Its answer began: {preview}")
         if searches is None:
-            return ingest(conn, cfg, items)
+            return ingest(conn, cfg, items, back=back)
         results = [result for _, result in searches]
         search = read_search(searches, query)
         if search is None and not items:
@@ -1222,13 +1209,14 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         if items and not kept:
             # Every message failing points at the run or a change in what Gmail returns, not at one email.
             claude_code.mark_failed(conn, answer)
-            return _fail(conn, f"None of the {len(items)} messages Claude listed matched what Gmail's search returned, "
-                               "by id and sender, so none were used.")
+            return _fail(conn, ("The one message Claude listed didn't match" if len(items) == 1 else
+                                f"None of the {len(items)} messages Claude listed matched") + " what Gmail's search returned, "
+                               "by id and sender, so nothing was used.")
         left_out = len(items) - len(kept)
         items, unproven = ground(kept, results, reads or [])
         texts, refused = read_texts(reads or [])
         if search is None:
-            return ingest(conn, cfg, items, left_out, unproven, refused)
+            return ingest(conn, cfg, items, left_out, unproven, refused, back=back)
         items = settled(items, search.messages, texts, refused)
         trouble = ""
         if search.finished or search.pages >= MAX_PAGES:
@@ -1236,7 +1224,7 @@ def run(conn, cfg: dict[str, Any], claude: str | None = None, ask=claude_code.as
         else:
             claude_code.mark_failed(conn, answer)
             trouble = "Claude stopped before the end of Gmail's search results, so some mail wasn't read."
-        return ingest(conn, cfg, items, left_out, unproven, refused, trouble)
+        return ingest(conn, cfg, items, left_out, unproven, refused, trouble, back)
     raise AssertionError("unreachable")
 
 

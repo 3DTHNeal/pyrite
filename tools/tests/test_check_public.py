@@ -17,7 +17,7 @@ import support  # noqa: F401  Points Pyrite at a throwaway workspace before it l
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_public as cp
-from pyrite import mail
+from pyrite import inbox
 
 DENY = [re.compile("Bluebird", re.I)]
 EXAMPLE_PDF = (Path(__file__).resolve().parents[2] / "example" / "applications"
@@ -111,7 +111,7 @@ class Builtin(unittest.TestCase):
 
     def test_every_free_mail_domain_pyrite_knows_is_a_personal_one(self):
         for address in ("someone@ymail.com", "someone@mac.com", "someone@msn.com", "someone@gmx.com", "someone@sbcglobal.net",
-                        *(f"someone@{domain}" for domain in mail.FREE_MAIL)):
+                        *(f"someone@{domain}" for domain in inbox.FREE_MAIL)):
             with self.subTest(address):
                 self.assertFound(address, "personal email")
         # The made-up addresses tests wrote before these domains were checked are known one by one, and only those.

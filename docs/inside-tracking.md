@@ -70,7 +70,7 @@ You send the application yourself, on the employer's site, then press **I applie
 
 Then `set_status(..., "applied")`:
 
-1. Stamps `applied_at` and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
+1. Stamps `applied_at` with the day given (`tracking.day_sent()`), or else now, moves the timeline line to it and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
 2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
 From then on the job is frozen: `finish_job()` won't rebuild it, or move it for a verdict that was still being reached when it was sent, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again. Picking **The copy in sent/** as what you sent does the same (#703), since the draft in the folder is then known not to be it.
@@ -89,6 +89,8 @@ The database holds the fingerprints of what was sent and `sent/` holds the files
 An unsent job's old `sent/` doesn't make its folder a record: a check judges it as the draft it is (`checks.check_application()`'s `sent`).
 
 ### Applications made outside Pyrite
+
+A day before today also has the next mail check read back to it (`store.read_mail_back()`, no more than `MAIL_BACK_DAYS`), since the checks made meanwhile had nothing on record to match a reply to (#770). A day before `first_seen` is refused unless the request says `anyway`, which the page sends once you've said so. **Edit** puts the day right with `tracking.move_day_applied()`: every stamp that was only that day moves with it, such as the closing day of an earlier application, along with the timeline line and a follow-up still at its own date, and Undo puts them all back.
 
 **I applied without a draft** and the Add a posting form's **Already applied** go through `tracking.record_applied()`. It takes the day you give, no more than `OLDEST_YEARS` (5) back, stamped at noon UTC, which falls on that calendar day across the US. It doesn't freeze the folder, since whatever draft is there isn't what you sent. An outcome added with it (`record_outcome()`) is dated the day it was sent, the only day on record, so an interview from months ago doesn't land on this week's work search log.
 
@@ -153,7 +155,7 @@ People are the recruiter, the hiring manager and anyone else on the job. `add_pe
 
 ## Outcomes and the numbers
 
-The key numbers come from the stamps, worked out each time the dashboard loads in `server.build_state()`. The **response rate** is jobs with `response_at` over jobs with `applied_at`, and a rejection stamps `response_at`, since it's still hearing back. The **reply rate** counts only replies, interviews and offers: a rejection isn't progress, and ghosted applications sit beside it, never inside it. **Median days to reply** runs from `applied_at` to `response_at`. The funnel counts each job once, at its stage now.
+The key numbers come from the stamps, worked out each time the dashboard loads in `server.build_state()`. The **response rate** is jobs with `response_at` or an interview, over jobs with `applied_at`, and a rejection stamps `response_at`, since it's still hearing back. The **reply rate** counts only replies, interviews and offers: a rejection isn't progress, and ghosted applications sit beside it, never inside it. An interview is one held or booked, as `interviews.interviewed()` counts them, so a round you add to a job still waiting to hear counts as a reply. **Median days to reply** runs from `applied_at` to `response_at`, and leaves out an earlier application, whose reply is stamped with the day it was sent (`interviews.reply_known()`). The funnel counts each job once, at its stage now.
 
 The stamps, not the status, carry the history: a job that interviewed and was then rejected keeps its `interview_at` and still counts as an interview. So does a job with an interview round held, whether or not you pressed **Interviewing**: `interviews.interviewed()` is the one answer to whether an application got you an interview, for the numbers, the Companies and Industries tabs, the spreadsheet, ranking and triage. A take-home test isn't one, and nor is a round called off by a rejection. That's why going back a stage clears stamps and reopening doesn't.
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from mail_wordings import REJECTIONS
+from mail_wordings import CANDIDATE, COLLEAGUE, FORWARDS, REJECTIONS
 from pyrite import claude_code, cli, discover, hosts, inbox, interviews, mailtext, server, sources, store, tasks
 from pyrite import mail as mailcheck
 
@@ -584,6 +584,25 @@ class ReplyMailboxAccess(InboxBase):
             inbox.imaplib.IMAP4_SSL = original
         self.assertEqual(contexts[0].verify_mode, inbox.ssl.CERT_REQUIRED)
         self.assertTrue(contexts[0].check_hostname)
+
+
+class Forwarded(InboxBase):
+    """An invitation sent on by the recruiter is what the mail says, and your own letter sent on isn't (t3-realdata)."""
+
+    def test_through_imap(self):
+        for writer, kind, shows in ((COLLEAGUE, "response", "Happy to meet Jordan"), ("Jordan <me@example.test>", "", "sorry for the wait"),
+                                    ("Jordan <me@contoso.com>", "", "sorry for the wait")):
+            with self.subTest(writer=writer):
+                for table in ("reply_mail", "events", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                self.creds.write_text(f"IMAP_USER={'me@contoso.com' if 'me@contoso' in writer else 'me@example.test'}\nIMAP_PASSWORD=abcd efgh ijkl mnop\n",
+                                      encoding="utf-8")
+                self.applied()
+                body = FORWARDS[0][1].replace(COLLEAGUE, writer).replace("\n", "\r\n")
+                self.scan(mail("sam@contoso.com", "Fwd: Staff Engineer", body=body))
+                row = self.conn.execute("SELECT kind, excerpt FROM reply_mail").fetchone()
+                self.assertEqual(row["kind"] or "", kind)
+                self.assertIn(shows, row["excerpt"])
 
 
 class NoMailAgesOut(InboxBase):
@@ -1509,7 +1528,7 @@ class ScamRules(unittest.TestCase):
         self.assertTrue(any("personal gmx.com address" in reason for reason in reasons))
         # The addresses here use gmx.com, and the privacy check knows each as made up (FICTIONAL_EMAIL in check_public.py).
         # A new one is built at run time, such as "jo@" + "gmx.com", so it's never written out. Gmail is judged the same way.
-        self.assertIn("gmail.com", mailcheck.FREE_MAIL)
+        self.assertIn("gmail.com", inbox.FREE_MAIL)
 
     def test_chat_apps_money_and_id_requests_are_strong_signs(self):
         self.assertTrue(any("WhatsApp" in r for r in self.reasons(from_address="jo@talent-x.com", subject="Job interview",
@@ -1570,9 +1589,9 @@ class ScamRules(unittest.TestCase):
 
     def test_free_mail_is_known_in_every_country_it_has_a_domain(self):
         for domain in ("ymail.com", "yahoo.co.uk", "yahoo.com.ar", "hotmail.fr", "gmx.at", "pm.me", "fastmail.com", "mail.ru"):
-            self.assertTrue(mailcheck._free(domain), domain)
+            self.assertTrue(inbox.free_mail(domain), domain)
         for domain in ("contoso.com", "evil.co.uk", "mailchimp.com", "outlookconsulting.example"):
-            self.assertFalse(mailcheck._free(domain), domain)
+            self.assertFalse(inbox.free_mail(domain), domain)
         reasons = self.reasons(from_address="contoso.hr@ymail.com", from_name="Contoso HR", subject="Contoso offer")
         self.assertTrue(any("personal ymail.com address" in reason for reason in reasons))
 
@@ -1969,7 +1988,9 @@ class MailScan(MailBase):
         made_up = exported("hr@contoso.com", "Offer", id="18c9")
         result, run, runs, pause = self.run_with_starts((json.dumps([made_up]), *self.GMAIL_UP, [real]))
         self.assertEqual(result["state"], "error")
-        self.assertIn("matched what Gmail's search returned", result["message"])
+        self.assertIn("The one message Claude listed didn't match what Gmail's search returned", result["message"])
+        result, *_ = self.run_with_starts((json.dumps([made_up, {**made_up, "id": "18ca"}]), *self.GMAIL_UP, [real]))
+        self.assertIn("None of the 2 messages Claude listed matched what Gmail's search returned", result["message"])
         self.assertEqual(runs[-1], 0)
 
     def test_text_is_kept_only_where_gmail_returned_it_for_that_very_message(self):
@@ -2233,6 +2254,20 @@ class GmailsOwnResults(MailBase):
         # The next check reads it in full, so then it says what it is, and still once.
         self.check([({}, self.page(self.found("a2", snippet=self.INVITED)))], [exported(id="a2")], [("a2", {"id": "a2", "plaintextBody": self.INVITED})])
         self.assertEqual((len(self.replies(job)), self.kinds()), (1, ["response"]))
+
+    def test_a_forwarded_invitation_is_read_and_your_own_letter_isnt(self):
+        for writer, kind in ((COLLEAGUE, "response"), (CANDIDATE, "")):
+            with self.subTest(writer=writer):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM reply_mail")
+                self.conn.execute("DELETE FROM jobs")
+                self.applied()
+                text = FORWARDS[0][1].replace(COLLEAGUE, writer)
+                # Gmail's preview runs all of it together.
+                preview = " ".join(text.split())[:200]
+                self.check([({}, self.page(self.found("a2", subject="Fwd: Staff Engineer", snippet=preview)))],
+                           [exported(id="a2", subject="Fwd: Staff Engineer", snippet=preview)], [("a2", {"id": "a2", "plaintextBody": text})])
+                self.assertEqual(self.kinds(), [kind])
 
     def test_a_receipt_and_your_own_mail_left_out_stay_out(self):
         job = self.applied(applied_at="2026-11-06T12:00:00+00:00", status_changed_at="2026-11-06T12:00:00+00:00")

@@ -696,7 +696,7 @@ def record_mail(conn, cfg: dict[str, Any], raws: list[bytes]) -> list[dict[str, 
     for raw in raws:
         message = inbox.parse_headers(raw)
         assert message, raw[:200]
-        message.body = inbox.text_of(raw)
+        message.body = inbox.text_of(raw, message.subject, inbox.colleague(message.address))
         messages.append(message)
     return inbox.record_matches(conn, inbox.tracked_jobs(conn), messages, cfg)
 
@@ -743,7 +743,7 @@ def _by_hand(search: Search) -> None:
     wanted = [{"id": match["id"], "answer": "no", "text": "MATLAB/Simulink control design"}]
     facts = store.ROOT / "profile" / "facts.md"
     before = facts.read_bytes()
-    after = gaps.apply(before.decode(), match, gaps.reply(wanted[0], match))
+    after = gaps.apply(before.decode(), found, match, gaps.reply(wanted[0], match))
     facts.write_text(after, encoding="utf-8", newline="\n")
     gaps.record(conn, found, wanted, after)
     # The save has the ready drafts checked again, and one was edited in another program since, so it waits (#813).

@@ -465,12 +465,11 @@ class OnThePageItself(OnThePage, Record):
             page.wait_for_selector("#drawer .job-number")
             page.evaluate("() => { refresh = async () => {}; }")  # The page as loaded, between two states.
             self.passed(self.draft + "\n")
-            page.click("#drawer button.primary:text-is('I applied')")
+            support.i_applied(page)
             page.wait_for_selector("#refresh-error .callout")
-            return page.inner_text("#refresh-error"), len(dialogs)
-        said, asked = self.on_page(look, f"#job-{self.job}")
+            return page.inner_text("#refresh-error")
+        said = self.on_page(look, f"#job-{self.job}")
         self.assertIn("changed after this page showed you the draft", said)
-        self.assertEqual(asked, 1)
         self.assertNothingSent()
 
     def test_the_ready_desk_sends_it_too(self):
@@ -479,7 +478,7 @@ class OnThePageItself(OnThePage, Record):
             return page.evaluate("""async () => {
                 const sent = []; jobAction = async (id, body) => { sent.push(body); };
                 const button = stageApplied(state.jobs.find((j) => j.status === 'ready'));
-                document.body.append(button); button.click(); await new Promise((r) => setTimeout(r, 50)); return sent[0]; }""")
+                document.body.append(button); button.click(); document.querySelector('.applied-question button.primary').click(); await new Promise((r) => setTimeout(r, 50)); return sent[0]; }""")
         body = self.on_page(look)
         self.assertEqual(body["seen"], json.loads(json.dumps(self.seen())))
         self.assertEqual(body["verdict"], self.shown()["verdict"])
@@ -563,7 +562,7 @@ class TheOpenPanelKeepsUp(OnThePage, Record):
         def look(page, dialogs):
             page.wait_for_selector("#drawer .job-number")
             self.blocked_meanwhile()
-            page.click("#drawer button.primary:text-is('I applied')")
+            support.i_applied(page)
             page.wait_for_selector("#refresh-error .callout")
             return page.inner_text("#refresh-error"), page.inner_text("#drawer")
         said, drawer = self.on_page(look, f"#job-{self.job}")
