@@ -3497,7 +3497,34 @@ function focusWhenDrawn(selector, ms = 15000) {
   setTimeout(look, 0);
 }
 
-function render() {
+// Whether a refresh the page made by itself left a view as it was, for you to finish with it.
+let drawOwed = false;
+let pressing = false;  // Whether the mouse, or a finger, is down.
+
+// The view on show while text on it is selected, or something in it is being pressed: drawn again, it would drop the
+// selection, or lose the press.
+function viewInHand() {
+  const view = document.querySelector(".view:not([hidden])");
+  const picked = document.getSelection();
+  return view && (pressing || (picked && !picked.isCollapsed && picked.getRangeAt(0).intersectsNode(view))) ? view.id : "";
+}
+
+function drawIfOwed() {
+  if (drawOwed && !viewInHand()) render();
+}
+document.addEventListener("selectionchange", drawIfOwed);
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+// Once its click has been, which comes right after.
+["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(() => {
+  pressing = false;
+  drawIfOwed();
+}), true));
+
+// `byItself` is for a refresh nobody pressed for, which waits for the view in your hands. The rest of the page is drawn.
+function render(byItself = false) {
+  const inHand = byItself ? viewInHand() : "";
+  drawOwed = Boolean(inHand);
+  const draw = (view, ...parts) => { if (view !== inHand) parts.forEach((part) => part()); };
   const focusWas = focusAtRun();
   $("demo-tag").hidden = !state.demo;
   renderLetterKeys();
@@ -3509,16 +3536,14 @@ function render() {
   renderHealth();
   renderSpendWeek();
   renderStatus();
-  renderKpis();
-  renderCheckSaid();
-  renderOrders();
+  draw("view-todo", renderKpis, renderCheckSaid, renderOrders);
   renderRail();
-  renderBoard();
-  renderStage();
-  renderRadar();
-  renderCompanies();
-  renderArchive();
-  renderSources();
+  draw("view-pipeline", renderBoard);
+  draw("view-stage", renderStage);
+  draw("view-radar", renderRadar);
+  draw("view-companies", renderCompanies);
+  draw("view-archive", renderArchive);
+  draw("view-sources", renderSources);
   sayWhatEnded(focusWas);
 }
 
@@ -3615,7 +3640,7 @@ function followRestart(fresh) {
 
 let shownPutBack = false;
 
-async function refresh() {
+async function refresh(byItself = false) {
   const asked = ++stateAsked;
   const changes = changesMade;
   stateSkipped = false;
@@ -3629,7 +3654,7 @@ async function refresh() {
     state = fresh;
     keptAt = null;
     if (followRestart(state)) return;
-    render();
+    render(byItself);
     keepState();
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
@@ -3652,7 +3677,7 @@ async function refresh() {
 // its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
 // assay passed a draft that was blocked by then.
 async function look() {
-  await refresh();
+  await refresh(true);
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
   // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
@@ -5874,7 +5899,7 @@ async function watchRefresh(id) {
   try {
     const job = await api(`/api/job/${id}`);
     if (!working(job)) {
-      await refresh();
+      await refresh(true);
       if (openJobId === id) await openJob(id);
       return;
     }

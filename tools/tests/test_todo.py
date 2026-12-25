@@ -826,7 +826,7 @@ class Badge(Base):
         script = (server.STATIC / "app.js").read_text(encoding="utf-8")
         rail = script[script.index("function renderRail("):]
         self.assertIn("todoCounts()", rail)
-        self.assertIn("todoCounts()", script[script.index("function render() {"):])
+        self.assertIn("todoCounts()", script[script.index("\nfunction render("):])
         self.assertIn('id="count-todo-setup"', (server.STATIC / "index.html").read_text(encoding="utf-8"))
 
 

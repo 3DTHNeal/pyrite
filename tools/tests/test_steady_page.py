@@ -387,5 +387,47 @@ class AsSoonAsItsSaved(Steady):
         self.assertEqual(shown, after)  # What the page said by itself is what the server then says.
 
 
+class SelectedText(Steady):
+    """The page's refresh leaves the view alone while text on it is selected, and draws it once the text is let go."""
+
+    def test_it_stays_selected_and_what_came_meanwhile_shows_after(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.evaluate("""(id) => { const el = document.querySelector(`#radar tr[data-id='${id}'] .linkish`); getSelection().selectAllChildren(el); }""", ids[0])
+            store.set_status(self.conn, ids[3], "passed")
+            self.conn.commit()
+            self.again(page)
+            kept = page.evaluate("() => getSelection().toString()"), page.locator("#radar tbody tr").count()
+            rail = page.locator("[data-tab=radar] .rail-count").first.text_content()
+            page.evaluate("() => getSelection().removeAllRanges()")
+            page.wait_for_function("() => document.querySelectorAll('#radar tbody tr').length === 3")
+            # Something you press draws at once, text selected or not.
+            page.evaluate("""(id) => { const el = document.querySelector(`#radar tr[data-id='${id}'] .linkish`); getSelection().selectAllChildren(el); }""", ids[1])
+            page.locator(f"#radar tr[data-id='{ids[0]}'] button:text-is('Pass')").evaluate("(el) => el.click()")
+            page.wait_for_selector(f"#radar tr[data-id='{ids[0]}']", state="detached")
+            return kept, rail
+        self.assertEqual(self.browse(look, "#radar"), (("Controls Engineer", 4), "3"))
+
+    def test_letting_go_by_a_press_on_a_button_still_presses_it(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.evaluate("""(id) => { const el = document.querySelector(`#radar tr[data-id='${id}'] .linkish`); getSelection().selectAllChildren(el); }""", ids[0])
+            store.set_status(self.conn, ids[3], "passed")
+            self.conn.commit()
+            self.again(page)
+            x, y = page.locator(f"#radar tr[data-id='{ids[1]}'] button:text-is('Pass')").evaluate(MIDDLE)
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.evaluate("() => { getSelection().removeAllRanges(); return new Promise((done) => { setTimeout(done, 50); }); }")
+            page.mouse.up()
+            page.wait_for_selector(f"#radar tr[data-id='{ids[1]}']", state="detached")
+        self.browse(look, "#radar")
+        self.assertEqual(self.statuses(ids), ["new", "passed", "new", "passed"])
+
+
 if __name__ == "__main__":
     unittest.main()
