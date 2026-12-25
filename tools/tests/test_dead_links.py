@@ -802,6 +802,24 @@ class OnThePage(Browsing):
 
         self.assertEqual(self.browse(look), {"new": 1, "needs_fix": 1, "ready": 1, "applied": 0, "interviewing": 0, "passed": 0})
 
+    def test_it_says_a_job_you_added_waits_for_you_to_reopen_it(self):
+        # No board lists it, so nothing says its posting is back while its link never went down (#922).
+        jobs = {"found": self.job_at("new"), "added": self.job_at("shortlisted")}
+        self.conn.execute("UPDATE jobs SET source_key = 'manual' WHERE id = ?", (jobs["added"],))
+        self.conn.commit()
+
+        def look(browser, base):
+            said = {}
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            for name, job in jobs.items():
+                page.goto(f"{base}/#job-{job}")
+                page.wait_for_function("(id) => document.querySelector('#drawer .job-number')?.textContent === `Job ${id}`", arg=job)
+                title = page.locator(f"#drawer {self.GONE}").get_attribute("title")
+                said[name] = "comes back if the posting does" in title, "Reopen" in title
+            return said
+
+        self.assertEqual(self.browse(look), {"found": (True, False), "added": (False, True)})
+
     def test_the_ready_desk_has_it_beside_open_posting(self):
         def look(browser, base):
             page = browser.new_page(viewport={"width": 1920, "height": 1080})

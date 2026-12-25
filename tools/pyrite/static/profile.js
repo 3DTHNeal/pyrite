@@ -1083,8 +1083,10 @@ function profileRail(current) {
     h("option", { value: "" }, "← Profile"),
     profileData.steps.map((step) => h("option", { value: step.id, selected: step.id === current.id }, `${step.group}: ${step.label}${profileInSettings(step) ? " (in Settings)" : ""}`)));
   select.addEventListener("change", () => {
-    profileGo(select.value);
-    select.value = profileAt; // Put back if you chose to stay.
+    // Asked here, since the address answers later: put back before then, the box would have a second press start from the
+    // section you've just left (#930).
+    if (profileLeave()) profileGo(select.value);
+    else select.value = profileAt;
   });
   const groups = [];
   for (const step of profileData.steps) {

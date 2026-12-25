@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import support
 from support import CFG, LETTER_ROLE, RESUME, WORKSPACE, Base
 
 from pyrite import checks, claude_code, drafthold, notices, pipeline, recheck, server, store, tasks
@@ -645,6 +646,23 @@ class Page(Ready, Browser):
             page.wait_for_selector("#toast:visible")
             return page.inner_text("#toast"), page.locator("#stage-page button:has-text('Check')").count()
         self.assertEqual(self.page(look), ("2 drafts were checked again: both pass.", 0))
+
+    def test_a_check_over_before_the_page_looks_again_still_says_how_it_went(self):
+        # The page said only the end of a run it had seen going, and a check of two drafts can be over before that.
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#pipeline/ready'")
+            held = support.Held(page, "**/api/state")
+            with page.expect_response("**/api/run"):
+                page.click("#stage-page button:text-is('Check all 2 again')")
+            held.out()
+            self.worked()
+            held.go()
+            page.wait_for_selector("#toast:visible", timeout=5000)
+            said = page.inner_text("#toast")
+            page.evaluate("() => { document.getElementById('toast').hidden = true; }")
+            self.draw(page)
+            return said, page.is_visible("#toast")  # Said once.
+        self.assertEqual(self.page(look), ("2 drafts were checked again: both pass.", False))
 
     def test_a_check_that_cant_start_says_why(self):
         self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at) VALUES (?, ?, ?)", (tasks.TAILOR, store.now(), store.now()))

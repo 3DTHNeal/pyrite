@@ -490,6 +490,34 @@ class Help(test_announce.InTheBrowser):
             return seen
         self.assertEqual(self.browse(look, "#profile/basics", width=390, height=844), [["profile-rail-select", True]] * 2)
 
+    def test_two_quick_presses_move_profiles_section_box_two_sections(self):
+        # The box went back to the section on show until the next one's answer was in, so a second press went from there (#930).
+        def look(page):
+            box = page.get_by_role("combobox", name="Section", exact=True)
+            box.focus()
+            start = box.evaluate("(el) => el.selectedIndex")
+            held = support.Held(page, "**/api/profile")
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("ArrowDown")
+            page.wait_for_function("(at) => document.activeElement.selectedIndex === at", arg=start + 2, timeout=5000)
+            wanted = box.input_value()
+            page.wait_for_function("(at) => location.hash === `#profile/${at}`", arg=wanted, timeout=5000)
+            held.go()
+            support.settled(page)
+            return page.evaluate("() => [document.activeElement.className, document.activeElement.value, location.hash]") == ["profile-rail-select", wanted, f"#profile/{wanted}"]
+        self.assertTrue(self.browse(look, "#profile/basics", width=390, height=844))
+
+    def test_profiles_section_box_goes_back_when_you_keep_your_edits(self):
+        def look(page):
+            page.evaluate("() => { window.confirm = () => false; }")
+            page.locator("#profile-view input[type=text]:visible").first.fill("Changed")
+            box = page.get_by_role("combobox", name="Section", exact=True)
+            box.focus()
+            page.keyboard.press("ArrowDown")
+            page.wait_for_timeout(150)
+            return box.input_value(), page.evaluate("() => location.hash"), page.locator("#profile-view input[type=text]:visible").first.input_value()
+        self.assertEqual(self.browse(look, "#profile/basics", width=390, height=844), ("basics", "#profile/basics", "Changed"))
+
     def test_a_wide_window_keeps_the_list(self):
         self.assertEqual(self.help(lambda page: (page.locator("#help-pages select").is_visible(), page.locator("#help-pages a").first.is_visible())),
                          (False, True))

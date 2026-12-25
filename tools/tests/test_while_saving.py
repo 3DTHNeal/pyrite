@@ -21,30 +21,21 @@ NOTES = "SELECT notes FROM jobs WHERE id = ?"
 REACHED = "SELECT detail FROM events WHERE job_id = ? AND kind = 'reached_out' ORDER BY id"
 
 
-class Held:
-    """The requests to one address, each held until the test lets them go. Only the last one made for an address holds."""
+class Held(support.Held):
+    """What a page saves at one address, held until the test lets it go. Only the last one made for an address holds."""
 
     def __init__(self, page, address=ACTION):
-        self.page, self.waiting, self.open = page, [], False
-        page.route(address, self.take)
+        super().__init__(page, address)
 
-    def take(self, route):
-        if self.open or route.request.method != "POST":
-            route.continue_()
+    def _take(self, route):
+        if route.request.method == "POST":
+            super()._take(route)
         else:
-            self.waiting.append(route)
-
-    def out(self, count=1):
-        """Once the page has sent this many that aren't answered."""
-        while len(self.waiting) < count:
-            self.page.evaluate("fetch('/api/alive').then((res) => res.json())")
-        return self
+            route.continue_()
 
     def go(self):
         """Lets them all go, and those to come, and waits for the page to have drawn what they answered."""
-        self.open = True
-        for route in self.waiting:
-            route.continue_()
+        super().go()
         support.settled(self.page)
 
     def refuse(self, status=400, said="The disk is full"):

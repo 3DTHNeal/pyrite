@@ -799,10 +799,12 @@ async function recheckAll(ids) {
   recheckProgress = "Checking…";
   renderOrders();
   renderStage();
+  if (ids.length > 1) runStarting("check");
   try {
     if (ids.length > 1) await api("/api/run", { kind: "check", ids });
     else await api(`/api/job/${ids[0]}/action`, { action: "recheck" });
   } catch (err) {
+    delete runsStarted.check;
     toast(ids.length > 1 ? err.message : `Couldn't check that draft again: ${err.message}`);
   }
   recheckProgress = "";
@@ -3293,9 +3295,11 @@ async function startRun(kind) {
   if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";
+  runStarting(kind);
   try {
     await api("/api/run", { kind });
   } catch (err) {
+    delete runsStarted[kind];
     runError = err.message;
     if (kind === "claude") claudeRefused = err.message;
   }
@@ -3339,6 +3343,10 @@ function renderLetterKeys() {
 // gone from it since has ended, and that's said once, by the look that first sees it. A kept copy of an older page says
 // nothing, since what it shows going may have ended long ago, and the first look only notes what's going.
 let goingSeen = null;
+// The runs started here that no look has seen yet, each with the id of the last one of its kind. A short one, such as a check
+// of two drafts, can be over by the first look, and how it went is said all the same.
+const runsStarted = {};
+const runStarting = (kind) => { runsStarted[kind] = (((state && state.tasks) || {})[kind] || {}).id; };
 // Where focus goes in the panel when it's next drawn for this job, such as the brief that was just written.
 let focusOnOpen = null;
 
@@ -3363,8 +3371,11 @@ function sayWhatEnded(focusWas) {
   };
   const seen = goingSeen;
   goingSeen = going;
+  const begun = Object.keys(runsStarted).filter((kind) => tasks[kind] && tasks[kind].id !== runsStarted[kind]);
+  begun.forEach((kind) => { delete runsStarted[kind]; });
   if (!seen) return;
-  Object.keys(seen.runs).filter((kind) => !going.runs[kind] && tasks[kind]).forEach((kind) => runEnded(kind, tasks[kind], focusWas));
+  Object.keys(RUNS).filter((kind) => (seen.runs[kind] || begun.includes(kind)) && !going.runs[kind] && tasks[kind])
+    .forEach((kind) => runEnded(kind, tasks[kind], focusWas));
   [...seen.preps].filter((id) => !going.preps.has(id)).forEach((id) => {
     const job = state.jobs.find((j) => j.id === id);
     if (job) prepEnded(job);
@@ -4715,11 +4726,13 @@ document.addEventListener("keydown", (e) => {
 }, true);
 
 // Closes a job you haven't sent because its posting is gone, beside the link that showed you it is. It isn't a pass: the
-// job comes back if the posting does. `run` closes it, as the panel or a stage's page would pass on it.
+// job comes back if a board lists the posting again. `run` closes it, as the panel or a stage's page would pass on it.
 function postingGoneButton(job, run, cls = "btn") {
   if (!NOT_SENT.includes(job.status) || job.applied_at) return null;
   return h("button", { class: cls, type: "button", onclick: run,
-    title: "For a link that's dead or says the job is closed. It closes the job without passing on it, and the job comes back if the posting does." }, "Posting is gone");
+    // Nobody lists one you added, so nothing would say it's back (#922).
+    title: "For a link that's dead or says the job is closed. It closes the job without passing on it, "
+      + (job.added ? "and Reopen puts it back." : "and the job comes back if the posting does.") }, "Posting is gone");
 }
 
 // `left` is called as soon as the job has moved, for a page whose place it was in.
@@ -5702,8 +5715,9 @@ async function startRefresh(job, which, askEl) {
   const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\n${kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
-    await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
-    if (openJobId === job.id && !typingIn($("drawer"))) goToFix(job, "#drawer .refresh-going");
+    // As soon as the panel shows it, not once the page's own list has been read too.
+    await act(job.id, { action: kind.action, ask }, ["rewriteAsk"],
+      { shown: () => { if (!typingIn($("drawer"))) goToFix(job, "#drawer .refresh-going"); } });
   } catch (err) {
     rewriteRefused(kind, err.message);
   }

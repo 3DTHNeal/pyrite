@@ -88,7 +88,10 @@ function offerCloseEditor(ctx, job, part, fields) {
 // Once one part is saved, the page drawn again with it, saying so, and focus on the button that opens it again: the
 // nearest thing to the Save that's gone is another part's (#707). Focus you moved on while it saved stays where it is.
 async function offerSaved(job, part, save, said) {
-  const here = focusLost() || document.activeElement === save;
+  // The Save drawn in place of the one you pressed is the same one to you (#930).
+  const at = document.activeElement;
+  const again = at.textContent === save.textContent && at.closest(`.offer-card[data-offer="${job.id}"] [data-edit="${part}"] button`);
+  const here = focusLost() || at === save || again;
   await refresh();
   announce(said);
   const button = here && $("stage-page").querySelector(`.offer-card[data-offer="${job.id}"] [data-open="${part}"]`);
