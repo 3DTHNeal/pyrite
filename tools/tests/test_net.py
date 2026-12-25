@@ -2,16 +2,18 @@
 typed, a connection only ever made to the public address that was checked."""
 import ast
 import gzip
+import select
 import socket
 import threading
 import unittest
 import unittest.mock as mock
 import urllib.error
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from support import CODE_ROOT
 
-from pyrite import net
+from pyrite import discover, net, sources
 
 PUBLIC = "93.184.216.34"
 
@@ -164,6 +166,66 @@ class PublicOnly(LocalSite):
         for url in ("file:///etc/passwd", "ftp://example.com/x", "example.com/jobs"):
             with self.subTest(url), self.assertRaises(net.NotWeb):
                 net.fetch(url, max_bytes=10, public_only=True)
+
+
+class Trickle(unittest.TestCase):
+    """A server that sends a byte before each read's timeout runs out is given up on once the whole answer is late (#820)."""
+
+    def setUp(self):
+        self.now = 0.0
+        patcher = mock.patch.object(net, "clock", lambda: self.now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.listening = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(self.listening.close)
+
+    def fetch(self, first: bytes, path="/", public=False):
+        """Fetch from a server that sends `first` and then a byte each minute by the clock, for as long as anyone reads."""
+        sent = []
+
+        def serve():
+            with suppress(OSError):
+                while True:
+                    conn, _ = self.listening.accept()
+                    with conn, suppress(OSError):
+                        asked = conn.recv(65536)
+                        if b"/moved" in asked:
+                            self.now += 200
+                            conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            continue
+                        conn.sendall(first)
+                        while len(sent) < 1000:
+                            self.now += 60
+                            sent.append(1)
+                            conn.sendall(b"x")
+                            conn.recv(1) if select.select([conn], [], [], 0.01)[0] else None
+        threading.Thread(target=serve, daemon=True).start()
+        url = f"http://127.0.0.1:{self.listening.getsockname()[1]}{path}"
+        with mock.patch.object(net, "_is_public", return_value=True):
+            try:
+                net.fetch(url, max_bytes=10**6, timeout=30, public_only=public, within=300)
+            finally:
+                self.sent = len(sent)
+
+    def test_a_body_that_trickles_is_given_up_on(self):
+        for public in (False, True):
+            with self.subTest(public=public), self.assertRaisesRegex(net.TooSlow, "timed out"):
+                self.fetch(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", public=public)
+            self.assertLess(self.sent, 1000)
+            self.now = 0.0
+
+    def test_so_are_headers_that_trickle_and_a_page_behind_a_slow_redirect(self):
+        with self.assertRaises(net.TooSlow):
+            self.fetch(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+        self.now = 0.0
+        with self.assertRaises(net.TooSlow):
+            self.fetch(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n", path="/moved")
+
+    def test_a_board_is_not_asked_again_after_one(self):
+        with mock.patch.object(net, "_open", side_effect=net.TooSlow) as opened, self.assertRaises(net.TooSlow):
+            sources._request("https://x.test")
+        self.assertEqual(opened.call_count, 1)
+        self.assertIn("took too long", discover.error_words(f"TooSlow: {net.TooSlow()}"))
 
 
 class OneWayToTheWeb(unittest.TestCase):

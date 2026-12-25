@@ -576,12 +576,12 @@ class ReplyMailboxAccess(InboxBase):
 
     def test_certificates_are_verified(self):
         contexts = []
-        original = inbox.imaplib.IMAP4_SSL
-        inbox.imaplib.IMAP4_SSL = lambda *a, **k: contexts.append(k["ssl_context"])
+        original = inbox.Mailbox
+        inbox.Mailbox = lambda *a, **k: contexts.append(k["ssl_context"])
         try:
             inbox.open_client(inbox.Credentials("u", "p"))
         finally:
-            inbox.imaplib.IMAP4_SSL = original
+            inbox.Mailbox = original
         self.assertEqual(contexts[0].verify_mode, inbox.ssl.CERT_REQUIRED)
         self.assertTrue(contexts[0].check_hostname)
 

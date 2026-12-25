@@ -81,7 +81,7 @@ Pyrite watches job boards and Claude, and it watches itself too. Eight checks sa
 
 | Check | Fails or warns when |
 |---|---|
-| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
+| Board check, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. So does a run going now that has said nothing for longer than any of its steps takes: the warning comes at a second look, ten minutes or more after the first, since a computer that has just woken finds every run silent, and gives the process to end if it's stuck. Pyrite never ends it itself. One still going when the next was to start warns too, until it ends. |
 | Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
 | Job boards | A board still tried hasn't been read for three days (a warning), or none has (a failure). |
 | Mail | Reply detection is set up and hasn't read mail for two days. |

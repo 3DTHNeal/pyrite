@@ -9,7 +9,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import backup, health, interviews, server, store, tasks
+from pyrite import backup, cli, health, interviews, notices, server, store, tasks
 
 # A Wednesday morning, local time, well after both scheduled runs.
 NOON = datetime(2026, 12, 16, 12, 0).astimezone()
@@ -115,6 +115,56 @@ class ScheduledRuns(Health):
         self.task(tasks.CLAUDE, NOON - timedelta(minutes=2), ok=None)
         with mock.patch.object(health.tasks, "_died", return_value=False):
             self.assertEqual(self.check("run")["state"], health.OK)
+
+    def hung(self) -> int:
+        """A board check going, whose process lives, that last said something at 05:20."""
+        self.task(tasks.CLAUDE, NOON.replace(hour=7, minute=5))
+        task_id = self.task(tasks.SWEEP, NOON.replace(hour=5, minute=20), ok=None)
+        self.conn.execute("UPDATE tasks SET pid = 4321, pid_started = 'then' WHERE id = ?", (task_id,))
+        self.conn.commit()
+        lives = mock.patch.object(tasks.launch, "process_started", return_value="then")
+        lives.start()
+        self.addCleanup(lives.stop)
+        return task_id
+
+    def test_a_run_silent_past_its_limit_warns_on_the_second_look_and_is_ok_once_it_moves_on(self):
+        task_id = self.hung()
+        self.watch(NOON)
+        self.assertEqual(self.check("pan", NOON + timedelta(minutes=5))["state"], health.OK)  # As right after a computer wakes.
+        later = NOON + timedelta(minutes=15)
+        for windows, command in ((True, "taskkill /T /F /PID 4321"), (False, "kill 4321")):
+            with self.subTest(windows=windows), mock.patch.object(health.os, "name", "nt" if windows else "posix"):
+                found = self.check("pan", later)
+            self.assertEqual((found["state"], found["cause"]), (health.WARN, "silent"))
+            self.assertIn("process 4321", found["detail"])
+            self.assertIn(command, found["detail"])
+        self.watch(later)
+        self.assertEqual(self.sent, [])
+        # A board read is a word from it, whatever its row says, and so is its next step.
+        self.conn.execute("INSERT INTO source_status (source_key, company, last_run) VALUES ('greenhouse:acme', 'Acme', ?)", (iso(later),))
+        self.assertEqual(self.check("pan", later)["state"], health.OK)
+        self.conn.execute("DELETE FROM source_status")
+        self.conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (iso(later), task_id))
+        self.assertEqual(self.check("pan", later)["state"], health.OK)
+        self.watch(later)
+        self.assertEqual(health._open(self.conn), {})
+        # Silent again later is a new silence, so it takes two looks of its own.
+        self.watch(later + timedelta(hours=2))
+        self.assertEqual(self.check("pan", later + timedelta(hours=2))["state"], health.OK)
+        self.assertEqual(self.check("pan", later + timedelta(hours=3))["state"], health.WARN)
+        self.assertIsNone(self.conn.execute("SELECT finished_at FROM tasks WHERE id = ?", (task_id,)).fetchone()[0])
+
+    def test_one_refused_since_one_was_going_shows_until_that_one_ends(self):
+        task_id = self.hung()
+        soon = NOON.replace(hour=5, minute=40)
+        with mock.patch.object(tasks, "IS_EXAMPLE", False), mock.patch.object(tasks, "now", return_value=iso(soon)):
+            tasks.record_refusal(self.conn, tasks.SWEEP, "A board check is already going.")
+        found = self.check("pan", soon)
+        self.assertEqual((found["state"], found["cause"]), (health.WARN, "refused"))
+        self.assertIn("today at 05:40", found["detail"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tasks WHERE kind = 'sweep'").fetchone()[0], 1)
+        self.conn.execute("UPDATE tasks SET finished_at = ?, ok = 1 WHERE id = ?", (iso(soon), task_id))
+        self.assertEqual(self.check("pan", soon)["state"], health.OK)
 
     def test_a_failed_pan_isnt_hidden_by_its_own_runs_row(self):
         self.healthy_runs(NOON - timedelta(days=1))
@@ -696,6 +746,24 @@ class Command(Health):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScheduledCommands(Health):
+    def run_it(self, *argv, opens=None):
+        with mock.patch.object(cli, "connect", side_effect=opens or (lambda: store.connect(Path(self.tmp.name) / "t.db"))), \
+                mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(tasks, "IS_EXAMPLE", False), \
+                mock.patch.object(notices, "after_task"), mock.patch.object(tasks, "_watch"), \
+                mock.patch.object(cli, "_on_terminal", return_value=False), self.assertRaises((SystemExit, store.Unusable)) as caught:
+            args = cli.build_parser().parse_args(argv)
+            args.func(args)
+        return str(caught.exception)
+
+    def test_a_sweep_that_cant_start_shows_as_failed(self):
+        self.task(tasks.RESCORE, datetime.now().astimezone(), ok=None)
+        with mock.patch.object(tasks, "refusal", return_value="A rescore is already going."):
+            self.assertIn("already going", self.run_it("sweep"))
+        found = tasks.latest(self.conn)[tasks.SWEEP]
+        self.assertEqual((found["state"], found["detail"]), ("failed", "A rescore is already going."))
 
 
 class WhereTheFixIs(unittest.TestCase):

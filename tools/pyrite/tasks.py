@@ -52,6 +52,7 @@ WAIT_SECONDS = 30
 PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
+REFUSED = "run_refused"
 CHECK_STOPPED = "It was stopped before it finished."
 
 
@@ -429,12 +430,23 @@ def _wait_turn(conn, kind: str, say) -> str | None:
         time.sleep(WAIT_SECONDS)
 
 
+def refused_while(conn, kind: str, task_id: int) -> str | None:
+    """When another run of its kind was last refused because this one was going, or None."""
+    which, _, at = (store.get_meta(conn, f"{REFUSED}:{kind}") or "").partition(" ")
+    return at if which == str(task_id) else None
+
+
 def record_refusal(conn, kind: str, why: str) -> None:
     """Show a run that couldn't start as one that failed, saying why, so a scheduled run that didn't happen isn't
-    missed. Not while one of its kind is going, which the record would hide, and never in the demo."""
-    if IS_EXAMPLE or kind not in LABELS or latest(conn).get(kind, {}).get("state") == "running":
+    missed. While one of its kind is going, which the record would hide, only that it was refused is kept, for health to
+    say of that one (#820). Never in the demo."""
+    if IS_EXAMPLE or kind not in LABELS:
         return
-    ts = now()
+    ts, same = now(), latest(conn).get(kind, {})
+    if same.get("state") == "running":
+        store.set_meta(conn, f"{REFUSED}:{kind}", f"{same['id']} {ts}")
+        conn.commit()
+        return
     conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 0, ?)",
                  (kind, ts, ts, ts, why[:1500]))
     conn.commit()
