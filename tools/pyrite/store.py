@@ -1352,6 +1352,14 @@ def _differing(here: dict[str, Path], held: dict[str, str]) -> list[str]:
     return [name for name, print_ in held.items() if name not in here or _fingerprint(here[name]) != print_]
 
 
+def another_sent(folder: Path) -> bool:
+    """Whether sent/ holds a copy that isn't the draft in the folder, so only the person knows which was sent."""
+    try:
+        return bool(_differing(_documents(folder), _held(folder)))
+    except OSError:
+        return False
+
+
 def freeze_sent(conn, job_id: int, source: Path | None = None, keep: str | None = None) -> dict[str, str]:
     """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show, by the rule above.
 

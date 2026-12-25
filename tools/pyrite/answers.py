@@ -22,7 +22,7 @@ from typing import Any
 from . import aiusage, checks, claude_code, employer_forms, util
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
-from .store import IS_EXAMPLE, ROOT, get_job, log_event, places_listed, sent_copies
+from .store import IS_EXAMPLE, KEEP_DRAFT, ROOT, another_sent, get_job, log_event, places_listed, sent_copies
 
 DATA, RECORD = "answers.json", "answers.md"
 STARTED, DONE, FAILED = "answers_started", "answers_done", "answers_failed"
@@ -217,12 +217,13 @@ def as_shown(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for item, only_you in zip(items, legal([str(item.get("question") or "") for item in items]), strict=True)]
 
 
-def record_as_shown(job) -> bool:
+def record_as_shown(job, keep: str | None = None) -> bool:
     """Take out of a draft's own answers any that an older version drafted to a question that's left to you, so the copy
     kept of what was sent has what the panel showed: the question, and that it was left to you (#896). For I applied to
     call before that copy is made. Whether anything was taken out.
 
-    A copy that's already in `sent/` is a record, so then nothing changes. In `answers.md`, only the answer as Pyrite wrote
+    A copy that's already in `sent/` is a record, so then nothing changes, unless it's another draft's and `keep` says it's
+    this one that went, which is then kept in its place. In `answers.md`, only the answer as Pyrite wrote
     it goes, so what you wrote there by hand stays. Raises ValueError when a file is open elsewhere, with nothing recorded:
     pressing I applied again goes on from there."""
     if IS_EXAMPLE or job["applied_at"] or not job["app_folder"]:
@@ -231,7 +232,7 @@ def record_as_shown(job) -> bool:
     data = load(folder)
     left = as_shown(data["questions"])
     old = [(was, now) for was, now in zip(data["questions"], left, strict=True) if now.get("left") and was.get("answer")]
-    if not old or sent_copies(folder):
+    if not old or sent_copies(folder) and not (keep == KEEP_DRAFT and another_sent(folder)):
         return False
     path = folder / RECORD
     try:

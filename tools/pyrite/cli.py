@@ -1115,7 +1115,7 @@ def cmd_status(args, conn):
         if job_id not in there:
             try:
                 if args.status == "applied":
-                    answers.record_as_shown(before[job_id])
+                    answers.record_as_shown(before[job_id], args.keep)
                 set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"], keep=args.keep)
             except store.WhichSent as err:
                 sys.exit(f"Job {job_id}: {err} {WHICH_SENT}")

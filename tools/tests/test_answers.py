@@ -478,6 +478,34 @@ class DraftAnswers(ClaudeRun):
         self.assertEqual((self.folder / answers.RECORD).read_bytes(), before)
         self.assertIn(self.NO, (self.folder / store.SENT_FOLDER / answers.RECORD).read_text(encoding="utf-8"))
 
+    def test_another_copy_in_sent_leaves_no_old_answer_when_the_draft_is_chosen(self):
+        """You're asked which was sent, and say the draft: it's kept as the panel showed it."""
+        ways = {"I applied": lambda **kw: server._record_sent(self.conn, self.job, {"action": "status", "status": "applied", **kw}, CFG),
+                "pyrite status": lambda keep=None: cli.main(["status", str(self.job), "applied", *(["--keep", keep] if keep else [])])}
+        for name, send in ways.items():
+            for keep in (store.KEEP_DRAFT, store.KEEP_SENT):
+                with self.subTest(name, keep=keep):
+                    self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL WHERE id = ?", (self.job,))
+                    self.conn.commit()
+                    sent = self.folder / store.SENT_FOLDER
+                    if sent.exists():
+                        store._remove_folder(sent)
+                    self.saved((self.CRIME, self.NO))
+                    sent.mkdir()
+                    (sent / "resume.md").write_text("Another draft.\n", encoding="utf-8")
+                    before = (self.folder / answers.RECORD).read_bytes()
+                    with contextlib.redirect_stdout(io.StringIO()), \
+                            mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")):
+                        with self.assertRaises((store.WhichSent, SystemExit)):
+                            send()
+                        self.assertEqual((self.folder / answers.RECORD).read_bytes(), before)
+                        send(keep=keep)
+                    if keep == store.KEEP_SENT:
+                        self.assertEqual((self.folder / answers.RECORD).read_bytes(), before)
+                    else:
+                        self.assertNotIn(self.NO, (sent / answers.RECORD).read_text(encoding="utf-8"))
+                        self.assertTrue(store.set_aside(self.folder))
+
     def test_a_file_open_elsewhere_stops_it_and_the_next_press_goes_on(self):
         self.saved((self.CRIME, self.NO))
         real = answers.util.write_atomic
