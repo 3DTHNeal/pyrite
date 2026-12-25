@@ -2018,7 +2018,7 @@ def check_text(
         """What a term of an answer that's a word of the job's title is told: the title may be named, but only whole."""
         if kind != "answer" or not vocabulary(title) & {term.lower().strip("+") for term in terms}:
             return ""
-        return f" The job's title may be named only whole{'' if _names_a_job(title) else ', before the word role'}: {title!r}."
+        return f" The job's title may be named only whole{'' if _names_a_job(title) else ', between the word the, this or your and the word role'}: {title!r}."
 
     def note_terms(message: str, terms: list[str], flagged: Callable[[str], list[str]]) -> None:
         """Each term's rows, as the check that flagged it reads each row: its sentences end at a row's end."""
@@ -2205,9 +2205,10 @@ def _title_term_note(rows: list[str], terms: list[str]) -> str:
 def _set_aside_title(text: str, title: str, kind: str) -> str:
     """Text with the job's own title blanked out where a draft may name it: anywhere in a letter or an answer, and only
     on a resume's headline, as what it's applying for. In a resume's bullets its words are claims like any other (#286).
-    A title that names no job, such as "Kubernetes", is only its skill, so an answer names it only before "role" (#744)."""
+    A title that names no job, such as "Kubernetes", is only its skill, so an answer names it only in "the", "this" or
+    "your" ... "role" (#744): "In my Kubernetes role I ran clusters" claims it (#850)."""
     if kind == "answer" and title.strip() and not _names_a_job(title):
-        return re.sub(rf"(?<!\w){re.escape(title.strip())}(?=\s+role\b)", " ", text)
+        return re.sub(rf"(?<!\w)(the|this|your)(\s+){re.escape(title.strip())}(?=\s+role\b)", r"\1\2 ", text, flags=re.I)
     if kind != "resume":
         return set_aside(text, title)
     return "\n".join(set_aside(row, title) if row.strip().startswith("= ") else row for row in text.split("\n"))

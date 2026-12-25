@@ -20,6 +20,13 @@ _WISH = rf"(?={_END}|,|{_WHY}| (?:in|for|where)\b(?! \d))"
 _NOW = r" (?:would|will|can|could|may|might|(?!was\b|has\b)[a-z]+s)\b"
 # Said of yourself later in the sentence, "Why Contoso" is a claim: "Why Contoso fails is something I solved".
 _NOT_YOURS = r"(?=\s*(?::|[–—-]\s))|(?!(?:[^.!?\n]|\n(?![^\S\n]*\n)){0,300}\b(?:I|me|my|mine|we|us|our|ours)\b)"
+# What says you've used or worked at something, right before it, and what may stand right after it.
+_USED = (r"\b(?:[Ii]|[Ww]e)(?:['’]ve| have)?(?: (?!not\b|never\b|would\b|will\b|could\b|can\b|may\b|might\b|to\b)[a-z]+)? "
+         r"(?:use[ds]?|r[au]n|operated?|deployed|administered|maintained|managed|supported|tuned|programmed|built(?: on)?|work(?:ed|s)? (?:with|on|at|in|for))")
+_THEN = (r"(?=\s*(?:[.,;:!?)]|\Z)| (?:for|in|at|on|since|until|from|every|daily|today|now|and|but|before|after|when|while|as|because|there|myself)\b)")
+# Asked as "Why Contoso?", the next sentence is about Contoso, so "I ran it for years" says you ran Contoso.
+_THEN_CLAIMED = (rf"(?!['\"”’)*]{{0,3}}\?['\"”’)*]{{0,3}} (?:(?:Because|Since|Well|Simple|Simply|Easy)\b[,:.]? )?"
+                 rf"(?:{_USED} (?:it|them)\b{_THEN}|I(?:['’]ve| have)? worked there\b))")
 _OPENS = r"(?:^|(?<=[.!?]\s))[^\S\n]*(?:[-*•][^\S\n]+)?"
 # Each wording as it's shown, "{}" standing for the employer, the pattern that must come right before the name, and the one
 # that must come right after. The job's whole title may stand before "role", since it's set aside before this is read.
@@ -31,7 +38,7 @@ FORMS: tuple[tuple[str, str, str], ...] = (
      rf"(?:(?:{_OPENS}(?:The|This)|\b(?:interested in|about|for|to|want|(?!was\b|has\b)[a-z]+s) (?:the|this))|\b[Yy]our) role at ",
      rf"(?={_END}|, I\b|,?{_WHY}|{_NOW})"),
     ("to apply to {}", r"\bto apply to ", _WISH),
-    ('"Why {}" to open a sentence, with nothing about yourself in it', rf"{_OPENS}Why ", rf"(?:{_NOT_YOURS})"),
+    ('"Why {}" to open a sentence, with nothing about yourself in it', rf"{_OPENS}Why ", rf"{_THEN_CLAIMED}(?:{_NOT_YOURS})"),
 )
 NAME_WORDS = 20  # As much of a long name as is read.
 # Words that open many a sentence whatever they name, for an employer such as First Solar or When I Work.
@@ -89,6 +96,18 @@ def clear(text: str, company: str) -> str:
     return _blanked(text, [match.span("name") for matches in found for match in matches])
 
 
+_USED_LOWER = re.compile(rf"{_USED} \Z".replace(" ", _GAP))
+_AFTER_LOWER = re.compile(_THEN.replace(" ", _GAP))
+
+
+def _used_in_lowercase(text: str, match: re.Match[str], whole: list[str]) -> bool:
+    """Whether the employer's name in lowercase, "contoso" for Contoso, is still its name: all of it, and right after what
+    says you've used or worked at a thing. Elsewhere such a word is an ordinary one, as "target" is to Target."""
+    said = [word.strip(",") for word in match.group(0).split()]
+    return (said == [word.lower().strip(",;.") for word in whole] and not set(said) <= ORDINARY
+            and bool(_USED_LOWER.search(text[max(0, match.start() - 60):match.start()]) and _AFTER_LOWER.match(text, match.end())))
+
+
 def _opens_with(text: str, match: re.Match[str], whole: list[str]) -> bool:
     """Whether what reads as the employer's name is only the ordinary word its sentence opens with, as "First" does for
     First Solar. A whole name of one word, such as Indeed, is that only before a comma."""
@@ -103,7 +122,7 @@ def _opens_with(text: str, match: re.Match[str], whole: list[str]) -> bool:
 def named(text: str, company: str, core: str, sources: str, known: set[str]) -> tuple[dict[str, list[int]], str]:
     """Where the text still names the employer: each name as written with the rows it's on, and the text without them. `core` is the name
     without its legal suffix, and `known` the words the sources use. A name the sources give is yours to use, and a word
-    in lowercase is no name, unless the employer writes its own that way. Nor is an ordinary word that opens a sentence,
+    in lowercase is no name, unless the employer writes its own that way or you say you've used it. Nor is an ordinary word that opens a sentence,
     which is left in lowercase, so no later check takes it for the posting's name either."""
     name, whole = _name(company), THE.sub("", core).split()
     if not name or not whole or re.search(rf"(?<!\w){_GAP.join(map(_spelled, whole))}(?!\w)", sources, re.I):
@@ -115,7 +134,7 @@ def named(text: str, company: str, core: str, sources: str, known: set[str]) -> 
     for match in re.finditer(rf"(?<!\w)(?i:{name})", text):
         row, at = row + text.count("\n", at, match.start()), match.start()  # Counted on, not again from the top.
         said = " ".join(match.group(0).split())
-        if said.islower() and not company.islower():
+        if said.islower() and not company.islower() and not _used_in_lowercase(text, match, whole):
             continue
         words = WORD.findall(said)
         # A longer name can be made of words the sources use, and still be no one they name.
