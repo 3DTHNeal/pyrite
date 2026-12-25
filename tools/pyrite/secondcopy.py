@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, store, util
+from . import backup, places, store, util
 
 SETTING = "backup.second_folder"
 # What this computer knows of the second folder: this workspace's id there, the folder its copies are in, when the
@@ -310,13 +310,18 @@ def _copy(source: Path, target: Path) -> None:
             partial.unlink(missing_ok=True)
 
 
-def _sent_files(database: Path) -> dict[str, str]:
+def _sent_files(database: Path, root: Path | None = None) -> dict[str, str]:
     """The copies kept of what was sent, as a backup has them on record: each file's path, with its job's folder. None
-    when it can't be read, since a zip is made whatever the record says."""
+    when it can't be read, since a zip is made whatever the record says. A folder that was tidied into another place since
+    the backup is given as it is now."""
+    root = root or store.ROOT
+    now = {path.name: path.relative_to(root).as_posix() for path in places.folders(root)}
     found: dict[str, str] = {}
     try:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
             for folder, files in conn.execute("SELECT app_folder, sent_files FROM jobs WHERE app_folder LIKE 'applications/%' AND sent_files != ''"):
+                if places.where(folder) and not (root / folder).is_dir():
+                    folder = now.get(folder.rpartition("/")[2], folder)
                 with suppress(ValueError):
                     names = json.loads(files)
                     found.update((f"{folder}/{store.SENT_FOLDER}/{name}", folder) for name in (names if isinstance(names, dict) else ())
@@ -429,7 +434,7 @@ def _bring(root: Path, state: dict[str, Any], newest: dict[str, Any]) -> dict[st
     done = {"place": place.name, "name": newest["name"], "at": newest["at"]}
     _keep(root, **done)  # Before the files, so a database that got there counts whatever becomes of them.
     files, missing = target.with_name(target.stem + FILES), ""
-    sent = _sent_files(root / backup.FOLDER / newest["name"])
+    sent = _sent_files(root / backup.FOLDER / newest["name"], root)
     if not files.is_file() or state.get("whole_zip") != files.name:
         try:
             missing = _pack(root, files, sent)

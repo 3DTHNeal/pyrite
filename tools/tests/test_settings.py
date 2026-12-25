@@ -270,6 +270,14 @@ class HowPyriteRuns(SettingsBase):
     def save(self, **values):
         return options.save({"version": options.view()["version"], "values": {name.replace("__", "."): value for name, value in values.items()}})
 
+    def test_how_applications_are_tidied_is_unset_until_you_say_and_no_is_written_down(self):
+        def said():
+            return store.load_config().get("tidy", {}).get("by_itself")
+        self.assertIsNone(options.FIELDS["tidy.by_itself"]["default"])
+        for value in (False, True, False):
+            self.save(tidy__by_itself=value)
+            self.assertIs(said(), value)
+
     def shown(self, name: str) -> dict[str, Any]:
         return next(field for section in options.view()["sections"] for panel in section["panels"]
                     for field in panel["fields"] if field["id"] == name)
@@ -374,7 +382,7 @@ class HowPyriteRuns(SettingsBase):
         self.assertEqual(self.text(), SETTINGS_TOML)
         # The fact check's rules, the filters and the names the dashboard answers to are never in the list.
         self.assertLessEqual({field["table"] for field in options.FIELDS.values()},
-                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search", "backup", "freshness"})
+                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search", "backup", "freshness", "tidy"})
         # Of [freshness], only what being near home adds (#756), which moves a job's place and never drops one.
         self.assertEqual([name for name in options.FIELDS if name.startswith("freshness.")], ["freshness.near_points"])
         # Of the work search rule, only the model that looks it up and whether you're claiming at all (#553): the rule

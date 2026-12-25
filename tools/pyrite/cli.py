@@ -25,7 +25,7 @@ from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT
 
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
-                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
+                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore", "tidy"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -231,7 +231,11 @@ def cmd_triage(args, conn):
 def cmd_folder(args, conn):
     """Create the application folder for a job, save a copy of the posting, and start the drafts from your masters.
     The daily run makes its folders with ensure_folder and writes its own drafts, so only this command copies them."""
-    folder = ROOT / pipeline.ensure_folder(conn, args.id)
+    from . import tidy
+
+    pipeline.ensure_folder(conn, args.id)
+    moves = tidy.before_work(conn, args.id, load_config())
+    folder = ROOT / get_job(conn, args.id)["app_folder"]
     masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
     copied = []
     for name, rel in masters.items():
@@ -239,6 +243,8 @@ def cmd_folder(args, conn):
             shutil.copyfile(ROOT / rel, folder / name)
             copied.append(name)
     print(folder)
+    if moves:
+        print(f"{moves} This folder moves after that, so run this again then, before you write in it.", file=sys.stderr)
     if copied:
         print(f"Started {' and '.join(copied)} from your masters. Tailor them to the posting, write notes.md, "
               f"then `pyrite finish {args.id}` builds and checks them.", file=sys.stderr)
@@ -1445,6 +1451,22 @@ def cmd_backup(args):
         print(second["said"])
 
 
+def cmd_tidy(args, conn):
+    """Say what a tidy of the applications folder would do, or do it with --go."""
+    from . import tidy
+
+    try:
+        found = tidy.run(conn, load_config()) if args.go else tidy.look(conn, load_config())
+    except ValueError as err:
+        sys.exit(str(err))
+    if _as_json(args):
+        _print_json(found)
+    elif args.go:
+        print(tidy.said(found) or "It's tidy. Nothing to move.")
+    else:
+        print(tidy.would(found))
+
+
 def cmd_export(args, conn):
     """Save your applications as a spreadsheet, in a new file: one that's there may have your own notes in it."""
     from . import export
@@ -1487,6 +1509,10 @@ def cmd_restore(args):
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
+    from . import tidy
+
+    with suppress(OSError, sqlite3.Error, store.Unusable), closing(store.connect()) as conn:
+        tidy.heal_quietly(conn)  # Folders a tidy has moved since that copy was made.
     if done["set_aside"]:
         print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
               f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
@@ -2125,6 +2151,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
     p.set_defaults(func=cmd_stop)
 
+    p = command("tidy", "say what tidying the applications folder would do, or do it with --go")
+    p.add_argument("--go", action="store_true", help="do it: move each folder where it belongs")
+    _json_flag(p)
+    p.set_defaults(func=_with_db(cmd_tidy))
     command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
     p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
     p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")

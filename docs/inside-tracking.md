@@ -14,7 +14,7 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 | `events` | The timeline: one line per thing that happened, with its time, a kind and a detail |
 | `rounds`, `people` | Interview rounds and the people on a job ([`interviews.py`](../tools/pyrite/interviews.py)) |
 | `work_search`, `work_search_off` | Work search activities you logged, and the ones Pyrite counted that you took off the record |
-| `applications/<folder>/` | The saved posting, the drafts, the built documents and, once sent, `sent/` |
+| `applications/<folder>/`, or `<folder>/` in `archive/`, `in-progress/` or `old-drafts/` there | The saved posting, the drafts, the built documents and, once sent, `sent/` |
 
 ## The stages, and who can move a job
 

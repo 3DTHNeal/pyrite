@@ -233,6 +233,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
 FIELDS: dict[str, dict[str, Any]] = {field["id"]: field for section in SECTIONS for panel in section["panels"] for field in panel["fields"]}
 # Named on the Profile tab, under Workspace and backup, so it's in no section here. secondcopy.save() checks it first.
 FIELDS[SECOND_FOLDER] = _field(SECOND_FOLDER, "folder", "Second folder")
+# As is how the applications folder is tidied, which is set beside what a tidy would do.
+FIELDS["tidy.by_itself"] = _field("tidy.by_itself", "switch", "Tidy after each check", default=None)  # None until you say (tidy.settings).
 
 
 def _held(cfg: dict[str, Any], field: dict[str, Any]) -> Any:
@@ -334,7 +336,7 @@ def save(body: dict[str, Any], where: str = "on the Settings tab") -> dict[str, 
         text = settings._read()
         current = tomllib.loads(text)
         if body.get("version") != _version(current):
-            raise settings.Conflict("These settings changed after you opened them, so nothing was saved. Reload Settings to see the latest.")
+            raise settings.Conflict("These settings changed after you opened them, so nothing was saved. Reload the page to see the latest.")
         updated = text
         for name, value in cleaned.items():
             field = FIELDS[name]
