@@ -23,6 +23,14 @@ function gapProposalState(p, form, group) {
 const gapChatDecided = () => gapChat.messages.flatMap((m) => m.proposals || []).filter((p) => ["kept", "dropped"].includes(p.state))
   .map((p) => ({ gap: p.gap, size: p.size, text: p.text || p.fact || "", state: p.state }));
 
+// Whether you're in the middle of the chat: something typed and not sent, an answer on its way, or a card you haven't decided on.
+const gapChatWaits = () => Boolean(gapChat.typed.trim() || gapChat.asking
+  || gapChat.messages.some((m) => (m.proposals || []).some((p) => p.state === "waiting"
+    && ((profileData && profileData.gaps) || { groups: [] }).groups.some((g) => g.id === p.gap))));
+// Whether a reload would lose any of it: it holds until each gap in the chat has a card you've decided on.
+const gapChatHeld = () => gapChatWaits() || Boolean(gapChat.messages.length
+  && !gapChat.gaps.every((id) => gapChatDecided().some((p) => p.gap === id)));
+
 // One turn. `said` is your message, or "" to have the agent open. The answer lands in whatever drawing of the chat is
 // on show by then, and one to a chat you've since closed is dropped.
 async function gapChatTurn(said) {

@@ -130,6 +130,7 @@ profileStep("gaps", {
     // An answer that's been saved is on file, and isn't recorded twice, unless it's changed after that.
     const isUnsaved = (id) => Boolean(form.answers[id] && !form.answers[id].same && form.answers[id].onFile !== JSON.stringify(gapSent(ctx, id, form.answers[id])));
     const unsavedMarks = new Map();
+    profileStays = () => (gapChatWaits() ? "Saved. You're still on Gaps to answer, since your chat isn't finished." : "");
     profileLanded = ({ answers = [] }) => {
       answers.forEach((sent) => { if (form.answers[sent.id]) form.answers[sent.id].onFile = JSON.stringify(sent); });
       unsavedMarks.forEach((mark, id) => { mark.hidden = !isUnsaved(id); });

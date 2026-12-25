@@ -44,6 +44,23 @@ class Achievements(support.ProfileSection):
                 self.draft("achievements", {"sections": sections})
             self.assertIn(message, str(caught.exception))
 
+    def test_a_fact_that_would_open_or_close_a_comment_is_refused(self):
+        # A comment left open hides every line after it, the "Do not use" section among them (#886).
+        for mark in ("<!--", "-->"):
+            for where in ("a new fact", "a changed fact", "a title", "a new section"):
+                with self.subTest(mark=mark, where=where):
+                    sections = self.fact_sections()
+                    if where == "a new fact":
+                        sections[0]["items"].append({"line": None, "text": f"Led the bench {mark} later"})
+                    elif where == "a changed fact":
+                        sections[0]["items"][0]["text"] += f" {mark}"
+                    elif where == "a title":
+                        sections[0]["title"] += f" {mark}"
+                    else:
+                        sections.append({"line": None, "title": f"Patents {mark}", "items": [{"line": None, "text": "US 1,234,567"}]})
+                    with self.assertRaisesRegex(ValueError, "<!--"):
+                        self.draft("achievements", {"sections": sections})
+
     def test_a_fact_naming_a_blocked_term_is_noted(self):
         sections = self.fact_sections()
         sections[0]["items"].append({"line": None, "text": "Brought up the SkyLift 900 drive"})

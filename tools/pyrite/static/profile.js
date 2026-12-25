@@ -77,6 +77,7 @@ let profileSending = null; // While a save is on its way, a promise of its being
 let profileEdits = () => ""; // The open section's latest edits, as text, to tell whether any came after a save's press.
 let profileRedraft = () => {}; // Works out again what the section's form would write.
 let profileFormData = null; // What the open section's form was made from, which profileData can have moved on from.
+let profileStays = () => ""; // Why Save and continue should stay on the open section once it has saved, or "" to go on.
 let profileLanded = () => {}; // What the open section does once its save is on file and its form stays on show.
 let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
 // The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
@@ -501,8 +502,9 @@ const profileFactStatus = (memo) => h("p", { class: memo.said ? "error profile-a
 // the page reloads. After a save or Discard nothing is pending: lines now in facts.md leave the list, and the rest go
 // back to unkept.
 const profileFactMemos = {};
-// Whether Interview me or Import facts holds text Claude hasn't drafted from, which only the page has.
-const profileAnswersHeld = () => Object.values(profileFactMemos).some((memo) => memo.asking
+// Whether Interview me or Import facts holds text Claude hasn't drafted from, or a chat about your gaps isn't finished: only
+// the page has either.
+const profileAnswersHeld = () => gapChatHeld() || Object.values(profileFactMemos).some((memo) => memo.asking
   || (memo.unasked && [memo.pasted || "", ...Object.values(memo.answers)].some((text) => text.trim())));
 function profileFactMemo(ctx) {
   const memo = profileFactMemos[ctx.step.id] || (profileFactMemos[ctx.step.id] = { kept: {}, answers: {} });
@@ -1269,24 +1271,26 @@ async function profileSave(step, foot, button, error, then) {
     profilePending = null;
     // Gone to another view meanwhile, you stay there.
     const away = $("view-profile").hidden;
+    const stays = then ? profileStays() : "";
+    const onward = stays ? null : then;
     // The form was made from the files before this save, and what it holds is worked out from those (steps.draft). With
     // nothing more to save, it stays only while you're typing in it.
     const work = $("profile-view").querySelector(".profile-work");
-    if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !then))) {
+    if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !onward))) {
       memo.saved = { data: made.data, versions: { ...made.versions, ...data.written }, count: made.count + count };
       Object.assign(step, profileSection(step.id));
       profileLanded(extra);
       profileRailAgain();
       if (!profileSettling) profileRedraft();
       $("profile-view").querySelector(".profile-foot").update();
-      toast(rest ? PROFILE_SAVED_REST : PROFILE_SAVED);
+      toast(rest ? PROFILE_SAVED_REST : stays || PROFILE_SAVED);
       return;
     }
     // Going back to a job checks its draft, and says both once it has (#662).
-    if (!from || away) toast(PROFILE_SAVED);
+    if (!from || away) toast((!away && stays) || PROFILE_SAVED);
     if (away) renderProfile();
     else if (from) profileBackToJob(from, true);
-    else if (then) then();
+    else if (onward) onward();
     else renderProfile();
   };
   const send = async (more) => {
@@ -1605,6 +1609,7 @@ function renderProfileStep(root, step) {
   profileEdits = () => "";
   profileRedraft = () => {};
   profileLanded = () => {};
+  profileStays = () => "";
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
