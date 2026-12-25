@@ -15,9 +15,11 @@ import hmac
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import tomllib
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -317,7 +319,7 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
 
 def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None) -> None:
     """Let a write go ahead, or stop it. A change that loosens no check passes, and so does any change to a new
-    workspace that's still being set up. One that does raises CodeNeeded with a fresh code sent, or, when a code is
+    workspace that's still being set up, until it holds a sent application (`asks`). One that does raises CodeNeeded with a fresh code sent, or, when a code is
     given, passes only if it's the right code for exactly this change. Raises store.UnreadableFile, before any code is
     sent, while an approved source can't be read, a new workspace's too."""
     refuse_unreadable(changes)
@@ -335,8 +337,26 @@ def require_for(found: list[str], what: str, request_id=None, code=None) -> None
     _require(found, hashlib.sha256(what.encode()).hexdigest(), request_id, code)
 
 
+def asks() -> bool:
+    """Whether a change that loosens a check needs a code here. A new workspace that's still being set up has nothing of
+    yours to loosen, so it needs none, until it holds an application you sent: from then on a change bears on what an
+    employer has read, whatever section is still unset (#788). A database that can't say doesn't count as holding none."""
+    if not workspace.setting_up():
+        return True
+    path = store.DB_PATH
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'jobs'").fetchone():
+                return False  # Made, and nothing put in it yet.
+            return conn.execute("SELECT 1 FROM jobs WHERE applied_at IS NOT NULL LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return True
+
+
 def _require(found: list[str], fingerprint: str, request_id, code) -> None:
-    if not found or workspace.setting_up():
+    if not found or not asks():
         return
     with _lock:
         if not request_id and not code:

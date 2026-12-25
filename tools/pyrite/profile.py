@@ -652,11 +652,13 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
     if setting_up and all(step["status"] == "set" for step in steps if step["required"]):
         workspace.finish_setup()  # For good: from here on, loosening a check needs a code.
         setting_up = False
-    if setting_up:
+    # Setup goes on after an application is sent, but its changes need a code from then on (#788).
+    no_code = setting_up and not confirm.asks()
+    if no_code:
         waiting.append({"severity": "info", "title": "Your workspace is new, so changes need no code from this computer yet.",
                         "detail": "Once every required section is set, a change that lets drafts say more, such as "
                                   "approving a term, asks for a code sent to this computer's notifications.", "step": None})
-    return {"steps": steps, "needs": waiting, "setting_up": setting_up,
+    return {"steps": steps, "needs": waiting, "setting_up": no_code,
             "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up,
                            resume_written=not doctor.unwritten(texts.get("resume", ""))),
             "by_itself": by_itself(cfg, summaries), "work_search_on": worksearch.on(cfg or {})}

@@ -1613,8 +1613,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
     # The titles your record holds, which confirming a line that gives another names beside it (#580).
     job["record_titles"] = list(profile.known_titles(cfg)) if job["confirmable"] else []
-    # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
-    job["confirm_needs_code"] = not workspace.setting_up()
+    # A new workspace being set up asks for no code (confirm.asks), so the panel says which it is.
+    job["confirm_needs_code"] = confirm.asks()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
     job["resume_blocks"] = refresh.resume_blocks(job)

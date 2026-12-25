@@ -335,6 +335,45 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         drafted = steps.draft("skills", {"add": ["Kubernetes"]}, profile.versions())
         self.assertEqual(drafted["code"], [])
 
+    def test_a_new_one_asks_once_an_application_is_sent(self):
+        # #788: with one section left unset, months of loosening the check asked for nothing.
+        workspace._start_setup(self.root)
+        (self.root / "profile" / "cover-letter.md").write_text("", encoding="utf-8")
+        database = self.root / "data" / "pyrite.db"
+        with mock.patch.object(store, "DB_PATH", database):
+            confirm.require(self.change, self.current, self.based_on)  # With no database made yet.
+            conn = store.connect(database)
+            self.addCleanup(conn.close)
+            job = conn.execute("INSERT INTO jobs (source_key, source_id, company, title, status, first_seen, last_seen) "
+                               "VALUES ('manual', 'x', 'Contoso', 'Engineer', 'ready', 'x', 'x')").lastrowid
+            conn.commit()
+            confirm.require(self.change, self.current, self.based_on)
+            self.assertTrue(profile.view()["setting_up"])
+            self.assertEqual(self.sent, [])
+            conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), job))
+            conn.commit()
+            with self.assertRaises(confirm.CodeNeeded) as asked:
+                confirm.require(self.change, self.current, self.based_on)
+            # Every place that says whether a code is needed says so, and setup goes on.
+            self.assertTrue(steps.draft("skills", {"add": ["Kubernetes"]}, profile.versions())["code"])
+            shown = profile.view()
+            self.assertFalse(shown["setting_up"])
+            self.assertNotIn("need no code", json.dumps(shown["needs"]))
+            self.assertTrue(shown["guide"]["active"])
+            self.assertTrue(workspace.setting_up())
+            # The code can be had, whether or not a notification shows it.
+            code = confirm.waiting()["code"]
+            confirm.require(self.change, self.current, self.based_on, asked.exception.payload["request_id"], code)
+            # Tightening still needs none.
+            confirm.require(self.current, self.change, self.based_on)
+
+    def test_one_whose_database_cant_be_read_asks(self):
+        workspace._start_setup(self.root)
+        database = self.root / "data" / "pyrite.db"
+        database.write_bytes(b"not a database, though it's long enough to be read as one" * 100)
+        with mock.patch.object(store, "DB_PATH", database), self.assertRaises(confirm.CodeNeeded):
+            confirm.require(self.change, self.current, self.based_on)
+
     def test_whats_never_changed_from_the_dashboard_still_isnt(self):
         workspace._start_setup(self.root)
         config = profile.read("config")
