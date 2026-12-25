@@ -844,9 +844,20 @@ _ENDS_THERE = re.compile(
     r"(?:am|have\s+been)\s+(?:happy|glad|willing|able|ready|open|free|available|there)|do\s+not\s+(?:need|mind)|don['’]t\s+(?:need|mind)|"
     r"have\s+(?:family|friends|a\s+car)|(?:(?!I\b)[\w-]+\s+){1,9}(?:works?|suits?)\s+(?:well\s+)?(?:for\s+)?me|"
     r"(?:my|the)\s+(?:family|partner|home|drive|commute))\b))", re.I)
-# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there."
+# Or the place opens the clause, and it says only that you'd work or live there: "So Duluth is the site I'd work from" (#910).
+_PLACE_FIRST = re.compile(rf"{_OPENS}$", re.I)
+_ID_BE_THERE = re.compile(
+    r"\s+is\s+(?:(?:the|a)\s+(?:site|office|plant|location|place|town|city)|where)\s+(?:that\s+)?I(?:['’](?:d|ll)|\s+(?:would|could|can|will))\s+"
+    rf"{_OFTEN}(?:(?:like|love|prefer|want|choose|be\s+(?:happy|glad|able|willing|ready))\s+to\s+)?"
+    r"(?:work\s+(?:from|at|in)|be\s+based(?:\s+(?:in|at|from))?|live(?:\s+in)?|move(?:\s+to)?|relocate(?:\s+to)?|commute\s+to)" + _ENDS_THERE.pattern, re.I)
+# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there", or "I managed its
+# plant", where only work done of a site counts, since "its" and "that" say much else.
 _DONE_THERE = re.compile(r"\b(?:there(?!\s+(?:is|are|was|were)\b)|local(?:ly)?|"
-                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region))\b")
+                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region)|"
+                         r"I(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:managed|ran|run|led|headed|directed|supervised|oversaw|overseen|operated|owned|opened|"
+                         r"launched|started|founded|commissioned|designed|built|staffed|maintained|worked\s+(?:in|at|for))\s+(?!my\b)"
+                         r"(?:(?:its|that|this)\s+(?:[\w-]+\s+){0,2}?(?:plant|office|site|campus|lab|factory|facility|mill|branch|warehouse|shop|hospital|"
+                         r"school|clinic|port|airport|operations?)|[^.,;:!?\n]{0,60}?\bhere))\b")
 _BE_THERE = re.compile(rf"\b(?:{_GO}|be|am|live|lived|stay)\s+there\b", re.I)
 
 
@@ -900,7 +911,7 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
         # The "x" says a clause goes on past what's read of it, so it neither opens nor ends there.
         before = ("x" if cut else "") + text[cut:start]
         rest = text[end_there:end_there + PLACE_CLAUSE] + ("x" if len(text) > end_there + PLACE_CLAUSE else "")
-        there = near.search(before) and _ENDS_THERE.match(rest)
+        there = near.search(before) and _ENDS_THERE.match(rest) or not after and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before)
         return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
     return places.sub(blank, text)
 
@@ -7159,8 +7170,11 @@ UNSUPPORTED_SUFFIXES = ("ications", "ication", "ations", "ation", "ments", "ment
                         "ed", "s", "e", "y")
 # Other words for what a line under "Unsupported" names, by the stem of its word, so "led a team of engineers" is the
 # claim "People management or hiring" denies. Past tenses only for a verb as common as "lead": "lead with" is advice.
+# "Run" is no managing where it's how often a thing runs, "140 automated tests, run nightly" (#910).
+_RUN = (r"runs?(?!\s+(?:nightly|daily|hourly|weekly|monthly|overnight|automatically|unattended|(?:on\s+)?(?:every|each)\s+"
+        r"(?:night|day|hour|week|month|commit|build|push|change|merge|release))\s*(?:$|[,.;:)]|(?:on|in|at|against|across|with|as)\s+))")
 UNSUPPORTED_FAMILY = {
-    "manag": r"manag\w*|supervis\w*|led|ran|run|runs|headed|oversaw|oversee\w*|direct\s+reports?",
+    "manag": rf"manag\w*|supervis\w*|led|ran|{_RUN}|headed|oversaw|oversee\w*|direct\s+reports?",
     "peopl": r"peopl\w*|persons?|engineers?|staff|teams?|reports|hires|employees|developers|groups?|managers?",
     "hir": r"hir(?:e|es|ed|ing)|recruit\w*",
 }
