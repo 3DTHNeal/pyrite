@@ -220,6 +220,21 @@ class FactChecker(unittest.TestCase):
         # Without the optional group, the label is what's there.
         self.assertEqual(checks.keyword_overlap("", "You will manage engineers.", cfg)["missing"], ["manage engineers"])
 
+    def test_a_skill_your_facts_say_you_cant_claim_isnt_listed_as_missing(self):
+        """#804: "Not on the resume: manage a team" read as advice to add what the fact bank rules out."""
+        cfg = {**CFG, "scoring": {"keywords": [[r"manag\w+ (a |the )?(team|engineers)", 2], ["robot", 4], ["firmware", 6], ["iso 26262", 3],
+                                               ["simulation", 2]]}}
+        posting = "Manage a team of five on robotics firmware, with ISO 26262 and simulation."
+        listed = "People management or hiring\nField failures reproduced in simulation"
+        with mock.patch.object(checks, "unsupported_text", return_value=listed):
+            overlap = checks.keyword_overlap("Built robots.", posting, cfg)
+            self.assertEqual(overlap, {"pct": 20, "covered": ["robotics"], "missing": ["firmware", "simulation"], "wanted": 5})
+            # What's left out still counts toward how many terms there are.
+            self.assertTrue(checks.reads_as_copied({"pct": 90, "covered": ["a"] * (checks.OVERLAP_MIN_TERMS - 1), "missing": [], "wanted": checks.OVERLAP_MIN_TERMS}))
+            self.assertEqual(checks.keyword_overlap("Can manage a team.", posting, cfg)["covered"], ["manage a team"])
+        with mock.patch.object(checks, "unsupported_text", return_value=""):
+            self.assertEqual(checks.keyword_overlap("Built robots.", posting, cfg)["missing"], ["manage a team", "firmware", "simulation"])
+
     def test_letter_date_can_be_any_day(self):
         errors, _ = checks.check_text(LETTER.replace("November 2, 2026", "December 17, 2026"), "letter", CFG, SOURCES, *LETTER_ROLE)
         self.assertEqual(errors, [])

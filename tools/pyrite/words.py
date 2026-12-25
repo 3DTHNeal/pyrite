@@ -371,7 +371,7 @@ def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = No
         lines += [f"  - {plain(row['finding'])}\n      Your reason: {plain(row['reason'])}" for row in fine]
     overlap = report.get("overlap") or {}
     if overlap.get("pct") is not None:
-        wanted = len(overlap["covered"]) + len(overlap["missing"])
+        wanted = overlap.get("wanted", len(overlap["covered"]) + len(overlap["missing"]))  # A check from before it was kept has none.
         lines.append(f"The resume uses {len(overlap['covered'])} of the posting's {wanted} skill terms ({overlap['pct']}%).")
     # The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
     older = checks.older_drafters(report)

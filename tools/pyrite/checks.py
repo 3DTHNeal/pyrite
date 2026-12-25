@@ -9746,7 +9746,9 @@ def term_label(found: re.Match[str]) -> str:
 
 
 def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[str, Any]:
-    """How many of the skill terms the posting uses also appear on the resume, each named as the posting writes it."""
+    """How many of the skill terms the posting uses also appear on the resume, each named as the posting writes it. One a
+    line under "Unsupported" covers isn't listed as missing, which would read as advice to claim it (#804), and still counts
+    in the percentage and in `wanted`, how many there are."""
     covered: list[str] = []
     missing: list[str] = []
     for pattern, _weight in (cfg.get("scoring") or {}).get("keywords") or []:
@@ -9755,7 +9757,12 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
             (covered if re.search(pattern, resume, re.I) else missing).append(term_label(found))
     wanted = len(covered) + len(missing)
     pct = round(100 * len(covered) / wanted) if wanted else None
-    return {"pct": pct, "covered": covered, "missing": missing}
+    if missing and cfg.get("guard"):
+        things = [named for line in dict.fromkeys(unsupported_text(cfg).splitlines()) for named in _things_unsupported(line)]
+        ruled_out = cfg["guard"]["unsupported"]
+        missing = [term for term in missing if not any(re.search(pattern, term, re.I) for pattern in ruled_out)
+                   and not any(_near(term, named) for named in things)]
+    return {"pct": pct, "covered": covered, "missing": missing, "wanted": wanted}
 
 
 def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "",
@@ -10474,6 +10481,6 @@ def reads_as_copied(overlap: dict[str, Any] | None) -> str:
     """A sentence saying the resume uses too many of the posting's skill terms, or "" when it doesn't."""
     overlap = overlap or {}
     pct, covered = overlap.get("pct"), overlap.get("covered") or []
-    if pct is not None and pct > OVERLAP_MAX and len(covered) + len(overlap.get("missing") or []) >= OVERLAP_MIN_TERMS:
+    if pct is not None and pct > OVERLAP_MAX and overlap.get("wanted", len(covered) + len(overlap.get("missing") or [])) >= OVERLAP_MIN_TERMS:
         return f"The resume uses {pct}% of the posting's skill terms, which reads as copied from it."
     return ""
