@@ -1203,6 +1203,19 @@ ELSEWHERE = "elsewhere"
 ADDED_TRACK = "Added by you"
 
 
+def place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
+               description: str = "", link: str = "") -> str:
+    """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
+    area because you'd relocate, or it's in a preferred city or an industry kept anywhere."""
+    kind = placed(location, workplace, cfg, description, link)
+    if kind == FAR:
+        kind = ELSEWHERE if cfg["location"].get("accept_relocation") else "out"
+    if kind == "out" and (kept_for_city(location, cfg, description, link, workplace)
+                          or (company and kept_anywhere(company, title, location, cfg, description, link))):
+        return ELSEWHERE
+    return kind
+
+
 def evaluate(title: str, location: str, workplace: str, description: str, cfg: dict[str, Any], company: str = "",
              added: bool = False, link: str = "") -> Verdict:
     """Whether a posting passes the filters, and its score with the reasons for it.

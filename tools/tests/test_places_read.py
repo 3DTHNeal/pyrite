@@ -157,7 +157,7 @@ class OneMove(Read):
                 self.assertEqual(signals.elsewhere(job, cfg)["elsewhere_points"], -signals.DEFAULT_ELSEWHERE_PENALTY)
                 self.assertEqual([line for line in signals.markings(job) if "area" in line],
                                  ["- Outside the candidate's area: taking it would mean a move"])
-                self.assertEqual(where._place_kind("Austin, TX", "", cfg, "Initech", "Principal AI Engineer"), score.ELSEWHERE)
+                self.assertEqual(score.place_kind("Austin, TX", "", cfg, "Initech", "Principal AI Engineer"), score.ELSEWHERE)
 
     def test_marking_it_drops_none_youd_relocate_for(self):
         # Its score is what it was as a place Pyrite wasn't sure of, so the limit takes the same ones.
