@@ -33,6 +33,7 @@ let profileFactsFrom = null;
 let profileSaveAsks = () => true;
 // Goes to what a refused save needs, where the open section knows where that is, and says whether it did.
 let profileRefused = () => false;
+let profileRefusal = null; // Why the latest edits were refused, which the footer says too, since the review may be off the screen (#841).
 
 // For a section with boxes that make one thing between them, such as the achievement builder, whose text is no edit until
 // a button adds it (#887). `has()` says whether there's any, `what` names it and `go()` puts you in it. It counts as
@@ -120,10 +121,12 @@ function profileDrafter(ctx, show) {
         ...(ctx.memo.saved ? { saved: { versions: ctx.memo.saved.versions, count: ctx.memo.saved.count } } : {}) });
       good = true;
       if (mine !== sent || !current()) return;
+      profileRefusal = null;
       ctx.change(result.changes, result.count);
       show(result, null);
     } catch (err) {
       if (mine !== sent || !current()) return;
+      profileRefusal = err;
       ctx.change({}, 0);
       show(null, err);
     } finally {
@@ -1145,6 +1148,7 @@ function profileFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
+  const why = profileFootWhy();
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo("") }, "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
   const save = h("button", { class: "btn primary", type: "button" });
@@ -1163,6 +1167,7 @@ function profileFoot(step, built) {
     // Edits whose preview isn't back yet can be saved too: the save waits for it.
     // While one is out, only for what came since, which waits its turn.
     save.disabled = !(count || typing || from) || !profileData.editable || Boolean(profileSending && !typing);
+    why.update();
   };
   save.addEventListener("click", () => {
     const from = profileFrom(step);
@@ -1171,7 +1176,7 @@ function profileFoot(step, built) {
   });
   foot.update = update;
   update();
-  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, built ? save : null), error);
+  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, built ? save : null), why.box, error);
   return foot;
 }
 
@@ -1182,6 +1187,7 @@ function profileSetupFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
+  const why = profileFootWhy();
   const before = profileBefore(step);
   const after = profileNext(step);
   // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
@@ -1208,6 +1214,7 @@ function profileSetupFoot(step, built) {
       : skip ? "Skip for now" : after || step.status !== "set" ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
     go.disabled = (Boolean(count || typing) && !profileData.editable) || Boolean(profileSending && !typing);
+    why.update();
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
@@ -1227,8 +1234,28 @@ function profileSetupFoot(step, built) {
   foot.update = update;
   foot.onward = () => go.click();
   update();
-  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
+  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), why.box, error);
   return foot;
+}
+
+// A file changed after the section opened, and the way to read it again.
+const profileConflict = (said) => h("div", { class: "callout profile-conflict" },
+  h("b", {}, said), " ",
+  h("button", { class: "btn small", type: "button", onclick: profileReload }, "Reload"));
+
+// Why the edits can't be saved as they are, in the footer. The review below the form reads it out, so this doesn't.
+function profileFootWhy() {
+  const box = h("div", { class: "profile-foot-why", hidden: true });
+  let said = null;
+  const update = () => {
+    if (profileRefusal === said) return;
+    said = profileRefusal;
+    box.hidden = !said;
+    // One a save was refused with says the same.
+    if (said && said.status === 409 && box.parentElement) box.parentElement.querySelectorAll(":scope > .profile-conflict").forEach((el) => el.remove());
+    fill(box, !said ? null : said.status === 409 ? profileConflict(said.message) : h("p", { class: "error" }, said.message));
+  };
+  return { box, update };
 }
 
 const PROFILE_SAVED = "Saved. The files as they were before are in History.";
@@ -1334,9 +1361,7 @@ async function profileSave(step, foot, button, error, then) {
       // made while the code is being checked waits for the answer.
       foot.edited = () => { if (!profileSending) drop(); };
     } else if (err.status === 409) {
-      foot.append(h("div", { class: "callout profile-conflict" },
-        h("b", {}, err.message), " ",
-        h("button", { class: "btn small", type: "button", onclick: profileReload }, "Reload")));
+      foot.append(profileConflict(err.message));
     } else error.textContent = err.message;
   }
 }
@@ -1606,6 +1631,7 @@ function renderProfileStep(root, step) {
   profileAddBoxes = [];
   profileSaveAsks = () => true;
   profileRefused = () => false;
+  profileRefusal = null;
   profileEdits = () => "";
   profileRedraft = () => {};
   profileLanded = () => {};
