@@ -35,6 +35,8 @@ NO_OPENING_TEXT = re.compile(
     # if this job isn't yours, and "a talent network used by 4,000 employers" is what the employer makes.
     r"|\bthis (?:posting|position|role|requisition|listing|job|opening) is (?:for )?(?:an? |our |the )?(?:(?:general|ongoing|evergreen) )?"
     r"(?:talent (?:pool|community|network)|general application)(?=\s*(?:[.,;:!?)–—\n-]|$)|\s+(?:for|to|so|not|only|rather|posting|requisition|listing)\b)"
+    # Unless the same sentence asks you to apply for the one job that's open.
+    r"(?![^.!?\n]{0,40}\bapply\b[^.!?\n]{0,30}\bfor (?:our|the|this) open (?:[\w-]+ ){0,3}(?:role|position|job|opening)\b)"
     r"|\bthis is (?:an? |our )(?:(?:general|ongoing|evergreen) )?talent (?:pool|community|network) (?:posting|requisition|listing)\b"
     r"|(?:(?<=[.!?:;]\s)|^[ \t]*)this is (?:an? |our )(?:(?:general|ongoing|evergreen) )?(?:(?:talent pool|general application)"
     r"(?:\s+for (?:future|upcoming|potential) \w+)?|talent (?:pool|community|network),? not (?:a|an open|a specific) (?:job|role|position|opening))"
