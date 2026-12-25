@@ -337,12 +337,22 @@ _BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to clos
 # What closes, right before such a cue, when it's plainly not the posting or applying: a place, a holiday, benefits
 # enrollment, a deal or a financial year, with the words that may stand between it and the cue, as in "Our offices,
 # which will close on".
-_NOT_THE_POSTING = re.compile(
-    r"\b(?:offices?|buildings?|sites?|campus(?:es)?|facilit(?:y|ies)|premises|stores?|shops?|branch(?:es)?|warehouses?"
+_CLOSES_ELSE = (
+    r"(?:offices?|buildings?|sites?|campus(?:es)?|facilit(?:y|ies)|premises|stores?|shops?|branch(?:es)?|warehouses?"
     r"|plants?|factor(?:y|ies)|depots?|labs?|laborator(?:y|ies)|clinics?|schools?|librar(?:y|ies)|cafeterias?|canteens?"
-    r"|gyms?|car\s+parks?|parking(?:\s+lots?)?|holidays?|enrol(?:l)?ments?|benefits|deals?|acquisitions?|mergers?"
+    r"|gyms?|car\s+parks?|parking(?:\s+lots?)?|holidays?|enrol(?:l)?ments?|benefits|deals?|acquisitions?|mergers?|takeovers?"
     r"|transactions?|sales?|books|(?:fiscal|financial|tax|school|academic)\s+year|quarter)"
-    r"(?:\s+(?:period|season|window|break|shutdown|hours))?(?:\s*,?\s+(?:which|that))?"
+    r"(?:\s+(?:period|season|window|break|shutdown|hours))?")
+# A few words that say which one, as in "Our acquisition by Globex", "Our plant in Shelbyville" and "The deal, announced in
+# May,". They count only after what opens the clause, since "The posting for our plant in Shelbyville" is the posting.
+_WHICH_WORD = (r"(?!(?:and|or|but|this|these|that|which|it|we|you|is|are|was|were|has|have|will|posting|position|role|job|opening"
+               r"|vacancy|listing|applications?|opportunity|requisition)\b)[\w'’&.-]+")
+_WHICH_ONE = (rf"(?:\s+(?:by|of|with|in|at|on|near|from|between|to)(?:\s+{_WHICH_WORD}){{1,5}}"
+              rf"|\s*,?\s+(?:announced|signed|agreed|planned|located|based)(?:\s+{_WHICH_WORD}){{1,5}},?){{1,3}}")
+_NOT_THE_POSTING = re.compile(
+    rf"(?:\b{_CLOSES_ELSE}|(?:^|[,;]|\b(?:and|but|that|when|while|as|once|after|if))\s*(?:the|our|its|their|this|an?)\s+"
+    rf"(?:(?!(?:at|in|for|of|to|on|with|by|from)\b)[\w'’&-]+\s+){{0,3}}?{_CLOSES_ELSE}{_WHICH_ONE})"
+    r"(?:\s*,?\s+(?:which|that))?"
     r"(?:\s+(?:is|are|was|will|would|usually|normally|typically|generally|currently|also|then|itself|themselves))*\s*$",
     re.I)
 # Where a board's label starts, as after "Location: Austin |", "Full time ·" or "(", so "Closes on" after one stands alone.
