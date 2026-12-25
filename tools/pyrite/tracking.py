@@ -298,6 +298,10 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
             line = f"{label}: {shorten(was, 80) or 'none'} → {shorten(now_, 80) or 'none'}"
         log_event(conn, job_id, "edited", line)
         lines.append(line)
+    if job["source_key"] == "manual" and changes.keys() & {"company", "title", "location", "url"}:
+        from . import discover  # Here, since a board check works through this module.
+        # It may be a listing the filters left out by what it says now, as it may when it's added.
+        discover.meet_again(conn, *(str(changes.get(key, job[key]) or "") for key in ("company", "title", "location", "url")))
     if "company" in changes:
         from . import companies  # Here, since companies reads its days through this module.
         companies.renamed(conn, job_id, job["company"], changes["company"])

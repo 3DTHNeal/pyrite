@@ -80,11 +80,78 @@ class AddedAfterItWasLeftOut(Boards):
         self.assertEqual(self.check(listed[1])["closed"], 1)
         self.assertTrue(self.job(job)["posting_closed_at"])
 
-    def test_one_added_with_no_town_or_for_another_company_changes_nothing(self):
+    def test_one_added_for_another_company_changes_nothing(self):
         self.check(self.posting("1", FAR))
-        postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE)
-        postings.add_manual_job(self.conn, SETTINGS, "Ternbase", TITLE, location=FAR)
+        postings.add_manual_job(self.conn, SETTINGS, "Ternbase", TITLE)
+        postings.add_manual_job(self.conn, SETTINGS, "Ternbase", TITLE, location=FAR, anyway=True)
         self.assertEqual(self.left_out(), {"1": "location"})
+
+    def linked(self, job):
+        return self.job(job)["source_key"], self.job(job)["source_id"]
+
+    def test_one_added_with_no_place_is_linked_when_only_one_listing_fits(self):
+        for place in (FAR, "Lyon, France"):  # A place that names no town Pyrite knows is no less the only one.
+            with self.subTest(place):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                listed = [self.posting("1", place, text="Bake bread."), self.posting("3", FAR, title="Head Baker")]
+                self.check(*listed)
+                self.assertIn("1", self.left_out())
+                job = postings.add_manual_job(self.conn, SETTINGS, "Acme", "principal firmware engr")
+                self.check(*listed)
+                self.assertEqual((self.linked(job), self.job(job)["location"]), (("lever:acme", "1"), place))
+                self.assertEqual(self.check(listed[1])["closed"], 1)
+
+    def test_nor_need_the_board_have_been_read_before(self):
+        job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE)
+        self.check(self.posting("1", FAR))
+        self.assertEqual(self.linked(job), ("lever:acme", "1"))
+
+    def test_with_two_that_fit_it_waits_for_the_place(self):
+        listed = [self.posting("1", FAR), self.posting("2", "Boise, ID")]
+        for read_first in (True, False):
+            with self.subTest(read_first=read_first):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                if read_first:
+                    self.check(*listed)
+                job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE)
+                self.check(*listed)
+                self.assertEqual(self.linked(job)[0], "manual")
+                self.assertEqual(self.left_out(), {"1": "location", "2": "location"})
+                tracking.edit(self.conn, job, {"location": "Boise"}, SETTINGS)
+                self.check(*listed)
+                self.assertEqual(self.linked(job), ("lever:acme", "2"))
+
+    def test_one_on_another_board_or_already_a_job_counts_too(self):
+        cfg = {**SETTINGS, "watch": {"lever": {"acme": "Acme"}, "ashby": {"acme": "Acme"}}}
+        for other in (self.posting("9", "Boise, ID", board="ashby"), self.posting("9", board="ashby", text="Another team's text.")):
+            with self.subTest(other.location):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                self.check(self.posting("1", FAR), cfg=cfg, also={"ashby": [other]})
+                job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, anyway=True)
+                self.check(self.posting("1", FAR), cfg=cfg, also={"ashby": [other]})
+                self.assertEqual(self.linked(job)[0], "manual")
+
+    def test_its_link_says_which_of_two_it_is(self):
+        listed = [self.posting("11", FAR), self.posting("2", "Boise, ID"), self.posting("1", "Boise, ID")]
+        for place in ("", "Boise"):
+            with self.subTest(place):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                self.check(*listed)
+                job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, url="https://lever.test/1?utm_source=mail", location=place)
+                self.check(*listed)
+                self.assertEqual(self.linked(job), ("lever:acme", "1"))
+                self.assertIn("11", self.left_out())
+
+    def test_one_added_with_a_place_is_never_linked_to_another(self):
+        self.check(self.posting("1", FAR))
+        job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, location="Boise, ID")
+        self.check(self.posting("1", FAR))
+        self.assertEqual((self.linked(job)[0], self.left_out()), ("manual", {"1": "location"}))
+
+    def test_the_form_says_what_the_place_is_for(self):
+        page = (Path(server.STATIC) / "index.html").read_text(encoding="utf-8")
+        form = page[page.index('id="add-form"'):page.index('id="add-save"')]
+        self.assertIn("lists that title in more than one place", form)
 
     def test_a_rescore_never_leaves_it_out(self):
         self.check(self.posting("1", FAR))

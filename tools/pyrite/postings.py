@@ -157,7 +157,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     # Added beside a job with the same company and title, its timeline says which, so the two are easy to tell apart.
     log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
               if same else "Added by you")
-    discover.meet_again(conn, company, title, location)
+    discover.meet_again(conn, company, title, location, url)
     return cursor.lastrowid
 
 

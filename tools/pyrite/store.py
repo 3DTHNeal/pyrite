@@ -830,11 +830,13 @@ def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
                 found.append(GuardProblem(f"{where} isn't there.", f"Add the line, such as {key} = {GUARD_RULES[key]}."))
         elif key == "heading_source":
             if not (isinstance(value, str) and value):
-                found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a file's name in quotes.", f"Write it as {key} = {GUARD_RULES[key]}."))
+                found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a file's name in quotes.",
+                                          f"Write it as {key} = {GUARD_RULES[key]}."))
         elif not _is_strings(value):
             found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a list.", "Write it in brackets, with each entry in quotes."))
         elif key in GUARD_PATTERNS and (bad := [pattern for pattern in value if not _reads(pattern)]):
-            found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.", "A literal character such as ( or + needs a backslash before it.", True))
+            found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.",
+                                      "A literal character such as ( or + needs a backslash before it.", True))
     return found
 
 
@@ -842,7 +844,7 @@ def _guard_read(guard: dict[str, Any]) -> dict[str, Any]:
     """[guard] with what guard_problems() names left out, for the pages to open with. Nothing is judged by it."""
     kept = {**guard}
     for key in dict.fromkeys(("approved_sources", *GUARD_PATTERNS)):
-        value = guard.get(key) if _is_strings(guard.get(key)) else []
+        value = guard[key] if _is_strings(guard.get(key)) else []
         kept[key] = [item for item in value if key == "approved_sources" or _reads(item)]
     if not (isinstance(guard.get("heading_source"), str) and guard["heading_source"]):
         kept["heading_source"] = "profile/resume.md"
@@ -851,8 +853,8 @@ def _guard_read(guard: dict[str, Any]) -> dict[str, Any]:
 
 def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
     """Each file drafts are judged by that's there and can't be read, by its path, with what UnreadableFile says of it:
-    the fact bank, the approved sources and the heading source, and search.toml for a rule in it (guard_problems). While one is, no draft is ready to send and nothing is
-    asked of Claude that rests on them (#767)."""
+    the fact bank, the approved sources and the heading source, and search.toml for a rule in it (guard_problems).
+    While one is, no draft is ready to send and nothing is asked of Claude that rests on them (#767)."""
     guard = _table(cfg, "guard")
     named = guard.get("approved_sources")
     found = {}

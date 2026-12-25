@@ -317,7 +317,7 @@ class Dismiss(test_announce.InTheBrowser):
                 interviews.add_round(self.conn, job, {"at": f"{now - timedelta(days=12):%Y-%m-%dT10:00}", "kind": "phone_screen"})
                 self.conn.commit()
 
-                def look(page):
+                def look(page, where=where, button=button):
                     page.on("dialog", lambda dialog: dialog.accept())
                     if where == "#todo":
                         page.locator("#orders li li", has_text="Sent 9 days ago").locator("button.order").click()
