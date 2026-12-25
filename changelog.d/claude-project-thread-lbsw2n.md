@@ -1,6 +1,6 @@
 ### Added
 
-- A preview of a new look for Profile, Settings and Sources, off until you tick **Use the new look (preview)** under **Settings › Dashboard › New look**. Profile opens with what your facts back for each role type, a square for each time a posting asked. A section is one sheet with its list beside it, and Sources has a column for what each filter left out and one for what was kept. Only this browser changes, and none of your files.
+- A preview of a new look for Profile, Settings and Sources, off until you tick **Use the new look (preview)** under **Settings › Dashboard › New look**. Profile opens with what your facts back for each role type, a square for each time a posting asked. A section is one sheet with its list beside it, and Sources has a column for what each filter left out and one for what none of them did. Only this browser changes, and none of your files.
 
 ### Changed
 

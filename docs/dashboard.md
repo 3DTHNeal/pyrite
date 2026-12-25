@@ -601,7 +601,7 @@ A name Claude Code doesn't know is refused there, rather than failing every run 
 
 - **Profile** opens with **What your facts back** once setup is done: for each role type, a square for each time a posting in the last 90 days asked for a skill, filled where your fact bank has two facts or more for it, half filled for one and empty for none. With many postings a square stands for several asks, and the line above says how many. The number beside it is the share with two facts or more, as **Coverage by role** has it.
 - A Profile section and a Settings section are each one sheet, with the list of sections beside it. On **Roles you want**, each role type is a row that says what it takes, and **Edit** opens it.
-- **Sources** has a column for what each filter left out and one for what was kept.
+- **Sources** has a column for what each filter left out and one for what none of them did.
 
 Everything the usual pages have is there under the same names.
 

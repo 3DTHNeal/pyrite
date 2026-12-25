@@ -731,7 +731,7 @@ def _warned_words(warned: int, of: int) -> str:
 
 # The panels app.js draws on Settings beside the ones options.SECTIONS names, by their section's id. Not Claude's and
 # Mail's Connection, nor Claude usage, which Go to has on Sources. test_help.py holds the page's headings to these.
-OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocation": ("Local taxes at home",),
+OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocation": ("Local taxes at home",), "dashboard": ("New look",),
               "ranking": ("Points", "Cities", "Industries"),
               "dealbreakers": ("Listings", "Places, employers and words", "Flags", "What these hold back now")}
 # Words someone may look for that a place's own name doesn't have, by the address that opens it.
@@ -1106,7 +1106,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for source in source_rows:
         out = discover.left_out(source)
         # By reason as well, or None where none were counted: mail, and a board last read before they were.
-        counted = source["left_out"] and source["source_key"].split(":", 1)[0] in discover.BOARD_KINDS
+        counted = source.get("left_out") and source["source_key"].split(":", 1)[0] in discover.BOARD_KINDS
         source.update(left_out=sum(out.values()), left_out_why=words.left_out(out), left_out_by=out if counted else None)
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.

@@ -80,7 +80,7 @@ function lookCoverage() {
     tracks.map((track) => h("div", { class: "look-assay-row" },
       h("div", {}, h("b", {}, track.track), h("small", {}, profileCount(track.postings, "posting"))),
       squares(track),
-      h("span", { class: `look-share${track.pct < 50 ? " low" : ""}`, title: "Asks your bank has two facts or more for" }, `${track.pct}%`),
+      h("span", { class: `look-share${track.pct !== null && track.pct < 50 ? " low" : ""}`, title: "Asks your bank has two facts or more for" }, track.pct === null ? "" : `${track.pct}%`),
       h("div", { class: "look-thin" }, named("No fact", track.asks.filter((ask) => !ask.facts)), named("One fact", track.asks.filter((ask) => ask.facts === 1))))),
     quiet.length ? h("p", { class: "look-quiet" }, `No skills asked for in that time: ${quiet.join(", ")}.`) : null);
 }
@@ -107,11 +107,11 @@ function lookHub(needs, cards, history) {
 
 // ---- Rows that open ----
 
-// `el` with everything but its row hidden until its Edit button is pressed. `kept` is where whether it's open is
-// remembered, by `key`, so a redraw leaves it as it was.
+// `el` with everything but its row hidden until its Edit button is pressed. The row's `said` says what `describe` finds
+// in it. Whether it's open is remembered by `key`, so a redraw leaves it as it was.
 const lookFolds = new WeakMap();
 const lookKept = new WeakMap();
-function lookFold(el, row, name, key, open) {
+function lookFold(el, row, said, describe, name, key, open) {
   const edit = h("button", { class: "btn small look-edit", type: "button" });
   const set = (on) => {
     lookKept.set(key, on);
@@ -119,11 +119,27 @@ function lookFold(el, row, name, key, open) {
     edit.setAttribute("aria-expanded", String(on));
     fill(edit, on ? "Close" : "Edit", h("span", { class: "visually-hidden" }, ` ${name()}`));
   };
+  // What's wrong inside is never folded away: it opens by itself when something new is, and stays yours to close.
+  const wrong = () => [...el.querySelectorAll(".error")].map((e) => e.textContent).join("");
+  let was = wrong();
+  // Its row and its button's name follow what's in it, however that changed. Only a change is written, as this is watched.
+  const follow = () => {
+    const words = describe();
+    if (said.textContent !== words) said.textContent = words;
+    const called = edit.querySelector(".visually-hidden");
+    if (called.textContent !== ` ${name()}`) called.textContent = ` ${name()}`;
+    const now = wrong();
+    if (now && now !== was) set(true);
+    was = now;
+  };
+  new MutationObserver(follow).observe(el, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+  for (const event of ["input", "change", "click"]) el.addEventListener(event, follow);
   edit.addEventListener("click", () => set(el.classList.contains("look-shut")));
   row.append(edit);
   el.classList.add("look-fold");
-  set(lookKept.has(key) ? lookKept.get(key) : open);
+  set(lookKept.has(key) ? lookKept.get(key) : open || Boolean(was));
   lookFolds.set(el, set);
+  follow();
 }
 
 // Opens whatever `el` is folded away in, such as a box a refused save sends you to.
@@ -138,32 +154,24 @@ function lookRole(card, track) {
   const describe = () => {
     const what = [track.titles.length ? profileCount(track.titles.length, "title") : "", track.patterns.length ? profileCount(track.patterns.length, "pattern") : ""].filter(Boolean);
     const industries = track.industries.length ? track.industries.join(", ") : "any industry";
-    said.textContent = [what.join(", ") || "no job titles yet", track.needs_level ? "senior titles" : "any level", ...(track.local_only ? ["only in my area"] : []), industries].join(" · ");
+    return [what.join(", ") || "no job titles yet", track.needs_level ? "senior titles" : "any level", ...(track.local_only ? ["only in my area"] : []), industries].join(" · ");
   };
-  describe();
-  // What's inside changes the role type first, then these run.
-  for (const event of ["click", "change", "keyup"]) card.addEventListener(event, describe);
   card.classList.add("look-role");
   row.querySelector(".spacer").replaceWith(said);
-  lookFold(card, row, () => track.name.trim() || "this role type", track, track.index === null);
+  lookFold(card, row, said, describe, () => track.name.trim() || "this role type", track, track.index === null);
   return card;
 }
 
 // A part of a section with its heading as the row, and what it holds now beside it.
-function lookPart(part, said) {
+function lookPart(part, describe, open) {
   const head = part.querySelector(".profile-sub");
   const now = h("span", { class: "look-said" });
   const row = h("div", { class: "row look-bar" });
   head.replaceWith(row);
   row.append(head, now);
-  // Only a change is written, since the observer below watches this too.
-  const describe = () => { if (now.textContent !== said()) now.textContent = said(); };
-  new MutationObserver(describe).observe(part, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
-  part.addEventListener("change", describe);
-  setTimeout(describe, 0);  // Once the section has drawn what's in it.
   const memo = profileMemo;
   memo.look = memo.look || {};
-  lookFold(part, row, () => head.textContent, memo.look[head.textContent] = memo.look[head.textContent] || {}, false);
+  lookFold(part, row, now, describe, () => head.textContent, memo.look[head.textContent] = memo.look[head.textContent] || {}, open);
 }
 
 const lookFew = (names, none) => (names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ") || none);
@@ -173,8 +181,10 @@ function lookStep(step, drawn) {
   if (step.id !== "roles") return;
   const part = (name) => drawn.main.querySelector(`:scope > section[aria-label="${name}"]`);
   const skills = part("Skills you'd like to use"), never = part("Never these titles"), title = part("Try a title");
-  if (skills) lookPart(skills, () => lookFew([...skills.querySelectorAll(".profile-chip > span")].map((el) => el.textContent), "None yet"));
-  if (never) lookPart(never, () => lookFew([...never.querySelectorAll("label:has(input:checked)")].map((el) => el.textContent.trim()), "None ticked"));
+  // With none yet it's open, so its box is in sight, as an empty role type's is.
+  const has = () => [...skills.querySelectorAll(".profile-chip > span")].map((el) => el.textContent);
+  if (skills) lookPart(skills, () => lookFew(has(), "None yet"), !has().length);
+  if (never) lookPart(never, () => lookFew([...never.querySelectorAll("label:has(input:checked)")].map((el) => el.textContent.trim()), "None ticked"), false);
   if (title) drawn.aside = [title, drawn.aside];
 }
 
@@ -216,25 +226,29 @@ function lookSettings(root) {
 // ---- Sources ----
 
 const LOOK_LEFT_OUT = [["title", "By title"], ["location", "By place"], ["score", "By score"]];
+// Not "kept": one whose own page couldn't be read yet is neither left out nor on Prospects.
+const LOOK_PASSED = "Not left out";
 
-// What each board's check read, what each filter left out, and what's kept, in columns. `rows` are the table's, in order.
+// What each board's check read, what each filter left out, and what none of them did, in columns. `rows` are the table's, in order.
 function lookSources(rows) {
   const table = $("sources");
   const counted = (row) => !row.unread && !row.last_error && row.left_out_by;
   const others = (row) => row.left_out - LOOK_LEFT_OUT.reduce((sum, [reason]) => sum + (row.left_out_by[reason] || 0), 0);
+  const passed = (row) => Math.max(0, row.last_count - row.left_out);
   const other = rows.some((row) => counted(row) && others(row));
-  const names = [...LOOK_LEFT_OUT.map(([, name]) => name), ...(other ? ["Other"] : []), "Kept"];
+  const names = [...LOOK_LEFT_OUT.map(([, name]) => name), ...(other ? ["Other"] : []), LOOK_PASSED];
   const cell = (tag, name, said, more = "") => h(tag, { class: `num${more}`, "data-name": tag === "td" ? name : null }, said);
   const heads = table.querySelector("thead tr").children;
   heads[3].replaceWith(cell("th", "", "Read"), ...names.map((name) => cell("th", "", name)));
   [...table.querySelectorAll("tbody tr")].forEach((tr, at) => {
     const row = rows[at];
     const figure = (n) => (n ? n.toLocaleString() : "·");
-    const kept = row.last_count - row.left_out;
+    const kept = passed(row);
+    // The columns say it all, but for a board that's all left out, or a reason with no column of its own.
+    if (counted(row) && kept && !others(row)) tr.querySelector(".left-out")?.classList.add("look-told");
     const said = counted(row) ? [...LOOK_LEFT_OUT.map(([reason]) => figure(row.left_out_by[reason])), ...(other ? [figure(others(row))] : []), kept.toLocaleString()] : names.map(() => "");
-    if (counted(row) && others(row)) tr.title = `Left out ${row.left_out_why}.`;
     tr.children[3].replaceWith(cell("td", "Read", row.unread ? "" : row.last_count.toLocaleString()),
-      ...names.map((name, i) => cell("td", name, said[i], name === "Kept" ? ` look-kept${kept || !counted(row) ? "" : " none"}` : "")));
+      ...names.map((name, i) => cell("td", name, said[i], name === LOOK_PASSED ? ` look-kept${kept || !counted(row) ? "" : " none"}` : "")));
   });
   const read = rows.filter((row) => !row.unread);
   if (!read.length) return;
@@ -244,5 +258,5 @@ function lookSources(rows) {
   $("source-summary").classList.add("stat-line");
   fill($("source-summary"), stat(read.filter((row) => !row.last_error).length, `of ${read.length} working`),
     rows.length > read.length ? stat(rows.length - read.length, "not read yet") : null,
-    kept.length ? [stat(sum((row) => row.last_count), "postings read"), stat(sum((row) => row.last_count - row.left_out), "kept by your filters")] : null);
+    kept.length ? [stat(sum((row) => row.last_count), "postings read"), stat(sum(passed), "not left out by your filters")] : null);
 }

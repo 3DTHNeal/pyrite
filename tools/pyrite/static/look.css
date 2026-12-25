@@ -132,7 +132,7 @@
 :root[data-look="new"] .look-controls { min-width: 0; }
 :root[data-look="new"] .look-controls input[type="number"] { font-family: var(--mono); }
 :root[data-look="new"] .look-controls .option-fields { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); max-width: 1040px; }
-:root[data-look="new"] .look-controls .option-fields input[type="number"] { width: 150px; }
+:root[data-look="new"] .look-controls .option-fields input[type="number"] { width: 232px; }
 :root[data-look="new"] .look-controls > :is(.error:empty, :last-child) { margin-bottom: 0; }
 :root[data-look="new"] .settings .settings-lead { max-width: 100ch; }
 /* One Save for the rows over it stands under their controls. */
@@ -143,7 +143,7 @@
   :root[data-look="new"] .look-row { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ---- Sources: what was read, what each filter left out and what's kept, with the two short panels beside it ---- */
+/* ---- Sources: what was read, what each filter left out and what none did, with the two short panels beside it ---- */
 :root[data-look="new"] #view-sources { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr; gap: 0 16px; align-items: start; }
 :root[data-look="new"] #view-sources > :is(.view-head, #source-summary) { grid-row: 1; grid-column: 1 / -1; }
 :root[data-look="new"] #source-summary { margin: 5px 0 16px 96px; }
@@ -156,8 +156,7 @@
 :root[data-look="new"] #sources th.num { text-align: right; }
 :root[data-look="new"] #sources .look-kept { color: var(--accent-ink); font-weight: 650; }
 :root[data-look="new"] #sources .look-kept.none { color: var(--warn); }
-/* The columns say it, but for a board that's all left out. */
-:root[data-look="new"] #sources .left-out.muted { display: none; }
+:root[data-look="new"] #sources .look-told { display: none; }
 /* Each kind of run in two lines: its name and cost, then its calls, time and tokens. */
 :root[data-look="new"] #usage :is(tbody, tr) { display: block; }
 :root[data-look="new"] #usage thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

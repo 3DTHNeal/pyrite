@@ -174,6 +174,16 @@ class SameThings(Look):
                     self.assertEqual(seen, {"over": 0, "out": []})
 
 
+    def test_a_number_boxs_hint_fits_in_it(self):
+        def look(page):
+            self.turn_on(page)
+            page.wait_for_selector(".settings-section:not([hidden]) .look-row")
+            return page.evaluate("""() => [...document.querySelectorAll("#settings-form input[type=number][placeholder]")].filter((el) => {
+              const pen = document.createElement("canvas").getContext("2d"), css = getComputedStyle(el); pen.font = css.font;
+              return el.checkVisibility() && pen.measureText(el.placeholder).width > el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); }).map((el) => el.placeholder)""")
+        self.assertEqual(self.browse(look, "#settings/run"), [])
+
+
 class Overview(Look):
     def squares(self, tracks):
         """How lookSquares shares out each track's asks, and how many asks a square stands for."""
@@ -258,6 +268,51 @@ class Roles(Look):
         self.assertEqual(self.browse(look, "#profile/roles"), [True, False, True, "A job title, such as data engineer"])
 
 
+    def test_whats_wrong_inside_is_never_folded_away(self):
+        # A name with no titles is refused once you leave it, and the words for it were in a row you'd closed.
+        def look(page):
+            self.turn_on(page)
+            page.get_by_role("button", name="+ Add a role type").click()
+            page.wait_for_timeout(100)
+            page.keyboard.type("Data platform")
+            card = page.locator(".look-role").last
+            card.locator(".look-edit").click()
+            page.locator(".profile-stage-head h2").click()
+            page.wait_for_timeout(1200)
+            shown = [card.get_by_text("Add at least one job title.").is_visible()]
+            card.locator(".look-edit").click()  # And it's still yours to close.
+            page.wait_for_timeout(300)
+            return [*shown, card.get_by_text("Add at least one job title.").is_visible()]
+        self.assertEqual(self.browse(look, "#profile/roles"), [True, False])
+
+    def test_a_role_type_for_an_industry_there_isnt_opens_on_what_it_says(self):
+        def look(page):
+            def odd(route):
+                found = route.fetch().json()
+                found["roles"]["tracks"][0]["industries"] = ["Nowhere"]
+                route.fulfill(json=found)
+            page.route("**/api/profile", odd)
+            self.turn_on(page)
+            page.locator(".look-role").first.wait_for()
+            return page.locator(".look-role").first.get_by_text("isn't an industry").is_visible(), page.locator(".look-role").nth(1).get_by_text("Job titles", exact=True).is_visible()
+        self.assertEqual(self.browse(look, "#profile/roles"), (True, False))
+
+    def test_the_row_and_its_button_follow_whats_in_it(self):
+        def look(page):
+            self.turn_on(page)
+            card = page.locator(".look-role").first
+            card.locator(".look-edit").click()
+            card.get_by_placeholder("A job title, such as data engineer").fill("Test pilot")
+            page.locator(".profile-stage-head h2").click()  # Added by leaving it, from outside the row.
+            page.wait_for_timeout(200)
+            said = card.locator(".look-said").inner_text()
+            card.get_by_label("Role type").fill("Flying")
+            return said, card.locator(".look-edit").inner_text()
+        said, edit = self.browse(look, "#profile/roles")
+        self.assertRegex(said, r"^\d+ titles?")
+        self.assertEqual(" ".join(edit.split()), "Close Flying")
+
+
 class Sources(Look):
     def test_the_filters_columns_add_up_to_what_was_read(self):
         self.cfg = {**support.CFG, "watch": {"greenhouse": {"acme": "Acme"}, "lever": {"stark": "Stark"}}}
@@ -272,9 +327,11 @@ class Sources(Look):
             page.wait_for_selector("#sources tbody tr")
             return page.evaluate("""() => [...document.querySelectorAll("#sources tr")].map((tr) => [...tr.children].map((c) => c.innerText.trim()))""")
         head, *rows = self.browse(look, "#sources")
-        self.assertEqual([name.lower() for name in head[3:9]], ["read", "by title", "by place", "by score", "other", "kept"])
+        self.assertEqual([name.lower() for name in head[3:9]], ["read", "by title", "by place", "by score", "other", "not left out"])
         self.assertEqual({row[1]: row[3:9] for row in rows}, {"Acme": ["41", "30", "8", "·", "1", "2"], "Stark": ["1,096", "1,071", "20", "5", "·", "0"]})
+        # Said in words too where the columns don't say it all: one with nothing left, and a reason with no column.
         self.assertIn("All 1,096 left out by your filters", next(row for row in rows if row[1] == "Stark")[2])
+        self.assertIn("1 past their deadline", next(row for row in rows if row[1] == "Acme")[2])
 
 
 if __name__ == "__main__":
