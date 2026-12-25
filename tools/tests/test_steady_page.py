@@ -13,7 +13,7 @@ import support  # Points PYRITE_HOME at a copy of the example before Pyrite load
 from support import CFG
 
 import test_announce
-from pyrite import gaps, recheck, server, store
+from pyrite import backup, gaps, recheck, server, store
 
 assert support
 
@@ -502,6 +502,22 @@ class WhatItSays(Steady):
                 ([("Quill", "Test Engineer")], "Quill"), ([("Quill", "A"), ("Kestrel", "A")], "Quill and Kestrel")):
             with self.subTest(said):
                 self.assertEqual(recheck._names(recheck._named([{"company": company, "title": title} for company, title in rows])), said)
+
+
+class ALostDatabase(Steady):
+    def test_workspace_and_backup_says_what_the_server_does(self):
+        real = backup.about
+        for lost, words in (("Pyrite's database is missing. Put back a copy below.",) * 2, ("", "There's no data/pyrite.db yet. The first board check or dashboard start makes it.")):
+            with self.subTest(words):
+                def about(root, lost=lost):
+                    with mock.patch.object(store, "lost", return_value=lost):
+                        return {**(found := real(root)), "database": {**found["database"], "exists": False}}
+
+                def look(page):
+                    page.wait_for_selector("#profile-view section[aria-label='Copies'] > p")
+                    return page.locator("#profile-view section[aria-label='Copies'] > p").first.inner_text()
+                with mock.patch.object(backup, "about", side_effect=about):
+                    self.assertEqual(self.browse(look, "#profile/workspace"), words)
 
 
 if __name__ == "__main__":

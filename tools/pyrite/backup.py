@@ -483,6 +483,8 @@ def about(root: Path) -> dict[str, Any]:
         "database": {
             "path": "data/pyrite.db", "exists": stat is not None, "bytes": stat.st_size if stat else 0,
             "changed": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat() if stat else "",
+            # What's said wherever a lost one is opened, or "" where there never was one (#753).
+            "lost": "" if stat else store.lost(database),
         },
         "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "keep_auto": KEEP_AUTO,
                     "fresh_days": FRESH_DAYS, "copies": copies(root)},
