@@ -108,7 +108,7 @@ def inbox(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         return []
     hidden = set(left(conn))
     with checks.judged_in(store.ROOT):
-        known = checks.known_terms(cfg) if cfg.get("guard") else None
+        known = checks.known_terms(cfg) if cfg.get("guard") and not store.guard_problems(cfg) else None
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
         for term in (part.strip() for part in str(row["detail"] or "").split(",")):

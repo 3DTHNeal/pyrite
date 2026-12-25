@@ -234,7 +234,7 @@ def known_titles(cfg: dict[str, Any], texts: dict[str, str] | None = None) -> tu
     "Postdoctoral Researcher, Robot Perception Lab" is one title where that resume heads a role with it. With `texts`,
     the profile's files as they will be once saved, where that resume is the master resume, its titles are those of
     texts["resume"], so a change read back before saving is read as it will be after (#567)."""
-    source = cfg.get("guard", {}).get("heading_source", "")
+    source = str(cfg.get("guard", {}).get("heading_source", "") or "")
     if texts is not None and source == FILES["resume"] and "resume" in texts:
         return titles_in(texts["resume"])
     return titles_in(store.source_text(store.ROOT / source)) if source else ()

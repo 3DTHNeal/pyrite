@@ -37,7 +37,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, employer_forms, nearby, score, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .util import company_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -560,7 +560,9 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
     fact lines of a sealed review join the sources by themselves, under AI_REVIEW_KEY in the hashes, with no entry in
     approved_sources. A review that's broken, out of date or missing, and a line you've hid, add nothing.
 
-    A source that's there and can't be read raises store.UnreadableFile, never counts as an empty one (#838)."""
+    A source that's there and can't be read raises store.UnreadableFile, never counts as an empty one (#838). So does a rule
+    under [guard] that's gone or can't be read."""
+    refuse_guard(cfg)
     guard = cfg["guard"]
     raw: dict[str, bytes | None] = {}
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):

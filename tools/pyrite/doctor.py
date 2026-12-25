@@ -33,6 +33,7 @@ from .store import (
     backspaced,
     command_line,
     config_warnings,
+    guard_problems,
     parse_config,
     read_config,
     source_text,
@@ -266,6 +267,13 @@ def unread_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, Any]]
     return todos
 
 
+def guard_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each rule under [guard] that's gone or can't be read, which stops every draft as a file that can't be read does."""
+    waits = "Until then no draft shows as ready to send, and nothing is checked or written."
+    return [{"id": UNREAD, "what": wrong, "title": wrong, "fix": f"{fix} {waits}", "detail": f"{fix} That's done in a text editor. {waits}",
+             "severity": "bad", "file": "profile/search.toml"} for wrong, fix, _ in guard_problems(cfg)]
+
+
 def _setting_todos(root: Path) -> list[dict[str, Any]]:
     """Settings in search.toml that aren't what they need to be, and that Pyrite goes on with all the same (#800)."""
     from . import options  # Here, since it's built on this module.
@@ -300,7 +308,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos: list[dict[str, Any]] = []
     if gone := store.lost(root / "data" / "pyrite.db"):
         todos.append({"what": "Pyrite's database is gone.", "fix": gone, "step": "workspace", "severity": "bad"})
-    unread = unread_todos(root, cfg)
+    unread = unread_todos(root, cfg) + guard_todos(cfg)
     todos += unread
     same = still_example(root)
     if same:

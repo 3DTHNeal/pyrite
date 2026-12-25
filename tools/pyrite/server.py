@@ -954,10 +954,12 @@ def _facts_now() -> str | None:
 def _unread_order(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """One to-do item for the profile files that can't be read, which leads: until they are, no draft can go (#767)."""
     found = doctor.unread_todos(ROOT, cfg)
+    rules = [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile", "text": todo["title"], "detail": todo["detail"]}
+             for todo in doctor.guard_todos(cfg)]
     if not found:
-        return []
+        return rules
     files = [todo["file"] for todo in found]
-    return [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
+    return [*rules, {"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
              "text": found[0]["title"] if len(found) == 1 else f"{', '.join(files[:-1])} and {files[-1]} can't be read.",
              "detail": found[0]["detail"] if len(found) == 1 else "Profile says why for each, and where its earlier copies are."}]
 

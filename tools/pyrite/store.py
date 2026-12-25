@@ -14,7 +14,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import util
 
@@ -707,6 +707,8 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
+    if problems := guard_problems(cfg):
+        cfg[GUARD_UNREAD], cfg["guard"] = problems, _guard_read(_table(cfg, "guard"))
     return cfg
 
 
@@ -789,11 +791,67 @@ def source_text(path: Path) -> str:
 
 
 FACTS = "profile/facts.md"
+CONFIG = "profile/search.toml"
+# What every draft is judged by under [guard], and how a new workspace writes each. The patterns are any or none of them.
+GUARD_RULES = {"approved_sources": "['profile/facts.md', 'profile/approved-terms.txt', 'profile/resume.md', 'profile/cover-letter.md']",
+               "heading_source": "'profile/resume.md'", "unsupported": "[] if there's nothing it should block"}
+GUARD_PATTERNS = ("forbidden", "unsupported", "disclaimers")
+GUARD_UNREAD = "guard_unread"  # Where settled() keeps what guard_problems() found, since it gives a [guard] that reads.
+
+
+class GuardProblem(NamedTuple):
+    wrong: str
+    fix: str
+    pattern: bool = False  # Whether it's a pattern that can't be read, and not a rule that's gone.
+
+
+def _reads(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
+def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
+    """Each rule under [guard] that's gone or can't be read, with how to put it right. While there's one no
+    draft is ready and nothing is checked: a check without its rules would let through what they block."""
+    if GUARD_UNREAD in cfg:
+        return cfg[GUARD_UNREAD]
+    guard = _table(cfg, "guard")
+    if not guard:
+        return [GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
+                             "Put back an earlier copy of the file, or copy that part from example/profile/search.toml and make it yours.")]
+    found = []
+    for key in dict.fromkeys((*GUARD_RULES, *GUARD_PATTERNS)):
+        where, value = f"{key} under [guard] in {CONFIG}", guard.get(key)
+        if value is None:
+            if key in GUARD_RULES:
+                found.append(GuardProblem(f"{where} isn't there.", f"Add the line, such as {key} = {GUARD_RULES[key]}."))
+        elif key == "heading_source":
+            if not (isinstance(value, str) and value):
+                found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a file's name in quotes.", f"Write it as {key} = {GUARD_RULES[key]}."))
+        elif not _is_strings(value):
+            found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a list.", "Write it in brackets, with each entry in quotes."))
+        elif key in GUARD_PATTERNS and (bad := [pattern for pattern in value if not _reads(pattern)]):
+            found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.", "A literal character such as ( or + needs a backslash before it.", True))
+    return found
+
+
+def _guard_read(guard: dict[str, Any]) -> dict[str, Any]:
+    """[guard] with what guard_problems() names left out, for the pages to open with. Nothing is judged by it."""
+    kept = {**guard}
+    for key in dict.fromkeys(("approved_sources", *GUARD_PATTERNS)):
+        value = guard.get(key) if _is_strings(guard.get(key)) else []
+        kept[key] = [item for item in value if key == "approved_sources" or _reads(item)]
+    if not (isinstance(guard.get("heading_source"), str) and guard["heading_source"]):
+        kept["heading_source"] = "profile/resume.md"
+    return kept
 
 
 def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
     """Each file drafts are judged by that's there and can't be read, by its path, with what UnreadableFile says of it:
-    the fact bank, the approved sources and the heading source. While one is, no draft is ready to send and nothing is
+    the fact bank, the approved sources and the heading source, and search.toml for a rule in it (guard_problems). While one is, no draft is ready to send and nothing is
     asked of Claude that rests on them (#767)."""
     guard = _table(cfg, "guard")
     named = guard.get("approved_sources")
@@ -804,7 +862,15 @@ def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
                 source_text(ROOT / rel)
             except UnreadableFile as err:
                 found[rel] = str(err)
+    for wrong, fix, _ in guard_problems(cfg)[:1]:
+        found[CONFIG] = f"{wrong} {fix}"
     return found
+
+
+def refuse_guard(cfg: dict[str, Any]) -> None:
+    """Raise UnreadableFile for the first of guard_problems()."""
+    for wrong, fix, _ in guard_problems(cfg):
+        raise UnreadableFile(f"{wrong} {fix}")
 
 
 def refuse_unread(cfg: dict[str, Any]) -> None:
