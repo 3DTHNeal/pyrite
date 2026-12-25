@@ -2,23 +2,25 @@
 
 Most careers pages carry the posting twice: once for people, and once as schema.org JobPosting data for search engines.
 The data is read first, since it names the company, title and place outright. A page without it gives its heading and
-its visible text, less the menus around it. Nothing here signs in anywhere, and a page that builds itself in the browser
-or sits behind a sign-in is reported as unreadable rather than guessed at.
+its visible text, less the menus around it. A link to a job on a board the page only embeds (`ashby_jid`, `gh_jid`) is
+read from that board, since the page holds only what the company says of itself (#879). Nothing here signs in anywhere,
+and a page that builds itself in the browser or sits behind a sign-in is reported as unreadable rather than guessed at.
 
 The address comes from whoever is using the dashboard, so only public web addresses are fetched: a link to this
 computer or the network it's on is refused, on the first request and on every redirect.
 """
+import html
 import http.client
 import json
 import re
 import urllib.error
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import net
 from .postings import workday_posting
-from .sources import Posting, _Text, find_comp, html_to_text, is_workday_closed, strip_invisible, workday_detail
+from .sources import Posting, _Text, fetch_ashby, find_comp, greenhouse_detail, html_to_text, is_workday_closed, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
 MAX_BYTES = 3_000_000  # A posting page is tens of kilobytes. Past this it's something else.
@@ -33,6 +35,20 @@ FURNITURE = {"nav", "header", "footer", "aside", "form", "button", "select", "sv
 JSON_LD = re.compile(r"<script\b[^>]*\btype\s*=\s*[\"']?application/ld\+json[\"']?[^>]*>(.*?)</script>", re.S | re.I)
 # A Workday posting's address: the tenant, its data center, the site, and the posting's path under it.
 WORKDAY = re.compile(r"https://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)(/job/[^?#]+)")
+# How a careers page's link names a job on the board it embeds, and the shape its number has there. Nothing else from the
+# link goes into a board's address.
+EMBEDDED = {"gh_jid": re.compile(r"\d{1,20}"), "ashby_jid": re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")}
+# How the page names the board: the embed's own script or frame, or a link to the board. The name is all that's taken from
+# it, since each board is read at its feed's own address (sources.py), never at a host the page gives.
+BOARD_NAMED = {
+    "gh_jid": re.compile(r"\b(?:job-)?boards\.greenhouse\.io/(?:embed/[\w/]{1,60}\?(?:[^\"'\s<>]{0,300}?&)?for=|(?!embed\b))([\w-]{1,100})"
+                         r"|\bboards-api\.greenhouse\.io/v1/boards/([\w-]{1,100})", re.I),
+    "ashby_jid": re.compile(r"\b(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/([\w.%-]{1,200})", re.I),
+}
+BOARD_NAME = re.compile(r"[^\W_][\w .-]{0,99}")
+MOST_BOARDS = 3  # A page names its own board, and perhaps a parent company's.
+NOT_HERE = ("That page shows its jobs from a board on another site and doesn't hold the posting itself, and Pyrite couldn't read it from "
+            f"that board. It may be closed. {PASTE}")
 PER = {"YEAR": "per year", "HOUR": "per hour", "MONTH": "per month", "WEEK": "per week", "DAY": "per day"}
 
 
@@ -252,10 +268,66 @@ def _from_workday(url: str, detail: Callable[..., Posting]) -> dict[str, Any] | 
             "description": posting.description[:MAX_DESCRIPTION]}
 
 
+def _embedded(url: str) -> tuple[str, str] | None:
+    """The board a link says its job is embedded from, by the name of the number it gives, and that number, "" when it
+    isn't one."""
+    try:
+        asked = parse_qs(urlparse(url).query)
+    except ValueError:
+        return None
+    for name, shape in EMBEDDED.items():
+        if name in asked:
+            number = asked[name][0].strip().lower()
+            return name, number if shape.fullmatch(number) else ""
+    return None
+
+
+def _boards_named(kind: str, markup: str) -> list[str]:
+    """The boards of that kind a page names, in its order."""
+    page = html.unescape(markup.replace("\\/", "/"))
+    names = (unquote(next(filter(None, found.groups()))).strip() for found in BOARD_NAMED[kind].finditer(page))
+    return [name for name in dict.fromkeys(names) if BOARD_NAME.fullmatch(name)][:MOST_BOARDS]
+
+
+def _on_board(kind: str, board: str, number: str) -> Posting | None:
+    """One job on a board, read as a board check reads it, or None when it isn't there or the board doesn't answer."""
+    try:
+        if kind == "gh_jid":
+            return greenhouse_detail(board, "", number)
+        return next((job for job in fetch_ashby(board, "") if job.source_id.lower() == number), None)
+    except urllib.error.HTTPError as err:
+        err.close()
+    except (OSError, http.client.HTTPException, AttributeError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _from_embedded(kind: str, number: str, markup: str) -> dict[str, Any]:
+    """The posting a careers page only embeds, from the board the page names. The page's own words are never taken for
+    it: a page that has the posting's own data gives that, and any other is unreadable."""
+    for board in _boards_named(kind, markup) if number else ():
+        posting = _on_board(kind, board, number)
+        if posting and posting.title and posting.description:
+            places, text = _line(posting.location), posting.description
+            if posting.workplace == "remote" and "remote" not in places.lower():
+                places = " | ".join(filter(None, (places, "Remote")))
+            if posting.comp and not find_comp(text):
+                text = f"{text}\n\nPay: {posting.comp}"
+            return {"company": "", "title": _line(posting.title), "location": places, "description": text[:MAX_DESCRIPTION]}
+    held = _job_postings(markup)
+    found = _from_data(held[0]) if len(held) == 1 else {}
+    if not found.get("title") or not found.get("description"):
+        raise Unreadable(NOT_HERE)
+    return {**found, "description": found["description"][:MAX_DESCRIPTION]}
+
+
 def read(url: str, fetch: Callable[[str], str] = fetch_page, workday: Callable[..., Posting] = workday_detail) -> dict[str, Any]:
     """The posting at a link, as the fields the Add a posting form asks for."""
     url = url.strip()
-    return _from_workday(url, workday) or parse(fetch(url))
+    if found := _from_workday(url, workday):
+        return found
+    markup, embedded = fetch(url), _embedded(url)
+    return _from_embedded(*embedded, markup) if embedded else parse(markup)
 
 
 def answer(url: str) -> str:
