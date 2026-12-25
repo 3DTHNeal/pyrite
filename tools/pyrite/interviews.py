@@ -183,6 +183,8 @@ def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> No
 REMOVED = "round_removed:"
 # How long Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
 UNDO_MINUTES = 10
+# The day of the follow-up reminder a round's step took the place of, in `meta` by job, or empty if there was none.
+REMINDER = "round_reminder:"
 
 
 def _around(conn, job_id: int, round_ids: list[int], day: str) -> dict[str, Any]:
@@ -282,14 +284,15 @@ def label(row, clock: bool = True, day: bool = False) -> str:
 
 def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     """Make the next round to come the job's next step, unless you wrote one of your own. A step a round set, or the
-    follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared."""
+    follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared. With the last to come
+    `gone`, taken off, a job still waiting to hear has the reminder it gave way to again (#908)."""
     job = get_job(conn, job_id)
     if job["status"] not in ACTIVE:
         return  # A closed job has no next step.
     today = datetime.now().astimezone().date().isoformat()
     all_rounds = rounds(conn, job_id)
     # The step a round last set is remembered, since editing that round changes the words it would set now.
-    key = f"round_step:{job_id}"
+    key, reminder = f"round_step:{job_id}", f"{REMINDER}{job_id}"
     ours = {label(row) for row in all_rounds} | set(gone or []) | {get_meta(conn, key) or ""}
     ours.discard("")
     current = job["next_action"] or ""
@@ -298,10 +301,13 @@ def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     upcoming = [row for row in all_rounds if row["at"][:10] >= today]
     if upcoming:
         first = upcoming[0]
+        if current not in ours:
+            set_meta(conn, reminder, (job["next_action_date"] or "") if current else "")
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (label(first), first["at"][:10], job_id))
         set_meta(conn, key, label(first))
     elif current in ours:
-        conn.execute("UPDATE jobs SET next_action = '', next_action_date = NULL WHERE id = ?", (job_id,))
+        due = get_meta(conn, reminder) if gone and job["status"] == "applied" else ""
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", ("Follow up" if due else "", due or None, job_id))
 
 
 def earlier_rounds_text(conn, job) -> str:

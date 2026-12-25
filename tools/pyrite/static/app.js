@@ -1288,7 +1288,7 @@ function freshnessPills(job, hints = true) {
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
-  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
+  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Listing not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
   if (job.may_be_repost && hints) pills.push(pill("muted", "May be a repost", "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. A hint only."));
   return [...pills, ...judgedPills(job, hints)];
 }
@@ -3610,12 +3610,16 @@ function drawIfOwed() {
   if (drawOwed && !viewInHand()) render();
 }
 document.addEventListener("selectionchange", drawIfOwed);
-document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerdown", (event) => { pressing = event.button === 0; }, true);
 // Once its click has been, which comes right after.
-["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(() => {
+const letGo = () => {
   pressing = false;
   drawIfOwed();
-}), true));
+};
+["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(letGo), true));
+// The page never hears of a press let go over a menu or in another window (#908).
+window.addEventListener("contextmenu", letGo, true);
+window.addEventListener("blur", letGo);
 
 // `byItself` is for a refresh nobody pressed for, which waits for the view in your hands. The rest of the page is drawn.
 function render(byItself = false) {

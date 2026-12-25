@@ -357,6 +357,21 @@ class StaysOnTheDesk(ReadyDrafts):
         self.assertEqual((now["desk"], now["gone"]), ("Quill", ""))
 
 
+class NotSeenByTheLastCheck(ReadyDrafts):
+    def test_the_mark_says_its_the_listing_that_wasnt_rechecked(self):
+        """To do says each ready draft was checked again, by the fact check, so the board check's mark names the listing (#908)."""
+        self.drafts(("Halcyon", "Quill"))
+
+        def look(page):
+            page.wait_for_selector(".ready-desk")
+            page.evaluate("() => { state.jobs.forEach((job) => { job.unconfirmed = true; }); render(); }")
+            desk = page.locator("#stage-page .ready-holds, #stage-page .ready-desk").all_inner_texts()
+            return " ".join(desk), page.evaluate("() => freshnessPills(state.jobs[0]).map((mark) => mark.textContent)")
+        desk, marks = self.browse(look, "#pipeline/ready")
+        self.assertIn("Listing not rechecked", desk)
+        self.assertEqual(marks, ["Listing not rechecked"])
+
+
 class ClosedToYou(ReadyDrafts):
     """A draft whose posting is open only to people elsewhere says so wherever it's listed, and never says Remote (Remote -
     TX, read from Madison, WI)."""

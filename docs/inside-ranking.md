@@ -68,7 +68,7 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 | Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
-| Possible ghost, not rechecked, may be a repost, asks the impossible | Marked only |
+| Possible ghost, listing not rechecked, may be a repost, asks the impossible | Marked only |
 | Dealbreakers | Held back from runs, never dropped |
 
 What drops a posting is either your own filter or the posting saying in its own words that it isn't an opening. Everything else is an inference from dates, other postings or a comparison, and inferences can be wrong, so they move or mark a posting and leave it on your list.
@@ -89,7 +89,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
 
-**Not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
+**Listing not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
 
 ## Pay: reading it and comparing it
 

@@ -493,6 +493,11 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
     return job["blocked_step"]
 
 
+def _outside(job: dict[str, Any]) -> str:
+    """To do's words for a draft whose posting is outside your area, with the place, or nothing."""
+    return f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+
+
 def _joined(*parts: str) -> str:
     return " ".join(part for part in parts if part)
 
@@ -685,9 +690,10 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
             closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            # As its card says, and as a draft to send does (#908).
             orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
-                           "detail": joined(closes, _blocked_words(job, fix_limit))})
+                           "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -700,7 +706,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
-        outside = f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+        outside = _outside(job)
         if job["changed_since_check"]:
             first = joined(outside, first)
             # Not ready to send: the pass no longer covers what's on file.
@@ -1688,10 +1694,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     return job
 
 
-def _reopen_target(job, cfg: dict[str, Any]) -> str:
+def _reopen_target(conn, job, cfg: dict[str, Any]) -> str:
     """Where a reopened job goes back to. Ready only if the assay's last verdict was a pass and nothing has changed since:
-    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer."""
-    if job["status"] == offers.ACCEPTED:
+    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer, and
+    so does one that was still an offer when it closed, declined or withdrawn (#908)."""
+    if job["status"] == offers.ACCEPTED or next((kind for kind in tracking.decisions(conn, job["id"]) if kind in ACTIVE), "") == "offer":
         return "offer"
     if job["applied_at"]:
         return "applied"
@@ -1944,7 +1951,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
-        set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
+        set_status(conn, job_id, _reopen_target(conn, job, cfg), store.REOPENED, follow_up)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":

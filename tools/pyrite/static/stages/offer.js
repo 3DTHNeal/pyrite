@@ -660,7 +660,7 @@ stagePage("offer", {
     if (offers.length === 1) {
       const todo = [first ? "" : "set the day they need an answer by", offers[0].offer_terms ? "" : "write down its terms", "weigh it",
         others ? "tell the others still in play" : ""];
-      return `An offer from ${offers[0].company}${first ? `, with its next step ${dueText(first)}` : ""}. ${capitalized(offerList(todo.filter(Boolean)))}.`;
+      return `An offer from ${offers[0].company}${first ? `, with ${offers[0].next_action_date === first ? "its next step" : "your answer due"} ${dueText(first)}` : ""}. ${capitalized(offerList(todo.filter(Boolean)))}.`;
     }
     return first ? `${offers.length} offers to weigh side by side. The first date is ${dayName(first)}, ${dueText(first)}.`
       : `${offers.length} offers to weigh side by side. Set the day each needs an answer by.`;
