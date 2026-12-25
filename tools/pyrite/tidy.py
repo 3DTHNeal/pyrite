@@ -5,7 +5,9 @@ draft for a job you passed on or whose posting closed, never sent, to applicatio
 `delete_after_days`, so Undo pass, Reopen or a posting that comes back still has its draft, and then it's deleted. The
 job itself always stays, with its timeline, so the pass still counts and the posting never comes back as new.
 
-`look()` says what there is to do and `run()` does it. Nothing happens by itself until `by_itself` under [tidy] is on.
+`look()` says what there is to do and `run()` does it. Each board check ends with one, unless you turn that off. Until
+you've said yes to the first list of drafts to go, by pressing Tidy now, it archives what you sent and sorts the drafts
+you're still working on, and nothing is put in to-delete or deleted.
 
 What's deleted is only what Pyrite is known to have made, for an application that never went anywhere. Anything that was
 ever marked sent, has a reply, an interview or a person on it, or holds a file or a word that may be yours is archived
@@ -29,7 +31,7 @@ from typing import Any
 
 from assay import seal
 
-from . import checks, claude_code, drafthold, drafts, fill, gaps, handedit, inuse, keepdraft, made, pipeline, places, store, tracking, util, words
+from . import checks, claude_code, discover, drafthold, drafts, fill, gaps, handedit, inuse, keepdraft, made, pipeline, places, store, tracking, util, words
 
 DAYS = places.DAYS
 BY_ITSELF, AFTER_DAYS = "tidy.by_itself", "tidy.delete_after_days"
@@ -52,9 +54,12 @@ AFTER_SENT = tuple(status for status in store.STATUSES if status not in (*tracki
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:
+    """How it's tidied by itself: `by_itself` is None until you've said, by the first tidy from the page or its switch.
+    Until then nothing is set aside or deleted by itself."""
     table = cfg.get("tidy")
     table = table if isinstance(table, dict) else {}
-    return {"by_itself": table.get("by_itself") is True, "days": table.get("delete_after_days", DAYS)}
+    days = table.get("delete_after_days", DAYS)
+    return {"by_itself": table["by_itself"] if isinstance(table.get("by_itself"), bool) else None, "days": max(DAYS, days)}
 
 
 # ---------- Where a folder belongs ----------
@@ -200,6 +205,16 @@ def _path(job) -> str:
     return str(job["app_folder"]).replace("\\", "/").rstrip("/")
 
 
+def _still_asked(conn, job, today: date) -> bool:
+    """Whether a board check still asks if a closed job's page is back, as discover._check_links does: while its board goes
+    on listing it, and for a while after it stops."""
+    if job["status"] != "closed":
+        return False
+    since = today - timedelta(days=discover.LINK_ASKED_AGAIN_DAYS)
+    return any(store.local_day(row["closed_at"] or row["last_seen"]) > since for row in conn.execute(
+        "SELECT closed_at, last_seen, gone_by FROM listings WHERE job_id = ?", (job["id"],)) if row["gone_by"] in discover.GONE_BY)
+
+
 def _claimed(conn) -> Counter[str]:
     """How many jobs have each folder, however their rows spell it."""
     return Counter(_path(job).lower() for job in conn.execute("SELECT app_folder FROM jobs WHERE app_folder != ''"))
@@ -238,7 +253,9 @@ def look(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
             found["moves"].append({**row, "to": to})
         elif at == places.LEAVING:
             on = _on(conn, job, days, today)
-            due = on is not None and on <= today
+            asked = _still_asked(conn, job, today)
+            due = on is not None and on <= today and not asked
+            row["why"] = "Pyrite still checks whether its posting is back." if asked else ""
             found["delete" if due else "waiting"].append({**row, "on": (on or today + timedelta(days=days)).isoformat(), "since": on is not None})
     return found
 
@@ -288,8 +305,11 @@ def _move(conn, job, rel: str, place: str) -> None:
     new = store.ROOT / to
     if new.name != old.name:
         util.write_atomic(store.ROOT / MOVING, json.dumps({rel: to}))
+    was = _as_it_is(old)  # With sent/, which is what the database has a record of.
     os.rename(old, new)
     try:
+        if _as_it_is(new) != was:
+            raise OSError(f"{rel} didn't arrive whole")
         _record_move(conn, job, rel, to)
         if place == places.LEAVING:
             _said_there(conn, job["id"])
@@ -387,10 +407,12 @@ def heal(conn) -> int:
     return len(moved)
 
 
-def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] | None = None, move: bool = True) -> dict[str, Any]:
+def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] | None = None, move: bool = True,
+        aside: bool = True) -> dict[str, Any]:
     """Do what look() says, a folder at a time. `delete` names the drafts in to-delete to delete, waited or not, as the
-    page showed them; without it, those whose wait is up. Without `move`, nothing else is touched. Returns the rows "moved", "deleted" and "skipped", with why.
-    Raises ValueError, having done nothing, in the demo and while a run is going."""
+    page showed them; without it, those whose wait is up. Without `move`, nothing else is touched, and without `aside`, no
+    draft is put in to-delete. Returns the rows "moved", "deleted" and "skipped", with why. Raises ValueError, having done
+    nothing, in the demo and while a run is going."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so there's nothing of yours to tidy.")
     conn.commit()
@@ -407,7 +429,7 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
         if not row["since"] and row not in going:  # Nothing says when it was put there, so its wait starts now.
             _said_there(conn, row["id"])
             conn.commit()
-    for row in [*(found["moves"] if move else ()), *going]:
+    for row in [*(row for row in found["moves"] if move and (aside or row["to"] != places.LEAVING)), *going]:
         to = row.get("to", "")
         try:
             with drafthold.holding(conn, row["id"], drafthold.CHECK):
@@ -470,6 +492,8 @@ def said(done: dict[str, Any]) -> str:
         (counts[places.LEAVING], f"{util.plural(counts[places.LEAVING], 'draft')} set to be deleted"),
         (len(done["deleted"]), f"{util.plural(len(done['deleted']), 'draft')} deleted")) if count]
     text = f"Tidied applications: {', '.join(parts)}." if parts else ""
+    if done["deleted"]:
+        text += f" Deleted: {claude_code.some([row['title'] + ' at ' + row['company'] for row in done['deleted']])}."
     if done["skipped"]:
         text += f" {util.plural(len(done['skipped']), 'folder')} left for the next time, being in use."
     return text.strip()
@@ -495,12 +519,19 @@ def would(found: dict[str, Any]) -> str:
 
 
 def after_check(conn) -> str:
-    """The tidy a board check ends with, once you've turned it on. It never fails the check. Returns what to say of it.
+    """The tidy a board check ends with, unless you've turned it off. It never fails the check. Returns what to say of it.
     The settings are read now, since you may have changed them during a run that took hours."""
     try:
         cfg = store.load_config()
-        if not settings(cfg)["by_itself"] or store.IS_EXAMPLE or busy(conn):
+        by_itself = settings(cfg)["by_itself"]
+        if by_itself is False or store.IS_EXAMPLE or busy(conn):
             return ""
+        if by_itself is None:  # You haven't seen what would be deleted yet.
+            text, found = said(run(conn, cfg, delete=[], aside=False)), look(conn, cfg)
+            count = len(found["delete"]) + sum(row["to"] == places.LEAVING for row in found["moves"])
+            ask = (f"{util.plural(count, 'draft')} for jobs that are over can be cleared away. Look over the list in Profile, under "
+                   "Workspace and backup, and press Tidy now.") if count else ""
+            return f"{text} {ask}".strip()
         return said(run(conn, cfg))
     except Exception as err:
         conn.rollback()

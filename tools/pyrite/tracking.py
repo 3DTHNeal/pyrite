@@ -347,6 +347,7 @@ def decisions(conn, job_id: int) -> list[str]:
 
 # Logged when a tidy deletes a job's draft (tidy.py).
 DRAFT_DELETED = "draft_deleted"
+NEEDS_DRAFT = "needs_draft"
 
 
 def stands(conn, job, status: str | None) -> str | None:
@@ -356,6 +357,23 @@ def stands(conn, job, status: str | None) -> str | None:
             "SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job["id"], DRAFT_DELETED)).fetchone():
         return "shortlisted"
     return status
+
+
+def draft_deleted_on(conn, job) -> str | None:
+    """The day a job's draft was deleted, or None where it wasn't or it has another."""
+    if job["app_folder"]:
+        return None
+    at = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job["id"], DRAFT_DELETED)).fetchone()[0]
+    return store.local_day(at).isoformat() if at else None
+
+
+def say_needs_draft(conn, job) -> None:
+    """Say on the timeline of a job that's back in play that its draft was deleted, if it was. It's a line of its own,
+    since the line that says it's back is read word for word (store.SETTLES_NOTHING, discover.acted_on)."""
+    on = draft_deleted_on(conn, job)
+    if on:
+        day = date.fromisoformat(on)
+        log_event(conn, job["id"], NEEDS_DRAFT, f"Its draft was deleted on {day:%B} {day.day}, so it needs a new one.")
 
 
 def posting_gone(conn, job_id: int, note: str = "") -> None:
@@ -393,7 +411,7 @@ UNDO_FIELDS = ("status", "status_changed_at", "ready_at", "applied_at", "respons
 UNDO_MINUTES = 10
 # Events a status button writes, which Undo takes away with the change, so it leaves the numbers and the work search
 # record as if it never happened.
-UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action")
+UNDONE_KINDS = (*STATUSES, "sent_copy", TAILOR_REQUESTED, "next_action", NEEDS_DRAFT)
 UNDONE = "undone"
 
 

@@ -1361,6 +1361,8 @@ def _reopen_if_closed(conn, job, ts: str) -> None:
         )
         # A job back to being tailored gets a line of its own, since logging needs_fix again would count as a failed check.
         log_event(conn, job["id"], "new" if status == "new" else "posting_up", BACK_UP)
+        if status != "new":
+            tracking.say_needs_draft(conn, job)
     elif job["status"] == "ghosted" and ghosted_by_board_check(conn, job["id"]):
         # Only the sweep's own call is undone. A job you marked ghosted yourself stays that way.
         set_status(conn, job["id"], "applied", AUTO_WAITING)

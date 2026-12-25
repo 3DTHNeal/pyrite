@@ -10,13 +10,15 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import support
-from support import CFG, Base, ClaudeRun
+from support import CFG as SHARED
+from support import Base, ClaudeRun
 
 from assay import seal
 from pyrite import cli, discover, drafthold, drafts, gaps, keepdraft, made, pipeline, places, refresh, secondcopy, server, store, tasks, tidy, tracking, words
 
 assert support  # imported first, for the throwaway workspace
 
+CFG = {key: value for key, value in SHARED.items() if key != "tidy"}  # As it is until you've said how to tidy.
 NOTES = "# Acme: Engineer\n\n## Fit\n\nFine.\n\n## Gaps to prepare for\n\n1. **Kubernetes operators.** The record is silent.\n2. **Rust.** None.\n\n## Other\n\nMore.\n"
 RESUME = f"{pipeline.document_names(CFG, 'Acme')[0]}.pdf"
 APPS = store.ROOT / "applications"
@@ -200,12 +202,61 @@ class Leaving(Tidying):
         self.assertEqual((row["app_folder"], row["files"], row["check_result"], row["status"]), ("", "[]", "", "passed"))
         self.assertEqual((row["source_id"], row["title"]), ("t1", "Passed"))
 
-    def test_how_long_it_waits_is_yours_to_set(self):
+    def test_how_long_it_waits_is_yours_to_set_but_never_less_than_two_weeks(self):
         self.job("Passed", "passed")
-        cfg = {**CFG, "tidy": {"delete_after_days": 3}}
-        tidy.run(self.conn, cfg)
-        self.assertEqual(names(tidy.look(self.conn, cfg, today=self.later(2))["delete"]), [])
-        self.assertEqual(names(tidy.look(self.conn, cfg, today=self.later(3))["delete"]), ["Passed"])
+        self.tidy()
+        for asked, days in ((30, 30), (3, 14)):
+            cfg = {**CFG, "tidy": {"delete_after_days": asked}}
+            with self.subTest(asked):
+                self.assertEqual(names(tidy.look(self.conn, cfg, today=self.later(days - 1))["delete"]), [])
+                self.assertEqual(names(tidy.look(self.conn, cfg, today=self.later(days))["delete"]), ["Passed"])
+        self.assertGreaterEqual(tidy.DAYS, discover.LINK_ASKED_AGAIN_DAYS)
+
+    def test_a_closed_jobs_draft_waits_for_as_long_as_its_link_is_asked_about(self):
+        def ts(days):
+            return (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
+        for title, gone_by, closed_at, last_seen, due in (
+                ("Still listed", store.BY_LINK, None, ts(15), False), ("Taken off later", store.BY_YOU, ts(10), ts(9), False),
+                ("Off its board", store.BY_LINK, ts(0), ts(0), True), ("Board not watched now", store.BY_LINK, None, ts(-3), True)):
+            job = self.job(title, "closed")
+            self.conn.execute("INSERT INTO listings (source_key, source_id, job_id, first_seen, last_seen, closed_at, gone_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              ("greenhouse:acme", f"t{self.count}", job, ts(-30), last_seen, closed_at, gone_by))
+            self.tidy()
+            with self.subTest(title):
+                found = self.look(self.later(15))
+                self.assertEqual(title in names(found["delete"]), due)
+                if not due:
+                    self.assertIn("still checks", next(row["why"] for row in found["waiting"] if row["title"] == title))
+                    self.assertEqual(self.tidy(self.later(15), delete=[job])["deleted"], [])
+
+    def test_a_job_that_comes_back_says_its_draft_was_deleted(self):
+        for action, status, detail in (("unpass", "passed", "Pass undone"), ("reopen", "closed", store.REOPENED)):
+            job = self.job(action, "shortlisted")
+            store.set_status(self.conn, job, status)
+            self.tidy()
+            self.delete_now(job)
+            with self.subTest(action):
+                self.assertTrue(server.job_detail(self.conn, job, CFG)["draft_deleted_on"])
+                server._apply_action(self.conn, job, {"action": action}, CFG)
+                lines = [tuple(row) for row in self.conn.execute("SELECT kind, detail FROM events WHERE job_id = ? ORDER BY id DESC LIMIT 2", (job,))]
+                self.assertEqual(lines[1], ("shortlisted", detail))  # As others read it, word for word.
+                self.assertEqual(lines[0][0], tracking.NEEDS_DRAFT)
+                self.assertIn("Its draft was deleted on", lines[0][1])
+
+    def test_a_posting_that_is_back_says_its_draft_was_deleted(self):
+        job = self.job("Closed", "shortlisted")
+        self.conn.execute("UPDATE jobs SET status = 'closed' WHERE id = ?", (job,))  # As a board check does, logging no status.
+        self.conn.commit()
+        self.tidy()
+        self.delete_now(job)
+        discover._reopen_if_closed(self.conn, self.row(job), store.now())
+        lines = [tuple(row) for row in self.conn.execute("SELECT kind, detail FROM events WHERE job_id = ? ORDER BY id DESC LIMIT 2", (job,))]
+        self.assertEqual((self.row(job)["status"], lines[1], lines[0][0]), ("shortlisted", ("posting_up", discover.BACK_UP), tracking.NEEDS_DRAFT))
+
+    def test_a_job_with_its_draft_says_nothing_of_one(self):
+        job = self.job("Here", "passed")
+        tracking.say_needs_draft(self.conn, self.row(job))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE job_id = ? AND kind = ?", (job, tracking.NEEDS_DRAFT)).fetchone()[0], 0)
 
     def test_the_wait_is_counted_from_when_it_was_put_there_however_long_ago_you_passed(self):
         self.job("Old", "passed", status_changed_at="2026-01-01T12:00:00+00:00")
@@ -586,6 +637,26 @@ class Stopped(Tidying):
         self.assertEqual(tidy.heal(self.conn), 1)
         self.assertEqual(self.place(job), places.ARCHIVE)
 
+    def test_a_folder_that_does_not_arrive_as_it_was_goes_back_and_the_rest_go_on(self):
+        job, other = self.job("Sent", "applied", applied_at=store.now()), self.job("Waiting", "needs_fix")
+        real, was = tidy._record_move, tidy._as_it_is
+
+        def as_it_is(folder):
+            return {**was(folder), **({"resume.md": "cut short"} if folder.parent.name == "archive" else {})}
+        with mock.patch.object(tidy, "_as_it_is", side_effect=as_it_is), mock.patch.object(tidy, "_record_move", side_effect=real):
+            done = self.tidy()
+        self.assertEqual((names(done["skipped"]), names(done["moved"])), (["Sent"], ["Waiting"]))
+        self.assertEqual((self.place(job), self.place(other)), (places.READY, places.IN_PROGRESS))
+
+    def test_a_sent_copy_that_is_not_what_was_recorded_is_said_and_moves_as_it_is(self):
+        job = self.job("Sent", "ready")
+        store.set_status(self.conn, job, "applied")
+        self.conn.commit()
+        self.assertIsNone(store.sent_drift(self.row(job)))
+        self.tidy()
+        self.assertEqual(self.place(job), places.ARCHIVE)
+        self.assertIsNone(store.sent_drift(self.row(job)))
+
     def test_an_error_recording_it_puts_the_folder_back(self):
         job = self.job("Sent", "applied", applied_at=store.now())
         with mock.patch.object(tidy, "_record_move", side_effect=RuntimeError("no")), self.assertRaises(RuntimeError):
@@ -773,13 +844,29 @@ class ByItself(Tidying):
         with mock.patch.object(store, "load_config", return_value=cfg):
             return tidy.after_check(self.conn)
 
-    def test_a_board_check_tidies_only_once_you_turn_it_on(self):
-        job = self.job("Passed", "passed")
-        self.assertEqual(self.after(CFG), "")
-        self.assertEqual(self.place(job), places.READY)
+    def test_until_your_first_yes_a_check_archives_what_you_sent_and_deletes_nothing(self):
+        passed, sent, gone = self.job("Passed", "passed"), self.job("Sent", "applied", applied_at=store.now()), self.job("Waited", "passed")
+        tidy._move(self.conn, self.row(gone), self.at(gone), places.LEAVING)
+        self.conn.execute("UPDATE events SET ts = '2026-01-01T12:00:00+00:00' WHERE job_id = ?", (gone,))
+        self.conn.execute("UPDATE jobs SET status_changed_at = '2026-01-01T12:00:00+00:00' WHERE id = ?", (gone,))
+        self.conn.commit()
+        said = self.after(CFG)
+        self.assertEqual([self.place(job) for job in (passed, sent, gone)], [places.READY, places.ARCHIVE, places.LEAVING])
+        self.assertIn("1 application archived", said)
+        self.assertIn("2 drafts for jobs that are over can be cleared away", said)
+        self.assertNotIn("deleted", said)
         said = self.after({**CFG, "tidy": {"by_itself": True}})
-        self.assertEqual(self.place(job), places.LEAVING)
-        self.assertIn("1 draft", said)
+        self.assertEqual((self.place(passed), self.at(gone)), (places.LEAVING, ""))
+        self.assertIn("1 draft deleted. Deleted: Waited at Acme.", said)
+
+    def test_turned_off_a_check_moves_nothing(self):
+        job = self.job("Sent", "applied", applied_at=store.now())
+        self.assertEqual(self.after({**CFG, "tidy": {"by_itself": False}}), "")
+        self.assertEqual(self.place(job), places.READY)
+
+    def test_a_check_that_deletes_many_names_the_first_few(self):
+        rows = [{"company": "Acme", "title": f"T{n}"} for n in range(9)]
+        self.assertIn("Deleted: T0 at Acme, T1 at Acme, T2 at Acme, T3 at Acme and 5 more.", tidy.said({"moved": [], "deleted": rows, "skipped": []}))
 
     def test_trouble_tidying_never_fails_the_check(self):
         with mock.patch.object(tidy, "run", side_effect=OSError("disk")):
@@ -798,7 +885,7 @@ class ByItself(Tidying):
                 self.assertEqual("Tidied" in detail, says)
 
     def test_settings_of_the_wrong_kind_are_named(self):
-        for table, ok in (({"by_itself": True, "delete_after_days": 30}, True), ({"by_itself": "yes"}, False), ({"delete_after_days": 0}, False),
+        for table, ok in (({"by_itself": True, "delete_after_days": 30}, True), ({"by_itself": "yes"}, False), ({"delete_after_days": 13}, False),
                           ({"delete_after_days": "14"}, False), ({"delete_after_days": True}, False), ([], False)):
             with self.subTest(str(table)):
                 self.assertEqual(not store.config_problems({**CFG, "tidy": table}), ok)
@@ -834,6 +921,29 @@ class AskedFor(Tidying):
         with mock.patch.object(tidy, "_on", return_value=date.today()):
             self.assertEqual(len(self.ask(action="tidy", delete=[])["delete"]), 2)
             self.assertEqual(names(self.ask(action="tidy", delete=[jobs[0]])["done"]["deleted"]), ["One"])
+
+    def test_the_first_tidy_now_keeps_whether_the_rest_go_by_themselves(self):
+        for ticked in (True, False):
+            with self.subTest(ticked):
+                self.job(f"Passed {ticked}", "passed")
+                with mock.patch.object(server.options, "save") as save:
+                    self.ask(action="tidy", delete=[], version="v", by_itself=None)
+                    save.assert_not_called()
+                    self.ask(action="tidy", delete=[], version="v", by_itself=ticked)
+                    self.assertEqual(save.call_args.args[0], {"version": "v", "values": {tidy.BY_ITSELF: ticked}})
+        with mock.patch.object(server.options, "save") as save:
+            self.ask(action="settings", version="v", by_itself=None, days=30)
+            self.assertEqual(save.call_args.args[0]["values"], {tidy.AFTER_DAYS: 30})
+
+    def test_nothing_goes_when_that_cannot_be_saved(self):
+        job = self.job("Passed", "passed")
+        with mock.patch.object(server.options, "save", side_effect=ValueError("changed")), self.assertRaises(ValueError):
+            self.ask(action="tidy", delete=[], version="old", by_itself=True)
+        self.assertEqual(self.place(job), places.READY)
+        with (mock.patch.object(server.options, "save") as save, mock.patch.object(tidy, "busy", return_value="A run is going."),
+              self.assertRaises(ValueError)):
+            self.ask(action="tidy", delete=[], version="v", by_itself=True)
+        save.assert_not_called()
 
     def test_what_it_does_not_understand_does_nothing(self):
         job = self.job("Passed", "passed")

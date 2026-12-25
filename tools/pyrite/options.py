@@ -235,9 +235,9 @@ FIELDS: dict[str, dict[str, Any]] = {field["id"]: field for section in SECTIONS 
 # Named on the Profile tab, under Workspace and backup, so it's in no section here. secondcopy.save() checks it first.
 FIELDS[SECOND_FOLDER] = _field(SECOND_FOLDER, "folder", "Second folder")
 # As is how the applications folder is tidied, which is set beside what a tidy would do.
-FIELDS["tidy.by_itself"] = _field("tidy.by_itself", "switch", "Tidy after each check", default=False)
+FIELDS["tidy.by_itself"] = _field("tidy.by_itself", "switch", "Tidy after each check", default=None)  # None until you say (tidy.settings).
 FIELDS["tidy.delete_after_days"] = _field("tidy.delete_after_days", "number", "Days before a draft is deleted", default=places.DAYS,
-                                          unset=str(places.DAYS), min=1, max=places.MOST_DAYS)
+                                          unset=str(places.DAYS), min=places.DAYS, max=places.MOST_DAYS)
 
 
 def _held(cfg: dict[str, Any], field: dict[str, Any]) -> Any:

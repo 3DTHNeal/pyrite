@@ -200,6 +200,7 @@ profileStep("workspace", {
       const heading = () => h("h3", { class: "profile-sub" }, "Your applications folder");
       const day = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { month: "long", day: "numeric" });
       const open = new Set(); // The lists you opened, kept as the panel is drawn again.
+      let shown = false; // Whether the first list was opened for you, so it stays shut once you shut it.
       let unsaved = null; // Settings changed and not saved, kept the same way.
 
       const show = (found, refused = "") => {
@@ -257,34 +258,44 @@ profileStep("workspace", {
         const mayGo = found.kept.filter((row) => row.may_go && !row.asked);
         const to = (place) => found.moves.filter((row) => row.to === place);
         const going = to(leaving);
+        // The first list of drafts to go is shown whole, and Tidy now under it is your yes to it and, with the box ticked, to
+        // later ones going by themselves.
+        const first = found.by_itself === null && going.length + found.delete.length > 0;
+        if (first && !shown) ["going", "delete"].forEach((key) => open.add(key));
+        shown = first;
         const waiting = (row) => {
           const keep = h("button", { class: "btn small", type: "button", "aria-label": `Keep: ${row.company}, ${row.title}` }, "Keep");
           const now = h("button", { class: "btn small", type: "button", "aria-label": `Delete now: ${row.company}, ${row.title}`, ...waits }, "Delete now");
-          return h("span", { class: "tidy-row" }, h("small", { class: "muted" }, found.delete.includes(row) ? `Its wait ended ${day(row.on)}` : `Can be deleted from ${day(row.on)}`),
+          return h("span", { class: "tidy-row" }, h("small", { class: "muted" }, found.delete.includes(row) ? `Its wait ended ${day(row.on)}` : row.why || `Can be deleted from ${day(row.on)}`),
             act(keep, () => ({ action: "keep", id: row.id })),
             act(now, () => ({ action: "delete", id: row.id }), () => sure([row])));
         };
         const tidy = act(h("button", { class: "btn primary", type: "button", ...waits }, "Tidy now"),
-          () => ({ action: "tidy", delete: found.delete.map((row) => row.id) }), () => !found.delete.length || sure(found.delete));
+          () => ({ action: "tidy", delete: found.delete.map((row) => row.id), version, by_itself: first ? itself.checked : null }), () => !found.delete.length || sure(found.delete));
         const some = found.moves.length + found.delete.length;
-        const days = h("input", { type: "number", min: 1, max: 365, step: 1, value: unsaved?.days ?? found.days, "aria-label": "Days before a draft is deleted" });
-        const itself = h("input", { type: "checkbox", checked: unsaved?.by_itself ?? found.by_itself });
-        const typed = () => ({ by_itself: itself.checked, days: settingsNumber(days) });
-        [days, itself].forEach((field) => field.addEventListener("input", () => { unsaved = { by_itself: itself.checked, days: days.value }; }));
+        const days = h("input", { type: "number", min: 14, max: 365, step: 1, value: unsaved?.days ?? found.days, "aria-label": "Days before a draft is deleted" });
+        const itself = h("input", { type: "checkbox", checked: unsaved?.by_itself ?? found.by_itself ?? first });
+        const byItself = " Tidy by itself after each board check and Claude run";
+        // Until you've said, Save is of the days alone, unless you ticked the box where there's no list to say yes to.
+        const typed = () => ({ by_itself: first ? null : unsaved?.by_itself ?? found.by_itself, days: settingsNumber(days) });
+        days.addEventListener("input", () => { unsaved = { ...unsaved, days: days.value }; });
+        itself.addEventListener("input", () => { unsaved = { ...unsaved, by_itself: itself.checked }; });
         const save = act(h("button", { class: "btn", type: "button" }, "Save"), () => ({ action: "settings", version, ...typed() }));
         fill(panel, heading(),
           h("p", {}, "Only drafts ready to send stay at the top of ", h("code", {}, `${ready}/`), ". Drafts being written or blocked go to ",
             h("code", {}, `${progress}/`), ", and what you sent goes to ", h("code", {}, `${archive}/`),
             ". If you passed on a job or its posting closed and you never applied, its draft waits in ",
-            h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}. The first tidy after that deletes it. ${found.by_itself
-              ? "One runs after each board check and Claude run." : "Nothing is moved or deleted until you press Tidy now."} The job itself stays.`),
+            h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}. The first tidy after that deletes it. The job itself stays.`),
+          found.by_itself === null ? h("p", {}, "What you sent is archived by itself after each board check. No draft is set aside or deleted until you've looked over ",
+            "the first list of them here and pressed Tidy now. After that, with ", h("b", {}, "Tidy by itself"),
+            " ticked, later ones go once their wait is over, and the board check names them.") : null,
           some ? h("p", {}, "Tidying now would do this:") : h("p", { class: "empty" }, "It's tidy. Nothing to move or delete."),
           list("archive", `Archive ${profileCount(to(archive).length, "application")}`, to(archive), why),
           list("progress", `Move ${profileCount(to(progress).length, "unfinished draft")} to in-progress`, to(progress)),
           list("ready", `Move ${profileCount(to(ready).length, "ready draft")} back to the top`, to(ready)),
           list("going", `Set ${profileCount(going.length, "draft")} aside to be deleted, after ${profileCount(found.days, "day")}`, going),
           list("delete", `Delete ${profileCount(found.delete.length, "draft")} whose wait is over`, found.delete, waiting),
-          some ? h("div", { class: "part-actions" }, tidy) : null,
+          some ? h("div", { class: "part-actions" }, first ? h("label", { class: "check" }, itself, byItself) : null, tidy) : null,
           found.busy ? h("p", { class: "muted" }, found.busy) : null,
           error,
           list("waiting", `${profileCount(found.waiting.length, "draft")} waiting to be deleted`, found.waiting, waiting),
@@ -294,7 +305,7 @@ profileStep("workspace", {
             () => window.confirm(`Let ${profileCount(mayGo.length, "draft")} be deleted? They may hold words of yours. The next tidy puts them with the others that wait.`))) : null,
           list("left", `${profileCount(found.left.length, "folder")} left where ${found.left.length === 1 ? "it is" : "they are"}`, found.left, why),
           h("div", { class: "part-actions" },
-            h("label", { class: "check" }, itself, " Tidy by itself after each board check and Claude run"),
+            first ? null : h("label", { class: "check" }, itself, byItself),
             h("label", {}, "Delete after ", days, " days"), save));
         // Once the run ends, the buttons it held come back, unless you're in the middle of something here.
         const again = () => setTimeout(() => {

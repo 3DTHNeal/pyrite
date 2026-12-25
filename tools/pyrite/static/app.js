@@ -4230,7 +4230,7 @@ async function moveWithUndo(job, body) {
     told = true;
     if (!now) return;
     const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
-      : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+      : `${job.company}: ${job.title} is now ${statusName(now)}.${job.draft_deleted_on && ["reopen", "unpass"].includes(body.action) ? ` Its draft was deleted on ${shortDate(job.draft_deleted_on)}, so it needs a new one.` : ""}`;
     toast(said, () => undoMove(job.id));
   };
   try {

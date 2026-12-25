@@ -19,7 +19,8 @@ PLACES = (READY, IN_PROGRESS, ARCHIVE, LEAVING)
 NOT_ONE = {place.rpartition("/")[2] for place in PLACES[1:]} | {"generic"}
 
 
-# How long a draft waits in to-delete, and the most it may be set to.
+# How long a draft waits in to-delete at least, and the most it may be set to. A board check goes on asking a closed job's
+# link for as long (discover.LINK_ASKED_AGAIN_DAYS), so no draft goes while its job may still come back that way.
 DAYS, MOST_DAYS = 14, 365
 
 
@@ -32,8 +33,8 @@ def problems(cfg: dict[str, Any]) -> list[str]:
     if not isinstance(table.get("by_itself", False), bool):
         found.append(f"by_itself under [tidy] is {json.dumps(table['by_itself'], default=str)}, which needs to be true or false, without quotes.")
     days = table.get("delete_after_days", DAYS)
-    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MOST_DAYS:
-        found.append(f"delete_after_days under [tidy] is {json.dumps(days, default=str)}, which needs to be a whole number from 1 to {MOST_DAYS}.")
+    if isinstance(days, bool) or not isinstance(days, int) or not DAYS <= days <= MOST_DAYS:
+        found.append(f"delete_after_days under [tidy] is {json.dumps(days, default=str)}, which needs to be a whole number from {DAYS} to {MOST_DAYS}.")
     return found
 
 
