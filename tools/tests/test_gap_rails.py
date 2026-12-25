@@ -7,7 +7,7 @@ from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, server
+from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, prompts, server
 from test_fact_suggest import DONE, UNDONE
 from test_gap_chat import FACT, SAID, Chat, reply
 from test_gap_sizes import SECTION, Sized
@@ -146,7 +146,7 @@ class Kept(Sized):
         self.assertEqual(forms.outside_comments("A fact -- with dashes", "A fact"), "A fact -- with dashes")
 
     def test_the_drafter_uses_the_line_a_note_names_only_while_its_a_fact(self):
-        text = (Path(gaps.__file__).with_name("tailor.md")).read_text(encoding="utf-8")
+        text = prompts.template("tailor.md")
         self.assertRegex(text, r"\*Closed\*: .*only while it's still a fact")
 
 

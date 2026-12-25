@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, runnotes, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 
@@ -29,7 +29,6 @@ FOLDER = "applications/generic"
 RECORD = "generic.json"
 KIND = "generic"  # as claude_runs records it
 DRAFTS = ("resume.md", "notes.md")
-INSTRUCTIONS = Path(__file__).parent / "generic.md"
 # Three tries at most, each one Claude run, with room for the builds between them.
 TIME_LIMIT_MINUTES = 60
 COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -183,8 +182,7 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
 
 def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[str, Any] | None = None) -> str:
     names = " and ".join(f"`{path}`" for path in files(rel))
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{files}", names).replace("{folder}", rel)
-    text = text.replace("{lean}", _lean_text(lean))  # Last, so nothing in the candidate's own words is filled in.
+    text = prompts.fill("generic.md", files=names, folder=rel, lean=_lean_text(lean))
     text += claude_code.files_section(store.ROOT, rel, DRAFTS)
     # The AI usage review's fact lines, only for a lean towards AI: there's no posting to ask for them.
     towards_ai = lean is not None and leans_to_ai(lean["key"], lean["label"])

@@ -19,7 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code, employer_forms, util
+from . import aiusage, checks, claude_code, employer_forms, prompts, util
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event, sent_copies
@@ -29,7 +29,6 @@ STARTED, DONE, FAILED = "answers_started", "answers_done", "answers_failed"
 STATE_NAMES = {STARTED: "running", DONE: "done", FAILED: "failed"}
 USAGE = "answers"
 ANSWERABLE = ("ready", "needs_fix")
-INSTRUCTIONS = Path(__file__).parent / "answer_questions.md"
 MAX_QUESTIONS = 12
 MAX_QUESTION = 600
 ATTEMPTS = 3
@@ -373,8 +372,8 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
            cfg: dict[str, Any] | None = None) -> str:
     """The instructions, the files, and the questions still to answer, each with what blocked its last answer. The AI
     usage review's fact lines come too when the job asks for AI skills, and never otherwise."""
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{folder}", folder).replace("{leave}", LEAVE)
-    text = text.replace("{wordings}", employer_forms.wordings("[employer]"))  # Its name is the job board's, so it's only in a fence.
+    # The employer's name is the job board's, so it's only in a fence.
+    text = prompts.fill("answer_questions.md", folder=folder, leave=LEAVE, wordings=employer_forms.wordings("[employer]"))
     text += claude_code.files_section(ROOT, folder, ("resume.md", "cover-letter.md", "notes.md"))
     today = date.today()
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
