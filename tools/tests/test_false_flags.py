@@ -6,7 +6,7 @@ import unittest
 
 from support import CFG, LETTER, LETTER_ROLE, SOURCES, assert_linear
 
-from pyrite import checks, gaps
+from pyrite import checks, gaps, prompts
 
 # A record whose only "30 minutes" is the meeting an earlier letter asked for, as a master letter's often is.
 ASKED_BEFORE = SOURCES + "\nI am glad to walk through the test rig and its measurements in a 30-minute call.\n"
@@ -254,8 +254,7 @@ class PayIsNoGap(unittest.TestCase):
     def test_the_tailoring_run_is_told_pay_is_no_gap(self):
         for name in ("tailor.md", "daily_run.md"):
             with self.subTest(name):
-                self.assertRegex((gaps.store.CODE_ROOT / "tools" / "pyrite" / name).read_text(encoding="utf-8"),
-                                 r"[Pp]ay is never a gap")
+                self.assertIn("Pay is never a gap", prompts.template(name))
 
 
 if __name__ == "__main__":

@@ -443,7 +443,7 @@ The rest, in order:
 
 - **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
 - **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF. One that passed, or that you sent, is drawn as it reads, with its headings and bullets, and shown whole. One with something to fix shows the file as written, since what was found names its lines.
-- **Read it? Apply on the employer's site**, under a draft that's ready to send: **Open posting** and the resume and cover letter to upload, as on Overview.
+- **Read it? Apply on the employer's site**, under a draft that's ready to send: what a stretch is missing and the **Before you send** list, then **Open posting** and the resume and cover letter to upload, all as on Overview.
 - **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)). It's folded until you've pasted one.
 - **Interview prep**, once a brief is written: the brief, folded under a line that says when it was written, with what the assay asks you to look at and **Open the file**. One you asked for here shows unfolded, where the run's note was.
 - **Fit and interview notes**, folded: the job's `notes.md` as tailoring wrote it, with its headings, lists, tables and links drawn as such.

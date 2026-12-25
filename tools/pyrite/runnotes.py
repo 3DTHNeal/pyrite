@@ -68,8 +68,18 @@ def for_prompt(text: str) -> str:
 
 def emphasis(text: str) -> dict[str, Any]:
     """The Emphasis by track bullet or heading in run-notes.md: its line, where the lines under it end, how they
-    start, and each track's line and text by name."""
+    start, and each track's line and whole text by name, with its bullet as factsdoc reads one."""
     doc = factsdoc.Doc(text)
+    items: dict[str, factsdoc.Item] = {}
+
+    def track(line: re.Match[str], at: int, end: int) -> tuple[int, str]:
+        """A track's line, and what it says over every line it's wrapped onto."""
+        item = doc.item_at(at, end)
+        whole = LINE.fullmatch(f"- {item.text}") if item else None
+        if item and whole:
+            items.setdefault(line["name"].strip(), item)
+        return at, (whole or line)["text"].strip()
+
     for index in range(len(doc.lines)):
         match = BULLET.match(doc.bare(index))
         if not match:
@@ -77,14 +87,15 @@ def emphasis(text: str) -> dict[str, Any]:
         tracks: dict[str, tuple[int, str]] = {}
         lead = ""
         end = index + 1
-        while end < len(doc.lines) and doc.bare(end).strip() and \
-                len(doc.bare(end)) - len(doc.bare(end).lstrip()) > len(match["indent"]):
+        stop = next((at for at in range(end, len(doc.lines)) if not doc.bare(at).strip() or _indent(doc.bare(at)) <= len(match["indent"])),
+                    len(doc.lines))
+        while end < stop:
             line = LINE.fullmatch(doc.bare(end))
             if line:
-                tracks.setdefault(line["name"].strip(), (end, line["text"].strip()))
+                tracks.setdefault(line["name"].strip(), track(line, end, stop))
                 lead = lead or line["lead"]
             end += 1
-        return {"line": index, "end": end, "lead": lead or f"{match['indent']}  - ", "tracks": tracks}
+        return {"line": index, "end": end, "lead": lead or f"{match['indent']}  - ", "tracks": tracks, "items": items}
     for index in range(len(doc.lines)):
         heading = HEADING.fullmatch(doc.bare(index))
         if not heading:
@@ -96,12 +107,13 @@ def emphasis(text: str) -> dict[str, Any]:
                 break
             line = LINE.fullmatch(doc.bare(at))
             if line:
-                tracks.setdefault(line["name"].strip(), (at, line["text"].strip()))
-                lead, end = lead or line["lead"], at + 1
+                tracks.setdefault(line["name"].strip(), track(line, at, len(doc.lines)))
+                item = items.get(line["name"].strip())
+                lead, end = lead or line["lead"], max(at + 1, item.end if item and item.line == at else 0)
             elif end == at > index + 1 and doc.bare(at).strip() and _indent(doc.bare(at)) > _indent(lead):
                 end = at + 1  # The rest of the line above, wrapped, or a list under it.
-        return {"line": index, "end": end, "lead": lead or "- ", "tracks": tracks}
-    return {"line": None, "end": len(doc.lines), "lead": "  - ", "tracks": {}}
+        return {"line": index, "end": end, "lead": lead or "- ", "tracks": tracks, "items": items}
+    return {"line": None, "end": len(doc.lines), "lead": "  - ", "tracks": {}, "items": {}}
 
 
 def emphasis_tracks(text: str) -> list[tuple[str, str]]:

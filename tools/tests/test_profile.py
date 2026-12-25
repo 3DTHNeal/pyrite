@@ -227,7 +227,7 @@ class FactsDoc(unittest.TestCase):
         doc = factsdoc.Doc(FACTS)
         items = doc.items(doc.section("data platform"))
         self.assertEqual([(i.level, i.text) for i in items],
-                         [(0, "Cut nightly batch time from 6 hours to 2 hours"), (0, "Moved 40 pipelines to Airflow"),
+                         [(0, "Cut nightly batch time from 6 hours to 2 hours on the shared cluster"), (0, "Moved 40 pipelines to Airflow"),
                           (1, "including the billing ones")])
         doc.remove_item(items[0])
         self.assertNotIn("on the shared cluster", doc.render())
@@ -267,7 +267,7 @@ class FactsDoc(unittest.TestCase):
         self.assertEqual(doc.bare(line), "- Hired 3 engineers")
         doc.set_item(doc.items(doc.section("data platform"))[0], "Cut nightly batch time from 6 hours to 90 minutes")
         new = doc.render()
-        self.assertIn("- Cut nightly batch time from 6 hours to 90 minutes\r\n  on the shared cluster\r\n", new)
+        self.assertIn("- Cut nightly batch time from 6 hours to 90 minutes\r\n- Moved 40 pipelines to Airflow\r\n", new)
         self.assertIn("  - including the billing ones\r\n- Hired 3 engineers\r\n\r\n## Do not use", new)
         self.assertNotIn("\n", new.replace("\r\n", ""))
 

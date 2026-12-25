@@ -235,9 +235,10 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
                     raise ValueError("A line in the Timeline has moved since the page read it. Reload and try again.")
                 seen.add(line)
                 if (label, text) != (old_line.label, old_line.text):
-                    bold = factsdoc.BOLD.search(doc.bare(line))
+                    whole = items[line].text
+                    bold = factsdoc.BOLD.search(whole)
                     assert bold is not None  # A labeled line is one that starts with a bold label.
-                    plan.set(line, f"{doc.bare(line)[:bold.start()]}**{label}:** {text}")
+                    plan.change(doc.said(items[line], f"{whole[:bold.start()]}**{label}:** {text}"))
                     count += 1
             else:
                 at = labeled_end if labeled_end is not None else last_employer_end if last_employer_end is not None else end_of_section

@@ -21,7 +21,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, runnotes, store
+from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, prompts, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, ProfileChanged
 
@@ -29,7 +29,6 @@ FOLDER = "applications/generic"
 RECORD = "generic.json"
 KIND = "generic"  # as claude_runs records it
 DRAFTS = ("resume.md", "notes.md")
-INSTRUCTIONS = Path(__file__).parent / "generic.md"
 # Three tries at most, each one Claude run, with room for the builds between them.
 TIME_LIMIT_MINUTES = 60
 COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -63,11 +62,6 @@ def _key(prefix: str, label: str, taken: set[str]) -> str:
     return key
 
 
-def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
-    """The facts under a section, without their ids."""
-    return [text for item in doc.items(section) if (text := factsdoc.split_id(item.text)[0].strip())]
-
-
 def leanings() -> list[dict[str, Any]]:
     """What a generic resume can lean towards, from the candidate's own record, in the order it's written there: each
     section of facts that holds a fact, then each track under Emphasis by track. Each has a key, which stays the same
@@ -75,14 +69,11 @@ def leanings() -> list[dict[str, Any]]:
     their ids, or the track's guidance."""
     found: list[dict[str, Any]] = []
     taken: set[str] = set()
-    doc = factsdoc.Doc(factsdoc.approved(_read("profile/facts.md")))
-    for section in doc.sections():
-        if section.kind != "facts":
-            continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
-        lines = _facts_in(doc, section)
+    # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
+    for title, items in factsdoc.Doc(_read("profile/facts.md")).themes():
+        lines = [text for item in items if (text := factsdoc.split_id(item.text)[0].strip())]
         if lines:
-            found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
-                          "lines": lines})
+            found.append({"key": _key("facts", title, taken), "label": title, "source": "facts", "lines": lines})
     for name, text in runnotes.emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
     review = aiusage.fact_lines(root=store.ROOT)
@@ -191,8 +182,7 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
 
 def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[str, Any] | None = None) -> str:
     names = " and ".join(f"`{path}`" for path in files(rel))
-    text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{files}", names).replace("{folder}", rel)
-    text = text.replace("{lean}", _lean_text(lean))  # Last, so nothing in the candidate's own words is filled in.
+    text = prompts.fill("generic.md", files=names, folder=rel, lean=_lean_text(lean))
     text += claude_code.files_section(store.ROOT, rel, DRAFTS)
     # The AI usage review's fact lines, only for a lean towards AI: there's no posting to ask for them.
     towards_ai = lean is not None and leans_to_ai(lean["key"], lean["label"])

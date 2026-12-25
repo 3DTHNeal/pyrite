@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 import support
 from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun, OnThePage
 
-from pyrite import checks, claude_code, cli, daily, drafthold, drafts, pipeline, refresh, server, store, tasks
+from pyrite import checks, claude_code, cli, daily, drafthold, drafts, pipeline, prompts, refresh, server, store, tasks
 
 
 class EditDraft(ClaudeRun):
@@ -289,7 +289,7 @@ class RefreshKinds(ClaudeRun):
         self.assertNotIn(". .", detail)
 
     def test_the_tool_sentences_draft_again_drops_are_in_tailor_md(self):
-        text = (refresh.HERE / "tailor.md").read_text(encoding="utf-8")
+        text = prompts.template("tailor.md")
         for sentence in refresh.TOOL_SENTENCES:
             self.assertIn(sentence, text)
 

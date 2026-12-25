@@ -4800,15 +4800,19 @@ function applyRow(job, href, rest = true) {
 }
 
 // Where Documents ends a draft to send: what To do's Send asks for once it's read (#728), with Overview's buttons. All are
-// plain, so I applied stays the one gold button.
+// plain, so I applied stays the one gold button. What a stretch lacks and the list to go through come first, since most
+// sends never open Overview (#773).
 function sendBlock(job, href) {
   const text = job.draft_text || {};
   if (job.status !== "ready" || job.refreshing || job.posting_closed_at || (job.changed_since_check || []).length
     || !(text.resume || text.letter) || (editingDrafts.has(job.id) && job.can_edit)) return null;
   const buttons = applyRow(job, href, false);
-  if (!buttons.querySelector("a")) return null;
-  return h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
-    h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
+  const advice = job.stretch_advice;
+  return h("div", { class: "stack" },
+    advice && (advice.gap || advice.unsupported.length) ? h("div", { class: "stretch-advice" }, stretchGap(advice)) : null,
+    beforeSendBlock(job),
+    buttons.querySelector("a") ? h("div", { class: "send-it" }, h("h3", {}, "Read it? Apply on the employer's site"), buttons,
+      h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything.")) : null);
 }
 
 // The folds you've opened or shut, by job, or whatever else they're about, and name, so the page drawn again has them as
@@ -4867,20 +4871,26 @@ function rankBlock(job) {
 const HELD_SAID = { gap: "about the gap", worth: "about whether it's worth the try" };
 const heldSaid = (held) => (held || []).map((name) => HELD_SAID[name]).filter(Boolean).join(" and ") || "about the gap";
 
+const quotedFact = (line) => `“${line}”`;
+
 function stretchBlock(job) {
   const advice = job.stretch_advice;
   if (!advice) return null;
-  const quote = (line) => `“${line}”`;
-  return h("div", { class: "stretch-advice" }, h("h3", {}, "What this stretch is missing"),
-    advice.gap ? h("p", {}, advice.gap) : null,
-    advice.unsupported.length ? h("p", {}, h("strong", {}, "Your fact bank lists it as unsupported"),
-      `: ${advice.unsupported.map(quote).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null,
+  return h("div", { class: "stretch-advice" }, stretchGap(advice),
     advice.lead_with.length ? h("div", {}, h("p", {}, h("strong", {}, "Lines of your fact bank to lead with"), ", word for word:"),
-      h("ul", {}, advice.lead_with.map((line) => h("li", {}, quote(line))))) : null,
+      h("ul", {}, advice.lead_with.map((line) => h("li", {}, quotedFact(line))))) : null,
     advice.worth && NOT_SENT.includes(job.status) ? h("p", {}, h("strong", {}, "Worth the try?"), ` ${advice.worth}`) : null,
     h("p", { class: "muted" }, "From Claude's judging run. The quoted lines are in your fact bank as written, and anything "
       + "Claude wrote here passed the same fact checks as a draft." + (advice.held_back
       ? ` What it wrote ${heldSaid(advice.held)} didn't pass them, so it isn't shown.` : "")));
+}
+
+// What a stretch lacks and what not to claim, on Overview and where Documents ends (#773).
+function stretchGap(advice) {
+  return [h("h3", {}, "What this stretch is missing"),
+    advice.gap ? h("p", {}, advice.gap) : null,
+    advice.unsupported.length ? h("p", {}, h("strong", {}, "Your fact bank lists it as unsupported"),
+      `: ${advice.unsupported.map(quotedFact).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null];
 }
 
 function beforeSendBlock(job) {

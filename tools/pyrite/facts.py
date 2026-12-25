@@ -65,6 +65,8 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
         current = _read(key)
         if body.get("version") != _version(current):
             raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Profile tab to see the latest.")
+        if text.replace("\r\n", "\n") == current.replace("\r\n", "\n"):
+            return view()  # As it was, so its line endings and its last line stay as they are too.
         eol = "\r\n" if "\r\n" in current else "\n"
         text = (text.replace("\r\n", "\n").rstrip("\n") + "\n").replace("\n", eol)
         path = _path(key)
