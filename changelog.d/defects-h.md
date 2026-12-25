@@ -5,7 +5,7 @@
 
 ### Fixed
 
-- **Tailor this one first** puts the latest job you press it on first, ahead of earlier picks, and keyboard focus stays with that job as it moves (#741).
+- **Tailor this one first** puts the latest job you press it on first, ahead of earlier picks, which have the button again, and keyboard focus stays with that job as it moves (#741).
 - **Closed** can be filtered by **Rejected, but encouraged**, and a company named only in symbols is listed under All on Companies (#742).
 - Two openings in Being tailored with the same company, title and place each say when they were posted. To do no longer says a new listing was never reposted. The marks on a picked row can be read, in light and dark (#884).
 - When the dashboard's key is no longer accepted, the page clears every job from the screen and from the browser's storage. Words you hadn't saved stay on the page to copy. What the browser keeps belongs to one workspace, so another's is never shown for a moment (#825).
