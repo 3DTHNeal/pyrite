@@ -4,6 +4,7 @@ data/pyrite.db is everything Pyrite tracks: each job, what happened to it, and t
 check. The profile files can be written again and the documents built again, but the database can't. So the Profile
 tab's Workspace and backup section shows where it is and how it's kept, and can copy it into data/backups.
 """
+import json
 import os
 import re
 import shutil
@@ -43,6 +44,8 @@ WAIT = 30
 # Why the pan's latest daily copy failed, kept until a copy is made, since a pan never fails for it. Beside the
 # database rather than among the copies.
 DAILY_FAILED = Path("data") / "daily-backup-failed.txt"
+# The warnings you allowed (allowed.py), each for a job by its number.
+ALLOWED = Path("data") / "allowed-findings.json"
 
 
 def _folder(root: Path) -> Path:
@@ -345,6 +348,38 @@ def _keep_too(database: Path, aside: Path) -> None:
         os.link(database, aside)
 
 
+def _highest(root: Path) -> int:
+    """The highest number any job here has or had, by the database as it is and the warnings you allowed, which outlast it.
+    Of a database that's gone or damaged, whatever can still be read counts. One that's busy raises, as elsewhere."""
+    asked = ("SELECT MAX(id) FROM jobs", f"SELECT CAST(value AS INTEGER) FROM meta WHERE key = '{store.REMOVED_HIGH}'")
+    numbers: list[Any] = []
+    for sql in asked:
+        try:
+            with closing(sqlite3.connect(f"{(root / 'data' / 'pyrite.db').resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
+                numbers += [row[0] for row in conn.execute(sql)]
+        except sqlite3.Error as err:
+            if _busy(err):
+                raise
+    with suppress(OSError, ValueError):
+        found = json.loads((root / ALLOWED).read_text(encoding="utf-8-sig"))
+        rows = found.get("allowed") if isinstance(found, dict) else None
+        numbers += [row.get("job") for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+    # Past 2**53 is no job's number, but a file or a page that's damaged, and the page couldn't hold it.
+    return max((number for number in numbers if type(number) is int and 0 < number < 2 ** 53), default=0)
+
+
+def _never_reused(chosen: sqlite3.Connection, highest: int) -> None:
+    """Give the chosen copy, in memory, the highest number a job had, so the next job added gets one that's never been used:
+    a warning you allowed, a calendar file or a link may still name the old one (#806)."""
+    if highest <= (chosen.execute("SELECT MAX(id) FROM jobs").fetchone()[0] or 0):
+        return
+    chosen.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")  # As store.SCHEMA has it.
+    had = chosen.execute("SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?", (store.REMOVED_HIGH,)).fetchone()
+    if not had or highest > (had[0] or 0):
+        store.set_meta(chosen, store.REMOVED_HIGH, str(highest))
+    chosen.commit()
+
+
 def restore(root: Path, name: str) -> dict[str, Any]:
     """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first, or
     None where there was none that opens, "set_aside": where a database that wouldn't open went, or ""}.
@@ -381,6 +416,7 @@ def restore(root: Path, name: str) -> dict[str, Any]:
         drafthold.forget(chosen, drafthold.CHECK)
         tasks.end_all(chosen)  # So does one made while a run went, as the one before a board check's rescore is.
         if not database.is_file() or not _is_pyrite_database(database):
+            _never_reused(chosen, _highest(root))
             return {"restored": name, "saved_first": None, "set_aside": _swap_in(database, chosen)}
         with closing(store.connect(database, newer_ok=True)) as conn, tasks.recheck_aside(conn):  # Newer, as in _put_back.
             return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
@@ -440,6 +476,8 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
         # The first page is written, and not yet seen by anything else, so the database is held from here. A Pyrite
         # database has more than one page, so this is always before the last.
         going_now()
+        if _highest(root) > highest:
+            raise ValueError("A job was added just as the copy was being put back, so nothing was put back. Try again.")
         saved.update(make(root, "auto", spare=name))
 
     if not wal:
@@ -449,6 +487,8 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
             counted.append(_change_counter(database))
             saved.update(make(root, "auto", spare=name))
             going_now()
+    highest = _highest(root)
+    _never_reused(chosen, highest)
     try:
         with closing(sqlite3.connect(database, timeout=WAIT)) as target:
             chosen.backup(target, pages=1, progress=held)

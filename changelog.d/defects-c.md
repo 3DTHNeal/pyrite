@@ -6,3 +6,4 @@
 
 - The day's backup is still made after a copy was dated ahead by a clock that was wrong, and Pyrite's own health names that copy. Moving to a time zone further west, or the clock going back in autumn, no longer makes an older backup look like the newest, and the copy you just made is always the one that goes to your second folder.
 - With the clock behind, **Back up now** no longer deletes the copy it has just made.
+- After **Put back**, a posting you add never gets the number of a job that was added since that backup, so it can't inherit the warnings you allowed on that job.

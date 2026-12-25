@@ -20,7 +20,7 @@ from pathlib import Path
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 from support import called_soon
 
-from pyrite import backup, cli, discover, drafthold, health, launch, notices, profile, refresh, server, store, tasks
+from pyrite import allowed, backup, cli, discover, drafthold, health, launch, notices, profile, refresh, secondcopy, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -855,6 +855,98 @@ class ByTheClock(Workspace):
                 backup.make(self.root, "daily")
         since = [backup.make(self.root, "daily")["name"] for _ in range(backup.KEEP_DAILY)]
         self.assertEqual(self.names(), since[::-1])
+
+
+class ANumberIsNeverReused(Workspace):
+    """Put back takes the highest job number back with it, so the copy is given it first: what names a job outside the
+    database, such as a warning you allowed, would hold for the next job to get its number (#806)."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = backup.make(self.root)["name"]
+        self.was = (self.root / backup.FOLDER / self.old).read_bytes()
+
+    def next_one(self):
+        """The number a posting added now gets."""
+        ts = store.now()
+        with closing(store.connect()) as conn:
+            row = conn.execute("INSERT INTO jobs (id, source_key, source_id, company, title, first_seen, last_seen, status, status_changed_at) "
+                               f"VALUES ({store.NEW_JOB_ID}, 'manual', ?, 'Quillmesh', 'Engineer', ?, ?, 'new', ?)", (os.urandom(4).hex(), ts, ts, ts))
+            conn.commit()
+            return row.lastrowid
+
+    def put_back(self):
+        backup.restore(self.root, self.old)
+        self.assertEqual((self.root / backup.FOLDER / self.old).read_bytes(), self.was)  # The backup is as it was.
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_a_posting_added_after_doesnt_get_a_lost_jobs_allowed_warning(self):
+        lost = self.next_one()
+        allowed.allow(lost, "It runs long.", "fine for this one")
+        self.put_back()
+        new = self.next_one()
+        self.assertGreater(new, lost)
+        self.assertEqual(allowed.sort_out({"warnings": ["It runs long."]}, new)["warnings"], ["It runs long."])
+
+    def test_nor_the_number_of_one_removed_before_the_put_back(self):
+        lost = [self.next_one() for _ in range(3)][-1]
+        with closing(store.connect()) as conn:
+            store.forget_job(conn, lost)
+            conn.commit()
+        self.put_back()
+        self.assertGreater(self.next_one(), lost)
+        self.put_back()  # Nor after a second one.
+        self.assertGreater(self.next_one(), lost + 1)
+
+    def test_where_the_database_is_damaged_or_gone(self):
+        def gone(lost):
+            allowed.allow(lost, "It runs long.", "fine for this one")
+            self.db.unlink()
+
+        def unreadable(lost):
+            allowed.allow(lost, "It runs long.", "fine for this one")
+            self.db.write_bytes(b"not a database at all" * 400)
+
+        def damaged(lost):  # Its jobs can still be read, so no file has to say.
+            damage(self.db)
+        for harm in (gone, unreadable, damaged):
+            with self.subTest(harm.__name__):
+                lost = [self.next_one() for _ in range(3)][-1]
+                harm(lost)
+                self.put_back()
+                self.assertGreater(self.next_one(), lost)
+
+    def test_for_a_copy_thats_only_in_the_second_folder(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as drive:
+            cfg = {"backup": {"second_folder": drive}}
+            secondcopy.send(self.root, cfg)
+            (self.root / backup.FOLDER / self.old).unlink()
+            lost = self.next_one()
+            secondcopy.fetch(self.root, cfg, self.old)
+            self.put_back()
+            self.assertGreater(self.next_one(), lost)
+
+    def test_a_job_added_as_the_copy_goes_in_stops_it(self):
+        """Between the look at the numbers and the write. Nothing is put back, and the job stays."""
+        real, late = backup._highest, []
+
+        def highest(root):
+            found = real(root)
+            if not late:
+                late.append(None)
+                late.append(self.next_one())
+            return found
+        with mock.patch.object(backup, "_highest", highest), self.assertRaisesRegex(ValueError, "nothing was put back. Try again"):
+            backup.restore(self.root, self.old)
+        self.assertEqual(len(self.ids()), 2)
+
+    def test_a_file_of_allowed_warnings_that_says_nothing_usable_stops_nothing(self):
+        path = self.root / "data" / "allowed-findings.json"
+        for text in ("not json", "[]", '{"allowed": 3}', '{"allowed": [3, {"job": "x"}, {"job": true}, {"job": 1e400}, {"job": 99999999999999999999}]}'):
+            with self.subTest(text):
+                path.write_text(text, encoding="utf-8")
+                self.put_back()
+        self.assertEqual(self.next_one(), 2)
 
 
 class Commands(Workspace):
