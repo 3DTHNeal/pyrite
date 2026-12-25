@@ -7844,7 +7844,8 @@ LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEG
 #   clause ("At NB Robotics I was"), though not a year alone, which could be part of the name; a dash or bar and a
 #   year; a word starting a phrase about the job before a word in lowercase, a count or a clause ("at NB Robotics since
 #   2016"); a word saying what was done there ("at NB Robotics leading a team"); or "as" before anything ("I joined NB
-#   Robotics as Principal Firmware Engineer").
+#   Robotics as Principal Firmware Engineer");
+# - "and", "then" or "later" before a word in lowercase that goes on with the sentence (_GOES_ON, #899).
 # The pattern is read in the line itself, never in a name already cut from it, so what follows is always seen.
 _LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
 # Words that could go on a name, or open a phrase that renames it: other countries' legal forms ("NB Robotics, s.a.
@@ -7852,7 +7853,7 @@ _LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in 
 # words joining names.
 _COMPANY_WORDS = (r"s\.?a|s\.?a\.?s|s\.?l|s\.?r\.?l|s\.?p\.?a|s\.?a\.?r\.?l|b\.?v|n\.?v|pty|pte|pvt|oy|oyj|ab|kk|k\.k|lp|l\.p"
                   r"|ltda|kg|ug|se|sdn|bhd|gk|private|public|holdings?|group|partners|associates|sons|brothers|bros|labs?")
-_ENTITY_WORDS = (rf"{_COMPANY_WORDS}|ai|io|tech|technolog(?:y|ies)|systems|solutions|international|global|worldwide|europe|uk|us|usa"
+_ENTITY_WORDS = (rf"{_COMPANY_WORDS}|spin-?offs?|ai|io|tech|technolog(?:y|ies)|systems|solutions|international|global|worldwide|europe|uk|us|usa"
                  r"|division|subsidiary|spinout|spin|affiliate|parent|unit|branch|part|formerly|now|later|then|the|a|an"
                  r"|its|their|de|del|du|la|le|los|van|von|und|et|y|and|or|of|plus|&")
 _ON_A_NAME = rf"(?i:{_LEGAL_WORDS}|{_ENTITY_WORDS})(?!\w)"
@@ -7884,7 +7885,14 @@ _DOING = (rf"(?:(?!(?:{_TRADES})[ ,])[a-z]{{0,20}}?[aeiouy][a-z]{{0,20}}ing"
           rf"|(?:{_TRADES})[ ](?:(?:the|an?)[ ][a-z]|(?!{_ON_A_NAME}|{_NAME_CLOSES}|(?:{_ABOUT_THE_JOB}|as|by|full|part|services?|firm|agency|arm"
           r"|business|studios?|works|industries|enterprises?|house|shop|practice|boutique|outfit|startup|corporate"
           r"|abroad|overseas|offshore|onshore|onsite|today|alone|there|here|nationwide|[a-z]+ly)(?!\w))[a-z]+(?![\w'’-])))")
-_SAME_NAME = (rf"(?=[ ]*$"
+# Or the sentence goes on at a comma, or at "and", "then" or "later", to a word in lowercase: "at NB Robotics, and wrote
+# firmware", "at NB Robotics, then firmware", "at NB Robotics and later firmware" (#899). After "and" alone it has to say
+# what was done or go on past one word, since "NB Robotics and controls" may be all a name.
+_THEN_WORD = rf"(?!(?:{_TRADES})(?!\w)|{_ON_A_NAME}|{_NAME_CLOSES})"
+_GOES_ON = (rf"(?:,?[ ](?:and[ ])?(?:then|later)[ ](?:a[ ][a-z]|{_THEN_WORD}[a-z])"
+            rf"|,?[ ]and[ ]{_THEN_WORD}(?:[a-z]+(?:ed|ote|uilt|an)(?!\w)|[a-z]+[ ]+(?!{_ON_A_NAME})[a-z])"
+            r"|,[ ]from[ ]\w)")
+_SAME_NAME = (rf"(?=[ ]*$|{_GOES_ON}"
               rf"|[.!?](?:[ ]*$|[ ]+(?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[A-Z][a-z]+[ ]+[a-z]))"
               rf"|[,;:][ ](?:{_CLAUSE_AFTER}|{_DOING}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
               rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
