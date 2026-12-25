@@ -129,7 +129,7 @@ class Line(NearBase):
 class ToMoveFor(NearBase):
     """Jobs outside your area: a deadline moves one past others like it, not past a local one, and a few of the best are
     judged each day (#848)."""
-    SOON = f"Applications close {{day}}. Firmware."
+    SOON = "Applications close {day}. Firmware."
 
     def far(self, name, soon=False, **more):
         close = {"description": self.SOON.format(day=(date.today() + timedelta(days=2)).isoformat())} if soon else {}

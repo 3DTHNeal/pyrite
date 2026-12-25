@@ -593,9 +593,8 @@ class Forwarded(InboxBase):
         for writer, kind, shows in ((COLLEAGUE, "response", "Happy to meet Jordan"), ("Jordan <me@example.test>", "", "sorry for the wait"),
                                     ("Jordan <me@contoso.com>", "", "sorry for the wait")):
             with self.subTest(writer=writer):
-                self.conn.execute("DELETE FROM jobs")
-                self.conn.execute("DELETE FROM reply_mail")
-                self.conn.execute("DELETE FROM events")
+                for table in ("reply_mail", "events", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
                 self.creds.write_text(f"IMAP_USER={'me@contoso.com' if 'me@contoso' in writer else 'me@example.test'}\nIMAP_PASSWORD=abcd efgh ijkl mnop\n",
                                       encoding="utf-8")
                 self.applied()
