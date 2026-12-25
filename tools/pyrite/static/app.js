@@ -6072,14 +6072,18 @@ function whoBlock(job) {
     who.reports_to ? h("span", { class: "muted" }, ` · the posting says it reports to: ${who.reports_to}`) : null),
     h("div", { class: "outlook-head" }, look, h("span", { class: "muted" }, line)), error,
     found.length ? [
-      h("ul", { class: "who-found" }, found.map((person) => h("li", {},
+      h("ul", { class: "who-found" }, found.map((person, i) => h("li", {},
         h("div", {}, h("strong", {}, person.name), `, ${person.title}`),
         h("p", { class: "muted" }, `${person.fits}. ${person.why}`.trim()),
         person.caveats.map((words) => h("p", { class: "who-caveat" }, words)),
         h("ul", { class: "who-pages" }, person.sources.map(page)),
-        person.picked ? h("span", { class: "muted" }, "On this job, under People.")
+        person.picked ? h("span", { class: "muted", id: `who-picked-${i}`, tabindex: "-1" }, "On this job, under People.")
           : h("button", { class: "btn small", type: "button", "aria-label": `Write to ${person.name}`,
-            onclick: () => tryAct(job.id, { action: "write_to", name: person.name }, "Couldn't add them") }, "Write to them")))),
+            onclick: async () => {
+              // To where the button was, never the next person's, which a second Enter would pick instead.
+              focusOnOpen = { id: job.id, selector: `#who-picked-${i}`, stay: true };
+              if (!await tryAct(job.id, { action: "write_to", name: person.name }, "Couldn't add them")) focusOnOpen = null;
+            } }, "Write to them")))),
       h("p", { class: "info-note" }, "None of them is confirmed as the hiring manager. Pyrite kept only names and titles it saw on these pages, so open the page before you write. "
         + "Write to them puts one on the job as its likely hiring manager, and the note then asks to be pointed on if it isn't their team."),
     ] : report && !running ? h("p", { class: "info-note" }, "Couldn't tell who's hiring for this job from public pages. A search below may do better, or write to a recruiter there.") : null,

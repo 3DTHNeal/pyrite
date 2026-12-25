@@ -18,14 +18,12 @@ writes (outreach.py) then greets them, and asks to be pointed to the right perso
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
 from datetime import date
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, unquote, unquote_plus, urlsplit
 
-from . import claude_code, culture, interviews, manages, outlook, research
+from . import claude_code, culture, interviews, manages, outlook, pairing, research
 from .claude_code import ClaudeFailed, find_claude
 from .inbox import LEGAL_SUFFIX
 from .store import IS_EXAMPLE, ROOT, get_job, now
@@ -86,9 +84,10 @@ _JOB = r"(?:role|position|job|opportunity|post|hire|incumbent|candidate)"
 _STARTS = r"(?:^[^\w\n]{0,6}|(?<=[.!?:]\s))"
 _CUES = (
     # A label, whose title may be on the next line: "Reports to: Head of Platform", "This role reports to:".
-    re.compile(rf"^[^\w\n]{{0,6}}(?:(?:this\s+|the\s+)?{_JOB}\s+)?report(?:s|ing)?[ \t]+to[ \t*_]*:[ \t*_]*\n?", re.I | re.M),
+    re.compile(rf"^[^\w\n]{{0,6}}(?:(?:this\s+|the\s+)?{_JOB}\s+)?report(?:s|ing)?[ \t]+to[ \t*_]*(?::[ \t*_]*\n?|[-–—][ \t]|\n)", re.I | re.M),
     # The job, or you, doing the reporting. "Write reports to the VP" and "who report to you" are neither.
     re.compile(rf"\b(?:{_JOB}|you|you['’]ll|you\s+will)\s+(?:will\s+)?(?:reports?|be\s+reporting){_HOW}", re.I),
+    re.compile(rf"\bthis\b[^.!?,\n]{{0,60}}\b{_JOB}\s+(?:is\s+)?reporting{_HOW}", re.I),
     re.compile(r"\bto\s+report\s+directly\s+(?:in)?to\b", re.I),
     # Opening a sentence: "Reporting to the CEO, you will", "Reports to the Director of Controls."
     re.compile(rf"{_STARTS}(?:Reporting|Reports){_HOW}", re.M),
@@ -97,26 +96,38 @@ _CUES = (
 # another subject counts only when it's this job by its title, "The Firmware Engineer reports to", not "Your manager will".
 _AFTER_A_COMMA = re.compile(rf",\s+reporting{_HOW}", re.I)
 _ABOUT_THE_JOB = re.compile(rf"\b(?:you['’]ll|you\s+will|{_JOB})\b", re.I)
+_WITH_OTHERS = re.compile(r"\bwith\s+(?:[\w-]+\s+){0,3}[\w-]+s$", re.I)  # "You'll work with analysts, reporting to": they do.
 _BY_TITLE = re.compile(rf"\b([A-Z][\w/&-]*)\s+([A-Z][\w/&-]*)\s+(?:will\s+report|reports){_HOW}")
 _HAS_A_TITLE = re.compile(r"\b(?:director|manager|mgr|[sea]?vp|president|head|chief|c[a-z]o|leader|lead|founder|supervisor|partner|superintendent)\b",
                           re.I)
 # A boss with nothing but one of these is no title to look for: "your manager", "the hiring manager".
-_NO_ONE_NAMED = frozenset({"manager", "supervisor", "hiring", "direct", "line", "lead", "leader", "team", "immediate", "partner", "assigned"})
+_NO_ONE_NAMED = frozenset({"manager", "supervisor", "hiring", "direct", "line", "lead", "leader", "team", "immediate", "partner", "assigned", "tbd"})
 _SMALL = frozenset({"of", "and", "the", "&"})
 _TITLE_STOPS = frozenset({"in", "at", "with", "who", "which", "that", "this", "these", "you", "your", "we", "our", "as", "within", "based", "while",
                           "to", "will", "is", "are", "for", "or", "from", "by", "their", "it", "during", "located", "any", "responsible", "immediately"})
 _AFTER_COMMA = _TITLE_STOPS | {"the", "and", "a", "an", "working"}
+# What follows the person a duty is done for: "report to the Shift Supervisor any incident".
+_A_DUTY = frozenset({"on", "any", "upon", "weekly", "daily", "monthly"})
 MOST_WORDS = 8
 
 
+def _without_a_name(words: list[str]) -> str:
+    """The title without the name a posting may give after it, "Director of Firmware, Alex Reed", which isn't looked for. A
+    comma after a level alone is part of the title: "VP, Product Management"."""
+    head, _, rest = " ".join(words).partition(", ")
+    levels_only = all(re.fullmatch(_LEVELS, word, re.I) for word in head.split())
+    named = re.fullmatch(r"(?:[A-Z][\w'’-]+ ){1,2}[A-Z][\w'’-]+", rest)
+    return head if named and not levels_only and not _HAS_A_TITLE.search(rest) else " ".join(words)
+
+
 def _title_at(text: str) -> str:
-    """The title that starts here: its words up to the end of the sentence, or what comes after it. None when "on" comes
-    after it, since reporting to the director on spending is one of the job's duties, or when it runs on as no title does."""
+    """The title that starts here: its words up to the end of the sentence, or what comes after it. None when what
+    comes after it makes it a duty, as reporting to the director on spending is, or when it runs on as no title does."""
     words: list[str] = []
     line = text.lstrip(" \t").partition("\n")[0]
     for word in re.sub(r"^(?:(?:the|our|an?|your)\s+)?(?:team['’]s\s+)?\[?", "", line, flags=re.I).split()[:MOST_WORDS + 1]:
         bare = word.rstrip(",;:.!?)]*_")
-        if bare.lower() == "on":
+        if bare.lower() in _A_DUTY:
             return ""
         stops = _AFTER_COMMA if words and words[-1].endswith(",") else _TITLE_STOPS
         if not re.fullmatch(r"&|[^\W\d_][\w&'’+-]*(?:/[\w&'’+-]+)?", bare) or bare.lower() in stops:
@@ -132,7 +143,7 @@ def _title_at(text: str) -> str:
         return ""
     while words and words[-1].rstrip(",").lower() in _SMALL:
         words.pop()
-    title = " ".join(words).rstrip(",")
+    title = re.sub(r"['’]s$", "", _without_a_name(words).rstrip(","))
     named = any(word.rstrip(",").lower() not in _NO_ONE_NAMED | _SMALL for word in words)
     return title if named and _HAS_A_TITLE.search(title) and len(title) <= MAX_TITLE else ""
 
@@ -143,7 +154,8 @@ def reports_to(description: str | None, title: str | None = "") -> str:
     text = description or ""
     ends = [found.end() for cue in _CUES for found in cue.finditer(text)]
     ends += [found.end() for found in _AFTER_A_COMMA.finditer(text)
-             if _ABOUT_THE_JOB.search(re.split(r"[.!?\n]", text[max(0, found.start() - 200):found.start()])[-1])]
+             if _ABOUT_THE_JOB.search(clause := re.split(r"[.!?\n]", text[max(0, found.start() - 200):found.start()])[-1])
+             and not _WITH_OTHERS.search(clause)]
     own = set(re.findall(r"\w+", (title or "").lower()))
     ends += [found.end() for found in _BY_TITLE.finditer(text) if own.issuperset(re.findall(r"\w+", f"{found[1]} {found[2]}".lower()))]
     return next((said for end in ends if (said := _title_at(text[end:end + 300]))), "")
@@ -153,12 +165,15 @@ _LONG_FORMS = {"ceo": "chief executive officer", "cto": "chief technology office
                "cio": "chief information officer", "cpo": "chief product officer", "vp": "vice president", "svp": "senior vice president",
                "evp": "executive vice president", "avp": "associate vice president", "sr": "senior", "mgr": "manager"}
 _SAYS_NOTHING = frozenset({"of", "the", "and", "for", "a", "organization", "organisation", "department", "group"})
+# What makes a longer title another job: "Executive Assistant to the CEO", "Vice President" for "President".
+_BESIDE_THE_TITLE = frozenset({"assistant", "deputy", "associate", "vice", "to", "office", "advisor", "adviser", "secretary", "coordinator", "analyst",
+                               "staff", "acting", "former", "support"})
 
 
 def same_title(title: str, boss: str) -> bool:
     """Whether a person's title is the one a posting names, or that and more: "Senior Director, Controls" for "Director of Controls"."""
     held, named = (set(" ".join(_LONG_FORMS.get(word, word) for word in _flat(each).split()).split()) - _SAYS_NOTHING for each in (title, boss))
-    return bool(named) and named <= held
+    return bool(named) and named <= held and not (held - named) & _BESIDE_THE_TITLE
 
 
 # ---- Searches to open yourself ----
@@ -272,102 +287,7 @@ _COPYRIGHT = re.compile(r"(?:©|\(c\)|\bcopyright\b)\s*(?:©\s*)?(?:\d{4}\s*[-�
 
 def _flat(text: str) -> str:
     """Words alone, in one case, with no accents or punctuation, so a name is found however a page sets it."""
-    return " " + " ".join(word for word, _, _ in _words(text)) + " "
-
-
-HARD, LINE = 2, 1  # What stands before a word: the end of a sentence, a new line, or neither.
-_ABBREVIATED = frozenset({"sr", "jr", "dr", "mr", "ms", "mrs", "mx", "prof", "st", "inc", "co", "corp", "ltd"})
-_WORD = re.compile(r"(?P<word>[^\W_]+)|(?P<hard>[.!?;](?=[\s*_)\"”]|$))|(?P<line>\n)")
-
-
-def _words(text: str) -> list[tuple[str, bool, int]]:
-    """Each word of a text, plain and in one case, with whether it's written with a capital and what stands before it."""
-    plain = "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
-    found: list[tuple[str, bool, int]] = []
-    before = 0
-    for match in _WORD.finditer(plain):
-        if word := match["word"]:
-            found.append((word.casefold(), word[0].isupper(), before))
-            before = 0
-        elif match["line"]:
-            before = max(before, LINE)
-        elif not (found and (found[-1][0] in _ABBREVIATED or len(found[-1][0]) == 1)):
-            before = HARD
-    return found
-
-
-# What may stand between a name and the title a page gives it: "is Acme's", "serves as the", "co-founder and".
-_BETWEEN = frozenset({"is", "was", "as", "the", "a", "an", "our", "its", "s", "serves", "serving", "who", "currently", "now", "title", "role", "position",
-                      "and", "co", "founder", "cofounder", "works", "working", "at", "named", "appointed", "became", "joined", "phd", "md", "pe", "mba",
-                      "mr", "ms", "mrs", "dr", "name"})
-MOST_BETWEEN = 8
-_ARTICLES = frozenset({"the", "s", "our", "its", "a", "an", "new"})
-_DOUBTED = frozenset({"not", "no", "nt", "whether", "if", "unclear", "never", "nobody", "cannot", "doesn", "isn", "wasn", "didn", "don", "aren",
-                      "none", "unsure", "unable", "without"})
-_LEFT = frozenset({"former", "formerly", "previous", "previously", "ex", "retired", "retires", "departed", "departs", "left", "leaves", "leaving",
-                   "until", "succeeded", "replaced", "stepped", "steps", "stepping", "outgoing"})
-
-
-@dataclass(frozen=True)
-class Given:
-    """A place where a page gives a person a title. `left` when it may say they've left it, `elsewhere` when it puts them at
-    another employer."""
-    left: bool
-    elsewhere: bool
-
-
-def _given(text: str, name: str, title: str, employer: str) -> list[Given]:
-    """Each place where the text gives this person this title: the title beside the name, with nothing between them but words
-    that join the two, in one sentence. Both being somewhere on the page says nothing, since a team page has many of each."""
-    words = _words(text)
-    plain = [word for word, _, _ in words]
-    ours = set(employer.split())
-    joins = _BETWEEN | ours
-
-    def places(of: str) -> list[tuple[int, int]]:
-        wanted = _flat(of).split()
-        size = len(wanted)
-        return [(i, i + size) for i in range(len(plain) - size + 1) if plain[i] == wanted[0] and plain[i:i + size] == wanted
-                and all(stop != HARD for _, _, stop in words[i + 1:i + size])]
-
-    titles = places(title)
-    starts, ends = {start: end for start, end in titles}, {end: start for start, end in titles}
-    found = []
-    for name_at, name_ends in places(name):
-        pair = None
-        for at in range(name_ends, min(name_ends + MOST_BETWEEN + 1, len(plain))):
-            if words[at][2] == HARD:
-                break
-            if at in starts:
-                pair = (name_at, starts[at], plain[name_ends:at])
-                break
-            if plain[at] not in joins and not plain[at].isdigit():
-                break
-        # The title first, "Acme's Director of Controls, Dana Okafor", unless it's the end of what's said of someone else.
-        for at in range(name_at, max(name_at - MOST_BETWEEN, 0) - 1, -1) if pair is None else ():
-            if at in ends:
-                start = ends[at]
-                led = start == 0 or words[start][2] or plain[start - 1] in _ARTICLES | ours or not words[start - 1][1]
-                if led and not words[at][2]:
-                    pair = (start, name_ends, plain[at:name_at])
-                break
-            if at == 0 or words[at][2] or plain[at - 1] not in joins:
-                break
-        if pair is None:
-            continue
-        first, last, between = pair
-        while first > 0 and words[first][2] != HARD and pair[0] - first < 25:
-            first -= 1
-        while last < len(plain) and words[last][2] != HARD and last - pair[1] < 25:
-            last += 1
-        if _DOUBTED.intersection(plain[first:pair[0]]):
-            continue
-        after = plain[pair[1]:last]
-        around = [*plain[first:pair[0]], *after]
-        moved = any(word in ("joins", "joined") and to not in ours | {"in", "the", "our", "as", "us", "from"} for word, to in pairwise(around))
-        elsewhere = len(after) > 1 and after[0] in ("at", "for", "with") and after[1] not in ours | _ARTICLES
-        found.append(Given(bool(_LEFT.intersection(around)) or moved or "was" in between, elsewhere))
-    return found
+    return " " + " ".join(pairing.words(text)) + " "
 
 
 def _host(url: str) -> str:
@@ -458,11 +378,11 @@ def vet(answer: str, pages: dict[str, list[outlook.Shown]], company: str, boss: 
                 or any(_flat(name) == _flat(person["name"]) for person in kept)):
             continue
         shown = _shown(pages, name, employer)
-        proof: dict[int, tuple[str, list[Given]]] = {}
+        proof: dict[int, tuple[str, list[pairing.Given]]] = {}
         for i in outlook._list(raw.get("sources")):
             if isinstance(i, int) and not isinstance(i, bool) and i in sources:
                 texts = shown.get(outlook._bare(sources[i]["url"]), [])
-                if given := [place for text in texts for place in _given(text, name, title, employer)]:
+                if given := [place for text in texts for place in pairing.given(text, name, title, employer)]:
                     proof[i] = ("\n".join(texts), given)
         if not proof:
             continue
@@ -540,7 +460,7 @@ def panel(conn, job) -> dict[str, Any] | None:
         # The posting may name another boss than it did when this was found.
         people = [{**person, "fits": RELATIONS["team" if person["relation"] == "boss" and not same_title(person["title"], boss) else person["relation"]],
                    "picked": _flat(person["name"]) in on_it} for person in report["people"]]
-        found["report"] = {**report, "people": people, "dropped_said": dropped_said(report["dropped"]) if report["dropped"] else ""}
+        found["report"] = {**report, "people": people, "dropped_said": dropped_said(report)}
     return {**found, "reports_to": boss, "links": links(job["company"], job["title"], boss)}
 
 
@@ -554,8 +474,12 @@ def pick(conn, job_id: int, name: Any) -> None:
     interviews.add_person(conn, job_id, {"name": person["name"], "role": "likely_manager"})
 
 
-def dropped_said(count: int) -> str:
-    return f"Claude named {count} more, left out because no page it cited was seen to give {'them that title' if count == 1 else 'them those titles'}."
+def dropped_said(report: dict[str, Any]) -> str:
+    """How many the answer named that no page bore out, or "" for none."""
+    if not (count := report["dropped"]):
+        return ""
+    who = f"{count} more" if report["people"] else "one person" if count == 1 else f"{count} people"
+    return f"Claude named {who}, left out because no page it cited was seen to give {'them that title' if count == 1 else 'them those titles'}."
 
 
 def text(report: dict[str, Any], shown: dict[str, Any] | None) -> str:
@@ -567,7 +491,7 @@ def text(report: dict[str, Any], shown: dict[str, Any] | None) -> str:
         lines += [f"  Check: {caveat}" for caveat in person["caveats"]]
         lines += [f"  {urls[n]['url']}" + (f" ({urls[n]['date']})" if urls[n]["date"] else "") for n in person["sources"]]
     if report["dropped"]:
-        lines.append(dropped_said(report["dropped"]))
+        lines.append(dropped_said(report))
     lines.append("None of them is confirmed as the hiring manager. Read the page before you write."
                  if report["people"] else "Couldn't tell who's hiring for this job from public pages.")
     if shown and shown["links"]:

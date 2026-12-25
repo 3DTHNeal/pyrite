@@ -189,7 +189,10 @@ def _to(conn, job, which: Due) -> tuple[list[str], bool]:
                 return {name for person in rows for name in _names(person["name"], job["company"])[:1]}
             known = called([person for person in people if person["role"] != "likely_manager"])
             whole = any(_plain(person["name"]).casefold() in _plain(wrote).casefold() for person in likely)
-            return names, not talked and len(names) == 1 and names[0] in called(likely) and (whole or names[0] not in known)
+            guessed = len(names) == 1 and names[0] in called(likely) and (whole or names[0] not in known)
+            if not (guessed and any(person["role"] == "hiring_manager" for person in people)):  # You've learned who it is since.
+                return names, not talked and guessed
+            names = []
     if names:
         return names, False
     for role in roles:

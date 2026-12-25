@@ -110,6 +110,20 @@ class ReportsTo(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotRegex(whoto.reports_to(text), "Ignore|evil")
 
+    def test_a_name_after_the_title_isnt_part_of_it(self):
+        self.assertEqual(whoto.reports_to("This role reports into our Director of Firmware, Alex Reed."), "Director of Firmware")
+        self.assertEqual(whoto.reports_to("This role reports to the VP, Product Management."), "VP, Product Management")
+
+    def test_more_wordings_from_review(self):
+        for text, title in (("This is a hands-on role reporting to the Director of Firmware.", "Director of Firmware"),
+                            ("This role is reporting to the Director of Firmware.", "Director of Firmware"),
+                            ("Reports To\nDirector of Firmware\nLocation", "Director of Firmware"), ("Reports to - Director of Firmware", "Director of Firmware"),
+                            ("In this role you will work with analysts, reporting to the VP of Finance", ""),
+                            ("You will report to the Shift Supervisor any safety incident.", ""), ("You will report to the Site Manager weekly.", ""),
+                            ("Reporting to: TBD Manager", "")):
+            with self.subTest(text=text):
+                self.assertEqual(whoto.reports_to(text), title)
+
     def test_a_long_posting_is_read_quickly(self):
         for part in ("Reporting to the Director of Things and ", "reports to: ", "You will report to them. ", "- Reporting to\n", " \t*" * 10):
             with self.subTest(part=part):
@@ -315,6 +329,11 @@ class HowSure(Research):
             with self.subTest(boss=boss):
                 self.assertTrue(whoto.same_title(title, boss))
 
+    def test_a_title_beside_the_bosss_isnt_the_boss(self):
+        for title, boss in (("Executive Assistant to the CEO", "CEO"), ("Deputy Director of Controls", "Director of Controls"), ("Vice President, Sales", "President")):
+            with self.subTest(title=title):
+                self.assertFalse(whoto.same_title(title, boss))
+
     def test_a_relation_it_doesnt_know_is_the_least_sure_one(self):
         self.assertEqual(self.look(answer([person(relation="certain")]))["people"][0]["relation"], "above")
 
@@ -505,6 +524,16 @@ class Picking(Research):
         self.assertTrue(self.note().startswith("Hello,"))
         self.assertIn("isn't your team", self.note())
 
+    def test_the_manager_you_learn_of_after_writing_to_a_guess_gets_the_follow_up(self):
+        self.look()
+        self.pick()
+        self.conn.execute("UPDATE jobs SET applied_at = '2026-01-05T10:00:00+00:00' WHERE id = ?", (self.job,))
+        store.log_outreach(self.conn, self.job, "2026-01-08", "Dana Okafor")
+        self.assertTrue(self.note().startswith("Hi Dana,"))
+        interviews.add_person(self.conn, self.job, {"name": "Morgan Hale", "role": "hiring_manager"})
+        self.assertTrue(self.note().startswith("Hi Morgan,"), self.note())
+        self.assertNotIn("isn't your team", self.note())
+
     def test_a_recruiter_you_know_gets_the_follow_up_before_a_guess(self):
         self.look()
         self.pick()
@@ -576,6 +605,21 @@ class OnTheDashboard(OnThePage, Research):
             self.assertIn(words, said)
         self.assertNotIn("Morgan Hale", said)
         self.assertIn("If this isn't your team", after)
+
+    def test_picking_one_by_keyboard_never_moves_you_to_the_next_person(self):
+        self.look(answer([person(), person(name="Sam Lee")]), fetched(text="Dana Okafor, Director of Controls. Sam Lee, Director of Controls. Acme 2026"))
+
+        def look(page, dialogs):
+            self.open_job(page).get_by_role("button", name="Write to Dana Okafor").press("Enter")
+            page.locator("#who-picked-0:focus").wait_for()
+            page.keyboard.press("Enter")
+            return page.locator("#who-to-write-to").get_by_role("button", name="Write to Sam Lee").count()
+        self.assertEqual(self.on_page(look), 1)
+        self.assertEqual(len(interviews.people(self.conn, self.job)), 1)
+
+    def test_everyone_left_out_isnt_more(self):
+        self.look(answer([person(name="Morgan Hale")]))
+        self.assertIn("Claude named one person, left out", self.on_page(lambda page, dialogs: self.open_job(page).inner_text()))
 
     def test_a_look_that_failed_or_found_nobody_says_so(self):
         for final, wanted in (("not an answer", "The last try didn't finish"), (answer([], []), "Couldn't tell who's hiring")):

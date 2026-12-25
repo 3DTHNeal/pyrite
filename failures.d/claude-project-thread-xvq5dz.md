@@ -21,3 +21,9 @@
 - **Symptom:** the full suite failed on the Overview's height, 1,804 px where 1,600 is the most, after the block's own tests passed.
 - **Cause:** the block was added open, with its explanation and links, on every application that waits to hear.
 - **Rule:** proposed: **New blocks start shut.** One that has nothing to show yet takes a line of the panel.
+
+### 2026-12-25 A list read the wrong way round gave everyone the next one's title
+
+- **Symptom:** after the fix above, QA found that a page listing titles before names, "Director of Sales: Dana Okafor" and then "Director of Controls: Sam Lee", still gave the first person the second one's title, with nothing to say it was doubtful.
+- **Cause:** the check looked for the nearest title to a name, and its tests listed every person name first.
+- **Rule:** proposed: **Generate the layouts.** A reader of other people's pages is tested on every order, separator and heading a list can have, made by code, with the wrong answer asserted for each, not on the few layouts its author thought of.
