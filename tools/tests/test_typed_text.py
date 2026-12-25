@@ -1,14 +1,16 @@
 """What you've typed and not saved isn't lost without a word: on Profile, in a job's Edit form and on Work search (#783,
 #887). It's kept, or you're asked first."""
+import re
 import time
 import unittest
 import unittest.mock as mock
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import profile, server, settings, steps, tomledit
 from test_add_boxes import SAVE, OnProfile, box
 from test_job_panel import Panel
+from test_while_saving import Held
 
 TERM = "[aria-label=\"A term that's true of you\"]"
 QUERY = "A Workday search"
@@ -225,6 +227,31 @@ class OnProfileTyped(OnProfile):
             with self.assertRaises(profile.Conflict):
                 steps.draft("history", edits, was)
 
+    def test_a_form_that_saved_once_goes_on_from_the_files_it_was_made_from(self):
+        self.history()
+        was = profile.versions()
+        view = {**profile.view(), **steps.view()}
+        employers = [{"line": e["line"], "name": e["name"], "roles": [dict(r) for r in e["roles"]]} for e in view["timeline"]["employers"]]
+        edits = {"employers": employers, "other": view["timeline"]["other"], "expected": view["expected"]}
+        role = employers[0]["roles"][0]
+        began = profile.read("facts")
+        role["title"] = "Senior Firmware Engineer"
+        first = steps.draft("history", edits, was)
+        saved = {"versions": profile.write(first["changes"], was, "A test", "history"), "count": first["count"]}
+        self.assertEqual(steps.draft("history", edits, was, saved)["count"], 0)
+        role["title"], role["place"] = "Staff Firmware Engineer", "Boston, MA"
+        rest = steps.draft("history", edits, was, saved)
+        self.assertEqual((rest["count"], rest["changes"]["facts"]), (1, began.replace("Firmware Engineer, Madison, WI", "Staff Firmware Engineer, Boston, MA")))
+        self.assertIn("-" + EMPLOYER.strip().replace("Firmware", "Senior Firmware"), rest["diffs"][0]["lines"])  # From what's on file now.
+        role["title"], role["place"] = "Firmware Engineer", "Madison, WI"
+        self.assertEqual(steps.draft("history", edits, was, saved)["changes"], {"facts": began})
+        for wrong in (None, {}, {"versions": "x"}, {"versions": {"facts": "x"}}, {"versions": was}):
+            with self.subTest(saved=wrong), self.assertRaises(profile.Conflict):
+                steps.draft("history", edits, was, wrong)
+        with self.subTest("changed elsewhere since"), self.assertRaises(profile.Conflict):
+            settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\nMore\n")
+            steps.draft("history", edits, was, saved)
+
     def test_reload_asks_before_it_drops_what_you_typed(self):
         self.history()
 
@@ -271,19 +298,184 @@ class OnProfileTyped(OnProfile):
         page.keyboard.type("Elsewhere")
         return page.locator("input[aria-label='Place']").input_value(), page.inner_text(".profile-dirty")
 
-    def test_nothing_can_be_typed_that_a_save_on_its_way_would_drop(self):
+    def on_history(self, page, go, title="Senior Firmware Engineer"):
+        """Work history with its title changed and the save of it held."""
+        go("history")
+        page.fill("input[aria-label='Title']", title)
+        held = Held(page, "**/api/profile")
+        page.click(SAVE)
+        return held.out()
+
+    def left(self, page):
+        """What's on show once a save is answered: the two boxes, what the foot says, and the section."""
+        page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+        support.settled(page)
+        return page.input_value("input[aria-label='Title']"), page.input_value("input[aria-label='Place']"), page.inner_text(".profile-dirty"), page.evaluate("location.hash")
+
+    def test_a_field_changed_while_another_saves_stays_unsaved(self):
+        # The save is the whole form's, so the next one goes on from what this one put on file (#893).
+        for guiding in (True, False):  # Setting up, Save and continue doesn't move on over it.
+            with self.subTest(guiding=guiding):
+                self.history()
+
+                def look(page, go, guiding=guiding):
+                    if not guiding:
+                        go("history")
+                        page.evaluate("() => { profileData.guide = null; renderProfile(); }")
+                    held = self.on_history(page, go)
+                    page.fill("input[aria-label='Place']", "Boston, MA")
+                    locked = page.locator("#profile-view [inert]").count()
+                    held.go()
+                    first = self.left(page), profile.read("facts")
+                    page.click(SAVE)
+                    page.wait_for_function("() => !unsavedWork()")
+                    support.settled(page)
+                    return locked, *first, profile.read("facts")
+
+                locked, shown, first, second = self.browse(look)
+                self.assertEqual((locked, shown), (0, ("Senior Firmware Engineer", "Boston, MA", "1 unsaved change", "#profile/history")))
+                self.assertIn("Senior Firmware Engineer, Madison, WI", first)
+                self.assertIn("Senior Firmware Engineer, Boston, MA", second)
+
+    def test_the_same_field_changed_again_while_it_saves(self):
         self.history()
 
         def look(page, go):
-            during = self.type_during(page, go)
-            page.wait_for_selector("#toast:has-text('Saved')")
-            return during
+            held = self.on_history(page, go)
+            title = "input[aria-label='Title']"
+            page.focus(title)
+            page.keyboard.press("End")
+            page.keyboard.type(" II")
+            held.go()
+            first = self.left(page), "Senior Firmware Engineer, Madison" in profile.read("facts")
+            page.keyboard.type("I")  # The keyboard is still in it.
+            page.click(SAVE)
+            page.wait_for_function("() => !unsavedWork()")
+            back = "Senior Firmware Engineer III, Madison" in profile.read("facts")
+            return first, back
+        self.assertEqual(self.browse(look), ((("Senior Firmware Engineer II", "Madison, WI", "1 unsaved change", "#profile/history"), True), True))
 
-        with self.slowly():
-            place, said = self.browse(look)
-        self.assertEqual(place, "Madison, WI")  # Shown as not taken, rather than taken and then dropped.
-        self.assertIn("Saving", said)
-        self.assertIn("Senior Firmware Engineer", profile.read("facts"))
+    def test_a_field_put_back_as_it_was_while_it_saves(self):
+        self.history()
+
+        def look(page, go):
+            held = self.on_history(page, go)
+            page.fill("input[aria-label='Title']", "Firmware Engineer")
+            held.go()
+            shown = self.left(page)
+            page.click(SAVE)
+            page.wait_for_function("() => !unsavedWork()")
+            return shown[0], "Senior" in profile.read("facts")
+        self.assertEqual(self.browse(look), ("Firmware Engineer", False))
+
+    def test_three_saves_each_with_more_typed_since(self):
+        self.history()
+
+        def look(page, go):
+            page.set_default_timeout(20000)
+            held = self.on_history(page, go, "One")
+            for title in ("Two", "Three"):
+                page.fill("input[aria-label='Title']", title)
+                held.go()
+                self.left(page)
+                held = Held(page, "**/api/profile")
+                page.click(SAVE)
+                held.out()
+            held.go()
+            page.wait_for_function("() => !unsavedWork()")
+            return [line for line in profile.read("facts").splitlines() if "Acme Robotics" in line]
+        self.assertEqual(self.browse(look), [EMPLOYER.strip().replace("Firmware Engineer", "Three")])
+
+    def test_a_file_changed_elsewhere_after_the_save_still_refuses_the_rest(self):
+        self.history()
+
+        def look(page, go):
+            held = self.on_history(page, go)
+            page.fill("input[aria-label='Place']", "Boston, MA")
+            held.go()
+            self.left(page)
+            settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\n<!-- Changed elsewhere -->\n")
+            page.fill("input[aria-label='Place']", "Salem, MA")
+            page.wait_for_selector(".profile-review button:has-text('Reload')")
+            return page.input_value("input[aria-label='Place']")
+        self.assertEqual(self.browse(look), "Salem, MA")
+        self.assertIn("Changed elsewhere", profile.read("facts"))
+
+    def test_a_refusal_loses_neither_change(self):
+        self.history()
+
+        def look(page, go):
+            held = self.on_history(page, go)
+            page.fill("input[aria-label='Place']", "Boston, MA")
+            held.refuse()
+            self.left(page)
+            said = page.inner_text(".profile-foot .error")
+            page.click(SAVE)
+            page.wait_for_function("() => !unsavedWork()")
+            return said, "Senior Firmware Engineer, Boston, MA" in profile.read("facts")
+        self.assertEqual(self.browse(look), ("The disk is full", True))
+
+    def test_a_code_asked_for_what_was_sent_loses_neither_change(self):
+        from pyrite import notify, workspace
+        asked = []
+
+        def look(page, go):
+            go("skills")
+            page.fill(TERM, "Kestrel")
+            held = Held(page, "**/api/profile")
+            page.click(SAVE)
+            held.out()
+            page.fill(TERM, "Osprey")
+            held.go()
+            page.wait_for_selector(".profile-foot .error:has-text('Save again')")
+            first = page.locator(".code-prompt").count(), page.input_value(TERM)
+            page.click(SAVE)
+            page.wait_for_selector(".code-prompt")
+            number = asked[-1]
+            page.fill(".code-input", number)
+            held = Held(page, "**/api/profile")
+            page.click(".code-prompt button:text-is('Confirm')")
+            held.out()
+            page.fill(TERM, "Merlin")  # And while the code is being checked.
+            there = page.locator(".code-prompt").count()
+            held.go()
+            page.wait_for_selector("#toast:has-text('since you pressed Save')")
+            support.settled(page)
+            return first, there, page.locator(".code-prompt").count(), page.input_value(TERM), page.evaluate("unsavedWork()")
+
+        def send(title, _body):
+            asked.append(re.search(r"\d{3} ?\d{3}", title)[0])
+            return True
+
+        with mock.patch.object(workspace, "setting_up", return_value=False), mock.patch.object(notify, "send", send), \
+                mock.patch.object(notify, "private", return_value=True):
+            self.assertEqual(self.browse(look), ((0, "Osprey"), 1, 0, "Merlin", True))
+        self.assertIn("Osprey", profile.read("terms"))
+        self.assertNotIn("Merlin", profile.read("terms"))
+
+    def test_text_typed_into_the_file_itself_while_it_saves(self):
+        self.history()
+
+        def look(page, go):
+            go("skills")
+            page.click("summary:has-text('as text')")
+            page.click(".facts-edit")
+            area = page.locator(".facts-area")
+            area.fill(area.input_value() + "\nKestrel")
+            held = Held(page, "**/api/facts")
+            page.click(".facts-editing button:text-is('Save')")
+            held.out()
+            area.focus()
+            page.keyboard.press("Control+End")
+            page.keyboard.type("\nOsprey")
+            held.go()
+            page.wait_for_selector("#toast:has-text('since you pressed Save')")
+            first = area.input_value().split()[-2:], profile.read("terms").split()[-1]
+            page.click(".facts-editing button:text-is('Save')")
+            page.wait_for_selector(".facts-editing", state="detached")
+            support.settled(page)
+            return *first, profile.read("terms").split()[-2:]
+        self.assertEqual(self.browse(look), (["Kestrel", "Osprey"], "Kestrel", ["Kestrel", "Osprey"]))
 
     def test_a_section_cant_be_left_or_discarded_while_it_saves(self):
         self.history()
@@ -366,26 +558,41 @@ class OnProfileTyped(OnProfile):
 
     def test_what_you_type_while_work_search_saves_isnt_dropped(self):
         self.claim()
-        from pyrite import worksearch
-        add = worksearch.add
-
-        def slow(*args, **kwargs):
-            time.sleep(1)
-            return add(*args, **kwargs)
 
         def look(page, go):
             self.work(page, go)
             page.fill(box("Employer or event"), "Acme job fair")
+            held = Held(page, "**/api/work-search/log")
             page.press(box("Employer or event"), "Enter")
-            page.wait_for_timeout(300)
-            page.keyboard.type("Next")
-            during = page.input_value(box("Employer or event"))
+            held.out()
+            page.fill(box("Employer or event"), "Osprey job fair")
+            page.fill("#work-rule-panel input[aria-label='Activities a week']", "4")
+            held.go()
             page.wait_for_selector("#worksearch-view td:has-text('Acme job fair')")
-            page.wait_for_timeout(300)
-            return during, page.input_value(box("Employer or event")), page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+            kept = page.input_value(box("Employer or event")), page.evaluate("() => document.activeElement.closest('#work-rule-panel') !== null")
+            page.click("button:text-is('Log it')")
+            page.wait_for_selector("#worksearch-view td:has-text('Osprey job fair')")
+            support.settled(page)
+            return *kept, page.input_value(box("Employer or event")), page.input_value("#work-rule-panel input[aria-label='Activities a week']")
+        self.assertEqual(self.browse(look), ("Osprey job fair", True, "", "4"))
 
-        with mock.patch.object(worksearch, "add", slow):
-            self.assertEqual(self.browse(look), ("Acme job fair", "", "Employer or event"))
+    def test_the_rule_changed_again_while_it_saves(self):
+        self.claim()
+        week = "#work-rule-panel input[aria-label='Activities a week']"
+
+        def look(page, go):
+            self.work(page, go)
+            page.fill(week, "4")
+            held = Held(page, "**/api/work-search/rule")
+            page.click("button:text-is('Save the rule')")
+            held.out()
+            page.fill(week, "5")
+            held.go()
+            kept = page.input_value(week), page.evaluate(CLOSING)
+            page.click("button:text-is('Save the rule')")
+            page.wait_for_selector("#worksearch-view strong:has-text('5 activities a week')")
+            return kept, page.evaluate(CLOSING)
+        self.assertEqual(self.browse(look), (("5", True), False))
 
     def test_another_activitys_change_asks_first(self):
         self.claim()
@@ -579,22 +786,20 @@ class EditForm(Panel):
 
         self.assertEqual(self.panel(look), ("Pasted by hand.", True))
 
-    def test_nothing_can_be_typed_that_saving_an_edit_would_drop(self):
+    def test_what_you_type_while_an_edit_saves_isnt_dropped(self):
         text = "#drawer .edit-form textarea"
 
         def look(page, _dialogs):
             self.edit(page)
             page.fill(text, "Pasted by hand.")
-            page.evaluate("() => { const real = window.jobAction; window.jobAction = async (...a) => { await new Promise((r) => setTimeout(r, 800)); return real(...a); }; }")
+            held = Held(page, "**/api/job/*/action")
             page.click("#drawer .edit-form button:text-is('Save changes')")
-            page.wait_for_timeout(200)
-            page.evaluate("(at) => document.querySelector(at).focus()", text)
-            page.keyboard.type("Lost?")
-            during = page.input_value(text)
-            page.wait_for_function("() => !document.querySelector('#drawer .edit-form:not([hidden])')")
-            return during, page.evaluate(CLOSING)
+            held.out()
+            page.fill(text, "Pasted by hand. And the rest.")
+            held.go()
+            return page.input_value(text), page.evaluate(CLOSING)
 
-        self.assertEqual(self.panel(look), ("Pasted by hand.", False))
+        self.assertEqual(self.panel(look), ("Pasted by hand. And the rest.", True))
         self.assertEqual(self.conn.execute("SELECT description FROM jobs WHERE id = ?", (self.job,)).fetchone()[0], "Pasted by hand.")
 
     def test_edit_keeps_what_you_typed_until_you_save_or_cancel(self):

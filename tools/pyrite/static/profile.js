@@ -73,7 +73,11 @@ let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
 let profileDrafting = () => false; // Whether the open section has edits whose answer isn't in yet, or was a refusal.
 let profileHolding = () => false; // Whether it's holding back an edit you're partway through.
-let profileSending = false; // Whether a save is on its way, when the section takes no edits: the answer would drop them.
+let profileSending = null; // While a save is on its way, a promise of its being over. The section stays open to edit.
+let profileEdits = () => ""; // The open section's latest edits, as text, to tell whether any came after a save's press.
+let profileRedraft = () => {}; // Works out again what the section's form would write.
+let profileFormData = null; // What the open section's form was made from, which profileData can have moved on from.
+let profileLanded = () => {}; // What the open section does once its save is on file and its form stays on show.
 let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
 // The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
 const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting());
@@ -96,13 +100,23 @@ function profileDrafter(ctx, show) {
   let opening; // The edits sent as the section opened, as text: the same edits again aren't a change.
   let done = null; // Resolves the promise profileSettled() hands out, once the latest edits have their answer.
   let settled = null;
+  let turn = 0;
   const draft = async () => {
+    // Worked out during a save, it would be against the files as they were before it. So it waits, with what you type meanwhile.
+    const mineToSend = ++turn;
+    while (profileSending) await profileSending;
+    if (mineToSend !== turn) return;
+    if (!current()) {
+      if (done) done(false);
+      return;
+    }
     const edits = latest;
     waiting = false;
     const mine = ++sent;
     let good = false;
     try {
-      const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions });
+      const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions,
+        ...(ctx.memo.saved ? { saved: { versions: ctx.memo.saved.versions, count: ctx.memo.saved.count } } : {}) });
       good = true;
       if (mine !== sent || !current()) return;
       ctx.change(result.changes, result.count);
@@ -128,10 +142,12 @@ function profileDrafter(ctx, show) {
     if (waiting) { clearTimeout(timer); draft(); }
     return settled || Promise.resolve(true);
   };
-  return (edits, now) => {
+  const send = (edits, now) => {
     if (!current()) return;
     clearTimeout(timer);
     latest = edits;
+    profileEdits = () => JSON.stringify(latest);
+    profileRedraft = () => send(latest, true);
     // A section drawn again with edits not saved opens with them, so they're still edits if its first answer refuses them.
     if (profileOpening) opening = profilePending ? null : JSON.stringify(edits);
     waiting = true;
@@ -141,7 +157,31 @@ function profileDrafter(ctx, show) {
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
+  return send;
 }
+
+// Runs `work`, which saves the open section, and then `then` with its answer, with nothing worked out in between.
+async function profileWhileSaving(work, then) {
+  let over;
+  const sending = new Promise((resolve) => { over = resolve; });
+  profileSending = sending;
+  try {
+    let answer;
+    try {
+      answer = await work();
+    } finally {
+      profileSending = null;
+    }
+    await then(answer);
+  } finally {
+    over();
+  }
+}
+
+// What the open section holds that isn't in the files: its edits, and what's in boxes that aren't edits yet.
+const profileHeld = () => JSON.stringify([profileEdits(), ...profileAddBoxes.map((each) => each.text()), ...profileTexts().map((area) => area.value)]);
+// Whether that's more than it was at `held`, taken as a save was pressed. A file open as text isn't in that save at all.
+const profileHeldSince = (held) => profileHeld() !== held || profileTexts().some((area) => area.value !== area.defaultValue);
 
 // ---- A box that adds to a list ----
 // Text left in one is added when you leave it, or save, as if you'd pressed its button: a first job title or a skill
@@ -184,7 +224,7 @@ function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} 
     // Its button is still in the box, and so is the box when another window comes to the front.
     if (!profilePressed) setTimeout(() => { if (!box.contains(document.activeElement)) left(); });
   });
-  profileAddBoxes.push({ box, waiting, left });
+  profileAddBoxes.push({ box, waiting, left, text: () => (box.isConnected ? field.value.trim() : "") });
   return box;
 }
 
@@ -267,45 +307,66 @@ const APPROVES_NOTHING = /^## (do not use|unsupported)/i;
 const CONFIRMED_LINES = /^## confirmed[- ]lines?\b/i;
 // Whether a part of a file is open to edit as text, so the page neither refreshes under it nor closes without asking.
 function profileTextOpen() { return Boolean(document.querySelector(".facts-editing")); }
+const profileTexts = () => [...document.querySelectorAll(".facts-editing .facts-area")];
 
 function profileTextEditor(key) {
   const box = h("div", { class: "stack facts-tab" });
   const details = h("details", { class: "profile-advanced" },
     h("summary", {}, `Advanced: edit ${key === "facts" ? "facts.md" : "approved-terms.txt"} as text`), box);
   let facts = null;
+  let behind = false; // Whether the section above was read from the file before a save from here.
   // The top of the file, then one piece per "## " heading. Joined back together they are the file.
   const pieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
   const saved = (data) => {
     facts = data;
     if (!data.facts_changed) refresh();
-    loadProfile();
+    // Something typed in the form above and not worked out yet would go with it. It says itself that the file changed.
+    if (profileTyping()) {
+      draw();
+      toast("Saved. Reload this section to see it in the form above.");
+    } else loadProfile();
   };
 
-  function editor(file, initial, rebuild) {
+  function editor(from, initial, rebuild) {
+    let file = from; // The version it's saved over: the one it opened, or its own last save.
     box.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
     const area = h("textarea", { class: "facts-area", rows: String(Math.min(28, Math.max(5, initial.split("\n").length + 2))) });
-    area.value = initial;
+    area.defaultValue = area.value = initial;
     const error = h("p", { class: "error", role: "alert" });
     const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
       error.textContent = "";
-      const body = { file: file.key, version: file.version, text: rebuild(area.value) };
+      const sent = area.value;
+      const body = { file: file.key, version: file.version, text: rebuild(sent) };
+      // What you typed after the press isn't in it, so the box stays, to be saved over this one.
+      const landed = (data) => {
+        if (area.value === sent) return saved(data);
+        facts = data;
+        file = data.files.find((f) => f.key === key);
+        behind = true;
+        area.defaultValue = sent;
+        area.readOnly = save.disabled = false;
+        editing.querySelectorAll(".code-prompt").forEach((el) => el.remove());
+        if (!data.facts_changed) refresh();
+        toast(PROFILE_SAVED_REST);
+      };
+      save.disabled = true;
       try {
-        saved(await api("/api/facts", body));
+        landed(await api("/api/facts", body));
       } catch (err) {
         if (err.status !== 428) {
+          save.disabled = false;
           error.textContent = err.message;
           return;
         }
         // Approving a term or unlisting a "Do not use" item: confirm with the code before it's saved.
-        save.disabled = true;
         area.readOnly = true;
         const prompt = codePrompt(err.data,
-          async (requestId, code) => saved(await api("/api/facts", { ...body, request_id: requestId, code })),
+          async (requestId, code) => landed(await api("/api/facts", { ...body, request_id: requestId, code })),
           () => { prompt.remove(); save.disabled = false; area.readOnly = false; area.focus(); });
         editing.append(prompt);
       }
     } }, "Save");
-    const cancel = h("button", { class: "btn", type: "button", onclick: draw }, "Cancel");
+    const cancel = h("button", { class: "btn", type: "button", onclick: () => (behind ? saved(facts) : draw()) }, "Cancel");
     const editing = h("div", { class: "facts-editing" }, area, h("div", { class: "part-actions" }, save, cancel), error);
     setTimeout(() => area.focus(), 0);
     return editing;
@@ -645,6 +706,11 @@ async function profileReread() {
   }
   if (profileAt !== at) return; // Left meanwhile, and read again on the way.
   profileTake(data);
+  profileRailAgain();
+}
+
+// Draws the list of sections again, unless the keyboard is in it.
+function profileRailAgain() {
   const rail = $("profile-view").querySelector(".profile-rail");
   if (rail && profileSection(profileAt) && !rail.contains(document.activeElement)) {
     const at = rail.scrollTop;
@@ -1081,9 +1147,9 @@ function profileFoot(step, built) {
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
     // Typed and not worked out yet, or refused: either way it isn't saved, and isn't no changes.
-    const typing = !count && profileTyping();
+    const typing = (!count || profileSending) && profileTyping();
     // While the count is on its way the words stay, so a screen reader hears one message for a press, not two (#715).
-    if (!(typing && profileSettling)) profileFillLive(status, profileSending ? "Saving…" : count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes" : built ? "No changes" : "Nothing to save here");
+    if (profileSending || !(typing && profileSettling)) profileFillLive(status, profileSending ? "Saving…" : count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes" : built ? "No changes" : "Nothing to save here");
     status.classList.toggle("dirty", Boolean(count) || typing);
     const from = profileFrom(step);
     discard.hidden = !count && !typing;
@@ -1091,7 +1157,8 @@ function profileFoot(step, built) {
     save.textContent = from ? (count || typing ? "Save and go back to the job" : "Go back to the job")
       : profileData.editable ? "Save changes" : "Saving is off in the demo";
     // Edits whose preview isn't back yet can be saved too: the save waits for it.
-    save.disabled = !(count || typing || from) || !profileData.editable;
+    // While one is out, only for what came since, which waits its turn.
+    save.disabled = !(count || typing || from) || !profileData.editable || Boolean(profileSending && !typing);
   };
   save.addEventListener("click", () => {
     const from = profileFrom(step);
@@ -1124,9 +1191,9 @@ function profileSetupFoot(step, built) {
   const go = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
-    const typing = !count && profileTyping();
+    const typing = (!count || profileSending) && profileTyping();
     const skip = !step.required && step.status !== "set";
-    if (!(typing && profileSettling)) profileFillLive(status, profileSending ? "Saving…" : count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes"
+    if (profileSending || !(typing && profileSettling)) profileFillLive(status, profileSending ? "Saving…" : count ? profileCount(count, "unsaved change") : typing ? "Unsaved changes"
       : step.id === "masters" && profileData.letter_unwritten && !profileData.resume_unwritten ? "Still to write: the cover letter."
         : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "");
     status.classList.toggle("dirty", Boolean(count) || typing);
@@ -1136,7 +1203,7 @@ function profileSetupFoot(step, built) {
       : count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
       : skip ? "Skip for now" : after || step.status !== "set" ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
-    go.disabled = Boolean(count || typing) && !profileData.editable;
+    go.disabled = (Boolean(count || typing) && !profileData.editable) || Boolean(profileSending && !typing);
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
@@ -1160,12 +1227,16 @@ function profileSetupFoot(step, built) {
   return foot;
 }
 
+const PROFILE_SAVED = "Saved. The files as they were before are in History.";
+const PROFILE_SAVED_REST = "Saved. What you've changed since you pressed Save isn't saved yet.";
+
 // `then` runs after a save instead of drawing the section again, as Save and continue moves on to the next one.
 async function profileSave(step, foot, button, error, then) {
   // Taken at once, so a second press while the preview comes back doesn't send the save twice.
   if (button.disabled) return;
   button.disabled = true;
   const answered = await profileSettled();
+  while (profileSending) await profileSending;
   if (!foot.isConnected) return;
   if (!answered || !profilePending) {
     foot.update();
@@ -1178,68 +1249,87 @@ async function profileSave(step, foot, button, error, then) {
   }
   error.textContent = "";
   foot.querySelectorAll(".code-prompt, .profile-conflict").forEach((el) => el.remove());
+  const { extra, changes, count } = profilePending;
   const body = {
-    ...profilePending.extra, changes: profilePending.changes, based_on: profileData.versions, step: step.id,
-    reason: `${step.label}: ${profileCount(profilePending.count, "change")}`,
+    ...extra, changes, based_on: profileData.versions, step: step.id,
+    reason: `${step.label}: ${profileCount(count, "change")}`,
   };
   const from = profileFrom(step);
+  // The save covers what the section held here. It stays open to edit, and what comes after is an unsaved change.
+  const sent = profileHeld();
+  const memo = profileMemo;
   const saved = (data) => {
+    const rest = profileHeldSince(sent);
+    const made = memo.saved || { data: profileFormData, count: 0 };
     profileSaved(data);
     profilePending = null;
-    // Going back to a job checks its draft, and says both once it has (#662).
     // Gone to another view meanwhile, you stay there.
     const away = $("view-profile").hidden;
-    if (!from || away) toast("Saved. The files as they were before are in History.");
+    // The form was made from the files before this save, and what it holds is worked out from those (steps.draft). With
+    // nothing more to save, it stays only while you're typing in it.
+    const work = $("profile-view").querySelector(".profile-work");
+    if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !then))) {
+      memo.saved = { data: made.data, versions: data.versions, count: made.count + count };
+      Object.assign(step, profileSection(step.id));
+      profileLanded(extra);
+      profileRailAgain();
+      if (!profileSettling) profileRedraft();
+      $("profile-view").querySelector(".profile-foot").update();
+      toast(rest ? PROFILE_SAVED_REST : PROFILE_SAVED);
+      return;
+    }
+    // Going back to a job checks its draft, and says both once it has (#662).
+    if (!from || away) toast(PROFILE_SAVED);
     if (away) renderProfile();
     else if (from) profileBackToJob(from, true);
     else if (then) then();
     else renderProfile();
   };
-  // The section takes no edits until the answer is in: it's drawn again from the files then, which dropped any.
-  const main = foot.closest(".profile-stage").querySelector(".profile-work");
-  const at = document.activeElement;
   const send = async (more) => {
-    profileSending = true;
-    main.inert = true;
-    foot.update();
-    button.disabled = true;
-    let done = false;
     try {
-      const data = await api("/api/profile", { ...body, ...more });
-      done = true;
-      return data;
-    } finally {
-      profileSending = false;
-      main.inert = false;
-      if (!done && foot.isConnected) {
+      await profileWhileSaving(() => {
+        foot.update();
+        button.disabled = true;
+        return api("/api/profile", { ...body, ...more });
+      }, saved);
+    } catch (err) {
+      if (foot.isConnected) {
         foot.update();
         button.disabled = Boolean(foot.edited); // Off while a code is asked for.
       }
+      throw err;
     }
   };
+  const since = "What you've changed since the press isn't in what was sent. Save again to send it all.";
   try {
-    saved(await send());
+    await send();
   } catch (err) {
     if ($("view-profile").hidden) toast(`${step.label} isn't saved yet. Open it on Profile to see why.`);
-    if (main.contains(at) && document.activeElement === document.body) at.focus({ preventScroll: true });
-    if (err.status === 428) {
+    if (err.status === 428 && profileHeldSince(sent)) {
+      // A code confirms what it was asked for, and there's more now.
+      error.textContent = `Nothing is saved yet: it needs a code. ${since}`;
+    } else if (err.status === 428) {
       // It loosens a check: the edits stay as they are until the code confirms them.
-      const prompt = codePrompt(err.data,
-        async (requestId, code) => saved(await send({ request_id: requestId, code })),
-        () => { prompt.remove(); foot.edited = null; button.disabled = false; });
+      const prompt = codePrompt(err.data, async (requestId, code) => {
+        try {
+          await send({ request_id: requestId, code });
+        } catch (refused) {
+          if (!profileHeldSince(sent)) throw refused;
+          drop();
+          error.textContent = `${refused.message} ${since}`;
+        }
+      }, () => { prompt.remove(); foot.edited = null; button.disabled = false; });
+      const drop = () => { prompt.remove(); foot.edited = null; foot.update(); };
       button.disabled = true;
       foot.append(prompt);
-      // The code confirms what was sent, so an edit made since takes it away, to be asked for again with that in it.
-      foot.edited = () => { prompt.remove(); foot.edited = null; foot.update(); };
+      // The code confirms what was sent, so an edit made since takes it away, to be asked for again with that in it. One
+      // made while the code is being checked waits for the answer.
+      foot.edited = () => { if (!profileSending) drop(); };
     } else if (err.status === 409) {
       foot.append(h("div", { class: "callout profile-conflict" },
         h("b", {}, err.message), " ",
         h("button", { class: "btn small", type: "button", onclick: profileReload }, "Reload")));
-      button.disabled = false;
-    } else {
-      error.textContent = err.message;
-      button.disabled = false;
-    }
+    } else error.textContent = err.message;
   }
 }
 
@@ -1381,24 +1471,34 @@ function profileImporter() {
     // the offer, with the text read, once the save goes through, so it lasts until you answer it (#550).
     const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
       imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
+    let sent = "";
     const saved = (data) => {
+      const rest = profileHeldSince(sent);
       profileSaved(data);
       profilePending = null;
-      toast("Saved. The files as they were before are in History.");
+      // What you've typed in the section since stays on show, where it says the files changed under it.
+      if (rest) {
+        toast("Saved the import. What you've typed here since isn't saved: copy it, then reload the section.");
+        if (!profileSettling) profileRedraft();
+        return;
+      }
+      toast(PROFILE_SAVED);
       renderProfile();
       profileShowImported();
     };
+    const send = (more) => profileWhileSaving(() => api("/api/profile", { ...body, ...more }), saved);
     save.addEventListener("click", async () => {
       // Saving draws the section again, as any save does, so edits not yet saved there would go.
       if (profilePending && !window.confirm(`Save the import? ${profileCount(profilePending.count, "unsaved change")} to this section will be lost.`)) return;
       save.disabled = true;
       error.textContent = "";
       box.querySelectorAll(".code-prompt").forEach((el) => el.remove());
+      sent = profileHeld();
       try {
-        saved(await api("/api/profile", body));
+        await send();
       } catch (err) {
         if (err.status === 428) {
-          const prompt = codePrompt(err.data, async (requestId, code) => saved(await api("/api/profile", { ...body, request_id: requestId, code })),
+          const prompt = codePrompt(err.data, (requestId, code) => send({ request_id: requestId, code }),
             () => { prompt.remove(); save.disabled = false; });
           box.append(prompt);
         } else {
@@ -1496,13 +1596,17 @@ function renderProfileStep(root, step) {
   profileAddBoxes = [];
   profileSaveAsks = () => true;
   profileRefused = () => false;
+  profileEdits = () => "";
+  profileRedraft = () => {};
+  profileLanded = () => {};
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
   if (def) {
     if (!profilePending || profileMemo.step !== step.id) profileMemo = { step: step.id };
     const ctx = {
-      data: profileData, step, editable: profileData.editable, memo: profileMemo,
+      // A form with edits left after a save goes on from the files it was made from.
+      data: profileMemo.saved ? profileMemo.saved.data : profileData, step, editable: profileData.editable, memo: profileMemo,
       change(changes, count, extra) {
         profilePending = count ? { changes, count, extra: extra || {} } : null;
         foot.update();
@@ -1514,6 +1618,7 @@ function renderProfileStep(root, step) {
       // Save and continue, for an answer in the section that does the same (#680).
       onward() { if (foot.onward) foot.onward(); },
     };
+    profileFormData = ctx.data;
     profileOpening = true;
     try {
       drawn = def.render(ctx);

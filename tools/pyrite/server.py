@@ -1724,7 +1724,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             if body["was"] is not None and not isinstance(body["was"], dict):
                 raise ValueError("The terms as the page loaded them should be a set of fields, or none.")
             wanted = offers.clean(body.get("terms"), pay.settings(cfg)["currency"])
-            _unchanged(conn, job_id, lambda row: offers.read(row) == body["was"] or offers.read(row) == wanted,
+            _unchanged(conn, job_id, lambda row: offers.read(row) in (body["was"], wanted, _terms_as_kept(body["was"], cfg)),
                        "This offer's terms changed after you opened them")
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
@@ -1748,7 +1748,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
                 def round_notes(_row: sqlite3.Row) -> bool:
                     found = conn.execute("SELECT notes FROM rounds WHERE id = ? AND job_id = ?", (which, job_id)).fetchone()
                     # A round gone since is for update_round to say.
-                    return found is None or (found[0] or "") in (body["was"], typed)
+                    return found is None or (found[0] or "") in (body["was"], body["was"].strip(), typed)
                 _unchanged(conn, job_id, round_notes, "The notes on this round changed after you opened them")
             interviews.update_round(conn, job_id, which, fields)
         elif action == "delete_round":
@@ -1771,7 +1771,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             was = body["was"]
             if not isinstance(was, dict) or not all(key in (*tracking.EDITABLE, tracking.APPLIED_ON) and isinstance(value, str) for key, value in was.items()):
                 raise ValueError("What the page loaded should be each field's text.")
-            _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, fields.get(key, value)))
+            _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, value), _edited(key, fields.get(key, value)))
                                                      for key, value in was.items()),
                        "This job changed after you opened Edit")
         tracking.edit(conn, job_id, fields, cfg, body.get("anyway"))
@@ -1851,7 +1851,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if "was" in body:
             if not isinstance(body["was"], str):
                 raise ValueError("Your notes as the page loaded them should be text.")
-            _unchanged(conn, job_id, lambda row: (row["notes"] or "") in (body["was"], notes), "Your notes changed after you opened them")
+            _unchanged(conn, job_id, lambda row: (row["notes"] or "") in (body["was"], body["was"].strip(), notes), "Your notes changed after you opened them")
         conn.execute("UPDATE jobs SET notes = ? WHERE id = ?", (notes, job_id))
     elif action == "next_action":
         text = _text(body, "text", "The next step", MAX_NEXT_STEP)
@@ -1881,6 +1881,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
 def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: str) -> None:
     """Refuse a save made from what the page loaded, sent as `was`, once `still` says the job no longer has it, unless
     the save would leave it as it is anyway: another tab or window saved since, and this would silently replace that.
+    `was` may be what the page itself just saved, as it was typed, so it's also compared as that is stored.
     A request without `was`, from a page loaded before the check came in or from a script, is saved as before. The
     write lock is taken first and held to the commit, so no other save can come between this look and the write."""
     conn.commit()
@@ -1889,6 +1890,14 @@ def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: st
         raise settings.Conflict(f"{what}, probably in another tab or window, so nothing was saved over that. What you "
                                 "typed is still in the box: copy it, reload the page to see what's there now, and add "
                                 "yours to it.")
+
+
+def _terms_as_kept(was: Any, cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """An offer's terms as saving them stores them, or as they are when that would be refused."""
+    try:
+        return offers.clean(was, pay.settings(cfg)["currency"]) if was else was
+    except ValueError:
+        return was
 
 
 def _as_shown(row: sqlite3.Row, key: str) -> str:
@@ -2968,7 +2977,7 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
 
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:
     """What a section's form would write, worked out by the same code a save uses. Nothing is written."""
-    return steps.draft(str(body.get("step") or ""), body.get("edits"), body.get("based_on"))
+    return steps.draft(str(body.get("step") or ""), body.get("edits"), body.get("based_on"), body.get("saved"))
 
 
 def _test_board(body: dict[str, Any]) -> dict[str, Any]:

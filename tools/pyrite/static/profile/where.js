@@ -47,6 +47,7 @@ profileStep("where", {
         linkPromoted(result);
       }
     });
+    profileLanded = () => { memo.remoteOnly = false; };
     const changed = (now, test = form.test) => send({
       places: form.places, local: form.local, local_exact: form.local_exact,
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,

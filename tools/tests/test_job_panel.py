@@ -94,6 +94,7 @@ class Panel(Base):
                 browser = pw.chromium.launch(headless=True)
                 try:
                     page = browser.new_page(viewport={"width": width, "height": 1000})
+                    page.add_init_script(support.COUNT_ASKS)
                     dialogs: list[str] = []
 
                     def answer(dialog):

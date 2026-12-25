@@ -120,13 +120,20 @@ profileStep("gaps", {
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
       if (!result) return;
-      ctx.change(result.changes, result.count, { answers: wanted() });
+      ctx.change(result.changes, result.count, { answers: wanted().filter((sent) => form.answers[sent.id].onFile !== JSON.stringify(sent)) });
       // With nothing to save yet, such as a gap closed with no fact, what it waits for is still said.
       if (!result.count && result.notes.length) {
         fill(review, h("div", { class: "callout info" }, h("b", {}, "Nothing to save yet"), h("ul", {}, result.notes.map((note) => h("li", {}, withCode(note))))));
       }
     });
     const changed = (now) => send({ answers: wanted() }, now);
+    // An answer that's been saved is on file, and isn't recorded twice, unless it's changed after that.
+    const isUnsaved = (id) => Boolean(form.answers[id] && !form.answers[id].same && form.answers[id].onFile !== JSON.stringify(gapSent(ctx, id, form.answers[id])));
+    const unsavedMarks = new Map();
+    profileLanded = ({ answers = [] }) => {
+      answers.forEach((sent) => { if (form.answers[sent.id]) form.answers[sent.id].onFile = JSON.stringify(sent); });
+      unsavedMarks.forEach((mark, id) => { mark.hidden = !isUnsaved(id); });
+    };
 
     // Only the gaps on show here: one its own notes call settled was never a question.
     const groups = found.groups.filter((g) => g.size !== "known");
@@ -178,7 +185,8 @@ profileStep("gaps", {
       const draw = (land) => {
         const a = form.answers[group.id];
         const unsaved = pill("info", "not saved yet");
-        unsaved.hidden = !a || a.same;
+        unsaved.hidden = !isUnsaved(group.id);
+        unsavedMarks.set(group.id, unsaved);
         const silent = group.kinds.silent || 0;
         const triage = group.size === "triage";
         const clear = () => {
@@ -212,7 +220,7 @@ profileStep("gaps", {
           folded ? h("div", { class: "row" }, h("span", {}, "To ", h("b", {}, gapLabel(found, a.answer)), a.note ? `: ${a.note}` : ""),
             h("button", { class: "btn small", type: "button", "aria-label": `Edit ${group.label}`, onclick: () => { a.folded = false; draw("select"); } }, "Edit"),
             h("button", { class: "btn small", type: "button", "aria-label": `Leave ${group.label} as it was`, onclick: clear }, "Undo")) : null,
-          a && !folded ? gapEditor(ctx, group, a, { changed: (now) => { unsaved.hidden = false; changed(now); }, redraw: () => draw("select"), clear }) : null,
+          a && !folded ? gapEditor(ctx, group, a, { changed: (now) => { unsaved.hidden = !isUnsaved(group.id); changed(now); }, redraw: () => draw("select"), clear }) : null,
           triage || a ? members(group) : null);
         const next = land && box.querySelector(land);
         if (next) next.focus({ preventScroll: true });
