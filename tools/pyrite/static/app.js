@@ -741,7 +741,7 @@ function drawBriefing() {
   // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
   // "nowJudged". It's in that line, since at the start of the next one it shows.
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
-  return fill($("briefing"), lost, h("details", { class: "stale-report" },
+  return refillFold($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
 }
@@ -984,7 +984,7 @@ function renderOrders() {
           o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
-      o.mail_text ? mailFold(o.mail_text) : null,
+      o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
@@ -4665,8 +4665,10 @@ function sendBlock(job, href) {
     h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
 }
 
-// The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
+// The folds you've opened or shut, by job, or whatever else they're about, and name, so the page drawn again has them as
+// you left them.
 const foldsMoved = new Map();
+const forgetFold = (id, name) => foldsMoved.delete(`${id} ${name}`);
 function keptFold(id, name, props, label, ...children) {
   const { open = false, ...attrs } = props;
   const key = `${id} ${name}`;
@@ -4758,9 +4760,9 @@ function navBar(id) {
 const MAIL_TEXT_NOTE = "The start of the email, as plain text. Links show only the site they go to, and can't be opened from here.";
 const mailText = (text) => h("blockquote", { class: "mail-text" }, text);
 
-// Folded in the to-do list, so the list stays short until you want to read one.
-function mailFold(text) {
-  return h("details", { class: "mail-fold" }, h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+// Folded in the to-do list, so the list stays short until you want to read one. `key` is its item's.
+function mailFold(key, text) {
+  return keptFold(key, "mail", { class: "mail-fold" }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
 }
 
 // What a possible reply looks like, from plain rules on its subject and text. A receipt is left out before it gets here.

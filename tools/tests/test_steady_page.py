@@ -3,14 +3,17 @@ what the page does by itself (its refresh each minute, a run's end) takes nothin
 about to press (the UX engineer's cycle 2). In Chromium, on the suite's workspace. Skips without Playwright.
 
 Nothing here waits on the clock: a slow server is one whose answer the test holds, and the page's own timers are Playwright's."""
+import json
 import unittest
+import unittest.mock as mock
 from contextlib import closing
 from datetime import date, timedelta
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
+from support import CFG
 
 import test_announce
-from pyrite import gaps, store
+from pyrite import gaps, server, store
 
 assert support
 
@@ -202,6 +205,64 @@ class AMessageWithUndoStays(Steady):
         self.assertEqual((undo, still, gone), (1, 1, 0))
         self.assertEqual((after, at_once), ("Your 3 ready drafts still pass.",) * 2)
         self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
+
+
+class WhatYouOpenedStays(Steady):
+    """Over the page's refresh, a fold you opened stays open, with focus where it was and the page where it was."""
+    AT = "() => [document.querySelector(FOLD).open, document.activeElement.textContent, window.scrollY]"
+
+    def through(self, page, fold):
+        at = self.AT.replace("FOLD", json.dumps(fold))
+        page.focus(f"{fold} > summary")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(f"{fold}[open]")
+        before = page.evaluate(at)
+        self.again(page)
+        page.evaluate("() => new Promise((done) => { setTimeout(done); })")
+        self.assertEqual(page.evaluate(at), before)
+        self.assertTrue(before[0])
+        # And shut, it stays shut.
+        page.keyboard.press("Enter")
+        page.wait_for_selector(f"{fold}:not([open])")
+        self.again(page)
+        self.assertFalse(page.evaluate(at)[0])
+
+    def test_the_field_report_that_is_out_of_date(self):
+        job, *_ = self.jobs("ready", ready_at=store.now())
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (store.now(), "Send first: Halcyon, Controls Engineer. " * 12))
+        store.set_status(self.conn, job, "applied")
+        self.conn.commit()
+        state = server.build_state(self.conn, CFG)
+        state["briefing"]["since"] = {"applied": 1}
+        with mock.patch.object(server, "build_state", return_value=state):
+            self.browse(lambda page: (self.up(page), self.through(page, "#briefing details")), "#todo")
+
+    def test_the_text_of_mail_on_to_do(self):
+        self.jobs("ready", count=2, ready_at=store.now())
+        state = server.build_state(self.conn, CFG)
+        order = {"rank": 0, "kind": "Possible scam", "job_id": None, "alert_id": 7, "text": "careers@example.net: Your offer", "detail": "Asks for money.",
+                 "mail_text": "Send a deposit for your laptop.\n" * 6, "badge": "now"}
+        state["orders"].insert(0, order)
+        state["inbox"] = server._inbox(state["orders"])
+        with mock.patch.object(server, "build_state", return_value=state):
+            self.browse(lambda page: (self.up(page), self.through(page, "#orders .mail-fold")), "#todo")
+
+    def test_add_another_sign_on_companies(self):
+        self.jobs("applied", count=2, applied_at=store.now())
+
+        def look(page):
+            self.up(page)
+            self.through(page, "#company-page .add-sign")
+            # Adding one shuts it, as it did.
+            page.click("#company-page .add-sign > summary")
+            page.click("#company-page .add-sign button:text-is('Add')")
+            page.wait_for_selector("#company-page .company-signs")
+            page.wait_for_selector("#company-page .add-sign:not([open])")
+            page.click("#company-page .add-sign > summary")
+            page.click("#company-page .add-sign button:text-is('Cancel')")
+            self.again(page)
+            return page.locator("#company-page .add-sign[open]").count()
+        self.assertEqual(self.browse(look, "#companies"), 0)
 
 
 if __name__ == "__main__":
