@@ -55,7 +55,7 @@ The markings come from `markings()`: whether the listing may be a ghost, any sca
 
 ## Writing a draft
 
-`tailor()` first calls `ensure_folder()`, which makes `applications/<month>-<company>-<title>/` and copies the posting into it as `posting.md`, since postings vanish. Then it starts Claude with the Read, Write and Edit tools and an allow rule for each file it may change: `Edit(./<folder>/resume.md)`, `notes.md`, and `cover-letter.md` when `cover_letters` is on (`tailor_files()`).
+`tailor()` first takes the job's draft hold, so no tidy moves its folder, then calls `ensure_folder()`, which makes `applications/<month>-<company>-<title>/`, or the same in `applications/in-progress/` once [tidies](upkeep.md#tidying-the-applications-folder) go by themselves, and copies the posting into it as `posting.md`, since postings vanish. Then it starts Claude with the Read, Write and Edit tools and an allow rule for each file it may change: `Edit(./<folder>/resume.md)`, `notes.md`, and `cover-letter.md` when `cover_letters` is on (`tailor_files()`).
 
 The rules every draft is held to, such as citing the fact behind each number, are said once, in [`drafting_rules.md`](../tools/pyrite/drafting_rules.md). [`prompts.py`](../tools/pyrite/prompts.py) `fill()` puts them into each prompt that drafts and fills its other blanks, and raises before Claude is started when one is left (#829).
 

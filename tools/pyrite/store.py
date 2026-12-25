@@ -514,9 +514,9 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
         if "titles" in track and not (isinstance(track["titles"], str) or _is_strings(track["titles"])):
             problems.append(_not_a_list(f"titles under the [[track]] named {name}", "titles", track["titles"]))
     # Here, so this module still loads before every other one of Pyrite's, as it always has.
-    from . import aiusage, dealbreakers, nearby, relocate, secondcopy, worksearch
+    from . import aiusage, dealbreakers, nearby, places, relocate, secondcopy, worksearch
     problems += (relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg) + dealbreakers.problems(cfg)
-                 + aiusage.problems(cfg) + secondcopy.problems(cfg))
+                 + aiusage.problems(cfg) + secondcopy.problems(cfg) + places.problems(cfg))
     return problems
 
 
@@ -743,7 +743,7 @@ def lost(path: Path | None = None) -> str:
     root = _workspace_of(path)
     if root is None:
         return ""
-    from . import backup, secondcopy  # Here, since they're built on this module.
+    from . import backup, places, secondcopy  # Here, since they're built on this module.
 
     said, was = f"Pyrite's database {'is empty' if empty else 'is missing'}.", f"This workspace had one: {path}. Nothing was changed."
     if backup.copies(root) or secondcopy.has_one(root):
@@ -751,7 +751,7 @@ def lost(path: Path | None = None) -> str:
     aside = max((found.name for found in path.parent.glob("pyrite-broken-*.db")), default="")
     # Not a -journal, which another process may have open as it makes a new workspace's.
     unwritten = path.with_name(f"{path.name}-wal")
-    if not (aside or (unwritten.is_file() and unwritten.stat().st_size) or next((root / "applications").glob(f"*/{SENT_FOLDER}"), None)):
+    if not (aside or (unwritten.is_file() and unwritten.stat().st_size) or any((folder / SENT_FOLDER).exists() for folder in places.folders(root))):
         return ""
     return (f"{said} There's no copy in data/backups to put back, so look for the file where this computer keeps what was deleted, or "
             "what an antivirus took, and put it there again."

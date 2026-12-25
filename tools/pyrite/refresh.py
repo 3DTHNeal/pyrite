@@ -229,16 +229,16 @@ def rewriting(conn, job_id: int) -> str | None:
     return REWRITING if going else None
 
 
-def going(conn) -> str | None:
+def going(conn, but: int | None = None) -> str | None:
     """What is writing or checking a draft now, naming the draft, or None: putting an older database back would take
-    the hold off it, and what it writes would be thrown away (#652)."""
+    the hold off it, and what it writes would be thrown away (#652). `but` is a job whose hold is the asker's own."""
     for job_id, run in states(conn).items():
         if run["state"] == "running":
             return f"{KINDS[run['which']].label} is rewriting {_draft(conn, job_id)}"
     for by, says in ((drafthold.REWRITE, "A rewrite is writing {}"), (drafthold.RUN, "A run is writing {}"),
                      (drafthold.CHECK, "{} is being checked")):
         for job_id, note in drafthold.notes(conn, by).items():
-            if note["going"]:
+            if note["going"] and job_id != but:
                 said = says.format(_draft(conn, job_id))
                 return said[0].upper() + said[1:]
     return None

@@ -74,6 +74,7 @@ from . import (
     outlook,
     outreach,
     pay,
+    places,
     prep,
     profile,
     recheck,
@@ -90,6 +91,7 @@ from . import (
     store,
     stretch,
     tasks,
+    tidy,
     tracking,
     unenforced,
     update,
@@ -2118,6 +2120,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_workspace_page())
             if path == "/api/profile/rescore":
                 return self._json(_rescore_state())
+            if path == "/api/profile/tidy":
+                return self._json(_tidy_page())
             if path == "/api/profile/kept":
                 query = parse_qs(urlparse(self.path).query)
                 try:
@@ -2682,6 +2686,8 @@ def _save_settings(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_options(body: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(body.get("values"), dict) and tidy.BY_ITSELF in body["values"]:
+        raise ValueError("How applications are tidied is set in Profile, under Workspace and backup. Nothing was saved.")
     options.save(body)
     return _settings_page()
 
@@ -3022,6 +3028,42 @@ def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
     return _workspace_page()
 
 
+def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What a tidy of the applications folder would do now, with the version a save of its settings is based on, and what
+    the one just made did."""
+    with closing(connect()) as conn:
+        if not IS_EXAMPLE:
+            tidy.heal_quietly(conn)
+        found = {} if IS_EXAMPLE else tidy.look(conn, load_config())
+    return {**found, "demo": IS_EXAMPLE, "places": {"ready": places.READY, "in_progress": places.IN_PROGRESS, "archive": places.ARCHIVE,
+            "old": places.OLD}, "version": _workspace_page()["version"], **({"done": done, "said": tidy.said(done)} if done else {})}
+
+
+def _tidy(body: dict[str, Any]) -> dict[str, Any]:
+    """Tidy the applications folder now, or save whether it's done by itself."""
+    action, by_itself = body.get("action"), body.get("by_itself")
+    unsaid = tidy.settings(load_config())["by_itself"] is None
+
+    def save() -> None:
+        options.save({"version": body.get("version"), "values": {tidy.BY_ITSELF: by_itself}}, where="under Workspace and backup")
+    if action == "settings":
+        if unsaid:
+            raise ValueError("Look over the first list and press Tidy now first. Nothing was saved.")
+        save()
+        return _tidy_page()
+    if action != "tidy":
+        raise ValueError("Say what to tidy.")
+    with closing(connect()) as conn:
+        # The first list you say yes to settles whether the rest wait to be asked for, from the box beside the button.
+        if unsaid and by_itself is not None:
+            why = tidy.busy(conn)
+            if why:
+                raise ValueError(why)
+            save()
+        done = tidy.run(conn, load_config())
+    return _tidy_page(done)
+
+
 def _rescore_state() -> dict[str, Any]:
     """What Rescore now needs, under Your prospects in Roles you want and Where you'll work: what a rescore would change
     now, why it can't run if it can't, and when the latest pan started, since the next one rescores too."""
@@ -3267,6 +3309,7 @@ PROFILE_WRITES = {
     "/api/profile/backup/second": _second_copy,
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
+    "/api/profile/tidy": _tidy,
     "/api/gaps": _gap_question,
     "/api/gaps/chat": _gap_chat,
     "/api/offlimits/review": _offlimits_review,
@@ -3332,7 +3375,9 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
     try:
-        connect().close()
+        with closing(connect()) as conn:
+            if not IS_EXAMPLE:
+                tidy.heal_quietly(conn)
     except store.Unusable as err:  # The page says so too, and is where a copy is put back, so it opens all the same (#797).
         print(f"{err}\nThe dashboard opens all the same, to put a copy back.", file=sys.stderr, flush=True)
     server = make_server(port)

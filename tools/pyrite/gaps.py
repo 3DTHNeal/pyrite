@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import factsdoc, forms, reviewnotes, settings, store
+from . import factsdoc, forms, places, reviewnotes, settings, store
 
 NOTES = "notes.md"
 # The numbered list under this heading is what's read. The fit table's Gap rows repeat it, so they aren't.
@@ -201,17 +201,15 @@ def read_all(root: Path | None = None) -> tuple[list[Gap], dict[str, dict[str, A
     root = root or store.ROOT
     gaps: list[Gap] = []
     folders: dict[str, dict[str, Any]] = {}
-    base = root / "applications"
-    if not base.is_dir():
-        return gaps, folders
-    for notes in sorted(base.glob(f"*/{NOTES}")):
-        rel = notes.parent.relative_to(root).as_posix()
+    # By the folder's name, wherever it is, so a gap keeps its group and its id when a folder is tidied into another place.
+    for folder in sorted(places.folders(root), key=lambda each: (each.name, each)):
+        rel, notes = folder.relative_to(root).as_posix(), folder / NOTES
         try:
             text = notes.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         found = parse(text, rel)
-        folders[rel] = {"title": _title(text) or notes.parent.name, "gaps": len(found)}
+        folders[rel] = {"title": _title(text) or folder.name, "gaps": len(found)}
         gaps += found
     return gaps, folders
 
