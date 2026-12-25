@@ -318,6 +318,33 @@ class DraftAnswers(ClaudeRun):
         self.assertNotIn(answers.LEAVE, "\n".join(answers.sheet_lines(self.folder)))
         self.assertEqual(list(answers.passing(self.folder, CFG)), ["Why do you want to work at Acme?"])
 
+    def test_a_yes_that_claims_a_name_goes_back_with_what_to_do_and_is_never_shown(self):
+        # The question is what names it, so the answer alone gave nothing to check (#925).
+        self.conn.execute("UPDATE jobs SET description = 'Our data team runs Quillmesh.' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        answers.save_questions(self.conn, self.job, "Have you used Quillmesh?\nAre you willing to travel to Springfield?")
+        self.fake(answered("Yes, for years.", "Yes, I am."), answered(answers.LEAVE))
+        self.assertTrue(self.run_answers())
+        self.assertIn("says yes to a question about Quillmesh", self.prompts[1])
+        self.assertIn("Blocked sentence: 'Yes, for years.'", self.prompts[1])
+        self.assertIn(f"or leave one by writing only {answers.LEAVE}", self.prompts[1])
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual((shown[0]["answer"], shown[0]["left"]), ("", answers.LEFT_TO_YOU))
+        self.assertEqual(shown[1]["answer"], "Yes, I am.")
+        self.assertIn("names Springfield", shown[1]["warnings"][0])
+
+    def test_a_false_yes_an_older_checker_passed_is_no_longer_offered(self):
+        self.saved(("Have you used Quillmesh?", "Yes, for years."))
+        data = answers.load(self.folder)
+        data["checked_sources"][checks.CHECKER_KEY] = f"{checks.ASSAY_VERSION} + pyrite 20"
+        answers._write(self.folder, data, store.get_job(self.conn, self.job))
+        self.assertEqual(answers.passing(self.folder, CFG), {})
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"][0]
+        self.assertEqual((shown["ok"], shown["answer"]), (False, ""))
+        self.assertIn("the assay changed", shown["errors"][0])
+        answers.save_questions(self.conn, self.job, "Have you used Quillmesh?")  # As Draft answers does, so it's asked again.
+        self.assertFalse(answers.load(self.folder)["questions"][0]["ok"])
+
     # The marker, however Claude writes it, and lines that hold its words and more, which would go on a form.
     LEFT = (answers.LEAVE, f"**{answers.LEAVE}**", f"`{answers.LEAVE}`.", "Leave to the candidate", "Leave to the Candidate.",
             "leave to the candidate", '"Leave to the candidate."', "_Leave to the\ncandidate_", "- LEAVE TO THE CANDIDATE", "LEAVE_TO_THE_CANDIDATE",
