@@ -1867,10 +1867,19 @@ def _let_in(conn, job, why: str = "") -> None:
     log_event(conn, job["id"], LET_IN, why)
 
 
+def _in_full(row, cfg: dict[str, Any], track: str) -> scoring.Verdict:
+    """A job's score whatever your filters make of it, with `track` where no role type takes its title."""
+    verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
+                               added=True, link=row["url"] or "")
+    verdict.track = verdict.track or track
+    return verdict
+
+
 def _judgement(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str, bool]:
-    """What `judge` makes of a job, and whether its place can't be measured yet."""
+    """What `judge` makes of a job, scored in full where it doesn't pass, for one that's kept even so, and whether its place
+    can't be measured yet."""
     verdict, reason = judge(row, cfg)
-    return verdict, reason, _unmeasured_place(reason, row, cfg)
+    return _in_full(row, cfg, row["track"] or "") if reason else verdict, reason, _unmeasured_place(reason, row, cfg)
 
 
 def _apply(conn, row, verdict: scoring.Verdict, reason: str, unmeasured: bool) -> tuple[str, str]:
@@ -1885,16 +1894,40 @@ def _apply(conn, row, verdict: scoring.Verdict, reason: str, unmeasured: bool) -
         _let_in(conn, row)
         return "back", ""
     if not row["left_out"] and acted_on(conn, row):
+        _score(conn, row["id"], verdict)
         return "held", reason
     _leave_out(conn, row, reason)
     return "out" if row["left_out"] else "dropped", reason
+
+
+def score_returned(conn, job_id: int, cfg: dict[str, Any] | None = None, yours: bool = True) -> None:
+    """Score a job that's a prospect again as a rescore would, since the settings may have changed while it was closed or
+    passed, and a rescore judges only the prospects of its day (#809). One you brought back stays whatever your filters make
+    of it. One its board did (`yours` False) is left out where they don't take it, as a rescore leaves one out. Settings that
+    can't be read leave the score as it was, for the next rescore: putting a job back never waits on them."""
+    job = get_job(conn, job_id)
+    if job["status"] != "new" or job["source_key"] == "seed":
+        return
+    try:
+        cfg = cfg or load_config()
+        check_patterns(cfg)
+    except (Exception, SystemExit):  # SystemExit is how a missing search.toml is said.
+        return
+    if job["source_key"] == "manual":
+        _score(conn, job_id, _in_full(job, cfg, scoring.ADDED_TRACK))
+        return
+    verdict, reason, unmeasured = _judgement(job, cfg)
+    if not yours:
+        _apply(conn, job, verdict, reason, unmeasured)
+    elif not unmeasured:
+        _score(conn, job_id, verdict)
 
 
 def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
     """Re-apply the current scoring and filters to prospects: jobs still new, found on a board. Nothing is ever deleted.
 
     Each one that passes gets its score and reasons again. One that no longer passes is left out, with the reason
-    (_leave_out), unless you've acted on it: then it's left as it was and counted as held. `removed` names the ones left
+    (_leave_out), unless you've acted on it: then it stays, with its new score, and is counted as held. `removed` names the ones left
     out now, and "dropped" counts them, the name each run's stats have always had for it. One left out before that passes
     again comes back, counted as `back`. A posting you added is scored again too, and never left out. Jobs past new, and
     ones you imported, keep the score they were decided on. Ask through tasks.rescore, which copies the database first.
@@ -1920,15 +1953,9 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
         row = at_best(job)
         return row, _judgement(row, cfg)
 
-    def yours(job) -> scoring.Verdict:
-        verdict = scoring.evaluate(job["title"], job["location"], job["workplace"], job["description"], cfg, job["company"],
-                                   added=True, link=job["url"] or "")
-        verdict.track = verdict.track or scoring.ADDED_TRACK
-        return verdict
-
     prospects, added = f"SELECT * FROM jobs WHERE {_JUDGED}", "SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'"
     judged = {tuple(job): on_a_board(job) for job in conn.execute(prospects).fetchall()}
-    scored = {tuple(job): yours(job) for job in conn.execute(added).fetchall()}
+    scored = {tuple(job): _in_full(job, cfg, scoring.ADDED_TRACK) for job in conn.execute(added).fetchall()}
     # Read again now that nothing else can write: one you changed meanwhile, or that came in, is judged as it is.
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
@@ -1941,7 +1968,7 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
         if came == "dropped":
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
     for job in conn.execute(added).fetchall():
-        _score(conn, job["id"], scored.get(tuple(job)) or yours(job))
+        _score(conn, job["id"], scored.get(tuple(job)) or _in_full(job, cfg, scoring.ADDED_TRACK))
         count["kept"] += 1
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))
@@ -2126,7 +2153,8 @@ def _close_missing(conn, result, cfg: dict[str, Any], started: str) -> None:
 
 def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: dict[str, Any]) -> None:
     """Now that every board is read, work out each job from the listings it has left: close one with none still up,
-    and have the rest follow their best. Done last, so the order the boards and listings came in changes nothing."""
+    and have the rest follow their best, then judge the prospects whose posting is back up by today's settings
+    (score_returned). Done last, so the order the boards and listings came in changes nothing."""
     listed = _listings(conn, "SELECT job_id FROM listings WHERE closed_at IS NOT NULL UNION "
                        "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
     for job_id, listings in listed.items():
@@ -2142,6 +2170,12 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
             conn.commit()
         except Exception:  # Left to the next sweep, which looks again.
             conn.rollback()
+    # Once each has the listing it follows, and every time rather than only for this check's, so one that a check was
+    # stopped before it scored is scored by the next.
+    for row in conn.execute("SELECT id FROM jobs WHERE status = 'new' AND id IN (SELECT job_id FROM events WHERE kind = 'new' "
+                            "AND detail = ?)", (BACK_UP,)).fetchall():
+        score_returned(conn, row["id"], cfg, yours=False)
+        conn.commit()
 
 
 def _listings(conn, jobs: str) -> dict[int, list[Any]]:

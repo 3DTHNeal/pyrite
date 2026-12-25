@@ -129,6 +129,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
         if store.get_job(conn, known["id"])["left_out"]:
             # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
             store.set_status(conn, known["id"], "new", "Added by you")
+            discover.score_returned(conn, known["id"], cfg)
         return known["id"]
     text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
     source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]

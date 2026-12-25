@@ -1887,6 +1887,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if before is None:
             raise ValueError("Only a job you passed on before sending it can be put back. Use Reopen instead.")
         set_status(conn, job_id, before, "Pass undone", follow_up)
+        discover.score_returned(conn, job_id, cfg)
     elif action == "posting_gone":
         tracking.posting_gone(conn, job_id, note)
     elif action == "gap_seen":

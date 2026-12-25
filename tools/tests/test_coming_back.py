@@ -6,12 +6,16 @@ import unittest.mock as mock
 
 from support import CFG, Base, Clock
 
-from pyrite import discover, postings, sources, store
+from pyrite import discover, postings, score, server, sources, store, tracking
 
 TEXT = "firmware embedded c++ python robot hardware"
 TITLE = "Principal Firmware Engineer"
 SETTINGS = {**copy.deepcopy(CFG), "watch": {"lever": {"acme": "Acme"}}, "workday": {"queries": [], "max_pages": 1}}
 HOME, FAR = "Madison, WI", "Denver, CO"
+# The same search after a move: Madison is out of its area, and Denver in.
+MOVED = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR], "local": [], "local_exact": [], "home": "", "accept_remote": False}}
+# And with nothing listed that a posting might ask for, so the same one scores less.
+FEWER = {**SETTINGS, "scoring": {**SETTINGS["scoring"], "keywords": []}}
 
 
 class Boards(Base):
@@ -81,6 +85,98 @@ class AddedAfterItWasLeftOut(Boards):
         self.assertEqual(self.job(job)["source_key"], "lever:acme")
         discover.rescore(self.conn, SETTINGS)
         self.assertEqual((self.job(job)["status"], self.job(job)["left_out"]), ("new", None))
+
+
+class BackToProspects(Boards):
+    """#809: a job that was closed or passed while the settings changed is judged by today's once it's a prospect again."""
+
+    def gone(self, *acts):
+        """A prospect near home whose posting came down, and then the search moved to Denver."""
+        self.check(self.posting())
+        self.assertEqual((self.job()["location_kind"], self.job()["score"]), ("local", self.full(SETTINGS).score))
+        for act in acts:
+            act()
+        self.check()
+        self.assertEqual(self.job()["status"], "closed")
+        self.check(cfg=MOVED)
+
+    def full(self, cfg):
+        return score.evaluate(TITLE, HOME, "", TEXT, cfg, "Acme", added=True)
+
+    def scored_anew(self, status="new"):
+        job, now = self.job(), self.full(MOVED)
+        self.assertEqual((job["status"], job["left_out"], job["score"], job["location_kind"]), (status, None, now.score, "elsewhere"))
+        self.assertNotEqual(now.score, self.full(SETTINGS).score)
+
+    def test_one_its_board_brought_back_follows_the_rules(self):
+        self.gone()
+        self.check(self.posting(), cfg=MOVED)
+        self.assertEqual((self.job()["status"], self.job()["left_out"]), ("passed", "location"))
+        self.assertEqual((self.said("new"), self.said("left_out")), ([discover.BACK_UP], ["location"]))
+        # And comes back once they take it again.
+        self.check(self.posting())
+        self.assertEqual((self.job()["status"], self.job()["score"]), ("new", self.full(SETTINGS).score))
+
+    def test_so_does_one_that_came_back_as_a_repost(self):
+        self.gone()
+        self.check(self.posting("2"), cfg=FEWER)
+        self.assertEqual((self.job()["source_id"], self.job()["reposts"]), ("2", 1))
+        self.assertEqual((self.job()["status"], self.job()["score"]), ("new", self.full(FEWER).score))
+
+    def test_one_still_taken_has_its_new_score(self):
+        self.gone()
+        self.check(self.posting(), cfg=FEWER)
+        self.assertEqual((self.job()["status"], self.job()["score"]), ("new", self.full(FEWER).score))
+
+    def test_one_you_had_acted_on_stays_with_its_new_score(self):
+        self.gone(lambda: self.conn.execute("UPDATE jobs SET notes = 'Asked a friend there'"))
+        self.check(self.posting(), cfg=MOVED)
+        self.scored_anew()
+
+    def test_a_rescore_scores_the_ones_it_keeps_for_you_too(self):
+        self.check(self.posting())
+        self.conn.execute("UPDATE jobs SET notes = 'Asked a friend there'")
+        self.assertEqual(discover.rescore(self.conn, MOVED)["held"], 1)
+        self.scored_anew()
+        self.assertEqual(self.job()["track"], self.full(SETTINGS).track)
+
+    def test_undoing_a_pass_keeps_it_with_its_new_score(self):
+        self.check(self.posting())
+        store.set_status(self.conn, 1, "passed", "Too far")
+        self.check(self.posting(), cfg=MOVED)
+        server.apply_action(self.conn, 1, {"action": "unpass"}, MOVED)
+        self.scored_anew()
+
+    def test_so_does_undo(self):
+        self.check(self.posting())
+        server.apply_action(self.conn, 1, {"action": "status", "status": "passed"}, SETTINGS)
+        with mock.patch.object(discover, "load_config", return_value=MOVED):
+            tracking.undo(self.conn, 1)
+        self.scored_anew()
+
+    def test_undo_works_with_settings_that_cannot_be_read(self):
+        for broken in (store.ConfigError("Line 3 can't be read."), SystemExit("There's no profile/search.toml.")):
+            with self.subTest(broken):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
+                self.check(self.posting())
+                had = self.job()["score"]
+                server.apply_action(self.conn, 1, {"action": "status", "status": "passed"}, SETTINGS)
+                with mock.patch.object(discover, "load_config", side_effect=broken):
+                    tracking.undo(self.conn, 1)
+                self.assertEqual((self.job()["status"], self.job()["score"]), ("new", had))
+
+    def test_adding_one_your_filters_left_out_keeps_it_with_its_new_score(self):
+        self.check(self.posting())
+        self.check(self.posting(), cfg=MOVED)
+        self.assertEqual(self.job()["left_out"], "location")
+        self.assertEqual(postings.add_manual_job(self.conn, MOVED, "Acme", TITLE, url="https://lever.test/1"), 1)
+        self.scored_anew()
+
+    def test_one_you_imported_keeps_the_score_it_was_decided_on(self):
+        job = self.add(source_key="seed", source_id="s", title=TITLE, location=HOME, description=TEXT, score=12)
+        store.set_status(self.conn, job, "passed", "Too far")
+        server.apply_action(self.conn, job, {"action": "unpass"}, MOVED)
+        self.assertEqual((self.job(job)["status"], self.job(job)["score"]), ("new", 12))
 
 
 if __name__ == "__main__":

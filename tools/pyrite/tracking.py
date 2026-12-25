@@ -282,7 +282,7 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
         verdict = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
                                    merged["company"], added=True, link=merged["url"])
-        # A board's posting whose title or place your settings no longer take keeps its score, as a rescore leaves it.
+        # A board's posting whose title or place your settings no longer take keeps its score until a rescore.
         moved = verdict.location_kind == scoring.ELSEWHERE != job["location_kind"]
         if added_by_you(job) or (verdict.track and not moved):
             changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
@@ -515,6 +515,8 @@ def undo(conn, job_id: int) -> str:
     conn.executemany("UPDATE events SET ts = ? WHERE id = ? AND job_id = ?", [(ts, number, job_id) for number, ts in kept.get("moved") or []])
     was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
     log_event(conn, job_id, UNDONE, kept.get("undone") or (f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change"))
+    from . import discover  # Here, since discover reads this module.
+    discover.score_returned(conn, job_id)
     copies = kept.get("sent")
     if not fields["sent_files"] and job["sent_files"] and job["app_folder"] and copies:
         _take_back(conn, job, copies)
