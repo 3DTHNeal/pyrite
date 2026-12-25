@@ -9,8 +9,11 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, cast
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import backup, checks, deadline, link, nearby, net, quality, sources, store, tracking, words
@@ -136,8 +139,19 @@ def watched_status(conn, cfg: dict[str, Any], demo: bool | None = None) -> list[
     lists every one. `demo` says whether this is the demo, and is the example workspace's flag unless given."""
     every = store.IS_EXAMPLE if demo is None else demo
     watched = {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}
-    return [dict(row) for row in conn.execute("SELECT * FROM source_status ORDER BY company")
+    return [{**dict(row), **board_verdict(row)} for row in conn.execute("SELECT * FROM source_status ORDER BY company")
             if every or row["source_key"] in watched or row["source_key"].startswith("inbox:")]
+
+
+def board_verdict(row) -> dict[str, str]:
+    """What came of reading a board, from its row of source_status, for everything that says so to go by: its `state`,
+    "failing" or "working", that in words, and what there is to say `about` it. Nothing for mail, which says its own."""
+    if row["source_key"].partition(":")[0] not in BOARD_KINDS:
+        return {}
+    missed = json.loads(row["missed"] or "{}")
+    if row["last_error"]:
+        return {"state": "failing", "state_said": "Failing", "about": words.missed_names(missed)}
+    return {"state": "working", "state_said": "Working", "about": f"{words.missed(missed)} {words.TRIED_AGAIN}" if missed else ""}
 
 
 def unread_boards(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -601,7 +615,37 @@ def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
     """What comes of a board that wasn't read."""
     kind, ident, spec = item
     return {"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "postings": [], "seen": [], "dates": {},
-            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}}
+            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}, "missed": {}}
+
+
+def _came_down(err: Exception) -> bool:
+    """Whether what a posting's own call said is that it's gone, as when it came down since its board listed it."""
+    if isinstance(err, HTTPError):
+        return err.code in (404, 410) or (err.code == 403 and sources._taken_down(err))
+    # Workday and Oracle also answer as usual with no posting in it.
+    return (isinstance(err, KeyError) and err.args == ("jobPostingInfo",)) or "had no posting in it" in str(err)
+
+
+def _why_unread(err: Exception) -> str:
+    """Why a posting's text couldn't be read. Not in urllib's words, which would be read as the board's own failure."""
+    if isinstance(err, HTTPError):
+        return "The board asked Pyrite to slow down." if err.code == 429 else f"The board answered {err.code} when asked for the text."
+    if isinstance(err, (OSError, HTTPException)):
+        return "The connection failed, or the board took too long to answer."
+    return f"The board's answer couldn't be read ({type(err).__name__})."
+
+
+def _missed(fits: list[tuple[str, Exception | None]], of: int) -> dict[str, Any]:
+    """What to keep of the postings that fit, of `of` in all, whose text wasn't read: each one's title, and the error, or
+    None where the time limit came first. One that came down between its board's list and its own call is no news."""
+    down = [err for _, err in fits if err and _came_down(err)]
+    if len(down) == 1:
+        fits, of = [(title, err) for title, err in fits if err is not down[0]], of - 1
+    if not fits:
+        return {}
+    failed = [err for _, err in fits if err]
+    return {"count": len(fits), "of": of, "late": len(fits) - len(failed), "why": _why_unread(failed[-1]) if failed else "",
+            "titles": [title for title, _ in fits[:words.NAMED]]}
 
 
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
@@ -616,6 +660,22 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
     if net.clock() > deadline:
         result["error"] = NOT_REACHED
         return result
+    fits, unread = 0, []
+
+    def take(title: str, read: Callable[[], sources.Posting]) -> None:
+        """Read the text of a posting that fits, or note that it wasn't read. It's never recorded as left out, so the next
+        check tries again."""
+        nonlocal fits
+        fits += 1
+        why = None
+        if net.clock() < deadline:
+            try:
+                result["postings"].append(read())
+                return
+            except Exception as err:
+                why = err
+        unread.append((title, why))
+
     try:
         if kind == "workday":
             # Workday lists are search results, so absence doesn't mean a posting closed.
@@ -639,11 +699,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 workplace = str(hit.get("remoteType") or "").lower()
                 if not _is_candidate(title, listed, cfg, workplace, company):
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
-                elif net.clock() < deadline:
-                    try:
-                        result["postings"].append(sources.workday_detail(spec, company, path))
-                    except Exception:
-                        pass  # Retried on the next sweep, since it was never recorded as rejected.
+                else:
+                    take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
+            result["missed"] = _missed(unread, fits)
             result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
             site = sources.workday_base(spec)[1]
             result["links"] = {path: (f"{site}{path}", str((hits.get(path) or {}).get("remoteType") or "").lower())
@@ -666,11 +724,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             if (posting.description or kind not in sources.DETAILS
                     or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
                 result["postings"].append(posting)
-            elif net.clock() < deadline:
-                try:
-                    result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
-                except Exception:
-                    pass  # Retried on the next sweep.
+            else:
+                take(posting.title, partial(getattr(sources, sources.DETAILS[kind]), ident, company, posting.source_id))
+        result["missed"] = _missed(unread, fits)
         listed = {posting.source_id: posting for posting in postings}
 
         def read(source_id: str) -> sources.Posting:
@@ -1184,7 +1240,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
             """INSERT INTO source_status (source_key, company, last_run, last_error, last_count)
                VALUES (?, ?, ?, ?, 0)
                ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run,
-                   last_error = excluded.last_error, company = excluded.company""",
+                   last_error = excluded.last_error, company = excluded.company, missed = NULL""",
             (key, result["company"], ts, result["error"]),
         )
         conn.commit()
@@ -1195,12 +1251,20 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # The first look at a board has no history, so duplicates it finds there can't be called reposts.
     tracked = conn.execute("SELECT tracked_since FROM source_status WHERE source_key = ?", (key,)).fetchone()
     baseline = not (tracked and tracked["tracked_since"])
+    # A board that lists postings and won't give one text of those that fit can never give you a job, so it's failing (#758).
+    # What it lists is still taken in below: which jobs are up, and which came down.
+    missed = result.get("missed") or {}
+    error = words.missed(missed, names=0) if missed and missed["count"] == missed["of"] else ""
+    if missed:
+        stats.setdefault("missed", []).append({"company": result["company"], **missed})
+    stats["failed"] += bool(error)
     conn.execute(
-        """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count)
-           VALUES (?, ?, ?, ?, '', ?)
+        """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count, missed)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source_key) DO UPDATE SET company = excluded.company, last_run = excluded.last_run,
-               last_ok = excluded.last_ok, last_error = '', last_count = excluded.last_count""",
-        (key, result["company"], ts, ts, count),
+               last_ok = COALESCE(excluded.last_ok, last_ok), last_error = excluded.last_error, last_count = excluded.last_count,
+               missed = excluded.missed""",
+        (key, result["company"], ts, None if error else ts, error, count, json.dumps(missed) if missed else None),
     )
     if not result.get("near_whole", True):
         stats.setdefault("near_unread", []).append(result["company"])

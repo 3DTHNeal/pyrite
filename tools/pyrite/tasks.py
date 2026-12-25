@@ -666,6 +666,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += " " + words.drafts_closed(stats["drafts_closed"])
     if stats.get("links_doubted"):
         said += " " + words.links_doubted(stats["links_doubted"])
+    if stats.get("missed"):
+        said += " " + words.boards_missed(stats["missed"])
     if stats.get("near_unread"):
         said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):

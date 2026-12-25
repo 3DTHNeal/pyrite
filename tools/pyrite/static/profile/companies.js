@@ -145,7 +145,7 @@ profileStep("companies", {
         const status = same && was.status
           ? (was.status.error ? [h("small", { class: "error" }, `Failing at the last run: ${was.status.said || was.status.error}`),
             was.status.gone ? h("small", {}, `${was.status.gone} Change the board, or stop watching it with ✕.`) : null]
-            : h("small", { class: "muted" }, `${profileCount(was.status.count || 0, "posting")} at the last run.`))
+            : h("small", { class: "muted" }, `${profileCount(was.status.count || 0, "posting")} at the last run.${was.status.about ? ` ${was.status.about}` : ""}`))
           : null;
         const keyInputs = b.kind === "workday"
           ? [input(b.key, "Workday tenant", (v) => { b.key = v; }, { placeholder: "tenant", disabled: off || b.going }),

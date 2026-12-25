@@ -115,6 +115,29 @@ class BroughtUpToDate(Database):
                                  [("https://boards.example/1", "hybrid", "2026-12-01T00:00:00+00:00", None), (None, None, None, None)])
                 self.assertEqual({row["left_out"] for row in conn.execute("SELECT left_out FROM jobs")}, {None})
 
+    def test_a_board_read_before_says_when_it_last_listed_something_however_often_the_step_runs(self):
+        # Step 5 (#758, #772): from its last good read, or else from the postings seen on it. Mail's row says nothing.
+        self.older()
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("DELETE FROM source_status")
+            conn.executemany("INSERT INTO source_status (source_key, last_ok, last_count) VALUES (?, ?, ?)", (
+                ("lever:lists", "2026-12-04T06:00:00+00:00", 7), ("lever:listed", "2026-12-04T06:00:00+00:00", 0),
+                ("lever:left-out", "2026-12-04T06:00:00+00:00", 0), ("lever:never", "2026-12-04T06:00:00+00:00", 0),
+                ("inbox:imap", "2026-12-04T06:00:00+00:00", 3)))
+            conn.execute("INSERT INTO listings (source_key, source_id, job_id, first_seen, last_seen) "
+                         "VALUES ('lever:listed', 'a', 1, '2026-11-01T06:00:00+00:00', '2026-12-01T06:00:00+00:00')")
+            conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts) VALUES ('lever:left-out', 'b', 'title', '2026-11-20T06:00:00+00:00')")
+            conn.commit()
+        for again in (False, True):
+            with self.subTest(again=again), closing(store.connect(self.path)) as conn:
+                if again:
+                    store._add_board_record(conn)
+                self.assertEqual({row["source_key"]: row["listed_at"] and row["listed_at"][:10] for row in conn.execute("SELECT * FROM source_status")},
+                                 {"lever:lists": "2026-12-04", "lever:listed": "2026-12-01", "lever:left-out": "2026-11-20",
+                                  "lever:never": None, "inbox:imap": None})
+                self.assertEqual({(row["empty_since"], row["missed"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None)})
+                self.assertEqual({row["board_closes_on"] for row in conn.execute("SELECT board_closes_on FROM jobs")}, {None})
+
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()
         said: list[str] = []
