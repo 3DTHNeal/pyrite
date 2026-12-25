@@ -2037,7 +2037,8 @@ def reply_sent(conn, job, rejected: bool) -> str | None:
     if sent is None or sent.tzinfo is None:
         return None
     # A second after, since a reply with the application's own stamp is one whose day isn't known (interviews.reply_known).
-    reached = [datetime.fromisoformat(job[at]).astimezone() + timedelta(seconds=1) for at in ("applied_at", "response_at", "interview_at", "offer_at") if job[at]]
+    reached = [datetime.fromisoformat(job[at]).astimezone() + timedelta(seconds=1)
+               for at in ("applied_at", "response_at", "interview_at", "offer_at") if job[at]]
     return min(max([sent, *reached]), datetime.fromisoformat(now())).astimezone(UTC).isoformat(timespec="seconds")
 
 

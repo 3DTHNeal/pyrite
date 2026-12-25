@@ -16,7 +16,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-import support  # noqa: F401  Points the suite at its throwaway workspace before anything from pyrite loads.
+import support
 
 import test_announce
 from pyrite import cli, dashkey, launch, server, store

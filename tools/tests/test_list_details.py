@@ -4,10 +4,10 @@ import unittest
 from datetime import date, timedelta
 
 import support
+from support import CFG
 
 import test_announce
 from pyrite import server, store
-from support import CFG
 
 assert support  # imported first, for the throwaway workspace
 
