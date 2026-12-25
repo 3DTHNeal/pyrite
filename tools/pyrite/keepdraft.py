@@ -28,7 +28,7 @@ from typing import Any
 
 from assay import seal
 
-from . import checks, claude_code, drafthold, handedit, launch, made, pipeline, store, util
+from . import checks, claude_code, drafthold, handedit, launch, pipeline, store, util
 from .claude_code import ClaudeFailed
 
 KEPT = ".kept"
@@ -92,21 +92,6 @@ def writes(folder: Path, found: dict[str, str] | None = None) -> None:
                else {name: _digest(_bytes(folder / name)) for name in record["names"]})
         wrote = record["wrote"] or {}
         _write(folder, {**record, "wrote": {**wrote, **{name: [*wrote.get(name, []), digest] for name, digest in now.items()}}})
-
-
-def _remember_wrote(conn, job_id: int | None, folder: Path) -> None:
-    """Keep what this run wrote as Claude's (made.py). Not a file it left as it found it, nor one it changed that wasn't
-    known to be Claude's before: that still holds whatever of yours was in it."""
-    record = _read(folder)
-    if job_id is None or not record or not record["wrote"]:
-        return
-    known, new = made.known(conn, job_id, made.TEXT) or set(), set()
-    for name, digests in record["wrote"].items():
-        was = record["files"].get(name)
-        if was is None or was in known:
-            new |= {digest for digest in digests if digest}
-    made.add(conn, job_id, made.TEXT, new)
-    conn.commit()
 
 
 class CantKeep(ClaudeFailed):
@@ -259,7 +244,6 @@ def writing(conn, folder: Path, names: Iterable[str], *, job_id: int | None = No
             _mend(conn, folder, job_id, verdict, kept)
         raise
     else:
-        _remember_wrote(conn, job_id, folder)
         if not kept.refused:
             _settle(folder)
     finally:

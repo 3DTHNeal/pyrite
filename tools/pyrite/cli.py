@@ -1456,7 +1456,7 @@ def cmd_tidy(args, conn):
     if _as_json(args):
         _print_json(found)
     elif args.go:
-        print(tidy.said(found) or "It's tidy. Nothing to move or delete.")
+        print(tidy.said(found) or "It's tidy. Nothing to move.")
     else:
         print(tidy.would(found))
 
@@ -2142,7 +2142,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_stop)
 
     p = command("tidy", "say what tidying the applications folder would do, or do it with --go")
-    p.add_argument("--go", action="store_true", help="do it: move each folder where it belongs, and delete the drafts whose wait is over")
+    p.add_argument("--go", action="store_true", help="do it: move each folder where it belongs")
     _json_flag(p)
     p.set_defaults(func=_with_db(cmd_tidy))
     command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)

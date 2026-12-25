@@ -27,9 +27,8 @@ my-job-search/
   profile/         what's true of you and what to look for: facts.md, approved-terms.txt, resume.md,
                    cover-letter.md, run-notes.md, search.toml, and optionally seed.toml and workday-paste.md
   applications/    one folder per job: posting.md, the drafts, notes.md, the built documents, and sent/
-                   archive/, in-progress/ and to-delete/ are where a tidy moves them
+                   archive/, in-progress/ and old-drafts/ are where a tidy moves them
   data/pyrite.db   everything Pyrite tracks
-  data/gap-notes/  the gaps named by drafts that were deleted, whose folders' names are in data/deleted-drafts.txt
   data/backups/    copies of the database
 ```
 
@@ -39,15 +38,12 @@ An application folder is made the first time a job needs one, by [`pipeline.py`]
 
 The database is the one file that can't be regenerated: each job's history, what passed the fact check and what you sent exist only there. That's why `init --git` keeps it in the workspace's repository on purpose, and why it has backups of its own.
 
-[`places.py`](../tools/pyrite/places.py) says where in `applications/` a folder can be, and every reader that goes through the folders asks it. [`tidy.py`](../tools/pyrite/tidy.py) does the moving and deleting. `look()` decides and changes nothing, and `run()` does what `look()` found, one folder at a time:
+[`places.py`](../tools/pyrite/places.py) says where in `applications/` a folder can be, and every reader that goes through the folders asks it. [`tidy.py`](../tools/pyrite/tidy.py) does the moving, and nothing deletes one. `look()` decides and changes nothing, and `run()` does what `look()` found, one folder at a time:
 
 1. It takes the job's draft hold, so nothing is writing the folder, starts a write transaction, so nothing moves the job meanwhile, and asks again whether a run has begun.
 2. It renames the folder, checks that every file in it, `sent/` included, has the digest it had before, then records `app_folder` and `files` in that transaction. If either fails, the folder is renamed back.
-3. To delete one, it keeps the gaps its notes name, renames the folder to `to-delete/.going-<name>`, records that the draft is gone, and only then renames it to `.gone-<name>` and removes the files, so what a stop leaves of them is never taken for the draft.
 
-What may be deleted is decided file by file (`_yours()`), and anything that can't be told is taken for the person's. [`made.py`](../tools/pyrite/made.py) keeps a digest of each file as Pyrite makes it, and only one that's still exactly that is Pyrite's. A file a run changed that wasn't known to be Claude's before stays the person's. For a job from before digests were kept, a draft is Claude's when it was last changed while Claude was writing it, a document is Pyrite's when the last pass covered it, and `posting.md` when it's as it would be written.
-
-`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. A deleted folder's name goes in `data/deleted-drafts.txt` and is never used again, so an older database learns that its draft is gone instead of taking another job's folder. It runs before each tidy and as the dashboard starts.
+`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. It runs before each tidy and as the dashboard starts.
 
 ## The database
 

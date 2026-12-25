@@ -16,7 +16,6 @@ a fact for what's been done, and a note under Unsupported, which the drafter rea
 answered, since they were written without the answer.
 """
 import json
-import os
 import re
 import textwrap
 from collections import Counter
@@ -25,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import factsdoc, forms, places, reviewnotes, settings, store, util
+from . import factsdoc, forms, places, reviewnotes, settings, store
 
 NOTES = "notes.md"
 # The numbered list under this heading is what's read. The fit table's Gap rows repeat it, so they aren't.
@@ -203,38 +202,16 @@ def read_all(root: Path | None = None) -> tuple[list[Gap], dict[str, dict[str, A
     gaps: list[Gap] = []
     folders: dict[str, dict[str, Any]] = {}
     # By the folder's name, wherever it is, so a gap keeps its group and its id when a folder is tidied into another place.
-    files: list[tuple[str, str, Path, int | None]] = [(path.name, path.relative_to(root).as_posix(), path / NOTES, None) for path in places.folders(root)]
-    files += [(name, path.relative_to(root).as_posix(), path, job_id) for path, job_id, name in places.kept_gaps(root)]
-    for name, rel, notes, job_id in sorted(files, key=lambda each: each[:2]):
+    for folder in sorted(places.folders(root), key=lambda each: (each.name, each)):
+        rel, notes = folder.relative_to(root).as_posix(), folder / NOTES
         try:
             text = notes.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         found = parse(text, rel)
-        folders[rel] = {"title": _title(text) or name, "gaps": len(found), "notes": notes, "job_id": job_id}
+        folders[rel] = {"title": _title(text) or folder.name, "gaps": len(found)}
         gaps += found
     return gaps, folders
-
-
-def keep_notes(root: Path, job_id: int, folder: Path) -> None:
-    """Keep the gaps a draft's notes named, before its folder is deleted, dated as the notes were. A gap is about your
-    record, whatever came of the job, so it goes on counting. The rest of the notes goes."""
-    notes = folder / NOTES
-    try:
-        text, at = notes.read_text(encoding="utf-8", errors="replace"), notes.stat()
-    except FileNotFoundError:
-        return
-    if not parse(text):
-        return
-    lines, inside = [], False
-    for line in text.splitlines():
-        inside = bool(GAPS_HEADING.fullmatch(line.strip())) or (inside and not ANY_HEADING.match(line))
-        if inside:
-            lines.append(line)
-    path = places.gaps_file(root, job_id, folder.name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    util.write_atomic(path, "\n".join([f"# {_title(text) or folder.name}", "", *lines]) + "\n")
-    os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 
 
 def group(gaps: list[Gap]) -> list[Group]:
@@ -405,9 +382,8 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     gaps, folders = read_all(root)
     jobs: dict[str, dict[str, Any]] = {}
     if conn is not None:
-        gone = {about["job_id"]: rel for rel, about in folders.items() if about["job_id"] is not None}
         for row in conn.execute("SELECT id, company, title, status, applied_at, app_folder FROM jobs WHERE app_folder IS NOT NULL"):
-            jobs[gone.get(row["id"]) or str(row["app_folder"]).replace("\\", "/").rstrip("/")] = dict(row)
+            jobs[str(row["app_folder"]).replace("\\", "/").rstrip("/")] = dict(row)
     try:
         facts = (root / "profile" / "facts.md").read_text(encoding="utf-8")
     except OSError:
@@ -430,7 +406,7 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
         for gap in found.gaps:
             job = jobs.get(gap.folder)
             # When the notes were written only matters against an answer, and reading it for every gap is slow on Windows.
-            notes = folders[gap.folder]["notes"]
+            notes = root / gap.folder / NOTES
             written = datetime.fromtimestamp(notes.stat().st_mtime).astimezone() if since and notes.exists() else None
             members.append({
                 "folder": gap.folder, "title": folders.get(gap.folder, {}).get("title", gap.folder),

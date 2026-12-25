@@ -147,10 +147,10 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
 
 def _unsent_drafts() -> Iterator[tuple[Path, dict[str, str]]]:
     """Each application folder you haven't sent from, with the text of its resume and letter. A sent draft is a record
-    of what went, so it's left out, as is one that's waiting to be deleted."""
+    of what went, so it's left out."""
     known = store.sent_folders()
     for folder in places.folders(store.ROOT):
-        if places.where(folder.relative_to(store.ROOT).as_posix()) == places.LEAVING or store.holds_record(folder, known):
+        if store.holds_record(folder, known):
             continue
         rows = {}
         for draft in ("resume.md", "cover-letter.md"):

@@ -49,21 +49,15 @@ Without a second folder, the backup is the database alone: `profile/` and `appli
 |---|---|
 | `applications/` | Drafts ready to send |
 | `applications/in-progress/` | Drafts still being written, or blocked by the fact check |
-| `applications/archive/` | What you sent, and drafts you never sent that hold more than Pyrite's own work |
-| `applications/to-delete/` | Drafts for jobs you passed on or whose posting closed, never sent |
+| `applications/archive/` | What you sent |
+| `applications/old-drafts/` | Drafts for jobs you passed on or whose posting closed, never sent |
 
-A draft waits in `to-delete` for at least 14 days from the day it's put there, and for as long as Pyrite still checks whether a closed job's posting is back. The first tidy after that deletes it for good. Until then **Undo pass**, **Reopen** or a posting that's listed again brings it back with its draft, and the next tidy puts it where it goes. The job itself always stays under Closed with its timeline, so it's never found again as new. If a job comes back after its draft was deleted, its timeline says so and it's tailored again.
+Nothing is ever deleted. If **Undo pass**, **Reopen** or a posting that's listed again brings a job back, it still has its draft, and the next tidy puts that where it goes.
 
-- Nothing is moved or deleted until you've looked over the first list and pressed **Tidy now**. If **Tidy by itself** is ticked beside the button, as it is unless you untick it, each board check and Claude run tidies from then on, and its summary names the drafts it deleted.
-- The first drafts to go always wait for you. If there were none in the list you pressed the button under, the next ones are shown and wait too.
-- The section lists everything a tidy would do before you press the button, and only the drafts it showed you are deleted. A draft that's waiting has **Keep**, which archives it for good, and **Delete now**.
-- **Tidy by itself after each board check and Claude run** sets `by_itself` under `[tidy]` in `search.toml`, which isn't there until you've said. The days are `delete_after_days`, from 14 to 365.
-- Anything you ever marked as sent, even if you undid it, and anything with a reply, an interview or a contact on it, is archived and never deleted.
-- Only what Pyrite knows it made is deleted. A draft you wrote or edited, one with answers, messages or other files beside it, and one Pyrite can't tell about are archived, and the list says why for each. **Let it be deleted** beside one, a draft at a time, says it can be deleted after all, and the next tidy puts it in `to-delete` with the same wait, unless you change it or the job again first.
-- What you type into a draft while Claude is writing that same draft can't be told from Claude's. Nor is a change to `fill-sheet.md` kept, which says not to edit it.
-- A folder that `profile/search.toml` or `profile/run-notes.md` names, as a source for the fact check or a model to write from, stays where it is. So does one that two jobs share, and any that belongs to no job.
-- [Gaps to answer](profile.md) goes on counting the gaps a deleted draft's notes named. They're kept, without the rest of the draft, in `data/gap-notes/`.
-- It waits while a run is going. If it's stopped halfway, or an older database is put back, the next tidy or the dashboard's next start finds each folder again, and knows which drafts were deleted.
+- Nothing moves until you've looked over the first list and pressed **Tidy now**. If **Tidy by itself** is ticked beside the button, as it is unless you untick it, each board check and Claude run tidies from then on, and its summary says what it moved. It sets `by_itself` under `[tidy]` in `search.toml`, which isn't there until you've said.
+- Anything you ever marked as sent, even if you undid it, and anything with a reply, an interview or a contact on it, goes to the archive with what you sent.
+- A folder that `profile/search.toml` or `profile/run-notes.md` names, as a source for the fact check or a model to write from, stays where it is, and the list says so. So does one that two jobs share, and any that belongs to no job.
+- It waits while a run is going. If it's stopped halfway, or an older database is put back, the next tidy or the dashboard's next start finds each folder again.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py tidy        # say what it would do

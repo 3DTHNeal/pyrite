@@ -415,15 +415,14 @@ def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, ke
 def _status_before_pass(conn, job_id: int) -> str | None:
     """What a passed job was before you passed on it, if that was a job not yet sent. None means Pass can't be undone. One
     your filters left out was a prospect."""
-    job = get_job(conn, job_id)
-    if job["left_out"]:
+    if get_job(conn, job_id)["left_out"]:
         return "new"
     kinds = tracking.decisions(conn, job_id)
     if not kinds or kinds[0] != "passed":
         return None
     # A job found and passed has no status event before the pass.
     before = next((kind for kind in kinds if kind != "passed"), "new")
-    return tracking.stands(conn, job, before) if before in NOT_SENT else None
+    return before if before in NOT_SENT else None
 
 
 def _closing_notes(conn) -> dict[int, str]:
@@ -1586,7 +1585,6 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         # The sheet is for filling the form, so a sent job doesn't get a new one.
         job["can_fill"] = (folder / "resume.md").exists() and (ROOT / fill.PASTE_SHEET).exists() and not job["frozen"] and not IS_EXAMPLE
     row = get_job(conn, job_id)
-    job["draft_deleted_on"] = tracking.draft_deleted_on(conn, row)
     job["sent_drift"] = store.sent_drift(row) if job["frozen"] else None
     job["autofill"] = workday.states(conn).get(job_id)
     job["autofill_refusal"] = workday.refusal(conn, row, cfg)
@@ -1834,7 +1832,6 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         prep.start(conn, job_id)
     elif action == "reopen":
         set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
-        tracking.say_needs_draft(conn, job)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":
@@ -1842,7 +1839,6 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if before is None:
             raise ValueError("Only a job you passed on before sending it can be put back. Use Reopen instead.")
         set_status(conn, job_id, before, "Pass undone", follow_up)
-        tracking.say_needs_draft(conn, job)
     elif action == "posting_gone":
         tracking.posting_gone(conn, job_id, note)
     elif action == "gap_seen":
@@ -3038,51 +3034,32 @@ def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
     with closing(connect()) as conn:
         found = {} if IS_EXAMPLE else tidy.look(conn, load_config())
     return {**found, "demo": IS_EXAMPLE, "places": {"ready": places.READY, "in_progress": places.IN_PROGRESS, "archive": places.ARCHIVE,
-            "leaving": places.LEAVING}, "version": _workspace_page()["version"], **({"done": done, "said": tidy.said(done)} if done else {})}
+            "old": places.OLD}, "version": _workspace_page()["version"], **({"done": done, "said": tidy.said(done)} if done else {})}
 
 
 def _tidy(body: dict[str, Any]) -> dict[str, Any]:
-    """Tidy the applications folder now, delete one draft now, keep one, let one go that was kept, or save how it's done
-    by itself. Only a draft the page showed is deleted: `delete` names each one."""
-    action = body.get("action")
+    """Tidy the applications folder now, or save whether it's done by itself."""
+    action, by_itself = body.get("action"), body.get("by_itself")
+    unsaid = tidy.settings(load_config())["by_itself"] is None
+
+    def save() -> None:
+        options.save({"version": body.get("version"), "values": {tidy.BY_ITSELF: by_itself}}, where="under Workspace and backup")
     if action == "settings":
-        if body.get("by_itself") is not None and tidy.settings(load_config())["by_itself"] is None:
+        if unsaid:
             raise ValueError("Look over the first list and press Tidy now first. Nothing was saved.")
-        # Without by_itself, the first list still waits for a yes, and only the days are set.
-        said = {} if body.get("by_itself") is None else {tidy.BY_ITSELF: body["by_itself"]}
-        options.save({"version": body.get("version"), "values": {**said, tidy.AFTER_DAYS: body.get("days")}},
-                     where="under Workspace and backup")
+        save()
         return _tidy_page()
+    if action != "tidy":
+        raise ValueError("Say what to tidy.")
     with closing(connect()) as conn:
-        if action == "keep":
-            tidy.keep(conn, _job_number(body.get("id")))
-            return _tidy_page()
-        if action == "let_go":
-            tidy.let_go(conn, _job_number(body.get("id")))  # One at a time, since each may hold words of yours.
-            return _tidy_page()
-        if action == "delete":  # One, and nothing else is moved.
-            done = tidy.run(conn, load_config(), delete=[_job_number(body.get("id"))], move=False)
-            return _tidy_page(done)
-        delete = body.get("delete")
-        if action != "tidy" or not isinstance(delete, list):
-            raise ValueError("Say what to tidy, and which drafts to delete.")
-        ids, by_itself = [_job_number(each) for each in delete], body.get("by_itself")
         # The first list you say yes to settles whether the rest wait to be asked for, from the box beside the button.
-        if isinstance(by_itself, bool) and tidy.settings(load_config())["by_itself"] is None:
+        if unsaid and by_itself is not None:
             why = tidy.busy(conn)
             if why:
                 raise ValueError(why)
-            options.save({"version": body.get("version"), "values": {tidy.BY_ITSELF: by_itself}}, where="under Workspace and backup")
-        if body.get("agreed") is True and not tidy.busy(conn):
-            tidy.agree(conn)
-        done = tidy.run(conn, load_config(), delete=ids)
+            save()
+        done = tidy.run(conn, load_config())
     return _tidy_page(done)
-
-
-def _job_number(value: Any) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise ValueError("A job is named by its number.")
-    return value
 
 
 def _rescore_state() -> dict[str, Any]:

@@ -274,13 +274,9 @@ class HowPyriteRuns(SettingsBase):
         def said():
             return store.load_config().get("tidy", {}).get("by_itself")
         self.assertIsNone(options.FIELDS["tidy.by_itself"]["default"])
-        self.save(tidy__delete_after_days=30)
-        self.assertIsNone(said())
         for value in (False, True, False):
             self.save(tidy__by_itself=value)
             self.assertIs(said(), value)
-        with self.assertRaises(ValueError):
-            self.save(tidy__delete_after_days=13)
 
     def shown(self, name: str) -> dict[str, Any]:
         return next(field for section in options.view()["sections"] for panel in section["panels"]
