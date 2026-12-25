@@ -2249,7 +2249,14 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 return self._json(guide.page(match.group(1)))
             if path == "/api/alive":
-                return self._json({"server": SERVER_ID})
+                # Which workspace this has open, for `pyrite open` to compare with its own (#823), and what's going there.
+                said: dict[str, Any] = {"server": SERVER_ID, "workspace": dashkey.mark(store.ROOT)}
+                if parse_qs(urlparse(self.path).query).get("going") == ["1"]:
+                    try:
+                        said["going"] = _going()
+                    except ValueError as err:
+                        said["going"] = str(err)
+                return self._json(said)
             if path == "/api/industries":
                 conn = connect()
                 try:
@@ -2578,9 +2585,17 @@ class Handler(BaseHTTPRequestHandler):
             restart()
 
 
+def _nothing_named() -> bool:
+    """Whether this dashboard opened with no workspace named, and none has been since, as by `pyrite init` in a terminal."""
+    try:
+        return store.NEEDS_SETUP and store.nothing_named()
+    except (OSError, SystemExit):
+        return False  # A .pyrite-home that can't be read may name one.
+
+
 def setup_info() -> dict[str, Any] | None:
     """What the page's Make your workspace form starts from, or None once a workspace is named."""
-    if not store.NEEDS_SETUP:
+    if not _nothing_named():
         return None
     return {"suggested": str(store.CODE_ROOT.parent / SETUP_FOLDER), "code_folder": str(store.CODE_ROOT),
             "git": shutil.which("git") is not None}
@@ -2591,6 +2606,9 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     nothing names a workspace, so a page can never make a second one or move Pyrite off the one in use. A relative
     folder is read from the code folder, as docs/setup.md writes them, such as ../my-job-search. With `use`, the
     folder is a workspace already, such as one copied from another computer, and is pointed at as it is (#306)."""
+    if store.NEEDS_SETUP and not _nothing_named():
+        raise ValueError("A workspace has been named since this page opened, so no other was made. Run `pyrite open`, or start "
+                         "Pyrite from its launcher, to open that one.")
     if not store.NEEDS_SETUP:
         raise ValueError("Pyrite already has a workspace, so setup can't make another. `pyrite init` in a terminal can.")
     folder_text, name = body.get("folder"), body.get("name")

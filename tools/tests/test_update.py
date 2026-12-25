@@ -14,7 +14,7 @@ from pathlib import Path
 
 from support import Base, called_soon
 
-from pyrite import launch, server, store, tasks, update
+from pyrite import dashkey, launch, server, store, tasks, update
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
@@ -547,8 +547,22 @@ class Endpoints(unittest.TestCase):
                 self.call("/api/update", body)
                 self.assertEqual(apply.call_args.kwargs["switch"], switch)
 
-    def test_alive_names_this_server(self):
-        self.assertEqual(self.call("/api/alive"), (200, {"server": server.SERVER_ID}))
+    def test_alive_names_this_server_and_its_workspace_by_a_mark(self):
+        # #823: so `pyrite open` can tell it has another workspace. Anyone on the port can ask, so it's never the path.
+        status, said = self.call("/api/alive")
+        self.assertEqual((status, said), (200, {"server": server.SERVER_ID, "workspace": dashkey.mark(store.ROOT)}))
+        self.assertRegex(said["workspace"], r"^[0-9a-f]{16,}$")
+        self.assertNotEqual(said["workspace"], dashkey.mark(store.ROOT.parent))
+        old = said["workspace"]
+        with mock.patch.object(dashkey, "PATH", Path(self.enterContext(tempfile.TemporaryDirectory())) / "dashboard-key"):
+            self.assertNotEqual(dashkey.mark(store.ROOT), old)  # Another key makes another mark, so a path can't be guessed from it.
+
+    def test_alive_says_whats_going_when_asked(self):
+        for going, said in ((None, None), ("A sweep is going.", "A sweep is going.")):
+            with mock.patch.object(server, "_going", return_value=going):
+                self.assertEqual(self.call("/api/alive?going=1")[1]["going"], said)
+        with mock.patch.object(server, "_going", side_effect=ValueError("The database is busy.")):
+            self.assertEqual(self.call("/api/alive?going=1")[1]["going"], "The database is busy.")
 
     def test_the_state_names_this_server_and_the_code_it_started_on(self):
         # So a page can tell the dashboard restarted under it, and whether on other code.
