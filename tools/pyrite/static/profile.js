@@ -184,6 +184,16 @@ async function profileWhileSaving(work, then) {
 
 // What the open section holds that isn't in the files: its edits, and what's in boxes that aren't edits yet.
 const profileHeld = () => JSON.stringify([profileEdits(), ...profileAddBoxes.map((each) => each.text()), ...profileTexts().map((area) => area.value)]);
+const profileStrings = (held) => (typeof held === "string" ? [held] : held && typeof held === "object" ? Object.values(held).flatMap(profileStrings) : []);
+// What you typed on Profile that isn't saved and may have no box on show: the open section's edits that its files don't
+// have, what Interview me and Import facts hold, and your side of the gaps chat.
+function profileWordsHeld() {
+  const files = new Set([profileFormData, profileData].flatMap(profileStrings));
+  const edits = profilePending || profileTyping() ? profileStrings([JSON.parse(profileEdits() || "null"), (profilePending || {}).extra]) : [];
+  const memos = Object.values(profileFactMemos).filter((memo) => memo.asking || memo.unasked);
+  const chat = gapChatHeld() ? [...gapChat.messages.filter((m) => m.from === "you").map((m) => m.text), gapChat.typed] : [];
+  return [...edits.filter((text) => !files.has(text)), ...memos.flatMap((memo) => [memo.pasted || "", ...Object.values(memo.answers)]), ...chat];
+}
 // Whether that's more than it was at `held`, taken as a save was pressed. A file open as text isn't in that save at all.
 const profileHeldSince = (held) => profileHeld() !== held || profileTexts().some((area) => area.value !== area.defaultValue);
 

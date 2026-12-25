@@ -365,7 +365,7 @@ function wordsUnsaved() {
   const boxes = [...document.querySelectorAll("textarea, input:is(:not([type]), [type=text], [type=url])")]
     .filter((box) => typedIn.has(box) && !box.dataset.draft && !box.closest("#view-radar, #palette") && !saved(box));
   const kept = [...drafts.values()].flatMap((fields) => Object.entries(fields)).filter(([field]) => !/(?:kind|role|per)$/i.test(field));
-  return [...kept.map(([, text]) => text), ...boxes.map((box) => box.value)]
+  return [...new Set([...kept.map(([, text]) => text), ...boxes.map((box) => box.value), ...profileWordsHeld()])]
     .filter((text) => text.trim() && !/^\d{4}-\d{2}-\d{2}(?:T[\d:]+)?$|^\d{2}:\d{2}$/.test(text));
 }
 

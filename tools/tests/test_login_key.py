@@ -203,6 +203,33 @@ class Refused(test_announce.InTheBrowser):
         self.opened(look)
         self.assertEqual(broke, [])
 
+    def test_words_on_profile_with_no_box_on_show_stay_too(self):
+        def section(page, name):
+            page.evaluate("(name) => showTab(`profile/${name}`)", name)
+            page.wait_for_function("(name) => profileAt === name && document.querySelector('#profile-view .profile-foot')", arg=name)
+
+        def look(page):
+            section(page, "interview")
+            page.locator("#profile-view textarea").first.fill("I led four people on the tunnel job.")
+            section(page, "gaps")
+            page.evaluate("""() => {
+              Object.assign(gapChat, { gaps: ["cobol"], started: true, typed: "And a bit of COBOL." });
+              gapChat.messages.push({ from: "agent", text: "What have you done with it?" }, { from: "you", text: "I kept two old jobs running." });
+            }""")
+            section(page, "skills")
+            box = page.locator("#profile-view .profile-add input").first
+            for skill in ("Hydroforming", "Laser welding"):
+                box.fill(skill)
+                box.press("Enter")
+            page.wait_for_function("() => profilePending")
+            page.context.clear_cookies()
+            page.evaluate("() => { refresh(); }")
+            page.wait_for_selector("#key-needed")
+            typed = page.locator("#key-needed textarea").evaluate_all("(boxes) => boxes.map((box) => box.value)")
+            self.assertEqual(typed, ["Hydroforming", "Laser welding", "I led four people on the tunnel job.",
+                                     "I kept two old jobs running.", "And a bit of COBOL."])
+        self.opened(look)
+
     def test_an_answer_on_its_way_when_the_key_was_refused_isnt_drawn(self):
         def look(page):
             held = support.Held(page, "**/api/state")
