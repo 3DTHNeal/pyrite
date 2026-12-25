@@ -4205,8 +4205,12 @@ function actionButtons(job, noteEl) {
       return [state.taken && state.taken !== job.id ? null
         : h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
         button("Withdraw or decline", status("withdrawn"))].filter(Boolean);
-    default:
-      return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
+    default: {
+      const back = job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary");
+      // Nobody passed on it, so what the button does needs saying (#815).
+      if (job.can_unpass && job.left_out) back.title = "Puts it back and keeps it there, whatever your filters say.";
+      return [back];
+    }
   }
 }
 

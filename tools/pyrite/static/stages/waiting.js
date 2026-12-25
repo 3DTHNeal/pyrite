@@ -299,7 +299,7 @@ function waitingStepFor(ctx, job, kind) {
         return { says: [h("p", { class: "waiting-says" }, `Your next step: ${job.next_action}`)], buttons: [step("Change next step")], folds };
       }
       return { buttons: [waitingReached(job, "I followed up", "Followed up.",
-        `Logged your follow-up to ${job.company}. The next reminder counts from today.`, "btn small primary")] };
+        `Logged your follow-up to ${stageNamed(job)}. The next reminder counts from today.`, "btn small primary")] };
     case "down": {
       // The server's words say when it will count as ghosted, from ghost_after_down_days, which the state doesn't carry.
       const order = (ctx.state.orders || []).find((o) => o.kind === "Posting down" && o.job_id === job.id);

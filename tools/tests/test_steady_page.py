@@ -13,7 +13,7 @@ import support  # Points PYRITE_HOME at a copy of the example before Pyrite load
 from support import CFG
 
 import test_announce
-from pyrite import gaps, server, store
+from pyrite import gaps, recheck, server, store
 
 assert support
 
@@ -457,6 +457,51 @@ class OnAPhone(Steady):
         self.assertTrue(order["rework"])
         self.assertTrue(order["detail"].startswith("Written before you answered “Team size”. "), order["detail"])
         self.assertGreater(len(order["detail"]), len("Written before you answered “Team size”. "))
+
+
+class WhatItSays(Steady):
+    def test_undo_pass_on_one_your_filters_left_out_says_what_it_does(self):
+        out, passed = self.jobs(count=2)
+        for job in (out, passed):
+            store.set_status(self.conn, job, "passed")
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            titles = []
+
+            def marked(route):  # As the server marks one your filters left out (#815).
+                route.fulfill(json={**route.fetch().json(), "left_out": True})
+            page.route(f"**/api/job/{out}", marked)
+            for job in (out, passed):
+                page.evaluate("(id) => openJob(id)", job)
+                titles.append(page.locator("#drawer button:text-is('Undo pass')").get_attribute("title") or "")
+            return titles
+        self.assertEqual(self.browse(look, "#archive"), ["Puts it back and keeps it there, whatever your filters say.", ""])
+
+    def test_a_follow_up_names_the_job_where_an_employer_has_two(self):
+        old = (date.today() - timedelta(days=9)).isoformat() + "T12:00:00+00:00"
+        due = {"status": "applied", "applied_at": old, "next_action": "Follow up", "next_action_date": date.today().isoformat(), "company": "Pemberton Labs"}
+        for title in ("Firmware Engineer", "Controls Engineer"):
+            self.add(source_id=title, title=title, **due)
+        self.conn.commit()
+
+        def look(page):
+            self.up(page)
+            page.locator("#stage-page button:text-is('I followed up')").first.click()
+            page.wait_for_selector("#toast:not([hidden])")
+            return page.inner_text("#toast")
+        self.assertRegex(self.browse(look, "#pipeline/waiting"),
+                         r"^Logged your follow-up to Pemberton Labs \((Firmware|Controls) Engineer\)\. The next reminder counts from today\.$")
+
+    def test_a_check_names_the_job_where_an_employer_has_two(self):
+        two = [("Pemberton Labs", "Firmware Engineer"), ("pemberton labs", "Controls Engineer")]
+        for rows, said in (
+                (two, "Pemberton Labs (Firmware Engineer) and pemberton labs (Controls Engineer)"),
+                ([*two, ("Quill", "Test Engineer")], "Pemberton Labs (Firmware Engineer), pemberton labs (Controls Engineer) and Quill"),
+                ([("Quill", "Test Engineer")], "Quill"), ([("Quill", "A"), ("Kestrel", "A")], "Quill and Kestrel")):
+            with self.subTest(said):
+                self.assertEqual(recheck._names(recheck._named([{"company": company, "title": title} for company, title in rows])), said)
 
 
 if __name__ == "__main__":
