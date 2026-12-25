@@ -132,6 +132,9 @@ _workspace = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 atexit.register(_workspace.cleanup)
 WORKSPACE = Path(_workspace.name) / "workspace"
 shutil.copytree(CODE_ROOT / "example", WORKSPACE, ignore=shutil.ignore_patterns("data"))
+# Every test in a process shares this copy, so a run that ends in one doesn't tidy the folders the next one reads.
+with (WORKSPACE / "profile" / "search.toml").open("a", encoding="utf-8", newline="\n") as _settings:
+    _settings.write("\n[tidy]\nby_itself = false\n")
 os.environ["PYRITE_HOME"] = str(WORKSPACE)  # Before anything loads: this decides where every path below points.
 
 # A few lines of the Census Bureau's list of places and of ZIP code areas, as nearby.py keeps them, so distances from

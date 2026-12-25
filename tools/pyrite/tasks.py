@@ -722,6 +722,9 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
                      (os.getpid(), launch.process_started(os.getpid()), task_id))
         conn.commit()
+        from . import tidy  # Here, since it asks what's going, and through that this module.
+
+        tidy.heal_quietly(conn)  # So the run finds every folder, whatever was stopped or put back before it.
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
         elif kind == GENERIC:
@@ -764,6 +767,11 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         _finish(conn, task_id, False, CHECK_STOPPED if kind in (CHECK, RECHECK) else STOPPED)
         raise
     _finish(conn, task_id, True, said)
+    if kind in (SWEEP, *DRAFTERS):
+        tidied = tidy.after_check(conn)  # Before the day's backup, so the copy has each folder where it is.
+        if tidied:
+            with suppress(sqlite3.OperationalError):  # Busy, it goes unsaid. The run itself is on record as done.
+                _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip())
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
         _after_pan(conn, cfg)
