@@ -81,7 +81,10 @@ class FakeImap:
                 raw = self.messages[uid]
                 if "HEADER.FIELDS" in spec:
                     raw = raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
-                parts += [(f"{uid} (UID {uid} BODY[...]".encode(), raw), b")"]
+                came = ""
+                if "INTERNALDATE" in spec and self.arrival(uid) != date.max:
+                    came = f' INTERNALDATE "{self.arrival(uid).strftime("%d-%b-%Y")} 12:00:00 +0000"'
+                parts += [(f"{uid} (UID {uid}{came} BODY[...]".encode(), raw), b")"]
             return "OK", parts
         raise AssertionError(f"Command not allowed: {command}")
 
@@ -169,6 +172,18 @@ class ReplyMatching(InboxBase):
                 self.scan(mail("initech@m.personio.de", "Invitation to interview at Initech"))
                 self.assertEqual(self.replies(job), [])
                 self.scan(mail("no-reply@m.personio.de", "Invitation to interview at Contoso"))
+                self.assertEqual(len(self.replies(job)), 1)
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+
+    def test_a_hiring_system_pyrite_doesnt_read_isnt_the_employer(self):
+        for host in ("contoso.pinpointhq.com", "recruiting.paylocity.com", "recruiting2.ultipro.com", "workforcenow.adp.com"):
+            with self.subTest(host=host):
+                job = self.applied(url=f"https://{host}/contoso/jobs/1")
+                domain = ".".join(host.split(".")[-2:])
+                self.scan(mail(f"no-reply@{domain}", "Invitation to interview at Initech"))
+                self.assertEqual(self.replies(job), [])
+                self.scan(mail(f"no-reply@{domain}", "Invitation to interview at Contoso"))
                 self.assertEqual(len(self.replies(job)), 1)
                 self.conn.execute("DELETE FROM events")
                 self.conn.execute("DELETE FROM jobs")
@@ -442,6 +457,10 @@ SHORTER_ADDRESS = (
     ("Tessellate Robotics <r@tessellate.example>", "Your recent job application", LIST),
     ("Sam Lee <sam@tessellate.example>", "Tessellate Robotics | Video Interview Confirmation", ""),
     ("Sam Lee <sam@tessellate.example>", "Scheduling an introductory conversation at Tessellate Robotics", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps in your application", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps in the hiring process", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Interview with our founder", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Scheduling an interview with our founder", ""),
 )
 NOT_FROM_A_SHORTER_ADDRESS = (
     # Newsletters, alerts and the shop.
@@ -451,6 +470,10 @@ NOT_FROM_A_SHORTER_ADDRESS = (
     ("Tessellate Robotics <news@tessellate.example>", "Speed up your robotics applications", LIST),
     ("Tessellate Robotics <news@tessellate.example>", "Get your AI application to production", LIST),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "New jobs at Tessellate Robotics", LIST),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Firmware Engineer II and 5 more jobs for you", ""),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Jobs for you: Firmware Engineer II", ""),
+    ("Tessellate Robotics <news@tessellate.example>", "An interview with our founder", ""),
+    ("Tessellate Robotics <news@tessellate.example>", "Next steps in robotics", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Job alert: Firmware Engineer II at Tessellate Robotics", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Tessellate Robotics is hiring a Firmware Engineer II", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Finish your application to Tessellate Robotics", LIST),
@@ -613,6 +636,17 @@ class ReplyMailboxAccess(InboxBase):
         self.assertEqual(self.read(), [3, 2, 1])
         self.assertEqual(len(self.replies(job)), 3)
 
+    def test_a_receipt_is_judged_again_once_the_rules_change(self):
+        job = self.applied()
+        box = [mail("no-reply@contoso.com", "Your application", body="We have received your application.")]
+        with mock.patch.object(inbox.Message, "kind", lambda message, interviewed=False: inbox.mailtext.RECEIPT), mock.patch.object(inbox, "RECEIPT_RULES", "old"):
+            for read in ([1], []):
+                self.scan(*box)
+                self.assertEqual(self.read(), read)
+        with mock.patch.object(inbox.Message, "kind", lambda message, interviewed=False: ""):
+            self.scan(*box)
+        self.assertEqual((self.read(), len(self.replies(job))), ([1], 1))
+
     def test_mail_about_another_job_there_is_never_read(self):
         self.applied(title="Staff Firmware Engineer")
         self.applied(title="Principal Robotics Engineer", status="rejected")
@@ -741,7 +775,7 @@ class NoMailAgesOut(InboxBase):
         limit.start()
         self.addCleanup(limit.stop)
 
-    def check(self, fake, day, clock=None):
+    def check(self, fake, day, clock=None, most=None):
         """A check `day` days after END, by a computer whose clock says `clock` days after it."""
         at = self.END + timedelta(days=day if clock is None else clock)
         self.fake = fake
@@ -752,7 +786,7 @@ class NoMailAgesOut(InboxBase):
         folders = len(fake.selected) or 1
         fake.selected.clear()
         self.assertLessEqual(sum(spec == inbox.BODY_FETCH for _, spec in fetched), inbox.MAX_BODIES * folders)
-        self.assertLessEqual(sum(len(uids.split(",")) for uids, spec in fetched if spec == inbox.HEADER_FETCH), inbox.MAX_MESSAGES * folders)
+        self.assertLessEqual(sum(len(uids.split(",")) for uids, spec in fetched if spec == inbox.HEADER_FETCH), most or inbox.MAX_MESSAGES * folders)
         return result
 
     def invitation(self, name, day, **kw):
@@ -787,6 +821,34 @@ class NoMailAgesOut(InboxBase):
     def test_a_first_check_reads_the_days_settings_says_and_no_more(self):
         self.check(FakeImap([self.invitation("Contoso", -20), self.invitation("Initech", -13)]), 0)
         self.assertEqual(self.unshown(), ["Contoso"])
+
+    def test_a_check_after_one_that_kept_no_place_reads_what_came_before_it(self):
+        # As the first after an upgrade from a version that kept none, a month after it last ran.
+        self.check(FakeImap(), 0)
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (inbox.READ_META,))
+        self.check(FakeImap([self.invitation("Contoso", 3)]), 40)
+        self.assertEqual(self.unshown(), [])
+
+    def test_a_day_with_more_than_a_check_takes_in_is_read_to_the_end(self):
+        noise = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(minutes=n))) for n in range(150)]
+        later = [mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(days=2, minutes=n))) for n in range(50)]
+        box = [*noise, self.invitation("Contoso", 0.12), *noise[:40], *later, self.invitation("Initech", 2.1), *later]
+        with mock.patch.object(inbox, "MAX_MESSAGES", 60):
+            self.check(FakeImap(), -1)
+            for day in range(3, 40, 4):
+                self.check(FakeImap(box), day, most=250)
+        self.assertEqual((self.unshown(), inbox.unread_note(self.conn)), ([], ""))
+
+    def test_a_clock_ahead_and_a_sender_further_ahead_hide_nothing(self):
+        wrong = mail("news@elsewhere.example", "Hello", date=format_datetime(self.END + timedelta(days=12)))
+        self.check(FakeImap(), -1)
+        first = FakeImap([wrong])
+        first.arrived = {1: self.END.date()}
+        self.check(first, 0, clock=10)
+        later = FakeImap([wrong, self.invitation("Contoso", 5)])
+        later.arrived = first.arrived
+        self.check(later, 30)
+        self.assertEqual(self.unshown(), [])
 
     def test_once_nothing_waits_the_search_goes_back_to_the_usual_days(self):
         fake = FakeImap([self.invitation(f"Employer{n}", -13) for n in range(11)])
@@ -2598,6 +2660,23 @@ class GmailsOwnResults(MailBase):
                 preview = " ".join(text.split())[:200]
                 self.check([({}, self.page(self.found("a2", subject="Fwd: Staff Engineer", snippet=preview)))],
                            [exported(id="a2", subject="Fwd: Staff Engineer", snippet=preview)], [("a2", {"id": "a2", "plaintextBody": text})])
+                self.assertEqual(self.kinds(), [kind])
+
+    def test_a_preview_that_runs_on_into_your_own_words_isnt_read_past_them(self):
+        yours = "I would love to schedule an interview for this role."
+        for preview, kind in (
+                (f"See below. From: Jordan Reyes <me@example.test> Sent: Monday, November 2, 2026 9:14 AM To: Sam Subject: Staff Engineer {yours}", ""),
+                (f"Got it. On Mon, Nov 2, 2026 at 9:14 AM Jordan Reyes <me@example.test> wrote: {yours}", ""),
+                (f"Got it. -----Original Message----- {yours}", ""),
+                (f"{self.INVITED} On Mon, Nov 2, 2026 at 9:14 AM Jordan wrote: Hello", "response"),
+                ("On Tuesday the panel wrote: we'd like to schedule an interview with you. " + self.INVITED, "response")):
+            with self.subTest(preview=preview):
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM reply_mail")
+                self.conn.execute("DELETE FROM jobs")
+                self.applied()
+                self.check([({}, self.page(self.found("a2", subject="Re: Staff Engineer", snippet=preview)))],
+                           [exported(id="a2", subject="Re: Staff Engineer", snippet=preview)])
                 self.assertEqual(self.kinds(), [kind])
 
     def test_a_receipt_and_your_own_mail_left_out_stay_out(self):

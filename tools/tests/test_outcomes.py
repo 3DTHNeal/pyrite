@@ -1,7 +1,7 @@
 """What came back from applications as evidence for the rest: an employer that turned the candidate down, the gaps
 the turned-down applications' notes named, and jobs outside the candidate's area ranking below the ones near home."""
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +132,13 @@ class FromTheDatabase(Base):
         dated = self.add(source_id="a1", company="Hooli", status="responded", applied_at=day(10), response_at=day(4))
         store.log_event(self.conn, dated, "responded", "")
         self.assertEqual(server.build_state(self.conn, CFG)["stats"]["median_days_to_reply"], 6)
+
+    def test_a_reply_earlier_the_day_it_was_sent_took_no_days(self):
+        today = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+        job = self.add(source_id="a1", company="Hooli", status="responded", applied_at=today.isoformat(),
+                       response_at=(today - timedelta(hours=3)).isoformat())
+        store.log_event(self.conn, job, "responded", "")
+        self.assertEqual(server.build_state(self.conn, CFG)["stats"]["median_days_to_reply"], 0)
 
     def test_an_interview_on_record_is_a_reply_without_the_interview_button(self):
         """A round added to a job still waiting to hear counted as an interview and not as a reply (#897)."""

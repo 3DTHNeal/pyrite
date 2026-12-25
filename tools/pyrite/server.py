@@ -1205,7 +1205,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
-        (datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days
+        # Never below 0, as when the day you applied is corrected to today after a reply this morning.
+        max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
     this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]

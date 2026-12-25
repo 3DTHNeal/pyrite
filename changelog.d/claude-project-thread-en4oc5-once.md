@@ -10,3 +10,9 @@
 - Two emails with the same subject from one sender in the same minute, such as a yes for one job and a no for another, are no longer shown as one with one text.
 - A double click on **Dismiss** can't press what's drawn in its place, such as **Log the rejection**.
 - **Undo** after **Log the reply** on a job that had already heard back no longer takes back an earlier move.
+- From an employer's shorter address, a job alert such as "Firmware Engineer II and 5 more jobs for you" and a newsletter such as "Next steps in robotics" no longer show as possible replies.
+- Your own words, quoted under a reply or a forward in Gmail's preview, no longer make the mail look like a response.
+- Mail from Pinpoint, Paylocity, ADP, UltiPro, Paycom and ten other hiring systems goes only to applications at the company it names.
+- Mail left out as a receipt is judged again after an update that changes what counts as one.
+- Over IMAP, no mail is missed when one day brought more than 2,500 messages, when the first check after an update comes after a long break, or when this computer's clock and a sender's are both ahead.
+- The median days to a reply is never below 0.

@@ -20,8 +20,11 @@ BOARDS = {
 }
 # Applicant tracking systems whose boards Pyrite doesn't read.
 OTHER_SYSTEMS = (
-    "bamboohr.com", "breezy.hr", "dover.com", "eightfold.ai", "gem.com", "icims.com", "jazz.co", "jazzhr.com", "jobvite.com",
-    "paradox.ai", "rippling.com", "successfactors.com", "successfactors.eu", "taleo.net",
+    "adp.com", "applicantpro.com", "applicantstack.com", "applytojob.com", "avature.net", "bamboohr.com", "breezy.hr",
+    "clearcompany.com", "comeet.co", "csod.com", "dover.com", "eightfold.ai", "gem.com", "icims.com", "isolvedhire.com",
+    "jazz.co", "jazzhr.com", "jobscore.com", "jobvite.com", "paradox.ai", "paycomonline.net", "paylocity.com",
+    "pinpointhq.com", "recruitingbypaycor.com", "rippling.com", "successfactors.com", "successfactors.eu", "taleo.net",
+    "ultipro.com",
 )
 SHARED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
 
