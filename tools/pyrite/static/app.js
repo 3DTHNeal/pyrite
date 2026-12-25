@@ -1941,6 +1941,7 @@ function renderSources() {
         r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, r.unread ? "Not yet" : ago(r.last_ok) || "Never")))));
+  if (lookOn) lookSources(rows);
   renderUsage();
 }
 
@@ -2491,7 +2492,8 @@ function optionsSection(section) {
       section.id === "run" ? schedulePanel() : null,
       section.panels.map(optionsPanel),
       section.id === "run" ? dailyWorstPanel() : null,
-      section.id === "relocation" ? localTaxPanel() : null),
+      section.id === "relocation" ? localTaxPanel() : null,
+      section.id === "dashboard" ? lookPanel() : null),
     (section.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, withCode(note))),
   ];
 }
@@ -2981,6 +2983,7 @@ function renderSettings() {
       h("button", { class: "btn small", type: "button", onclick: reloadSettings, title: "Read the settings again, as after an edit by hand" }, "Reload")),
     h("datalist", { id: "model-options" }, MODEL_ALIASES.map((name) => h("option", { value: name }))),
     sections.map((section) => h("div", { class: "settings-section", "data-section": section.id, hidden: true }, section.body)));
+  if (lookOn) lookSettings($("settings-form"));
   pickSettingsSection();
   drawSettingsStatus(null);
   loadSettingsStatus();

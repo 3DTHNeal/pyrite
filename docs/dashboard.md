@@ -571,7 +571,7 @@ The first **Tab** on the page offers **Skip to main content**, past the rail. Cl
 | **Claude** | Which model judges postings and writes drafts, and how hard it thinks. The models for the smaller jobs: reading mail, industry outlooks, skill ages, employer research, local tax research and your state's work search rule | `[claude]` `model` and `effort`; `model` under `[inbox]`, `[market]`, `[skills]`, `[culture]`, `[relocation]` and `[work_search]` |
 | **Mail** | Whether replies are read over IMAP or through the Gmail connector, and how many days back | `[inbox]` `source` and `lookback_days` |
 | **Daily run** | When the board check and the daily run start, in Task Scheduler, launchd or systemd. How many postings are judged and resumes written each morning, how much being in your area counts, how many tries a draft gets, whether a cover letter is written, whether Claude looks up how long a skill has existed, and your limits on Claude calls | The scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters`; `[freshness]` `near_points`; `[skills]` `research` |
-| **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted (after days with nothing heard, or once its posting has been down a while) or a deadline close, whether it reminds you to reach out, which [notifications](#notifications) it sends, whether single letters are [keys](#keys), whether it asks GitHub for updates, and whether it installs them automatically | `[run]` `follow_up_days`, `quiet_days`, `ghost_after_down_days` and `decide_days`; `[dashboard]` `reach_out`, `notify_run`, `notify_mail`, `notify_closing`, `notify_health`, `letter_keys`, `check_updates` and `auto_update` |
+| **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted (after days with nothing heard, or once its posting has been down a while) or a deadline close, whether it reminds you to reach out, which [notifications](#notifications) it sends, whether single letters are [keys](#keys), whether it asks GitHub for updates, and whether it installs them automatically. [New look](#new-look) is there too, kept in your browser | `[run]` `follow_up_days`, `quiet_days`, `ghost_after_down_days` and `decide_days`; `[dashboard]` `reach_out`, `notify_run`, `notify_mail`, `notify_closing`, `notify_health`, `letter_keys`, `check_updates` and `auto_update` |
 | **Work search** | Whether you're claiming unemployment benefits, which shows the [Work search](work-search.md) tab. A new workspace starts with it off | `[work_search]` `claiming` |
 | **Relocation** | Your pay now, filing status, whether you rent or own, your share of spending on housing, and your local taxes at home, for [Moving for a job](#moving-for-a-job) | `[relocation]` `current_pay`, `filing`, `housing`, `housing_share`, `home_local_taxes` and `own_local_taxes` |
 | **Cities and industries** | The places and industries to see first. [Preferred cities and industries](prospects.md#preferred-cities-and-industries) covers it | `[promote]` |
@@ -594,6 +594,16 @@ The model and effort apply to judging, tailoring, Refresh resume and Interview p
 A name other than one of Claude Code's aliases (`opus`, `sonnet`, `haiku`, `opusplan` and `default`) is checked when you save it, with one turn that has no tools and a one-word prompt, since only a request to the model says whether it exists and your plan may use it.
 
 A name Claude Code doesn't know is refused there, rather than failing every run of the next morning, and that turn is counted with the rest of the Claude usage. A run that still fails on its model says to change it here.
+
+### New look
+
+**Settings › Dashboard › New look** is a preview of another layout for Profile, Settings and Sources. It's off until you tick **Use the new look (preview)**, and unticking it brings the usual one back. Your browser keeps the choice, so it changes no file, and another browser or computer stays as it was. The page loads again as you switch, and asks first if you have edits not saved. In it:
+
+- **Profile** opens with **What your facts back** once setup is done: for each role type, a square for each time a posting in the last 90 days asked for a skill, filled where your fact bank has two facts or more for it, half filled for one and empty for none. With many postings a square stands for several asks, and the line above says how many. The number beside it is the share with two facts or more, as **Coverage by role** has it.
+- A Profile section and a Settings section are each one sheet, with the list of sections beside it. On **Roles you want**, each role type is a row that says what it takes, and **Edit** opens it.
+- **Sources** has a column for what each filter left out and one for what was kept.
+
+Everything the usual pages have is there under the same names.
 
 ### Notifications
 

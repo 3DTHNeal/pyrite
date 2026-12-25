@@ -170,6 +170,8 @@ STATIC_FILES = {
     "/static/focus.js": ("focus.js", "text/javascript; charset=utf-8"),
     "/static/hint.js": ("hint.js", "text/javascript; charset=utf-8"),
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/static/look.css": ("look.css", "text/css; charset=utf-8"),
+    "/static/look.js": ("look.js", "text/javascript; charset=utf-8"),
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")
@@ -1103,7 +1105,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # How many of each board's postings the filters leave out, and why in words, in place of the JSON it's kept as.
     for source in source_rows:
         out = discover.left_out(source)
-        source.update(left_out=sum(out.values()), left_out_why=words.left_out(out))
+        # By reason as well, or None where none were counted: mail, and a board last read before they were.
+        counted = source["left_out"] and source["source_key"].split(":", 1)[0] in discover.BOARD_KINDS
+        source.update(left_out=sum(out.values()), left_out_why=words.left_out(out), left_out_by=out if counted else None)
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])
