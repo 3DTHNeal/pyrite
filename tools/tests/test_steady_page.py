@@ -265,5 +265,127 @@ class WhatYouOpenedStays(Steady):
         self.assertEqual(self.browse(look, "#companies"), 0)
 
 
+class AsSoonAsItsSaved(Steady):
+    """#panel: what a press in the panel did shows once the server has said yes, before the whole list has come again."""
+
+    def test_pass_opens_the_next_posting_and_undo_at_once_brings_it_back(self):
+        for press, moved, there in (("Pass", "passed", "new"), ("Tailor a resume next", "shortlisted", "new")):
+            with self.subTest(press):
+                self.clear()
+                ids = self.jobs()
+
+                def look(page, press=press, ids=ids):
+                    self.up(page)
+                    page.click(f"#radar tr[data-id='{ids[0]}'] .linkish")
+                    page.wait_for_selector("#drawer h2")
+                    go = self.held(page)
+                    page.click(f"#drawer .job-actions button:text-is('{press}')")
+                    page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[1]}')")
+                    enabled = page.locator("#drawer .job-actions button:text-is('Pass')").is_enabled()
+                    rail = page.locator("[data-tab=radar] .rail-count").first.text_content()
+                    saved = self.status(ids[0])
+                    page.click("#toast button:text-is('Undo')")
+                    page.wait_for_function("(id) => fetch(`/api/job/${id}`).then((r) => r.json()).then((job) => job.status === 'new')", arg=ids[0])
+                    go()
+                    page.wait_for_function("() => document.getElementById('said').textContent.includes('Undone')")
+                    page.wait_for_selector(f"#radar tr[data-id='{ids[0]}']")
+                    return enabled, rail, saved
+                self.assertEqual(self.browse(look, "#radar"), (True, "3", moved))
+                self.assertEqual(self.statuses(ids), [there, "new", "new", "new"])
+
+    def test_a_list_asked_for_before_the_second_of_two_passes_puts_nothing_back(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.click(f"#radar tr[data-id='{ids[0]}'] .linkish")
+            page.wait_for_selector("#drawer h2")
+            lists, panels = [], []
+            page.route("**/api/state", lambda route: lists.append(route))
+            page.click("#drawer .job-actions button:text-is('Pass')")
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[1]}')")
+            page.wait_for_function("() => stateAsked > stateDrawn")
+            before = [route.fetch() for route in lists]  # What the server says now, with only the first passed.
+            page.route(f"**/api/job/{ids[2]}", lambda route: panels.append(route))
+            page.click("#drawer .job-actions button:text-is('Pass')")
+            page.wait_for_selector(f"#radar tr[data-id='{ids[1]}']", state="detached")
+            for route, response in zip(lists, before, strict=True):
+                with page.expect_response("**/api/state"):
+                    route.fulfill(response=response)
+            page.evaluate("fetch('/api/alive')")
+            back = page.locator(f"#radar tr[data-id='{ids[1]}']").count()
+            page.unroute("**/api/state")
+            panels[0].continue_()
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {ids[2]}')")
+            page.wait_for_function("() => stateDrawn === stateAsked")
+            return back, page.locator("#radar tbody tr").count()
+        self.assertEqual(self.browse(look, "#radar"), (0, 2))
+
+    def test_nothing_shows_as_saved_until_the_server_says_so(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.click(f"#radar tr[data-id='{ids[0]}'] .linkish")
+            page.wait_for_selector("#drawer h2")
+            asked = []
+            page.route("**/action", lambda route: asked.append(route))
+            page.click("#drawer .job-actions button:text-is('Pass')")
+            page.wait_for_function("() => document.querySelector('#drawer .job-actions button').disabled")
+            page.evaluate("fetch('/api/alive')")  # By its answer, the pass has been asked for too.
+            before = page.inner_text("#drawer .job-number"), page.locator("#toast:visible").count(), page.locator(f"#radar tr[data-id='{ids[0]}']").count()
+            asked[0].fulfill(status=409, content_type="application/json", body='{"error": "No."}')
+            page.wait_for_selector("#toast:has-text('No.')")
+            return before, page.inner_text("#drawer .job-number"), page.locator("#drawer .job-actions button:text-is('Pass')").is_enabled()
+        shown = f"Job {ids[0]}"
+        self.assertEqual(self.browse(look, "#radar"), ((shown, 0, 1), shown, True))
+
+    def test_interview_asks_its_day(self):
+        job, *_ = self.jobs("applied", count=2, applied_at=store.now())
+
+        def look(page, panel):
+            self.up(page)
+            go = self.held(page)
+            if panel:
+                page.click("#drawer details.more > summary")
+                page.click("#drawer .job-actions button:text-is('Interview')")
+            else:
+                page.locator("#stage-page button:text-is('Interview')").first.evaluate("(el) => el.click()")
+            page.wait_for_selector("#drawer .add-round[open] input[type=date]")
+            page.wait_for_selector("#toast button:text-is('Undo')")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("(id) => fetch(`/api/job/${id}`).then((r) => r.json()).then((job) => job.status === 'applied')", arg=job)
+            go()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Undone')")
+            return page.locator("#drawer .add-round[open]").count()
+        self.assertEqual(self.browse(lambda page: look(page, True), f"#job-{job}"), 0)
+        self.assertEqual(self.browse(lambda page: look(page, False), "#pipeline/waiting"), 0)
+
+    def test_i_followed_up_leaves_the_list_and_got_it_takes_the_mark_off(self):
+        old = (date.today() - timedelta(days=9)).isoformat() + "T12:00:00+00:00"
+        self.jobs("applied", count=1, applied_at=old, next_action="Follow up", next_action_date=date.today().isoformat())
+        [draft] = self.jobs("ready", count=1, ready_at=store.now())
+        self.answered_since(draft)
+
+        def look(page):
+            self.up(page)
+            go = self.held(page)
+            page.click("#stage-page button:text-is('I followed up')")
+            page.wait_for_selector("#stage-page button:text-is('I followed up')", state="detached")
+            page.click("[data-tab=todo]")
+            follow = page.locator("#orders :text-is('Follow up')").count()
+            page.click("#orders button:text-is('Got it')")
+            page.wait_for_selector("#orders button:text-is('Got it')", state="detached")
+            shown = page.inner_text("#orders")
+            go()
+            page.evaluate("refresh()")
+            return follow, shown, page.inner_text("#orders")
+        follow, shown, after = self.browse(look, "#pipeline/waiting")
+        self.assertEqual(follow, 0)
+        self.assertNotIn("Written before you answered", shown)
+        self.assertNotIn("Rework", shown)
+        self.assertEqual(shown, after)  # What the page said by itself is what the server then says.
+
+
 if __name__ == "__main__":
     unittest.main()

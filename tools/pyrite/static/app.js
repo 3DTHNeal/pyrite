@@ -400,7 +400,36 @@ async function jobAction(id, body) {
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
+  else settleNow(id, body);
   return answer;
+}
+
+// What else the page can tell once the server has done it, with the job where it was: a draft kept as it is after a gap
+// you answered, and a note sent today, which answers a follow-up that was due and moves the reminder on, as
+// store.log_outreach does.
+function settleNow(id, body) {
+  const job = state && state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  if (body.action === "gap_seen") {
+    job.rework = null;
+    offTodo((o) => o.job_id === id && o.kind === "Rework");
+    for (const o of [...state.orders, ...(state.inbox || []).flatMap((group) => group.orders)]) {
+      if (o.job_id !== id || typeof o.rework !== "string") continue;
+      ["detail", "own"].forEach((words) => { if (o[words]) o[words] = o[words].replace(o.rework, "").trim(); });
+      o.rework = null;
+    }
+  } else if (body.action === "reached_out" && (!body.date || body.date === localToday()) && job.status === "applied"
+    && job.chase === "due" && job.next_action === "Follow up") {
+    Object.assign(job, { reached_out: true, chase: "", step_due: false, next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
+    offTodo((o) => o.job_id === id && o.kind === "Follow up");
+  } else return;
+  render();
+}
+
+// Takes items off To do, in the list and in the groups it's laid out in.
+function offTodo(gone) {
+  state.orders = state.orders.filter((o) => !gone(o));
+  if (state.inbox) state.inbox = state.inbox.map((group) => ({ ...group, orders: group.orders.filter((o) => !gone(o)) })).filter((group) => group.orders.length);
 }
 
 // I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
@@ -471,10 +500,11 @@ function moveNow(id, status) {
     step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
   else if (state.taken === id) state.taken = null;
-  state.orders = state.orders.filter((item) => item.job_id !== id);
+  offTodo((item) => item.job_id === id);
   for (const stage of state.funnel) {
     const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;
     if (statuses) stage.count = state.jobs.filter((j) => statuses.includes(j.status)).length;
+    if (stage.stage === "Prospects" && state.stats) state.stats.to_triage = stage.count;  // The rail's.
   }
   render();
 }
@@ -791,7 +821,7 @@ function renderCheckSaid() {
 async function gapSeen(id, button) {
   button.disabled = true;
   try {
-    await api(`/api/job/${id}/action`, { action: "gap_seen" });
+    await jobAction(id, { action: "gap_seen" });
     await refresh();
   } catch (err) {
     button.disabled = false;
@@ -3588,11 +3618,13 @@ let shownPutBack = false;
 async function refresh() {
   const asked = ++stateAsked;
   const changes = changesMade;
+  stateSkipped = false;
   try {
     const fresh = await api("/api/state");
     // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
     // is on its way. Either says what was there before.
     if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
+    if (changes < changesMade && refreshComing) return void (stateSkipped = true);
     stateDrawn = asked;
     state = fresh;
     keptAt = null;
@@ -3718,14 +3750,49 @@ function forgetDraft(id, fields) {
   if (!Object.keys(draft).length) drafts.delete(id);
 }
 
-// `saves` names the draft fields this action stores, which are dropped once it succeeds.
-async function act(id, body, saves = []) {
-  await holdButtons($("drawer"), async () => {
+// `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
+// as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
+async function act(id, body, saves = [], shown = null) {
+  await thenRefresh(() => holdButtons($("drawer"), async () => {
     await jobAction(id, body);
     forgetDraft(id, saves);
-    await refresh();
     await openJob(id);
-  });
+    if (shown) shown();
+    return true;
+  }));
+}
+
+// Does `work`, which saves something, draws the panel with it and answers whether it did, then reads the state again. One
+// asked for before the save that comes in while the panel is still on its way is left out: it would put back a posting
+// you've just passed on, until the next one.
+let refreshComing = 0;
+let stateSkipped = false;
+async function thenRefresh(work) {
+  refreshComing += 1;
+  let done = false;
+  try {
+    done = await work();
+  } finally {
+    refreshComing -= 1;
+    if (!done && stateSkipped) refresh();
+  }
+  if (done) await refreshBehind();
+}
+
+// What a job's panel takes from the page's state and not from the job's own answer.
+function panelLeansOn(id) {
+  const job = state.jobs.find((j) => j.id === id);
+  return job ? JSON.stringify([firstInLine(job), job.queue_skip, state.taken, fromEmployer(job).length]) : "";
+}
+
+// Reads the state again behind a panel already drawn, which is drawn again only where that says something else now, such
+// as the job's place in line.
+async function refreshBehind() {
+  const id = openJobId;
+  const was = id && panelLeansOn(id);
+  await refresh();
+  const job = id && openJobId === id && state.jobs.find((j) => j.id === id);
+  if (job && (panelMoved(job) || panelLeansOn(id) !== was)) await redrawKeeping(id);
 }
 
 async function dismissAlert(id) {
@@ -4122,8 +4189,17 @@ function actionButtons(job, noteEl) {
 async function moveWithUndo(job, body) {
   const asks = asksRoundDay(body);
   if (asks) askRoundNext(job.id);
+  let told = false;
+  const tell = (now) => {
+    told = true;
+    if (!now) return;
+    const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
+      : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+    toast(said, () => undoMove(job.id));
+  };
   try {
-    await act(job.id, body, ["update"]);
+    // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
+    await act(job.id, body, ["update"], () => { if (openJobId === job.id) tell(JSON.parse(panelDrawn.says || "[]")[0]); });
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
@@ -4131,11 +4207,7 @@ async function moveWithUndo(job, body) {
     panelRefused("That didn't go through", err.message);
     return;
   }
-  const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
-  if (!now) return;
-  const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
-    : `${job.company}: ${job.title} is now ${statusName(now)}.`;
-  toast(said, () => undoMove(job.id));
+  if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
 }
 
 // Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
@@ -4455,12 +4527,16 @@ const triaging = new Set();
 async function triage(job, action, fromPanel, note = "", left = null) {
   if (triaging.has(job.id)) return;
   triaging.add(job.id);
-  try {
-    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
-  } finally {
-    triaging.delete(job.id);
-  }
+  await thenRefresh(async () => {
+    try {
+      return await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
+    } finally {
+      triaging.delete(job.id);
+    }
+  });
 }
+
+// Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
@@ -4471,7 +4547,7 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     await jobAction(job.id, body);
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
-    return;
+    return false;
   }
   forgetDraft(job.id, ["update"]);
   if (action === "pass") {
@@ -4486,13 +4562,13 @@ async function triageNow(job, action, fromPanel, note, left = null) {
   }
   if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
-  await refresh();
-  if (!fromPanel) return;
+  if (!fromPanel) return true;
   // From Prospects or To do it moves on, since triage is what those lists are for. Anywhere else, such as the
   // Pipeline, the panel stays on this job and shows where it went.
   if (!navAdvance) await openJob(job.id);
   else if (next) await openJob(next);
   else closeDrawer();
+  return true;
 }
 
 // What could stop this application, gathered where you can't miss it: the deadline, what the posting says that you've said
