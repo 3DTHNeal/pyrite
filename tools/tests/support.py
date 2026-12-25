@@ -296,11 +296,12 @@ def local_noon(day: date | str) -> str:
     return datetime.combine(day, time(12)).astimezone(UTC).isoformat(timespec="seconds")
 
 
-def called_soon(called: mock.Mock, seconds: float = 10) -> mock.Mock:
-    """The mock once it has been called, or after `seconds` whether it has or not. For what the dashboard does once it has
-    answered, such as restarting: it happens on the server's thread, so the answer can arrive before the call."""
+def called_soon(called: mock.Mock, seconds: float = 10, times: int = 1) -> mock.Mock:
+    """The mock once it has been called `times` times, or after `seconds` whether it has or not. For what the dashboard
+    does once it has answered, such as restarting: it happens on the server's thread, so the answer can arrive before
+    the call."""
     deadline = monotonic() + seconds
-    while not called.called and monotonic() < deadline:
+    while called.call_count < times and monotonic() < deadline:
         sleep(0.01)
     return called
 

@@ -1,7 +1,6 @@
 """Drafting answers to an application's own questions (#183), each held to the assay before it's shown."""
 import contextlib
 import io
-import shutil
 import subprocess
 import threading
 import unittest
@@ -459,7 +458,8 @@ class DraftAnswers(ClaudeRun):
             with self.subTest(name):
                 self.conn.execute("UPDATE jobs SET status = 'ready', applied_at = NULL, sent_files = NULL WHERE id = ?", (self.job,))
                 self.conn.commit()
-                shutil.rmtree(self.folder / store.SENT_FOLDER, ignore_errors=True)
+                if (self.folder / store.SENT_FOLDER).exists():
+                    store._remove_folder(self.folder / store.SENT_FOLDER)  # Its copies are read-only, which rmtree can't delete on Windows.
                 self.saved((self.CRIME, self.NO))
                 with contextlib.redirect_stdout(io.StringIO()), \
                         mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")):

@@ -248,7 +248,7 @@ class Boards:
         if "greenhouse" in host:
             posts = self.up("greenhouse", path[2])
             if path[2] == "plumb-example" and self.now >= len(SWEEPS) - 2:
-                raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, io.BytesIO())  # type: ignore[arg-type]
+                raise self._refused(url, 503, "Service Unavailable")
             if len(path) == 4:
                 return {"jobs": [{**self._greenhouse(post), "content": None} for post in posts]}
             return self._greenhouse(next(post for post in posts if post.id == path[4]))
@@ -257,6 +257,13 @@ class Boards:
         if "ashby" in host:
             return {"jobs": [self._ashby(post) for post in self.up("ashby", path[2])]}
         return self._workday(url, "/" + "/".join(path[4:]), self.up("workday", path[2]), payload)
+
+    @staticmethod
+    def _refused(url: str, code: int, reason: str) -> urllib.error.HTTPError:
+        """The error a board answers with, closed, since nothing reads its page and Python 3.14 counts one left open."""
+        err = urllib.error.HTTPError(url, code, reason, {}, io.BytesIO())  # type: ignore[arg-type]
+        err.close()
+        return err
 
     def _greenhouse(self, post: Post) -> dict[str, Any]:
         domain = next(row[3] for row in EMPLOYERS if row[0] == post.company)
@@ -282,7 +289,7 @@ class Boards:
         if payload is None:
             post = next((post for post in posts if post.id == path), None)
             if post is None:
-                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())  # type: ignore[arg-type]
+                raise self._refused(url, 404, "Not Found")
             return {"jobPostingInfo": {"title": post.title, "location": post.places[0], "additionalLocations": post.places[1:],
                                        "jobDescription": post.markup, "remoteType": post.workplace.title(), "startDate": self._posted(post)[:10]}}
         # The search finds some and leaves some out, as Workday's does, so the rest are asked about one by one.

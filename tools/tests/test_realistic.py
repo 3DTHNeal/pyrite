@@ -277,7 +277,9 @@ class ReadingEachOne(Pile):
         shapes = {"as written": texts, "with no line breaks": " ".join(texts.split()), "with no sentence ends": re.sub(r"[.!?:]", "", texts)}
         for (name, read), (shape, text) in ((reader, shape) for reader in readers.items() for shape in shapes.items()):
             with self.subTest(name, shape=shape):
-                assert_linear(self, lambda size, read=read, text=text: read((text * (size // len(text) + 1))[:size]), 5_000)
+                # The same words again and again, or a stretch that names more pay takes longer for that alone.
+                part = text[:5_000]
+                assert_linear(self, lambda size, read=read, part=part: read((part * (size // len(part) + 1))[:size]), len(part))
 
 
 class Mail(Pile):

@@ -13,7 +13,7 @@ from contextlib import closing
 from http.server import ThreadingHTTPServer
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from support import CFG, ClaudeRun
+from support import CFG, ClaudeRun, called_soon
 
 from pyrite import (
     answers,
@@ -104,7 +104,7 @@ class InUse(ClaudeRun):
             with self.subTest(path):
                 status, said = self.post(path, body)
                 self.assertEqual(status, 200, said)
-        self.assertEqual(self.restarted.call_count, 3)
+        self.assertEqual(called_soon(self.restarted, times=3).call_count, 3)
         self.assertEqual(claude_code.held_off, "")
 
     def test_every_run_on_one_job_is_named(self):
@@ -202,7 +202,7 @@ class InUse(ClaudeRun):
         with mock.patch.object(server.STATE, "settle", settle):
             self.assertEqual(self.post("/api/update")[0], 200)
         self.assertEqual([status for status, _ in self.saved], [200])
-        self.restarted.assert_called_once_with()
+        called_soon(self.restarted).assert_called_once_with()
 
     def test_a_save_that_takes_longer_refuses_it(self):
         go = self.slow_save()
