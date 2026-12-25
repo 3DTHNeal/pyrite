@@ -1,5 +1,6 @@
 """Employer research: what the web says about how an employer works, held to the industry outlook's source check."""
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -52,6 +53,12 @@ class Research(Base):
         with mock.patch.object(claude_code, "run_process", return_value=stream(answer() if final is None else final, seen)) as ran:
             report = culture.run(self.conn, CFG, self.job, claude="claude")
         return report, ran
+
+    def test_a_run_notes_its_process(self):
+        with mock.patch.object(claude_code, "run_process", side_effect=lambda *a, **kw: self.assertEqual(
+                culture._record("Acme, Inc.").load()["process"]["pid"], os.getpid()) or stream(answer())):
+            culture.run(self.conn, CFG, self.job, claude="claude")
+        self.assertNotIn("process", culture._record("Acme, Inc.").load())
 
     def test_a_sourced_report_is_kept_under_its_own_headings(self):
         report, ran = self.research()

@@ -18,7 +18,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, util, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, drafthold, launch, mail, notices, secondcopy, store, util, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
@@ -183,8 +183,12 @@ def _scheduled_sweep_running(conn) -> bool:
     """A sweep with no row in `tasks` of its own, as `pyrite discover` starts. A row in `runs` started while the latest
     pan in `tasks` went is that pan's, so once that pan has ended, stopped or died, its row counts for nothing, even if
     it was left open."""
-    row = conn.execute("SELECT started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-    if not row or row["finished_at"] or util.time_is_up(row["started_at"], STALE_MINUTES[SWEEP]):
+    row = conn.execute("SELECT id, started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    if not row or row["finished_at"]:
+        return False
+    note = json.loads(store.get_meta(conn, discover.RUN_PROCESS) or "{}")
+    there = drafthold.there(note) if note.get("run") == row["id"] else None
+    if there is False or (there is None and util.time_is_up(row["started_at"], STALE_MINUTES[SWEEP])):
         return False
     pan = latest(conn).get(SWEEP)
     return not (pan and pan["state"] != "running"

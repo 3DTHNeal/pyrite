@@ -10,7 +10,7 @@
 
 - A run you've just set up under **Settings › Daily run**, or moved to another time, is no longer called overdue for a time that had passed before you set it. It's judged from its next time, and a run that never starts goes overdue then (#784).
 - On a Mac or Linux, a scheduled run turned off outside Pyrite shows as turned off, as on Windows, and sends no notification that it's overdue (#821).
-- A run noted while the computer's clock was ahead no longer counts as going until that day comes, which held up updates and new drafts (#906).
+- A run noted while the computer's clock was ahead no longer counts as going until that day comes, which held up updates and new drafts. A clock put back while research on the web or `pyrite discover` runs no longer makes it look stopped, so neither is started twice, and no research is paid for twice (#906).
 - When Claude Code can't be started, it's tried once more after a few seconds before the day's run ends. A Claude that answered, or failed, isn't asked again for it (#906).
 - The health warning about a run that has gone quiet says that restarting the computer ends it too, and no longer names Autofill, which has no process Pyrite could name (#915).
 - `pyrite open` starts the dashboard again on the workspace in use when the one that's up has another open. With a run going there, it says so and stops nothing. **Make your workspace** makes nothing once a workspace has been named, as by `pyrite init` in a terminal (#823).

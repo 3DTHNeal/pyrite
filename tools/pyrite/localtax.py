@@ -150,6 +150,7 @@ def run(conn, cfg: dict[str, Any], place: str, claude: str | None = None) -> dic
     place = checked_place(place)
     if _record().load().get("state") != "running":
         begin(place)
+    _record(place).mine()
     try:
         claude = claude or find_claude()
         if not claude:

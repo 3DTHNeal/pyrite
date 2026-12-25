@@ -1685,6 +1685,20 @@ class RunsYouStart(Base):
         with self.assertRaisesRegex(ValueError, "already going"):
             tasks.begin(self.conn, tasks.SWEEP)
 
+    def test_a_sweep_from_a_terminal_goes_by_its_process(self):
+        # The clock was set back while it ran, or it was killed outright.
+        def noted(started, pid, pid_started):
+            run = self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+            store.set_meta(self.conn, discover.RUN_PROCESS, json.dumps({"run": run, "pid": pid, "pid_started": pid_started}))
+        ahead = (datetime.now(UTC) + timedelta(minutes=40)).isoformat(timespec="seconds")
+        noted(ahead, os.getpid(), launch.process_started(os.getpid()))
+        self.assertEqual(tasks.going(self.conn), "board check")
+        noted(store.now(), os.getpid(), "another's")
+        self.assertIsNone(tasks.going(self.conn))
+        # What's noted of the run before says nothing of this one.
+        self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+        self.assertEqual(tasks.going(self.conn), "board check")
+
     def test_a_pan_that_ended_without_closing_its_record_doesnt_hold_up_the_next(self):
         # Its row in `runs` left open, as by a pan killed outright, or one stopped before discover.run could close it.
         def interrupted(**kw):

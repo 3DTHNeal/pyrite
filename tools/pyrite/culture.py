@@ -176,6 +176,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> di
     job, company = _company(conn, job_id)
     if _record(company).load().get("state") != "running":
         begin(company)
+    _record(company).mine()
     try:
         claude = claude or find_claude()
         if not claude:

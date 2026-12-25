@@ -46,6 +46,21 @@ def _going(note: dict[str, Any]) -> bool:
     return (pid, started) not in _gone
 
 
+def this_process() -> dict[str, Any]:
+    """This process, as a run notes the one that has it."""
+    pid = os.getpid()
+    return {"pid": pid, "pid_started": launch.process_started(pid)}
+
+
+def there(note: Any) -> bool | None:
+    """Whether the process a run noted is still there, or None when none was, or it couldn't say when it started, so its
+    id may be another's by now."""
+    try:
+        return _going(note) if note and note.get("pid_started") else None
+    except (AttributeError, ValueError, TypeError, KeyError):
+        return None
+
+
 def _read(value: str | None) -> dict[str, Any] | None:
     try:
         note = json.loads(value or "null")

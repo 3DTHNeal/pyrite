@@ -622,6 +622,18 @@ class Discovery(Base):
                 self.assertIsNone(tasks.going(self.conn))
                 self.assertIsNone(discover.last_full_sweep(self.conn))
 
+    def test_a_pan_notes_the_process_that_has_it(self):
+        stub_feed(None, [self.posting()])
+        seen = []
+
+        def look(*_args, **_kw):
+            self.conn.execute("UPDATE runs SET started_at = '2020-01-01T00:00:00+00:00' WHERE finished_at IS NULL")
+            seen.append(tasks.going(self.conn))
+            raise RuntimeError("Out of disk")
+        with mock.patch.object(discover, "_save_result", side_effect=look), self.assertRaises(RuntimeError):
+            self.sweep()
+        self.assertEqual(set(seen), {"board check"})
+
     def test_new_posting_stored_once_and_filtered_ones_counted(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Sales Lead"), self.posting("3", title="Principal Firmware Engineer", location="Berlin, Germany")])
         stats = self.sweep()

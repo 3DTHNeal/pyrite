@@ -17,7 +17,7 @@ from typing import Any, cast
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, checks, deadline, link, nearby, net, quality, sources, store, tracking, words
+from . import backup, checks, deadline, drafthold, link, nearby, net, quality, sources, store, tracking, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -871,6 +871,8 @@ def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until:
 
 # The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
 CUT_SHORT = json.dumps({"partial": True, "unfinished": True})
+# The process that has the latest board check, with its row in `runs`, so one that's going is known by it and not by the clock.
+RUN_PROCESS = "board_check_process"
 
 
 def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
@@ -882,6 +884,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+    store.set_meta(conn, RUN_PROCESS, json.dumps({"run": run_id, **drafthold.this_process()}))
     conn.commit()  # So the check is seen to have begun, and nothing else waits on this one's write (#822).
     try:
         if fresh:

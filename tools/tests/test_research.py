@@ -1,5 +1,6 @@
 """The web-research runs (an employer's culture, an industry's outlook, local taxes) share one way to start in the
 background and one record of how the latest run went. And the small helpers every module shares."""
+import os
 import sys
 import tempfile
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from support import CODE_ROOT
 
-from pyrite import claude_code, research, util
+from pyrite import claude_code, research, store, util
 
 
 class Record(unittest.TestCase):
@@ -44,6 +45,20 @@ class Record(unittest.TestCase):
         old = (datetime.now(UTC) - timedelta(minutes=21)).isoformat(timespec="seconds")
         self.record.save({**self.record.load(), "started_at": old})
         self.assertEqual((self.record.status()["state"], self.record.status()["detail"]), ("failed", research.DIED))
+
+    def test_its_process_says_whether_its_going_whatever_the_clock_says(self):
+        # The clock was put right, or back, while it ran: a second one would be paid for again.
+        self.record.begin()
+        self.record.mine()
+        for minutes in (60 * 24 * 40, 6, -21):
+            with self.subTest(minutes=minutes):
+                at = (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+                self.record.save({**self.record.load(), "started_at": at})
+                self.assertEqual(self.record.status()["state"], "running")
+        self.record.save({**self.record.load(), "process": {"pid": os.getpid(), "pid_started": "another's"}, "started_at": store.now()})
+        self.assertEqual((self.record.status()["state"], self.record.status()["detail"]), ("failed", research.DIED))
+        self.record.begin()  # The next one's process isn't known yet.
+        self.assertEqual(self.record.status()["state"], "running")
 
     def test_a_damaged_file_reads_as_no_run(self):
         self.record.path.parent.mkdir(parents=True)
