@@ -137,6 +137,111 @@ class MeasuredElsewhere(unittest.TestCase):
                 assert_linear(self, read, 30_000)
 
 
+class OnlyInADate(unittest.TestCase):
+    """#905: a date's day and month back no count, and a number in words backs the same one in digits."""
+
+    SAYS = "only in a date"
+    WARNS = (
+        # (the facts, the line, what it says is given)
+        ("- Mentored junior engineers on the belt line (confirmed 2026-11-06)", "- Mentored 11 junior engineers on the belt line.", "11 engineers"),
+        ("- Mentored junior engineers on the belt line (confirmed 2026-11-06)", "- Mentored 6 junior engineers on the belt line.", "6 engineers"),
+        ("- Built test rigs (asked 2026-11-09)", "- Built 9 test rigs.", "9 rigs"),
+        ("- Built test rigs (asked November 9, 2026)", "- Built 9 test rigs.", "9 rigs"),
+        ("- Built test rigs (asked 9 Nov 2026)", "- Built 9 test rigs.", "9 rigs"),
+        ("- Built test rigs (asked on Nov. 9th)", "- Built 9 test rigs.", "9 rigs"),
+        ("- Built test rigs (asked 11/9/2026)", "- Built 9 test rigs.", "9 rigs"),
+        ("- Built test rigs since 2026-07", "- Built test rigs for 7 months.", "7 months"),
+        ("- Built test rigs (asked 2026-11-09)", "- Grew the rigs to 11.", "11"),
+        # A timeline backs only as long as it is.
+        ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-04)", "- Built controllers for 4 years.", "4 years"),
+    )
+    PASSES = (
+        # In words, whole or in part of a bigger one.
+        ("- Ran a pilot for seven months (confirmed 2026-07-04)", "- Ran a 7-month pilot."),
+        ("- Ran a pilot for seven months (confirmed 2026-07-04)", "- Ran a pilot for 7 months."),
+        ("- Mentored eleven engineers (confirmed 2026-11-06)", "- Mentored 11 engineers."),
+        ("- Built twenty-five rigs (confirmed 2026-11-25)", "- Built 25 rigs."),
+        # In digits beside a date.
+        ("- Mentored 11 engineers (confirmed 2026-11-06)", "- Mentored 11 engineers."),
+        ("- In May 5 engineers joined the belt line", "- Hired 5 engineers."),
+        # A draft's own dates, and a year a timeline gives.
+        ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on November 6, 2026."),
+        ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on 2026-11-06."),
+        ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on 6 Nov."),
+        ("- Brightwater Motion, 2017 – 2026", "- Built controllers from 2017 to 2026."),
+        ("- Brightwater Motion, 2017 – 2026", "- Joined in 2017."),
+        # How long a timeline says.
+        ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-09)", "- Built controllers for 9 years."),
+        ("- Brightwater Motion, Mar 2017 – Nov 2026 (confirmed 2026-11-09)", "- 9+ years of controllers."),
+        ("- Brightwater Motion, Mar 2026 – Nov 2026 (confirmed 2026-11-08)", "- Built controllers for 8 months."),
+        # A number that's a name's, a list's or a label's.
+        ("- Shipped the belt line (confirmed 2026-11-06)", "11. Shipped the belt line."),
+        ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped phase 6."),
+    )
+
+    def warned(self, line, facts):
+        return checks.count_warnings(checks.matchable(line), checks.matchable(facts), "Resume")
+
+    def test_a_count_only_a_date_backs_warns(self):
+        for facts, line, given in self.WARNS:
+            with self.subTest(facts=facts, line=line):
+                found = self.warned(line, facts)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(self.SAYS, found[0])
+                self.assertIn(f"gives {given!r} in ", found[0])
+                self.assertNotIn("2026", found[0].split(" in ", 1)[1])  # The date is never quoted as evidence.
+
+    def test_what_the_sources_do_give_passes(self):
+        for facts, line in self.PASSES:
+            with self.subTest(facts=facts, line=line):
+                self.assertEqual(self.warned(line, facts), [])
+
+    def test_a_number_the_sources_never_give_is_still_the_blocks(self):
+        facts = ("- Mentored junior engineers on the belt line (confirmed 2026-11-06)",)
+        errors, warnings = corpus.draft_result("resume", "- Mentored 14 junior engineers on the belt line.", facts)
+        self.assertTrue(any("14" in error for error in errors), errors)
+        self.assertFalse(any(self.SAYS in warning for warning in warnings), warnings)
+
+    def test_it_warns_and_never_blocks_nor_asks_claude_again(self):
+        facts = ("- Mentored junior engineers on the belt line (confirmed 2026-11-06)",)
+        for kind in ("resume", "letter", "answer"):
+            with self.subTest(kind=kind):
+                errors, warnings = corpus.draft_result(kind, "- Mentored 11 junior engineers on the belt line.", facts)
+                self.assertEqual(errors, [])
+                found = [warning for warning in warnings if self.SAYS in warning]
+                self.assertEqual(len(found), 1, warnings)
+                self.assertEqual(checks.polish_requests({"warnings": found}), [])
+
+    def test_the_line_nearest_in_words_is_quoted_first_and_a_date_never(self):
+        facts = """- Moved the office (confirmed 2026-11-06)
+- Ran the rota (confirmed 2026-11-07)
+- Drove the van (confirmed 2026-11-08)
+- Ran 11 sprints
+- Wrote 11 manuals
+- Visited 11 sites
+- Mentored 11 people who built test benches
+"""
+        found = self.warned("- Built 11 rigs for the test benches.", facts)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("only for something else: 'Mentored 11 people who built test benches'", found[0])
+        self.assertNotIn("2026", found[0])
+
+    def test_a_number_in_words_that_counts_something_else_is_said(self):
+        found = self.warned("- Mentored 7 engineers.", "- Ran a pilot for seven months (confirmed 2026-07-04)")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("'Ran a pilot for seven months (confirmed 2026-07-04)'", found[0])
+
+    def test_a_long_line_of_dates_takes_linear_time(self):
+        for piece in ("2026-11-06 ", "Nov 6 ", "May ", "6 of ", "Nov 6 a", "2017 – ", "Mar 2017 – ", "11 rigs, ", "twenty "):
+            def read(size, piece=piece):
+                text = piece * (size // len(piece))
+                checks.count_warnings("- Built 11 rigs. " + text, "- Built rigs (asked 2026-11-06)", "Resume")
+                if piece in ("2026-11-06 ", "Nov 6 ", "May ", "twenty "):
+                    checks.count_warnings("- Built 11 rigs.", text + " 2026-11-06", "Resume")
+            with self.subTest(piece):
+                assert_linear(self, read, 20_000)
+
+
 class WinsOverALesserHonour(unittest.TestCase):
     """#603: a line that names an honour the sources call a finalist, nominee, shortlisting or runner-up claims it won,
     whatever the verb, unless the line says otherwise."""
