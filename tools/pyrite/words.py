@@ -70,22 +70,34 @@ def near_unread(companies: list[str]) -> str:
 TRIED_AGAIN = "The next board check tries again."
 
 
+def _titles(titles: list[str], count: int, most: int) -> str:
+    """Up to `most` of `count` postings by title, as "Firmware Engineer; Controls Lead; and 2 more"."""
+    named = [plain(title) or "one with no title" for title in titles[:most]]
+    return "; ".join([*named, *([f"and {count - len(named):,} more"] if count > len(named) else [])])
+
+
 def missed_names(found: dict[str, Any], most: int = NAMED) -> str:
-    """The postings a board check couldn't read on one board, by title, as "Not read: Firmware Engineer; and 2 more."."""
-    titles = [plain(title) or "one with no title" for title in found.get("titles", ())[:most]]
-    more = found.get("count", 0) - len(titles)
-    return f"Not read: {'; '.join([*titles, *([f'and {more:,} more'] if more else [])])}." if titles else ""
+    """The postings that fit a board check couldn't read on one board, by title."""
+    return f"Not read: {_titles(found['titles'], found['count'], most)}." if found.get("count") and most else ""
+
+
+def unsaved(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings a board check read on one board and couldn't save, by title."""
+    count = found.get("unsaved")
+    return f"{plural(count, 'posting')} couldn't be saved: {_titles(found['unsaved_titles'], count, most)}." if count else ""
 
 
 def missed(found: dict[str, Any], names: int = NAMED) -> str:
-    """The postings that fit whose text a board check couldn't read on one board (discover._missed), how many and why, and
-    up to `names` of their titles."""
+    """The postings on one board a check couldn't take in: the ones that fit whose text it couldn't read
+    (discover._missed), how many and why, with up to `names` of their titles, and the ones it couldn't save."""
+    if not found.get("count"):
+        return unsaved(found, names)
     late, one = found["late"], found["of"] == 1
     said = (f"{found['count']:,} of {plural(found['of'], 'posting')} that fit{'s' if one else ''} by title and place couldn't be read. "
             f"{found['why']}")
     if late:
         said += f" The board check's time limit came before {f'{late:,} of them' if found['why'] else 'it got to them'}."
-    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names) if names else "")))
+    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), unsaved(found, names) if names else "")))
 
 
 def boards_missed(boards: list[dict[str, Any]]) -> str:

@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 
 from . import discover, store, tracking, words
 from . import score as scoring
-from .sources import find_comp
+from .sources import find_comp, strip_invisible
 from .store import log_event, now
 
 MAX_NAME = 200  # A company, title or location you add by hand.
@@ -116,6 +116,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
     title, place and text is the same posting. Another link, place or text with a company and title already tracked
     raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
+    company, title, url, location, description = map(strip_invisible, (company, title, url, location, description))  # As a board's are.
     company, title = company.strip(), title.strip()
     if not company or not title:
         raise ValueError("Company and title are required.")

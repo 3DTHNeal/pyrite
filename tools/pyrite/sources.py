@@ -128,8 +128,14 @@ NAMED_COLORS = {"white": "#ffffff", "black": "#000000"}
 
 def strip_invisible(text: str) -> str:
     """Remove format characters: zero-width spaces and joiners, direction overrides, and the Unicode tag block that
-    can spell out a whole instruction no reader sees."""
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    can spell out a whole instruction no reader sees. And half an emoji, as JSON carries one a site cut its text in the
+    middle of, which nothing can save or print."""
+    return text if text.isascii() else "".join(ch for ch in text if unicodedata.category(ch) not in ("Cf", "Cs"))
+
+
+def savable(ident: str) -> str:
+    """A posting's id as its board writes it, but for half an emoji. Nothing else goes, or a job kept under it would be lost."""
+    return ident.encode("utf-8", "ignore").decode()
 
 
 def plain_text(text: str) -> str:
@@ -151,10 +157,13 @@ class Posting:
     posted_at: str | None = None
 
     def __post_init__(self):
-        # The fields a board fills in besides the description go into Claude's prompts too, so they're held to the same
-        # rule: no instruction spelled in characters the dashboard never shows.
-        for name in ("company", "title", "location", "workplace", "url", "comp"):
+        # Every field a board fills in goes into Claude's prompts or the database, so they're all held to one rule, here,
+        # whichever board it came from: no instruction spelled in characters the dashboard never shows (#819).
+        for name in ("company", "title", "location", "workplace", "url", "description", "comp"):
             setattr(self, name, strip_invisible(getattr(self, name) or ""))
+        self.source_id = savable(self.source_id)
+        if isinstance(self.posted_at, str):
+            self.posted_at = strip_invisible(self.posted_at)
         self.workplace = score.workplace_kind(self.workplace)
 
 
@@ -531,7 +540,7 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
         categories = job.get("categories") or {}
         places = categories.get("allLocations") or [categories.get("location", "")]
         sections = "\n".join(
-            f"{section.get('text', '')}\n{html_to_text(section.get('content', ''))}"
+            f"{plain_text(section.get('text', ''))}\n{html_to_text(section.get('content', ''))}"
             for section in job.get("lists") or []
         )
         description = "\n".join(filter(None, [
@@ -719,7 +728,7 @@ def is_workday_closed(spec: dict[str, Any], path: str) -> bool | None:
 
 def _segment(key: str) -> str:
     """A board's key as one path segment of its feed's address, every character but a letter, digit, _ . - or ~ encoded."""
-    return urllib.parse.quote(key, safe="")
+    return urllib.parse.quote(key, safe="", errors="ignore")  # Half an emoji in one posting's id mustn't fail its board.
 
 
 def _place(*parts: Any) -> str:

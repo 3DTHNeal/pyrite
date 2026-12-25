@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from http.client import HTTPException
@@ -150,7 +150,7 @@ def board_verdict(row) -> dict[str, str]:
         return {}
     missed = json.loads(row["missed"] or "{}")
     if row["last_error"]:
-        return {"state": "failing", "state_said": "Failing", "about": words.missed_names(missed)}
+        return {"state": "failing", "state_said": "Failing", "about": " ".join(filter(None, (words.missed_names(missed), words.unsaved(missed))))}
     return {"state": "working", "state_said": "Working", "about": f"{words.missed(missed)} {words.TRIED_AGAIN}" if missed else ""}
 
 
@@ -688,6 +688,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             if scoring.has_area(cfg):
                 near, result["near_whole"] = sources.workday_near(spec, lambda place: _near(place, cfg), deadline=deadline)
                 hits = {**near, **hits}
+            hits = {sources.savable(path): hit for path, hit in hits.items()}
             result["seen"] = list(hits)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
@@ -704,7 +705,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             result["missed"] = _missed(unread, fits)
             result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
             site = sources.workday_base(spec)[1]
-            result["links"] = {path: (f"{site}{path}", str((hits.get(path) or {}).get("remoteType") or "").lower())
+            result["links"] = {path: (f"{site}{path}", sources.plain_text(str((hits.get(path) or {}).get("remoteType") or "")).lower())
                                for path in (*hits, *result["live"])}
             result["texts"] = _read_texts(textless, lambda path: sources.workday_detail(spec, company, path), deadline)
             return result
@@ -880,7 +881,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                               textless.get(key, ()))
 
         for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60):
-            before = _pan_copy(pan)
+            before, counted = _pan_copy(pan), _counts(stats)
             try:
                 _save_result(conn, result, cfg, started, stats, pan)
                 saved.append(result)
@@ -888,6 +889,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 conn.rollback()
                 pan.clear()
                 pan.update(before)
+                stats.clear()
+                stats.update(counted)
                 _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
         for item in items:
             if f"{item[0]}:{item[1]}" in pan["pending"]:
@@ -1227,6 +1230,29 @@ def gate(description: str, today: date | None = None, place: str = "", places: t
     return "expired" if deadline.expired(found) else ""
 
 
+def _counts(stats: dict[str, Any]) -> dict[str, Any]:
+    """What a check has counted so far, to go back to when what it's about to save is taken back."""
+    return {key: dict(value) if isinstance(value, dict) else list(value) if isinstance(value, list) else value for key, value in stats.items()}
+
+
+@contextmanager
+def _by_itself(conn, posting, stats: dict[str, Any], lost: dict[str, tuple[str, Exception]]) -> Iterator[None]:
+    """One posting's part of a board's save. If it can't be saved, it alone is taken back, with what it counted, and noted
+    in `lost`. A database that's full or in use is no fault of the posting's, and stops the board's save as ever."""
+    counted = _counts(stats)
+    conn.execute("SAVEPOINT posting")
+    try:
+        yield
+    except sqlite3.OperationalError:
+        raise
+    except Exception as err:
+        conn.execute("ROLLBACK TO posting")
+        stats.clear()
+        stats.update(counted)
+        lost[posting.source_id] = posting.title, err
+    conn.execute("RELEASE posting")
+
+
 def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None = None):
     key = result["source_key"]
     ts = now()
@@ -1255,16 +1281,13 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # What it lists is still taken in below: which jobs are up, and which came down.
     missed = result.get("missed") or {}
     error = words.missed(missed, names=0) if missed and missed["count"] == missed["of"] else ""
-    if missed:
-        stats.setdefault("missed", []).append({"company": result["company"], **missed})
     stats["failed"] += bool(error)
     conn.execute(
-        """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count, missed)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+        """INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count)
+           VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (source_key) DO UPDATE SET company = excluded.company, last_run = excluded.last_run,
-               last_ok = COALESCE(excluded.last_ok, last_ok), last_error = excluded.last_error, last_count = excluded.last_count,
-               missed = excluded.missed""",
-        (key, result["company"], ts, None if error else ts, error, count, json.dumps(missed) if missed else None),
+               last_ok = COALESCE(excluded.last_ok, last_ok), last_error = excluded.last_error, last_count = excluded.last_count""",
+        (key, result["company"], ts, None if error else ts, error, count),
     )
     if not result.get("near_whole", True):
         stats.setdefault("near_unread", []).append(result["company"])
@@ -1280,25 +1303,36 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
                      [(*link, key, source_id) for source_id, link in result.get("links", {}).items()])
     _note_redates(conn, result, cfg, ts, stats)
 
+    lost: dict[str, tuple[str, Exception]] = {}
     for source_id, posting in result.get("texts", {}).items():
-        _take_text(conn, key, source_id, posting, cfg, ts)
+        with _by_itself(conn, posting, stats, lost):
+            _take_text(conn, key, source_id, posting, cfg, ts)
     # One left out before that was read again is judged as a new one.
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(key, posting.source_id) for posting in result["postings"]])
 
     # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
     for posting in result["postings"]:
-        if _job_id_for_listing(conn, key, posting.source_id) is None:
-            _attach_to_existing(conn, posting, ts, key, cfg)
+        with _by_itself(conn, posting, stats, lost):
+            if _job_id_for_listing(conn, key, posting.source_id) is None:
+                _attach_to_existing(conn, posting, ts, key, cfg)
     for posting in result["postings"]:
-        _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
+        if posting.source_id not in lost:
+            with _by_itself(conn, posting, stats, lost):
+                _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
+    if lost:
+        if len(lost) >= count:  # Every posting it lists, so it isn't one posting's fault.
+            raise next(iter(lost.values()))[1]
+        missed = {**missed, "unsaved": len(lost), "unsaved_titles": [title for title, _ in lost.values()][:words.NAMED]}
+    if missed:
+        stats.setdefault("missed", []).append({"company": result["company"], **missed})
 
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
     out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
         in_all[reason] = in_all.get(reason, 0) + count
-    conn.execute("UPDATE source_status SET tracked_since = COALESCE(tracked_since, ?), left_out = ? WHERE source_key = ?",
-                 (ts, json.dumps(out, sort_keys=True), key))
+    conn.execute("UPDATE source_status SET tracked_since = COALESCE(tracked_since, ?), left_out = ?, missed = ? WHERE source_key = ?",
+                 (ts, json.dumps(out, sort_keys=True), json.dumps(missed) if missed else None, key))
     conn.commit()
 
 
