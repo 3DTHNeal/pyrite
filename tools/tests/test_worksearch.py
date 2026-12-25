@@ -542,6 +542,7 @@ class OneNameTwoSpellings(Base):
 
     def test_a_day_that_may_be_certified_stays_as_it_was_counted(self):
         last, first = date(2026, 12, 19), date(2026, 12, 20)
+        store.set_meta(self.conn, store.ONE_NAME_FROM, first.isoformat())
         for day, count in ((last, 2), (first, 1)):
             with self.subTest(day=day.isoformat()):
                 self.clear()
@@ -553,6 +554,26 @@ class OneNameTwoSpellings(Base):
         self.round_at("Contoso", last)
         self.round_at(" contoso", last, kind="panel")
         self.assertEqual(len(self.on_record()), 1)
+
+    def test_an_update_in_january_leaves_december_as_it_was_counted(self):
+        for name in ("Contoso, Inc.", "Contoso"):
+            self.round_at(name)
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (store.ONE_NAME_FROM,))
+
+        class January(date):
+            @classmethod
+            def today(cls):
+                return cls(2027, 1, 14)
+
+        with mock.patch.object(store, "date", January):
+            store._keep_weeks_counted(self.conn)
+        self.assertEqual(len(self.on_record()), 2)
+        store._keep_weeks_counted(self.conn)  # Kept once, whenever it's asked again.
+        self.assertEqual(interviews.one_name_from(self.conn), "2027-01-14")
+        for name in ("Contoso, Inc.", "Contoso"):
+            self.round_at(name, date(2027, 1, 14))
+        self.assertEqual([item["employer"] for item in worksearch.activities(self.conn, date(2027, 1, 15)) if item["day"] > self.AFTER],
+                         ["Contoso, Inc.; Contoso"])
 
 
 class Weeks(Base):

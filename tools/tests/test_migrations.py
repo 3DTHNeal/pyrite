@@ -13,6 +13,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -137,6 +138,32 @@ class BroughtUpToDate(Database):
                                   "lever:never": None, "inbox:imap": None})
                 self.assertEqual({(row["empty_since"], row["missed"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None)})
                 self.assertEqual({row["board_closes_on"] for row in conn.execute("SELECT board_closes_on FROM jobs")}, {None})
+
+    def test_the_day_this_version_first_ran_is_kept_for_the_weeks_counted_before_it(self):
+        # Step 5 (#769). A new workspace has no such weeks, nor has one with nothing tracked or logged in it.
+        kept = lambda conn: store.get_meta(conn, store.ONE_NAME_FROM)
+        with closing(store.connect(self.path)) as conn:
+            self.assertIsNone(kept(conn))
+        for name, tracked, logged, day in (("jobs", True, False, "2027-01-14"), ("logged", False, True, "2027-01-14"), ("neither", False, False, None)):
+            with self.subTest(name):
+                self.older()
+                with closing(sqlite3.connect(self.path)) as conn:
+                    if not tracked:
+                        for table in ("events", "listings", "jobs"):
+                            conn.execute(f"DELETE FROM {table}")
+                    if logged:
+                        conn.execute("INSERT INTO work_search (day, kind, created_at) VALUES ('2026-11-02', 'job_fair', '2026-11-02T12:00:00+00:00')")
+                    conn.commit()
+
+                class January(date):
+                    @classmethod
+                    def today(cls):
+                        return cls(2027, 1, 14)
+
+                with mock.patch.object(store, "date", January), closing(store.connect(self.path)) as conn:
+                    self.assertEqual(kept(conn), day)
+                with closing(store.connect(self.path)) as conn:
+                    self.assertEqual(kept(conn), day)
 
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()

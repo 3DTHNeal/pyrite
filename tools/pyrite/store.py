@@ -1219,11 +1219,23 @@ def _add_gone_by(conn) -> None:
         conn.execute("ALTER TABLE listings ADD COLUMN gone_by TEXT")
 
 
+# The day this version first ran on a database with something in it: the first on which two spellings of an employer's name
+# are one on the work search record (interviews.one_name_from, #769).
+ONE_NAME_FROM = "one_name_from"
+
+
+def _keep_weeks_counted(conn) -> None:
+    """Keep today as the first day of that, once, since an earlier week may be certified and stays as it was counted. A new
+    workspace has no earlier weeks, so it has no such day."""
+    if any(conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("jobs", "work_search")):
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ONE_NAME_FROM, date.today().isoformat()))
+
+
 def _add_board_record(conn) -> None:
     """What came of reading a board, past whether it answered: when it last listed a posting, the first check since then to
     find it listing none, and the postings that fit it couldn't read (discover._missed). A board read before these were
     kept listed something last at its last good read, or, where that found none, when one of its postings was last seen.
-    And the closing date a job's own board gives, for a board that has one."""
+    The closing date a job's own board gives, for a board that has one. And the day the step ran (_keep_weeks_counted)."""
     for table, column in (("source_status", "listed_at"), ("source_status", "empty_since"), ("source_status", "missed"),
                           ("jobs", "board_closes_on")):
         if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
@@ -1232,6 +1244,7 @@ def _add_board_record(conn) -> None:
                  "(SELECT MAX(last_seen) FROM listings WHERE source_key = source_status.source_key), "
                  "(SELECT MAX(COALESCE(listed, ts)) FROM rejected WHERE source_key = source_status.source_key)) "
                  "WHERE listed_at IS NULL AND source_key NOT LIKE 'inbox:%'")
+    _keep_weeks_counted(conn)
 
 
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
