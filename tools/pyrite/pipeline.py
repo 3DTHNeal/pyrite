@@ -613,12 +613,16 @@ def write_posting(folder: Path, job, overwrite: bool = True) -> None:
 def ensure_folder(conn, job_id: int) -> str:
     """The job's application folder, relative to the workspace. Made on first use, with a copy of the posting, since postings vanish."""
     job = get_job(conn, job_id)
+    from . import tidy  # Here, since it asks what's going, and through that this module.
+
     if job["app_folder"]:
-        return job["app_folder"]
+        if not (store.ROOT / job["app_folder"]).is_dir():
+            tidy.heal_quietly(conn)  # Moved, and an older database put back since.
+        return get_job(conn, job_id)["app_folder"]
     month = date.today().strftime("%Y-%m")
     base = f"{month}-{slug(job['company'], 3)}-{slug(job['title'])}"
     # A name no folder has in any place, since a tidy finds a folder it was stopped moving by its name (tidy.heal).
-    folder = store.ROOT / places.READY / places.free_name(store.ROOT, base)
+    folder = store.ROOT / tidy.first_place(conn, job, store.load_config()) / places.free_name(store.ROOT, base)
     folder.mkdir(parents=True)
     write_posting(folder, job)
     rel = folder.relative_to(store.ROOT).as_posix()

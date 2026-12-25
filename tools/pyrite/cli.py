@@ -231,7 +231,11 @@ def cmd_triage(args, conn):
 def cmd_folder(args, conn):
     """Create the application folder for a job, save a copy of the posting, and start the drafts from your masters.
     The daily run makes its folders with ensure_folder and writes its own drafts, so only this command copies them."""
-    folder = ROOT / pipeline.ensure_folder(conn, args.id)
+    from . import tidy
+
+    pipeline.ensure_folder(conn, args.id)
+    moves = tidy.before_work(conn, args.id, load_config())
+    folder = ROOT / get_job(conn, args.id)["app_folder"]
     masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
     copied = []
     for name, rel in masters.items():
@@ -239,6 +243,8 @@ def cmd_folder(args, conn):
             shutil.copyfile(ROOT / rel, folder / name)
             copied.append(name)
     print(folder)
+    if moves:
+        print(f"{moves} This folder moves after that, so run this again then, before you write in it.", file=sys.stderr)
     if copied:
         print(f"Started {' and '.join(copied)} from your masters. Tailor them to the posting, write notes.md, "
               f"then `pyrite finish {args.id}` builds and checks them.", file=sys.stderr)
@@ -1503,6 +1509,10 @@ def cmd_restore(args):
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
+    from . import tidy
+
+    with suppress(OSError, sqlite3.Error, store.Unusable), closing(store.connect()) as conn:
+        tidy.heal_quietly(conn)  # Folders a tidy has moved since that copy was made.
     if done["set_aside"]:
         print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
               f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")

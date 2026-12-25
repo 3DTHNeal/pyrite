@@ -57,5 +57,6 @@ def free_name(root: Path, name: str, places: tuple[str, ...] = PLACES) -> str:
 
 
 def named_in(rel: str, text: str) -> bool:
-    """Whether a file of yours names this folder, or anything in it."""
-    return re.search(re.escape(rel) + r"(?![\w.-])", re.sub(r"\\+", "/", text), re.I) is not None
+    """Whether a file of yours names this folder, or anything in it, by its path or its name alone. A full stop after it
+    may only end the sentence."""
+    return re.search(r"(?<![\w-])" + re.escape(rel.rpartition("/")[2]) + r"(?![\w-]|\.\w)", text, re.I) is not None

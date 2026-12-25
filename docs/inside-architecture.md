@@ -43,7 +43,7 @@ The database is the one file that can't be regenerated: each job's history, what
 1. It takes the job's draft hold, so nothing is writing the folder, starts a write transaction, so nothing moves the job meanwhile, and asks again whether a run has begun.
 2. It renames the folder, checks that every file in it, `sent/` included, has the digest it had before, then records `app_folder` and `files` in that transaction. If either fails, the folder is renamed back.
 
-`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. It runs before each tidy and as the dashboard starts.
+`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name, or by the new names `data/moving-draft.json` keeps for one that had to be renamed. It runs before each run and tidy, once a copy is put back, and as the dashboard starts.
 
 ## The database
 

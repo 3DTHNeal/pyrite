@@ -55,9 +55,10 @@ Without a second folder, the backup is the database alone: `profile/` and `appli
 Nothing is ever deleted. If **Undo pass**, **Reopen** or a posting that's listed again brings a job back, it still has its draft, and the next tidy puts that where it goes.
 
 - Nothing moves until you've looked over the first list and pressed **Tidy now**. If **Tidy by itself** is ticked beside the button, as it is unless you untick it, each board check and Claude run tidies from then on, and its summary says what it moved. It sets `by_itself` under `[tidy]` in `search.toml`, which isn't there until you've said.
-- Anything you ever marked as sent, even if you undid it, and anything with a reply, an interview or a contact on it, goes to the archive with what you sent.
+- A passed or closed job you once marked as sent, even if you undid it, or that has a reply, an interview or a contact on it, goes to the archive with what you sent.
 - A folder that `profile/search.toml` or `profile/run-notes.md` names, as a source for the fact check or a model to write from, stays where it is, and the list says so. So does one that two jobs share, and any that belongs to no job.
-- It waits while a run is going. If it's stopped halfway, or an older database is put back, the next tidy or the dashboard's next start finds each folder again.
+- It waits while a run is going. If it's stopped halfway, or an older database is put back, Pyrite finds each folder again before the next run or tidy, or as the dashboard starts.
+- To write a draft by hand, start with `pyrite folder <id>`. It puts the folder where it belongs before it prints the path, so a tidy doesn't move it while you write.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py tidy        # say what it would do

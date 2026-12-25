@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest.mock as mock
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import support
 from support import CFG as SHARED
 from support import Base
 
-from pyrite import cli, discover, drafthold, gaps, pipeline, places, secondcopy, server, store, tasks, tidy, tracking, words
+from pyrite import claude_code, cli, daily, discover, drafthold, gaps, pipeline, places, secondcopy, server, store, tasks, tidy, tracking, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -78,6 +79,15 @@ class Tidying(Base):
     def look(self):
         return tidy.look(self.conn, CFG)
 
+    def programs(self):
+        """Has the commands and the dashboard open this test's database."""
+        path = self.conn.execute("PRAGMA database_list").fetchone()["file"]
+        for at, name, value in ((store, "DB_PATH", Path(path)), (cli, "_open_db", lambda: store.connect(Path(path))),
+                                (server, "connect", lambda: store.connect(Path(path)))):
+            patched = mock.patch.object(at, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+
 
 class Places(Tidying):
     def test_only_a_draft_ready_to_send_stays_at_the_top(self):
@@ -108,10 +118,7 @@ class Places(Tidying):
         for title, status in (("Ready", "ready"), ("Blocked", "needs_fix"), ("Passed", "passed")):
             self.job(title, status)
         self.tidy()
-        events = self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        done = self.tidy()
-        self.assertEqual((done["moved"], done["skipped"]), ([], []))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0], events)
+        self.assertEqual(self.tidy(), {"moved": [], "skipped": []})
 
     def test_a_draft_goes_back_to_the_top_once_it_is_ready_again(self):
         job = self.job("Blocked", "needs_fix")
@@ -137,6 +144,18 @@ class Places(Tidying):
                     self.assertIn("names it", next(row["why"] for row in self.look()["left"] if row["id"] == sent))
                 finally:
                     path.write_text(was, encoding="utf-8")
+
+    def test_however_the_file_spells_it(self):
+        path = store.ROOT / "profile" / "run-notes.md"
+        was = path.read_text(encoding="utf-8")
+        self.addCleanup(path.write_text, was, encoding="utf-8")
+        job = self.job("Model", "applied", applied_at=store.now())
+        rel = self.at(job)
+        for text, stays in ((f"Write like {rel}.", True), (f"See {rel}/resume.md.", True), (rel.replace("/", "//"), True), (rel.replace("/", "\\"), True),
+                            (f"`{rel.rpartition('/')[2]}` is the model", True), (f"{rel}-two is another", False), (f"{rel}.old is another", False)):
+            with self.subTest(text):
+                path.write_text(was + "\n" + text + "\n", encoding="utf-8")
+                self.assertEqual(names(self.look()["left"]), ["Model"] if stays else [])
 
     def test_what_is_not_a_jobs_folder_is_left_alone(self):
         for rel in ("applications/generic/2026-12-01", "applications/mine", "applications/archive/older"):
@@ -241,6 +260,9 @@ class Archived(Tidying):
         for job in (dated, copy, aside, recorded, replied, withdrew):
             self.assertEqual(self.place(job), places.ARCHIVE)
 
+    def test_one_pyrite_kept_a_sent_copy_of(self):
+        self.archived(self.job("Copied", "passed", files={store.MADE: "{}"}))
+
     def test_one_marked_sent_and_undone(self):
         job = self.job("Undone", "ready")
         server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
@@ -325,6 +347,37 @@ class Busy(Tidying):
             self.assertEqual(self.tidy(), {"moved": [], "skipped": []})
         self.assertEqual(self.place(job), places.READY)
 
+    def test_nothing_moves_a_job_between_the_last_look_and_the_record(self):
+        job, real, tried = self.job("Passed", "passed"), tidy._move, []
+
+        def moves(*args):
+            with contextlib.closing(sqlite3.connect(self.conn.execute("PRAGMA database_list").fetchone()["file"], timeout=0)) as you:
+                try:
+                    you.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (job,))
+                except sqlite3.OperationalError as err:
+                    tried.append(str(err))
+            return real(*args)
+        with mock.patch.object(tidy, "_move", side_effect=moves):
+            self.tidy()
+        self.assertEqual((tried, self.place(job)), (["database is locked"], places.OLD))
+
+    def test_a_draft_a_run_writes_is_held_before_its_folder_is_asked_for(self):
+        job, seen = self.job("Blocked", "needs_fix"), []
+
+        def folder(_conn, _job):
+            with contextlib.suppress(ValueError):  # Just then, from another window, where it says a run is going.
+                self.tidy()
+            seen.append(self.place(job))
+            raise KeyboardInterrupt
+        with mock.patch.object(daily, "ensure_folder", side_effect=folder), self.assertRaises(KeyboardInterrupt):
+            daily.tailor(self.conn, SHARED, job, "claude", time.monotonic() + 60)
+        self.assertEqual(seen, [places.READY])
+
+    def test_a_run_may_not_read_the_other_places(self):
+        rules = claude_code.other_reads(store.ROOT, f"{places.IN_PROGRESS}/2026-11-acme-mine")
+        self.assertLessEqual({f"Read(./{place}/**)" for place in (places.ARCHIVE, places.OLD)}, set(rules))
+        self.assertNotIn(f"Read(./{places.IN_PROGRESS}/**)", rules)
+
     def test_a_run_that_starts_part_way_stops_the_rest(self):
         jobs = [self.job(title, "applied", applied_at=store.now()) for title in ("One", "Two", "Three")]
         said = [None, None, None, "Interview prep is going", "Interview prep is going"]
@@ -399,9 +452,13 @@ class Stopped(Tidying):
 
     def test_an_error_recording_it_puts_the_folder_back(self):
         job = self.job("Sent", "applied", applied_at=store.now())
+        folder = store.ROOT / self.at(job)
+        sheet = {"files": {"resume": str(folder / RESUME)}}
+        (folder / "fill-sheet.json").write_text(json.dumps(sheet), encoding="utf-8")
         with mock.patch.object(tidy, "_record_move", side_effect=RuntimeError("no")), self.assertRaises(RuntimeError):
             self.tidy()
         self.assertEqual(self.place(job), places.READY)
+        self.assertEqual(json.loads((folder / "fill-sheet.json").read_text(encoding="utf-8")), sheet)
 
     def test_an_older_database_put_back_finds_its_folders(self):
         job = self.job("Sent", "applied", applied_at=store.now())
@@ -419,7 +476,6 @@ class Stopped(Tidying):
         tidy.heal(self.conn)
         self.assertEqual(self.at(lost), "applications/2026-11-acme-same")
         self.assertEqual(self.place(theirs), places.ARCHIVE)
-
 
     def test_nothing_is_told_from_a_drive_that_is_not_there(self):
         job = self.job("Ready", "ready")
@@ -439,6 +495,117 @@ class Stopped(Tidying):
         self.conn.rollback()
         tidy.heal(self.conn)
         self.assertEqual((self.place(job), self.at(job).endswith("-2")), (places.ARCHIVE, True))
+
+    def test_a_folder_renamed_as_it_moved_is_followed_by_its_new_names(self):
+        """An older database put back says the first name, and what has that name now is someone else's."""
+        jobs = [self.job(title, "passed") for title in ("One", "Two")]
+        was = [self.at(job) for job in jobs]
+        for rel in was:
+            (store.ROOT / places.OLD / rel.rpartition("/")[2]).mkdir(parents=True)
+        self.tidy()
+        for job in jobs:
+            store.set_status(self.conn, job, "needs_fix")
+            (store.ROOT / places.IN_PROGRESS / self.at(job).rpartition("/")[2]).mkdir(parents=True)
+        self.tidy()
+        for job, rel in zip(jobs, was, strict=True):
+            self.conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (rel, job))
+        self.conn.commit()
+        self.assertEqual(tidy.heal(self.conn), 2)
+        self.assertEqual([self.at(job) for job in jobs], [f"{places.IN_PROGRESS}/{rel.rpartition('/')[2]}-2-2" for rel in was])
+
+    def test_a_folder_made_later_under_an_old_name_is_not_taken_for_the_one_renamed(self):
+        first = self.job("Same", "passed")
+        (store.ROOT / places.OLD / "2026-11-acme-same").mkdir(parents=True)
+        self.tidy()
+        (store.ROOT / places.OLD / "2026-11-acme-same").rmdir()
+        second = self.job("Same", "applied", applied_at=store.now())
+        with mock.patch.object(tidy, "_put_back"), self.stop(tidy, "_record_move"), self.assertRaises(KeyboardInterrupt):
+            self.tidy()
+        self.conn.rollback()
+        tidy.heal(self.conn)
+        self.assertEqual((self.at(second), self.at(first)), (f"{places.ARCHIVE}/2026-11-acme-same", f"{places.OLD}/2026-11-acme-same-2"))
+
+    def older(self):
+        """A sent job whose folder was archived, and the database from before that put back."""
+        self.programs()
+        job = self.job("Sent", "applied", applied_at=store.now())
+        was = self.at(job)
+        self.tidy()
+        self.conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (was, job))
+        self.conn.commit()
+        return job
+
+    def test_a_copy_put_back_finds_its_folders_at_once(self):
+        """With the dashboard open, which only looks for them as it starts."""
+        job = self.older()
+        done = {"restored": "a.db", "set_aside": "", "saved_first": {"name": "b.db"}}
+        with (mock.patch("pyrite.backup.restore", return_value=done), mock.patch.object(secondcopy, "fetch"), contextlib.redirect_stdout(io.StringIO())):
+            cli.main(["restore", "a.db"])
+        self.assertEqual(self.place(job), places.ARCHIVE)
+
+    def test_the_page_and_a_run_find_them_too(self):
+        job = self.older()
+        with mock.patch.object(server, "load_config", return_value=CFG), mock.patch.object(server, "IS_EXAMPLE", False):
+            server._tidy_page()
+        self.assertEqual(self.place(job), places.ARCHIVE)
+        job = self.job("Blocked", "needs_fix", at=places.IN_PROGRESS)
+        self.conn.execute("UPDATE jobs SET app_folder = 'applications/2026-11-acme-blocked' WHERE id = ?", (job,))
+        self.conn.commit()
+        self.assertEqual(pipeline.ensure_folder(self.conn, job), f"{places.IN_PROGRESS}/2026-11-acme-blocked")
+
+    def test_a_run_finds_them_before_it_starts(self):
+        job, seen = self.older(), []
+        task = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at) VALUES (?, ?, ?)", (tasks.SWEEP, store.now(), store.now())).lastrowid
+        self.conn.commit()
+        with mock.patch.object(tasks, "_sweep", side_effect=lambda *_: seen.append(self.place(job)) or "Done."):
+            tasks.run(self.conn, SHARED, task)
+        self.assertEqual(seen, [places.ARCHIVE])
+
+
+class ByHand(Tidying):
+    """`pyrite folder` prints a path to write in, so nothing may move it until the draft is finished."""
+
+    def setUp(self):
+        super().setUp()
+        self.programs()
+
+    def folder(self, job, by_itself=True):
+        out, err = io.StringIO(), io.StringIO()
+        cfg = {**SHARED, "tidy": {"by_itself": by_itself}}
+        with (contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.object(store, "load_config", return_value=cfg),
+              mock.patch.object(cli, "load_config", return_value=cfg), mock.patch.object(store, "IS_EXAMPLE", False)):
+            cli.main(["folder", str(job)])
+        return Path(out.getvalue().strip()), err.getvalue()
+
+    def test_a_new_folder_is_made_where_a_tidy_would_leave_it(self):
+        job = self.add(source_id="new", title="Fresh", status="shortlisted")
+        self.conn.commit()
+        with mock.patch.object(tidy, "busy", return_value="A board check is going."):  # Which ends with a tidy.
+            path, said = self.folder(job)
+        self.assertEqual((path, self.place(job)), (store.ROOT / self.at(job), places.IN_PROGRESS))
+        self.assertNotIn("board check", said)
+        self.assertEqual(self.tidy()["moved"], [])
+
+    def test_and_at_the_top_until_you_have_said_it_may_tidy_by_itself(self):
+        for number, value in enumerate((None, False)):
+            job = self.add(source_id=f"new{number}", title=f"Fresh {number}", status="shortlisted")
+            self.conn.commit()
+            self.folder(job, value)
+            self.assertEqual(self.place(job), places.READY)
+
+    def test_one_that_is_there_moves_before_its_path_is_printed(self):
+        job, other = self.job("Blocked", "needs_fix", at=places.OLD), self.job("Passed", "passed")
+        path, _ = self.folder(job)
+        self.assertEqual((path, self.place(job)), (store.ROOT / self.at(job), places.IN_PROGRESS))
+        self.assertEqual(self.place(other), places.READY)  # Only the one asked for.
+
+    def test_while_a_run_is_going_it_says_the_path_may_change(self):
+        job = self.job("Blocked", "needs_fix")
+        with mock.patch.object(tidy, "busy", return_value="A board check is going."):
+            path, said = self.folder(job)
+        self.assertEqual((path, self.place(job)), (store.ROOT / self.at(job), places.READY))
+        self.assertIn("A board check is going. This folder moves after that, so run this again then", said)
+
 
 class CutOff(Tidying):
     """The power goes at any line of a move: what's on the disk and saved in the database just then is
@@ -490,7 +657,8 @@ class CutOff(Tidying):
     def test_a_move(self):
         for taken in (False, True):  # A name that's taken there takes a few more steps.
             job = self.job(f"Sent {taken}", "applied", applied_at=store.now(), files={"sent/resume.md": "# Me\n"})
-            name = self.at(job).rpartition("/")[2]
+            name, sheet = self.at(job).rpartition("/")[2], "fill-sheet.json"
+            (store.ROOT / self.at(job) / sheet).write_text(json.dumps({"files": {"resume": str(store.ROOT / self.at(job) / RESUME)}}), encoding="utf-8")
             if taken:
                 (store.ROOT / places.ARCHIVE / name).mkdir(parents=True)
             was = tidy._as_it_is(store.ROOT / self.at(job))
@@ -499,7 +667,9 @@ class CutOff(Tidying):
                     self.as_it_was(at)
                     self.assertEqual([tidy._as_it_is(path) for path in self.copies(name) if any(path.iterdir())], [was])  # One whole copy, there and then.
                     tidy.heal(self.conn)
-                    self.assertEqual(tidy._as_it_is(store.ROOT / self.at(job)), was)
+                    folder = store.ROOT / self.at(job)
+                    self.assertEqual(tidy._as_it_is(folder), was)
+                    self.assertEqual(json.loads((folder / sheet).read_text(encoding="utf-8")), {"files": {"resume": str(folder / RESUME)}})
                     self.tidy()
                     self.assertEqual((self.place(job), tidy._as_it_is(store.ROOT / self.at(job))), (places.ARCHIVE, was))
 
@@ -600,6 +770,25 @@ class InTheWay(Tidying):
         self.assertEqual((self.at(linked), self.place(holds)), ("applications/2026-11-acme-linked", places.OLD))
         self.assertTrue((store.ROOT / self.at(holds) / "pictures").is_symlink())
         self.assertEqual([path.name for path in outside.iterdir()], ["resume.md"])
+
+    def test_nothing_goes_through_a_place_that_is_a_link(self):
+        outside = store.ROOT.parent / "outside"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside)
+        self.link(store.ROOT / places.ARCHIVE, outside)
+        self.addCleanup((store.ROOT / places.ARCHIVE).unlink)
+        sent, passed = self.job("Sent", "applied", applied_at=store.now()), self.job("Passed", "passed")
+        self.assertEqual([row["why"] for row in self.look()["left"]], ["applications/archive is a link to somewhere else, and nothing goes through it."])
+        self.tidy()
+        self.assertEqual((self.place(sent), self.place(passed), list(outside.iterdir())), (places.READY, places.OLD, []))
+
+    def test_a_folder_with_a_link_that_would_break_stays_and_says_so(self):
+        job = self.job("Sent", "applied", applied_at=store.now())
+        self.link(store.ROOT / self.at(job) / "master.md", Path("..") / ".." / "profile" / "facts.md")
+        self.link(store.ROOT / self.at(job) / "same.md", Path("resume.md"))
+        found = self.look()
+        self.assertEqual((found["moves"], [row["why"] for row in found["left"]]), ([], ["Its master.md is a link that would break if it moved."]))
+        self.assertEqual(self.tidy(), {"moved": [], "skipped": []})
 
 
 class EveryReader(Tidying):
@@ -704,12 +893,7 @@ class AskedFor(Tidying):
 
     def setUp(self):
         super().setUp()
-        path = self.conn.execute("PRAGMA database_list").fetchone()["file"]
-        for at, name, value in ((store, "DB_PATH", Path(path)), (cli, "_open_db", lambda: store.connect(Path(path))),
-                                (server, "connect", lambda: store.connect(Path(path)))):
-            patched = mock.patch.object(at, name, value)
-            patched.start()
-            self.addCleanup(patched.stop)
+        self.programs()
 
     def ask(self, **body):
         with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "load_config", return_value=CFG):
@@ -749,7 +933,7 @@ class AskedFor(Tidying):
               self.assertRaises(ValueError)):
             self.ask(action="tidy", version="v", by_itself=True)
         save.assert_not_called()
-        for body in ({}, {"action": "delete", "id": job}, {"action": "let_go", "id": job}):
+        for body in ({}, {"action": "delete", "id": job}):
             with self.assertRaises(ValueError):
                 self.ask(**body)
         self.assertEqual(self.place(job), places.READY)

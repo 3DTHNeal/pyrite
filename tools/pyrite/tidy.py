@@ -25,7 +25,7 @@ from assay import seal
 from . import claude_code, drafthold, fill, inuse, places, store, tracking, util, words
 
 BY_ITSELF = "tidy.by_itself"
-MOVING = Path("data") / "moving-draft.json"  # The last folder that got a new name as it moved, for heal().
+MOVING = Path("data") / "moving-draft.json"  # The folders that got a new name as they moved, for heal().
 OVER = ("passed", "closed")
 IN_USE = "Something in it is open in another program. Close that, then tidy again."
 NOT_WHOLE = "Something in it changed as it was moved, such as a link to a file elsewhere, so it was put back."
@@ -102,6 +102,34 @@ def busy(conn, but: int | None = None) -> str:
     return f"{going}, and it may have a folder in use. Tidy up once it's done." if going else ""
 
 
+def _elsewhere(place: str) -> bool:
+    """Whether a place in applications/ is a link, or a Windows junction, to somewhere else."""
+    top, at = store.ROOT / places.READY, store.ROOT / place
+    return place != places.READY and at.resolve() != top.resolve() / at.name
+
+
+def _breaks(folder: Path) -> str:
+    """A link in a folder that leads out of it by a path from there, so it would lead nowhere once moved, or ""."""
+    for path in folder.rglob("*"):
+        if (path.is_symlink() and not os.path.isabs(to := os.readlink(path))
+                and not Path(os.path.normpath(path.parent / to)).is_relative_to(folder)):
+            return path.relative_to(folder).as_posix()
+    return ""
+
+
+def _stays(rel: str, at: str, to: str, named: str, claimed: Counter[str]) -> str:
+    """Why a folder isn't moved, or ""."""
+    if claimed[rel.lower()] > 1:
+        return "Another job has the same folder."
+    if places.named_in(rel, named):
+        return "profile/search.toml or profile/run-notes.md names it, so it stays where they say."
+    for place in (at, to):
+        if _elsewhere(place):
+            return f"{place} is a link to somewhere else, and nothing goes through it."
+    link = _breaks(store.ROOT / rel)
+    return f"Its {link} is a link that would break if it moved." if link else ""
+
+
 def look(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     """What a tidy would do now, changing nothing: "moves", each with where "to", and "left", the folders that stay where
     they are, with "why"."""
@@ -116,8 +144,7 @@ def look(conn, cfg: dict[str, Any]) -> dict[str, Any]:
         if at == to:
             continue
         row = {"id": job["id"], "company": job["company"], "title": job["title"], "folder": rel, "to": to, "why": ""}
-        stays = ("Another job has the same folder." if claimed[rel.lower()] > 1 else
-                 "profile/search.toml or profile/run-notes.md names it, so it stays where they say." if places.named_in(rel, named) else "")
+        stays = _stays(rel, at, to, named, claimed)
         found["left" if stays else "moves"].append({**row, "why": stays})
     return found
 
@@ -138,6 +165,7 @@ def _record_move(conn, job, rel: str, to: str) -> None:
 
 def _put_back(old: Path, new: Path) -> None:
     os.rename(new, old)
+    _fix_sheet(new, old)
 
 
 def _fix_sheet(old: Path, new: Path) -> None:
@@ -170,38 +198,46 @@ def _move(conn, job, rel: str, place: str) -> None:
     others = tuple(each for each in places.PLACES if each != places.where(rel))
     to = f"{place}/{places.free_name(store.ROOT, old.name, others)}"
     new = store.ROOT / to
-    if new.name != old.name:
-        util.write_atomic(store.ROOT / MOVING, json.dumps({rel: to}))
+    meant = _meant()
+    if new.name != old.name or rel in meant:  # One noted before was another folder, whose name this has had since.
+        meant.pop(rel, None)
+        util.write_atomic(store.ROOT / MOVING, json.dumps({**meant, **({rel: to} if new.name != old.name else {})}))
     was = _as_it_is(old)  # With sent/, which is what the database has a record of.
     os.rename(old, new)
     try:
         if _as_it_is(new) != was:
             raise NotWhole(rel)
+        _fix_sheet(old, new)  # Before it's on record, so a stop here leaves heal() to do it.
         _record_move(conn, job, rel, to)
         conn.commit()
     except BaseException:
         conn.rollback()
         _put_back(old, new)
         raise
-    _fix_sheet(old, new)
 
 
 def heal(conn) -> int:
     """Put right what a tidy that was stopped, or an older database put back, left: a job whose folder isn't where its row
     says is given the one with its name in another place, unless another job has that. Returns how many were found."""
-    if not (store.ROOT / places.READY).is_dir():
+    if store.IS_EXAMPLE or not (store.ROOT / places.READY).is_dir():
         return 0  # Its drive isn't there, or it's half copied, so nothing can be told from what's missing.
+
+    def lost() -> list[Any]:
+        return [job for job in conn.execute("SELECT * FROM jobs WHERE app_folder != ''").fetchall()
+                if places.where(_path(job)) and not (store.ROOT / _path(job)).exists()]
+    if not lost():
+        return 0  # As nearly always, and then this waits for nobody.
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")  # So it never takes a move another tidy is half way through for one that was stopped.
     claimed, moved = _claimed(conn), []
     meant = _meant()  # The ones on their way to a new name, since the old one was taken there.
-    for job in conn.execute("SELECT * FROM jobs WHERE app_folder != ''").fetchall():
-        rel = _path(job)
-        if places.where(rel) is None or (store.ROOT / rel).exists():
-            continue
-        name = rel.rpartition("/")[2]
-        found = [f"{place}/{name}" for place in places.PLACES if (store.ROOT / place / name).is_dir()]
-        there = [meant[rel]] if (store.ROOT / meant.get(rel, "-")).is_dir() else [path for path in found if path.lower() not in claimed]
+    for job in lost():
+        rel, last, seen = _path(job), _path(job), set()
+        while last in meant and last not in seen:  # It may have had a few names since.
+            seen.add(last)
+            last = meant[last]
+        name = last.rpartition("/")[2]
+        there = [path for place in places.PLACES if (store.ROOT / (path := f"{place}/{name}")).is_dir() and path.lower() not in claimed]
         if len(there) != 1:
             continue
         _record_move(conn, job, rel, there[0])
@@ -210,6 +246,14 @@ def heal(conn) -> int:
     for old, new in moved:
         _fix_sheet(old, new)
     return len(moved)
+
+
+def heal_quietly(conn) -> None:
+    """heal(), where it's only a help: a run, a page or a copy put back goes on without it, and the next tidy heals or says why it can't."""
+    try:
+        heal(conn)
+    except (OSError, sqlite3.Error):
+        conn.rollback()
 
 
 def _trouble(err: OSError | sqlite3.OperationalError) -> str:
@@ -223,8 +267,8 @@ def _trouble(err: OSError | sqlite3.OperationalError) -> str:
     return BUSY if re.search("locked|busy", str(err), re.I) and not isinstance(err, OSError) else STUCK
 
 
-def run(conn, cfg: dict[str, Any]) -> dict[str, Any]:
-    """Do what look() says, a folder at a time. Returns the rows "moved" and "skipped", with why. Raises ValueError, having
+def run(conn, cfg: dict[str, Any], only: int | None = None) -> dict[str, Any]:
+    """Do what look() says, a folder at a time, or for the `only` job. Returns the rows "moved" and "skipped", with why. Raises ValueError, having
     done nothing, in the demo and while a run is going."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so there's nothing of yours to tidy.")
@@ -235,6 +279,8 @@ def run(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     heal(conn)
     done: dict[str, Any] = {"moved": [], "skipped": []}
     for row in look(conn, cfg)["moves"]:
+        if only is not None and row["id"] != only:
+            continue
         try:
             with drafthold.holding(conn, row["id"], drafthold.CHECK):
                 conn.execute("BEGIN IMMEDIATE")  # So nothing moves the job between this look at it and the record.
@@ -255,6 +301,24 @@ def run(conn, cfg: dict[str, Any]) -> dict[str, Any]:
         else:
             done["moved"].append(row)
     return done
+
+
+def first_place(conn, job, cfg: dict[str, Any]) -> str:
+    """The place to make a job's folder in: where a tidy would leave it once those go by themselves, so that nothing moves it
+    while someone writes in it."""
+    return _belongs(conn, job, store.ROOT / "-") if settings(cfg)["by_itself"] else places.READY
+
+
+def before_work(conn, job_id: int, cfg: dict[str, Any]) -> str:
+    """Put a job's folder where it goes before you're told its path and write in it, if tidies go by themselves. Returns why
+    it may still move, or ""."""
+    if store.IS_EXAMPLE or not settings(cfg)["by_itself"]:
+        return ""
+    try:
+        done = run(conn, cfg, only=job_id)
+        return done["skipped"][0]["why"] if done["skipped"] else ""
+    except ValueError as err:
+        return str(err) if any(row["id"] == job_id for row in look(conn, cfg)["moves"]) else ""
 
 
 def said(done: dict[str, Any]) -> str:

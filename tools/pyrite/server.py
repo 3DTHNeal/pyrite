@@ -3032,6 +3032,8 @@ def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a tidy of the applications folder would do now, with the version a save of its settings is based on, and what
     the one just made did."""
     with closing(connect()) as conn:
+        if not IS_EXAMPLE:
+            tidy.heal_quietly(conn)
         found = {} if IS_EXAMPLE else tidy.look(conn, load_config())
     return {**found, "demo": IS_EXAMPLE, "places": {"ready": places.READY, "in_progress": places.IN_PROGRESS, "archive": places.ARCHIVE,
             "old": places.OLD}, "version": _workspace_page()["version"], **({"done": done, "said": tidy.said(done)} if done else {})}
@@ -3375,8 +3377,7 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     try:
         with closing(connect()) as conn:
             if not IS_EXAMPLE:
-                with suppress(OSError, sqlite3.Error):  # A tidy puts it right too, and says so if it can't.
-                    tidy.heal(conn)
+                tidy.heal_quietly(conn)
     except store.Unusable as err:  # The page says so too, and is where a copy is put back, so it opens all the same (#797).
         print(f"{err}\nThe dashboard opens all the same, to put a copy back.", file=sys.stderr, flush=True)
     server = make_server(port)
