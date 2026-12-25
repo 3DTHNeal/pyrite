@@ -6223,6 +6223,13 @@ function prepBlock(job) {
     h("div", { class: "row" }, fileLink(job.prep_file, "Open the file", "btn small")));
 }
 
+// The points a web research run dropped, to end a sentence on those it kept. Of them, `full` are the ones whose sources did
+// come up, and which there was no room for (#850).
+const droppedPoints = ({ points, full = 0 }) => {
+  const said = [points > full ? `${plural(points - full, "point")} that didn't` : "", full ? `${plural(full, "point")} it had no room for` : ""];
+  return points ? `, and dropped ${said.filter(Boolean).join(" and ")}` : "";
+};
+
 // What the web says about how the employer works, which every job there shares, and where to read reviews yourself.
 // Built like an industry's outlook: every point links the source the research run found it in.
 function culturePart(job) {
@@ -6254,7 +6261,6 @@ function culturePart(job) {
     const href = source && safeHref(source.url);
     return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
   };
-  const dropped = report ? report.dropped.points : 0;
   const empty = report ? report.nothing_found || [] : [];
   return h("div", { class: "outlook" },
     h("h3", {}, "Employer"),
@@ -6271,7 +6277,7 @@ function culturePart(job) {
           safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title,
           [s.publisher, s.date].filter(Boolean).length ? h("span", { class: "muted" }, ` · ${[s.publisher, s.date].filter(Boolean).join(", ")}`) : null)))) : null,
       h("p", { class: "info-note" }, "Written by Claude from a web search. Pyrite kept only points whose sources came up in that search",
-        dropped ? `, and dropped ${plural(dropped, "point")} that didn't` : "",
+        droppedPoints(report.dropped),
         ". It can't tell whether a page says what a point claims, so open the source before relying on it."),
     ] : null,
     links.length ? h("p", { class: "muted" }, "Read reviews yourself, since review sites don't allow automated reading: ",

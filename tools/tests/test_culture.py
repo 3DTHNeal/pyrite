@@ -7,7 +7,7 @@ import unittest.mock as mock
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, ClaudeRun, OnThePage
 
 from pyrite import claude_code, culture, daily, server, store
 
@@ -154,6 +154,29 @@ class Links(unittest.TestCase):
         self.assertEqual(found["Glassdoor"], "https://duckduckgo.com/?q=%22%C3%9Cn%C3%AF+%26+Sons%22+site%3Aglassdoor.com")
         self.assertEqual(found["NLRB cases"], "https://www.nlrb.gov/search/case/%C3%9Cn%C3%AF%20%26%20Sons")
         self.assertEqual(culture.links(""), [])
+
+
+class Drawn(OnThePage, ClaudeRun):
+    """What the page says a web research run dropped, about an employer and an industry alike."""
+
+    def test_points_there_was_no_room_for_arent_said_to_have_not_come_up(self):
+        kept = "Pyrite kept only points whose sources came up in that search"
+        cases = (({"points": 0, "sources": 0}, "."), ({"points": 3, "sources": 1}, ", and dropped 3 points that didn't."),
+                 ({"points": 2, "sources": 0, "full": 2}, ", and dropped 2 points it had no room for."),
+                 ({"points": 3, "sources": 0, "full": 1}, ", and dropped 2 points that didn't and 1 point it had no room for."))
+
+        def look(page, _):
+            return page.evaluate("""(cases) => cases.map((dropped) => {
+              const report = { generated_at: new Date().toISOString(), sections: [], sources: [], nothing_found: [], dropped };
+              const parts = [culturePart({ id: 1, company: "Contoso", culture: { state: "done", report } }),
+                outlookPart({ name: "Robotics", outlook: { state: "done", report } })];
+              return parts.map((part) => part.textContent);
+            })""", [dropped for dropped, _ in cases])
+
+        for (dropped, said), parts in zip(cases, self.on_page(look), strict=True):
+            for part in parts:
+                with self.subTest(dropped=dropped):
+                    self.assertIn(f"{kept}{said} It can't tell", part)
 
 
 if __name__ == "__main__":

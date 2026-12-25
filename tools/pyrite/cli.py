@@ -381,14 +381,13 @@ def cmd_outlook(args, conn):
     except (ClaudeFailed, ValueError) as err:
         sys.exit(str(err))
     points = sum(len(s["points"]) for s in report["sections"])
-    print(f"Kept {points} points from {len(report['sources'])} sources. Dropped {report['dropped']['points']} points and "
-          f"{report['dropped']['sources']} sources that this run's searches never came across.")
+    print(f"Kept {points} points from {len(report['sources'])} sources. {outlook.dropped_said(report['dropped'])}")
 
 
 @_with_db
 def cmd_culture(args, conn):
     """Have Claude research how one job's employer works. The job's panel on the dashboard runs this in the background with --worker."""
-    from . import culture
+    from . import culture, outlook
     from .claude_code import ClaudeFailed
 
     if not args.worker and store.IS_EXAMPLE:
@@ -401,9 +400,8 @@ def cmd_culture(args, conn):
         sys.exit(str(err))
     points = sum(len(s["points"]) for s in report["sections"])
     empty = f" Found nothing on: {', '.join(report['nothing_found'])}." if report["nothing_found"] else ""
-    print(f"Kept {points} points about {report['company']} from {len(report['sources'])} sources. Dropped "
-          f"{report['dropped']['points']} points and {report['dropped']['sources']} sources that this run's searches never "
-          f"came across.{empty}")
+    print(f"Kept {points} points about {report['company']} from {len(report['sources'])} sources. "
+          f"{outlook.dropped_said(report['dropped'])}{empty}")
 
 
 def cmd_relocate(args):

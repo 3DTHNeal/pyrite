@@ -371,6 +371,11 @@ class Vetting(unittest.TestCase):
         self.assertEqual((len(kept), len(found), dropped["points"]), (outlook.MAX_SOURCES, outlook.MAX_SOURCES + 1, 7))
         self.assertTrue(all(point["sources"] and set(point["sources"]) <= shown for point in found))
         self.assertEqual(found[-1], {"text": f"Point {count - 1}.", "scope": "", "sources": [1]})
+        # Those seven came up in the search and found no room, which is another thing to say than that they didn't (#850).
+        self.assertEqual(dropped, {"points": 7, "sources": 0, "full": 7})
+        self.assertEqual(outlook.dropped_said(dropped), "Dropped 0 points and 0 sources that this run's searches never came across. "
+                         "Left out 7 more points, as the report was full.")
+        self.assertEqual(outlook.dropped_said({"points": 2, "sources": 1}), "Dropped 2 points and 1 source that this run's searches never came across.")
 
 
 class Research(Base):
