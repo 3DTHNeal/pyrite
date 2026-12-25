@@ -9,7 +9,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import backup, cli, health, interviews, notices, server, store, tasks
+from pyrite import answers, backup, claude_code, cli, drafthold, health, interviews, notices, outreach, prep, refresh, server, store, tasks
 
 # A Wednesday morning, local time, well after both scheduled runs.
 NOON = datetime(2026, 12, 16, 12, 0).astimezone()
@@ -153,6 +153,72 @@ class ScheduledRuns(Health):
         self.assertEqual(self.check("pan", later + timedelta(hours=2))["state"], health.OK)
         self.assertEqual(self.check("pan", later + timedelta(hours=3))["state"], health.WARN)
         self.assertIsNone(self.conn.execute("SELECT finished_at FROM tasks WHERE id = ?", (task_id,)).fetchone()[0])
+
+    def on_a_job(self, kind: str, started: datetime, pid: int | None = 4321, company: str = EMPLOYER) -> int:
+        """A run on one job that `kind` starts, begun then and still going, whose process lives."""
+        job = self.add(company=company, source_id=f"{kind}-{company}")
+        self.conn.execute("INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, '')", (job, iso(started), kind))
+        if pid:
+            with mock.patch.object(claude_code.launch, "process_started", return_value="then"):
+                claude_code.note_process(self.conn, job, kind, pid)
+        self.conn.commit()
+        lives = mock.patch.object(claude_code.launch, "process_started", return_value="then")
+        lives.start()
+        self.addCleanup(lives.stop)
+        return job
+
+    def test_a_run_on_one_job_silent_past_its_limit_is_named_with_what_to_do(self):
+        for kind, name in ((prep.STARTED, "Interview prep"), (answers.STARTED, "Draft answers"),
+                           (outreach.STARTED, "Picking facts for a first note"), *((k.started, k.label) for k in refresh.KINDS.values())):
+            with self.subTest(kind=kind):
+                self.conn.execute("DELETE FROM meta")
+                self.conn.execute("DELETE FROM events")
+                self.on_a_job(kind, NOON - timedelta(days=3), company=f"{EMPLOYER} {kind}")
+                # As right after a computer wakes, one look says nothing.
+                self.assertEqual(self.check("jobs")["state"], health.OK)
+                self.watch(NOON)
+                self.assertEqual(self.check("jobs", NOON + timedelta(minutes=5))["state"], health.OK)
+                later = NOON + timedelta(minutes=15)
+                for windows, command in ((True, "taskkill /T /F /PID 4321"), (False, "kill 4321")):
+                    with mock.patch.object(health.os, "name", "nt" if windows else "posix"):
+                        found = self.check("jobs", later)
+                    self.assertEqual((found["state"], found["cause"]), (health.WARN, "silent"))
+                    for said in (name, command, "Sun 13 Dec", "updates wait"):
+                        self.assertIn(said, found["detail"])
+                    self.assertNotIn(EMPLOYER, found["detail"])
+                self.watch(later)
+                self.assertEqual([row["check_id"] for row in health._open(self.conn).values() if row["check_id"] == "jobs"], ["jobs"])
+                # Once it's over, so is the warning.
+                with mock.patch.object(claude_code.launch, "process_started", return_value=None):
+                    drafthold._gone.clear()
+                    self.assertEqual(self.check("jobs", later)["state"], health.OK)
+                    self.watch(later)
+                drafthold._gone.clear()
+                self.assertNotIn("jobs", health._open(self.conn))
+        self.assertEqual(self.sent, [])
+
+    def test_a_run_on_one_job_within_its_limit_or_of_no_known_process_isnt_called_stuck(self):
+        self.on_a_job(prep.STARTED, NOON - timedelta(minutes=prep.STALE_MINUTES - 1))
+        self.on_a_job(answers.STARTED, NOON - timedelta(days=3), pid=None)
+        for minutes in (0, 0, 0):
+            self.watch(NOON + timedelta(minutes=minutes))
+        self.assertEqual(self.check("jobs")["state"], health.OK)
+        self.assertIsNone(store.get_meta(self.conn, f"{health.SILENT}:jobs"))
+
+    def test_a_rewrite_started_in_a_terminal_is_known_by_its_hold(self):
+        job = self.on_a_job(refresh.STARTED, NOON - timedelta(days=2), pid=None)
+        store.set_meta(self.conn, f"{drafthold.KEY}{job}", json.dumps({"by": drafthold.REWRITE, "pid": 77, "pid_started": "then",
+                                                                       "since": iso(NOON - timedelta(days=2))}))
+        self.watch(NOON)
+        self.assertIn("77", self.check("jobs", NOON + timedelta(minutes=15))["detail"])
+
+    def test_two_runs_stuck_are_both_named(self):
+        self.on_a_job(prep.STARTED, NOON - timedelta(days=3))
+        self.on_a_job(refresh.STARTED, NOON - timedelta(days=2), pid=99)
+        self.watch(NOON)
+        said = self.check("jobs", NOON + timedelta(minutes=15))["detail"]
+        for part in ("Interview prep", "4321", "Refresh resume", " 99 "):
+            self.assertIn(part, said)
 
     def test_one_refused_since_one_was_going_shows_until_that_one_ends(self):
         task_id = self.hung()

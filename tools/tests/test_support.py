@@ -40,7 +40,8 @@ class Linear(unittest.TestCase):
         def read(n):
             clock[0] += cost(n) * (dict(slowed).get(calls[0], 1))
             calls[0] += 1
-        with mock.patch.object(support, "process_time", lambda: clock[0] // tick * tick if tick else clock[0]):
+        with mock.patch.object(support, "TIMED_SECONDS", 0.06), \
+                mock.patch.object(support, "process_time", lambda: clock[0] // tick * tick if tick else clock[0]):
             try:
                 support.assert_linear(self, read, size)
             except AssertionError as err:
@@ -65,6 +66,14 @@ class Linear(unittest.TestCase):
             with self.subTest(slowed=slowed, quadratic=True):
                 self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
 
+    def test_a_computer_that_slows_down_part_way_costs_a_retry_and_not_the_verdict(self):
+        """One small read from a quiet moment, then everything at half speed, as on a runner that others share."""
+        for quiet in (1, 2, 3):
+            slowed = {number: 2.2 for number in range(quiet, 200)}
+            with self.subTest(quiet=quiet):
+                self.assertEqual(self.verdict(lambda n: 0.1 * n / 1000, slowed=slowed), "linear")
+                self.assertIn("quadratically 16", self.verdict(lambda n: 0.1 * (n / 1000) ** 2, slowed=slowed))
+
     def test_a_real_quadratic_function_fails(self):
         support.assert_linear(self, lambda n: sum(map(ord, "a" * n)), 50_000)
         for name, read, size in (("each with every other", lambda n: sum(1 for _ in range(n) for _ in range(n)), 200),
@@ -83,7 +92,7 @@ class Linear(unittest.TestCase):
         # A limit in seconds passes on a quick computer and fails on a busy one. These three time a wait, not a read.
         waits = {"test_support.py", "test_draft_hold.py", "test_autofill.py"}
         found = {path.name for path in Path(__file__).parent.glob("test_*.py")
-                 if re.search(r"assertLess\w*\([^\n]*\b(?:process_time|perf_counter|monotonic)(?:_ns)?\(", path.read_text(encoding="utf-8"))}
+                 if re.search(r"assertLess\w*\([^\n]*\bmonotonic(?:_ns)?\(|\b(?:process_time|perf_counter)(?:_ns)?\(", path.read_text(encoding="utf-8"))}
         self.assertEqual(found - waits, set(), "Use support.assert_linear")
 
 

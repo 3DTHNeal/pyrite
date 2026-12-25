@@ -95,6 +95,16 @@ TWO_PART_SUFFIXES = {
     "co.uk", "org.uk", "ac.uk", "com.au", "co.nz", "co.jp", "co.kr", "co.in", "co.il", "com.br", "com.cn", "com.mx", "com.sg",
 }
 PLACEHOLDER_COMPANIES = {"company not recorded"}
+# The first word of a company's name says little on its own when it's one of these, so a domain using it isn't a look-alike.
+GENERIC_WORDS = {
+    "american", "bank", "capital", "data", "digital", "east", "first", "general", "global", "group", "health", "international",
+    "media", "national", "network", "north", "pacific", "south", "united", "west", "world",
+}
+# Endings anyone can register for a few cents, which scams favour. A company's own name at one of these isn't its own.
+CHEAP_ENDINGS = {
+    "biz", "buzz", "cfd", "click", "cyou", "fun", "icu", "info", "live", "monster", "online", "rest", "sbs", "shop", "site",
+    "space", "store", "top", "website", "work", "xyz",
+}
 LEGAL_SUFFIX = re.compile(r"[,.\s]+(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc)\.?$", re.I)
 # Mailing lists carry List-Unsubscribe. From an employer that's usually marketing
 # unless the subject is about hiring: think of a holiday sale versus an interview.
@@ -102,6 +112,20 @@ HIRING_SUBJECT = re.compile(
     r"\b(appl(y|ied|ying|ications?)|interview\w*|candidate\w*|position|role|recruit\w*|hiring|careers?|jobs?|next steps?)\b",
     re.I,
 )
+# For mail from the first part of an employer's name, which may be someone else's address (#912): a subject about an
+# application you've made, and one that's enough only outside a mailing list.
+YOUR_APPLICATION = re.compile(
+    r"\byour (?:(?:recent|job|online|employment|submitted|candidate) ){0,2}(?:application|candidacy|interview)\b|\byou(?:'ve| have)? applied\b", re.I)
+AN_APPLICATION = re.compile(
+    r"\bapplication (?:to|for|with|at|status|update)\b|\binterview (?:with|at|for|invitation|request|confirmation)\b|\bnext steps?\b"
+    r"|\bcandidacy\b|\b(?:phone|video|recruiter|introductory) (?:call|screen|interview|conversation)\b|\b(?:thanks|thank you) for (?:applying"
+    r"|interviewing|your (?:interest|time))\b", re.I)
+# A subject that wants an application made, or is about another kind of one.
+NOT_YOUR_APPLICATION = re.compile(
+    r"\b(?:start|finish|complete|submit|continue|resume|begin)\b.{0,40}\bapplication\b|\bapply (?:now|today|by)\b"
+    r"|\b(?:is|are|we're|now) hiring\b|\bjob alerts?\b"
+    r"|\bnew (?:jobs?|roles?|positions?|openings?)\b|\bnewsletter\b|\bwebinar\b|\b(?:credit card|loan|mortgage|insurance|membership|bank account"
+    r"|warranty|lease|rental|permit|parking|grant|refund|discount)\b", re.I)
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
@@ -389,6 +413,51 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     return site in domains or compact in (label, label + suffix)
 
 
+def _shorter_names(core: str) -> set[str]:
+    """What an employer's shorter web address may be called: the first words of its name, as tessellate is for Tessellate
+    Robotics, or the name without its "The". Never one word that says little by itself."""
+    words = re.findall(r"[a-z0-9]+", core.lower())
+    whole = words[1:] if words[:1] == ["the"] else words
+    names = {"".join(whole[:count]) for count in range(1, len(whole) + (whole != words))}
+    return {name for name in names if len(name) >= 3 and name not in GENERIC_WORDS}
+
+
+def may_be_from(job, message: Message) -> bool:
+    """Whether mail `is_match` turns away may still be this employer's: sent from its shorter web address, naming it in
+    full, with a subject about an application you made there. Another company may have that address, so it's only ever
+    shown with no label (#912)."""
+    core = _core_name(job["company"])
+    label, _, suffix = registrable(message.domain).partition(".")
+    if (label not in _shorter_names(core) or suffix in CHEAP_ENDINGS or free_mail(message.domain)
+            or _within(message.domain, JOB_BOARDS + ATS_DOMAINS)):
+        return False
+    if not _names_company(message.name, core) and not _names_company(message.subject, core):
+        return False
+    # Without the employer's name and the job's title, whose own words may be ones looked for here.
+    titled = bool(_named_in(message.subject, [job]))
+    rest = message.subject
+    for name in (core, job["title"] or ""):
+        words = r"\s+".join(map(re.escape, name.split()))
+        rest = re.sub(rf"(?<!\w){words}(?!\w)", " ", rest, flags=re.I) if words else rest
+    rest = " ".join(rest.split())
+    if NOT_YOUR_APPLICATION.search(rest):
+        return False
+    return YOUR_APPLICATION.search(rest) is not None or not message.bulk and (titled or AN_APPLICATION.search(rest) is not None)
+
+
+def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[int, set[str]]) -> tuple[list[sqlite3.Row], bool]:
+    """The applications a message's sender could be writing about, and whether that's sure. An address that's one
+    employer's own is never another's shorter one, and of two names, one inside the other, the longer is meant."""
+    jobs = list(jobs)
+    sure = [job for job in jobs if is_match(job, message, domains[job["id"]])]
+    if sure:
+        return sure, True
+    maybe = [job for job in jobs if may_be_from(job, message)]
+    cores = {_core_name(job["company"]) for job in maybe}
+    inside = {core for core in cores for other in cores if core.lower() != other.lower() and _names_company(other, core)}
+    return [job for job in maybe if _core_name(job["company"]) not in inside], False
+
+
 def _as_utc(iso: str) -> datetime:
     value = datetime.fromisoformat(iso)
     return value if value.tzinfo else value.replace(tzinfo=UTC)
@@ -553,7 +622,7 @@ def may_answer(message: Message, jobs: list[sqlite3.Row], domains: dict[int, set
     shop, and never one from before you last updated the job."""
     if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
         return False
-    return any(is_match(job, message, domains[job["id"]]) and message.date >= _cutoff(job) for job in jobs)
+    return any(message.date >= _cutoff(job) for job in senders_jobs(jobs, message, domains)[0])
 
 
 def _start(jobs: list[sqlite3.Row], cfg: dict[str, Any], today: date, last: Place, mailbox: str) -> date:
@@ -707,7 +776,7 @@ def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
 
 def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], cfg: dict[str, Any],
                    contacts: dict[str, set[str]] | None = None, domains: dict[int, set[str]] | None = None,
-                   receipts: set[str] | None = None) -> list[dict[str, Any]]:
+                   receipts: set[str] | None = None, scam: Callable[[Message], bool] = lambda message: False) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
     Receipts are left out, but one that comes long after you applied is shown with no label. When a message matches
@@ -718,29 +787,32 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     Beside each match goes what kind of reply it looks like and the start of its text, kept under the timeline line
     it belongs to, never in it, so the timeline stays the sender's headers alone.
 
+    Mail that only may be from the employer (`may_be_from`) goes on with no label, and not at all when `scam` says it
+    looks like one.
+
     `domains` is `all_domains()`, where the caller has it already. `receipts`, when given, gains the mark of each
-    receipt left out. Everything is matched before anything is written, so the database is never held while it is."""
+    message left out. Everything is matched before anything is written, so the database is never held while it is."""
     domains = all_domains(jobs, cfg, contacts) if domains is None else domains
     seen = _on_timelines(conn, jobs)
     matches = []
     for message in messages:
-        about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
+        about, sure = senders_jobs(jobs, message, domains)
         targets = _belongs_to(conn, about, message)
         # Every application there counts unless the subject names one, since a receipt a minute older than the one it's
         # for isn't mail about another.
-        if targets and is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about)):
+        if targets and (not sure and scam(message) or is_receipt(message, (_as_utc(job["applied_at"]) for job in _named_in(message.subject, about) or about))):
             if receipts is not None:
                 receipts.add(message.mark())
         elif targets:
-            matches.append((message, targets))
+            matches.append((message, targets, sure))
     talked = interviews.interviewed(conn, booked=True) if matches else set()
     forget_old_text(conn)
     found = []
-    for message, targets in matches:
+    for message, targets, sure in matches:
         detail = message.detail()
         # After an interview at any of them, since its one label shows on each (#846).
         kind = message.kind(any(job["id"] in talked for job in targets))
-        kind = "" if kind == mailtext.RECEIPT else kind  # A late one, so there's no telling.
+        kind = "" if kind == mailtext.RECEIPT or not sure else kind  # A late one, or maybe not theirs, so there's no telling.
         for job in targets:
             if detail in seen[job["id"]]:
                 if message.text:
@@ -817,8 +889,10 @@ def _describe(err: Exception, creds: Credentials) -> str:
     return text[:300]
 
 
-def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open_client, at: datetime | None = None) -> dict[str, Any]:
-    """One scan, as of `at` or else now. Returns {"state": "not_configured" | "error" | "ok", ...} and never raises for mail trouble."""
+def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open_client, at: datetime | None = None,
+        scam: Callable[[Message], bool] = lambda message: False) -> dict[str, Any]:
+    """One scan, as of `at` or else now, with `scam` as `record_matches` takes it. Returns {"state": "not_configured" | "error" | "ok", ...} and never
+    raises for mail trouble."""
     try:
         creds = load_credentials(path or CREDENTIALS_PATH)
     except NotConfigured as err:
@@ -845,7 +919,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         if message.mark() in known:
             receipts.add(message.mark())  # Kept for as long as the mailbox search still finds it.
             return False
-        about = [job for job in jobs if is_match(job, message, domains[job["id"]])]
+        about, _ = senders_jobs(jobs, message, domains)
         return any(message.detail() not in seen[job["id"]] for job in _belongs_to(conn, about, message))
 
     try:
@@ -857,7 +931,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         conn.commit()
         return {"state": "error", "message": message}
 
-    found = record_matches(conn, jobs, messages, cfg, contacts, domains, receipts)
+    found = record_matches(conn, jobs, messages, cfg, contacts, domains, receipts, scam)
     _record_status(conn, count=headers)
     if place.unseen:
         receipts |= known  # One among those not looked at would be read again.

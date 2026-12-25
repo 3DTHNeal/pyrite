@@ -4,6 +4,7 @@ import io
 import json
 import re
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock as mock
@@ -947,17 +948,20 @@ class StoppedPan(Base):
     def test_the_boards_not_yet_read_are_dropped(self):
         boards = {f"board{n}": f"Company {n}" for n in range(30)}
         cfg = {**CFG, "watch": {"greenhouse": boards, "lever": {}, "ashby": {}, "workday": {}}}
-        read = []
+        begun, stopped = [], threading.Event()
+        self.addCleanup(stopped.set)
 
         def fetch(item, *args):
-            time.sleep(0.02)
-            read.append(item[1])
+            begun.append(item[1])
+            if len(begun) > 1:  # The first comes back, and stops it. The rest are still being read then.
+                stopped.wait(30)
             return {"key": f"greenhouse:{item[1]}", "postings": [], "error": None}
         with mock.patch.object(discover, "_fetch_one", side_effect=fetch), \
                 mock.patch.object(discover, "_save_result", side_effect=SystemExit(143)), self.assertRaises(SystemExit):
             discover.run(conn=self.conn, cfg=cfg)
-        time.sleep(0.1)  # Long enough for any board still queued to have been read, had it been left queued.
-        self.assertLess(len(read), 10)  # Those already being read finish; the rest are never started.
+        stopped.set()
+        time.sleep(0.1)  # Long enough for any board still queued to have been started, had it been left queued.
+        self.assertLessEqual(len(begun), discover.BOARDS_AT_ONCE + 1)  # Those already being read finish; the rest are never started.
 
 
 class DiscoveryMatching(Discovery):

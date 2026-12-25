@@ -130,9 +130,10 @@ DRAFTER_VERSION = "3"
 # 19: each thing a sentence says was won is judged, so a true win hides no false one beside it (#840); a line that says
 # more than its own fact (#870), claims what your facts rule out (#869) or stands under the wrong employer (#751) is worth
 # a look; and an answer and a letter may name the job's own town and state and the United States (#871, #872).
+# 20: a number your sources give only in a date is worth a look, and a number they give in words is theirs (#905).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "19"  # 19: a true win hides no false one, and more claims are held to your facts
+CHECKS_VERSION = "20"  # 20: a number your sources give only in a date is worth a look
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -5756,19 +5757,93 @@ def _labelled(sentence: str, start: int, opening: int) -> bool:
     return bool(re.fullmatch(r"[A-Z][A-Z0-9-]+|\S*\d\S*", word) or (not first and re.fullmatch(r"[A-Z][a-z]+", word)))
 
 
+# #905: a date's day and month measure nothing, so "(confirmed 2026-11-06)" backs no 11 and no 6. A day with no year is one
+# unless what follows reads as things counted: "May 5 engineers joined" counts engineers.
+_NOT_COUNTED = r"(?![\w%]|[.,]\d)(?!\s+[a-z][\w'’-]*s\b)"
+_DAY_OF = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
+IN_DATE = re.compile(
+    rf"\b(?:19|20)\d\d-\d\d(?:-\d\d)?(?!\d)|\b\d{{1,2}}/(?:\d{{1,2}}/)?(?:19|20)\d\d\b"
+    rf"|\b{_MONTH}\s+{_DAY_OF}(?:\s?[-–]\s?{_DAY_OF})?(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})"
+    rf"|(?<![\w.,$€£]){_DAY_OF}\s+(?:of\s+)?{_MONTH}(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})")
+# A small number in words is the same number in digits: "seven months" backs "7 months".
+_ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+_WORD_VALUES = {word: at for at, word in enumerate(
+    (*_ONES, "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"), 1)
+    } | {"dozen": 12, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+# "One" counts nothing where it stands for a person or a thing: "no one", "one of the", "one-on-one".
+IN_WORDS = re.compile(
+    rf"(?<!\bno )(?<!\bany )(?<!\bevery )(?<!\beach )(?<!-)\b(?!one(?:\s+of\b|-on-|\s+(?:who|another)\b))"
+    rf"(?:(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]({'|'.join(_ONES)})|({'|'.join(_WORD_VALUES)}))\b", re.I)
+
+
+# A stretch of time as a timeline gives it, "Mar 2017 – Nov 2026": its months, where it names them, and its years.
+TIMELINE = re.compile(rf"(?:\b({_MONTH})\s+)?\b((?:19|20)\d\d)\s*(?:-|–|—|to)\s*(?:({_MONTH})\s+)?((?:19|20)\d\d)\b")
+
+
+def _undated(sentence: str) -> tuple[list[Quantity], list[Quantity]]:
+    """The quantities a sentence states, as (those outside its dates, those that are part of one)."""
+    dates = [m.span() for m in IN_DATE.finditer(sentence)]
+    out: list[Quantity] = []
+    dated: list[Quantity] = []
+    at = 0
+    for q in number_quantities(sentence):
+        while at < len(dates) and dates[at][1] <= q.start:
+            at += 1
+        (dated if at < len(dates) and dates[at][0] <= q.start else out).append(q)
+    return out, dated
+
+
+def _worded(sentence: str) -> frozenset[str]:
+    """The numbers a sentence gives in words, as their digits: "7" for "seven months"."""
+    return frozenset(str(_WORD_VALUES[m[1].lower()] + _WORD_VALUES[m[2].lower()] if m[1] else _WORD_VALUES[m[3].lower()])
+                     for m in IN_WORDS.finditer(sentence))
+
+
 @functools.lru_cache(maxsize=16)
-def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[str], frozenset[str]], ...]:
-    """Each sentence of the sources that states a number, as (the sentence, the numbers it states, the stems of its
-    words, the numbers it says were shared). A sentence, not a line, so a paragraph of a master cover letter doesn't lend
-    one sentence's nouns to the numbers of another. The same sentence in two sources, as in the fact bank and the master
-    resume, with a full stop or without, is kept once (round 3's QA). A number is shared where its own clause says so,
-    and doesn't give the credit by a verb before it: "Led the migration of 1,400 robots; supported the rota" doesn't
-    share the 1,400 (round 3's adversarial review)."""
-    found: dict[str, tuple[str, frozenset[str], frozenset[str], frozenset[str]]] = {}
+def _source_dates(sources: str) -> tuple[frozenset[str], frozenset[tuple[str, int]]]:
+    """What the sources' dates hold, as (the numbers in them, the lengths their timelines give, in years and months). A
+    timeline "2017 – 2026" backs "9 years", counted either way, and so does its start to the last one's end."""
+    dated: set[str] = set()
+    spans: list[tuple[int, int | None, int, int | None]] = []
+    for row in sources.splitlines():
+        dated.update(q.value for q in _undated(row)[1] if q.kind == "number")
+        spans += [(int(m[2]), _month_number(m[1], 1) if m[1] else None, int(m[4]), _month_number(m[3], 1) if m[3] else None)
+                  for m in TIMELINE.finditer(row)]
+    lengths: set[tuple[str, int]] = set()
+    for start, month, end, to in spans:
+        if month and to:
+            months = (end - start) * 12 + to - month
+            lengths |= {("month", months), ("month", months + 1), ("year", months // 12), ("year", -(-(months + 1) // 12))}
+        else:
+            lengths |= {("year", end - start + more) for more in (-1, 0, 1)}
+    return frozenset(dated), frozenset(lengths)
+
+
+@functools.lru_cache(maxsize=1024)
+def _quote_words(text: str) -> frozenset[str]:
+    return frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", text) if word.lower() not in COUNT_STOP)
+
+
+def _nearest(sentence: str, quotes: Iterable[str]) -> list[str]:
+    """Source sentences to quote beside a draft's, the one that shares the most words with it first."""
+    own = _quote_words(sentence)
+    return sorted(quotes, key=lambda quote: -len(own & _quote_words(quote)))
+
+
+@functools.lru_cache(maxsize=16)
+def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[str], frozenset[str], frozenset[str]], ...]:
+    """Each sentence of the sources that states a number outside a date, as (the sentence, the numbers it states, the
+    stems of its words, the numbers it says were shared, the numbers it gives in words). A sentence, not a line, so a
+    paragraph of a master cover letter doesn't lend one sentence's nouns to the numbers of another. The same sentence
+    in two sources, as in the fact bank and the master resume, with a full stop or without, is kept once (round 3's
+    QA). A number is shared where its own clause says so, and doesn't give the credit by a verb before it: "Led the
+    migration of 1,400 robots; supported the rota" doesn't share the 1,400 (round 3's adversarial review)."""
+    found: dict[str, tuple[str, frozenset[str], frozenset[str], frozenset[str], frozenset[str]]] = {}
     for row in sources.splitlines():
         for sentence in _sentences(row):
-            numbers = [q for q in number_quantities(sentence) if q.kind == "number"]
-            if not numbers:
+            numbers = [q for q in _undated(sentence)[0] if q.kind == "number"]
+            worded = _worded(sentence)
+            if not numbers and not worded:
                 continue
             said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
             key = " ".join(said.rstrip(" .;:!?").split()).casefold()
@@ -5783,7 +5858,7 @@ def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[s
                 if SHARED.search(clause) and not SOLE_CREDIT.search(before):
                     shared.add(q.value)
             found[key] = (said, frozenset(q.value for q in numbers),
-                          frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence)), frozenset(shared))
+                          frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence)), frozenset(shared), worded)
     return tuple(found.values())
 
 
@@ -5792,7 +5867,7 @@ def _quoted_at(sentence: str, value: str, limit: int = 160) -> str:
     never cut inside that number (round 3's QA)."""
     if len(sentence) <= limit:
         return sentence
-    at = next((q for q in number_quantities(sentence) if q.value == value), None)
+    at = next((q for q in _undated(sentence)[0] if q.value == value), None)
     if at is None:
         return sentence[:limit].rsplit(" ", 1)[0] + "…"
     start = max(0, at.start - limit // 2)
@@ -5952,7 +6027,7 @@ def _source_measures(sources: str) -> dict[tuple[str, str], tuple[tuple[str, fro
     found: dict[tuple[str, str], dict[str, tuple[str, frozenset[str]]]] = {}
     for row in sources.splitlines():
         for sentence in _sentences(row):
-            quantities = [q for q in number_quantities(sentence) if q.kind in ("percent", "number")]
+            quantities = [q for q in _undated(sentence)[0] if q.kind in ("percent", "number")]
             if not quantities:
                 continue
             said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
@@ -6007,7 +6082,9 @@ class _Elsewhere:
         measured = f" for {words!r}" if stems and words else ""
         # A master resume's line that says a fact again in nearly its words isn't quoted beside it.
         quoted: list[tuple[str, frozenset[str]]] = []
-        for source, named in held:
+        named_by = dict(held)
+        for source in _nearest(self.sentence, named_by):
+            named = named_by[source]
             if not any(len(named & other) * 4 >= len(named | other) * 3 for _quote, other in quoted):
                 quoted.append((_quoted_at(source, value), named))
         said = ", ".join(repr(quote) for quote in _distinct_quotes([quote for quote, _named in quoted])[:3])
@@ -6028,7 +6105,7 @@ def _source_units(sources: str) -> tuple[dict[str, tuple[tuple[units.Amount, str
     held: list[tuple[units.Amount, str]] = []
     for row in sources.splitlines():
         for sentence in _sentences(row):
-            quantities = number_quantities(sentence)
+            quantities = _undated(sentence)[0]
             amounts = units.read(sentence, quantities)
             every = [*amounts.values(), *units.in_words(sentence)]
             said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip() if every else ""
@@ -6116,6 +6193,7 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
     it counts, as a block, is the assay's (#261, #285)."""
     lines = _source_counts(sources)
     measures = _source_measures(sources)
+    dated, lengths = _source_dates(sources)
     warnings: list[str] = []
     for row in body.splitlines():
         if row.lstrip().startswith(("#", "= ", "@ ")):
@@ -6129,7 +6207,7 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
             verb_ends = [m.end() for m in verbs]
             breaks = [m.start() for m in re.finditer(r"[;:]", sentence)]
             measured = _Elsewhere(label, sentence, row)
-            quantities = number_quantities(sentence)
+            quantities = _undated(sentence)[0]  # A draft's own dates count nothing either.
             amounts = units.read(sentence, quantities)
             wrong_units: list[tuple[str, str, list[tuple[units.Amount, str]]]] = []
             for q in quantities:
@@ -6151,14 +6229,30 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 end = q.start + len(written)
                 if _labelled(sentence, q.start, opening):
                     continue  # "ISO 26262 audits" and "the Model 3 robots" name a thing; they count nothing.
-                holding = [(line, stems, shared) for line, values, stems, shared in lines if q.value in values]
-                if not holding:
+                holding = [(line, stems, shared) for line, values, stems, shared, _worded in lines if q.value in values]
+                if not holding and q.value not in dated:
                     continue  # Not in the sources: number_errors blocks it.
+                # What they give in words is theirs too, "seven months" for "7 months".
+                in_words = [(line, stems) for line, _values, stems, _shared, worded in lines if q.value in worded]
                 noun = _count_noun(sentence, end)
                 # "42 seconds" is the sources' 42 s, not another thing they'd count. An amount they give only in another
                 # unit, 0.5 s for 500 ms, is no more the 0.5 they give for something else.
                 same_amount = amount is not None and others is None
                 given = _given_as(amount, q.value, sources) if amount and same_amount else []
+                if not holding and not same_amount and not in_words:
+                    # Only a date's day or month backs it (#905). The years a timeline gives back a claim of that long.
+                    length = re.match(r"\+?[\s-]+(year|month)s?\b", sentence[end:end + 12], re.I)
+                    if (length and (length[1].lower(), int(q.amount or 0)) in lengths or q.start < opening
+                            or re.search(r"[\w/:#]$", sentence[max(0, q.start - 1):q.start])
+                            or not noun and (sentence[end:end + 1] in tuple(")]/:-–x×") or not re.search(r"[A-Za-z]", sentence)
+                                             or re.search(r"[+–(\[-]$", sentence[max(0, q.start - 1):q.start])
+                                             or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start))):
+                        continue
+                    counted = f"{written} {noun}" if noun else written
+                    warnings.append(
+                        f"{label} gives {counted!r} in {quoted!r}, but your sources give {written} only in a date. If "
+                        f"{counted if noun else 'the line'} is true, add it to your fact bank; if not, change the line.")
+                    continue
                 if amount and same_amount and not given:
                     # It's held to what they give that amount for, as one in their own unit is (#718).
                     if found := measured.warning("amount", amount.text, amount.text, q.start, amount.end, _amount_told(amount, sources)):
@@ -6170,9 +6264,11 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 often = re.match(r"\s+([a-z]+)", sentence[end:end + 12], re.I) if amount and others == [] and not noun else None
                 if often and often.group(1).lower() in units.OFTEN:
                     noun = often.group(1)  # "Hired 4 daily" counts the days, where they never say how often (#718).
-                if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
+                counted_by = [*(stems for _line, stems, _shared in holding), *(stems for _line, stems in in_words)]
+                if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for stems in counted_by for stem in stems):
                     said = ", ".join(repr(quote) for quote in _distinct_quotes(
-                        [_quoted_at(line, q.value) for line, _stems, _shared in holding])[:3])
+                        [_quoted_at(line, q.value) for line in _nearest(
+                            sentence, [*(line for line, _stems, _shared in holding), *(line for line, _stems in in_words)])])[:3])
                     warnings.append(
                         f"{label} counts {f'{written} {noun}'!r} in {quoted!r}, but your sources give {written} only for "
                         f"something else: {said}. If {written} {noun} is true, add it to your fact bank; if not, change "
@@ -6182,7 +6278,7 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 k = bisect.bisect_right(verb_ends, q.start) - 1
                 split = bisect.bisect_left(breaks, q.start) - 1
                 credit = verbs[k] if k >= 0 and (split < 0 or breaks[split] < verbs[k].end()) else None
-                if credit and not shared_here and all(q.value in shared for _line, _stems, shared in holding):
+                if credit and not shared_here and holding and all(q.value in shared for _line, _stems, shared in holding):
                     verb = credit.group(0)
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
@@ -6205,8 +6301,9 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 elif not noun and not (sentence[end:end + 1] in tuple(")]/:-–x×") or q.start < opening
                                        or re.search(r"[\w/:#+–-]$|[(\[]$", sentence[max(0, q.start - 1):q.start])
                                        or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start)):
-                    found = measured.warning(q.kind, q.value, written, q.start, end, measures[q.kind, q.value])
-                    if found:
+                    held = measures.get((q.kind, q.value), ()) + tuple(
+                        (line, _measure_stems(_MEASURE_WORD.findall(line), source=True)) for line, _stems in in_words)
+                    if held and (found := measured.warning(q.kind, q.value, written, q.start, end, held)):
                         warnings.append(found)
             warnings += _unit_warnings(wrong_units, sentence, label)
     return list(dict.fromkeys(warnings))

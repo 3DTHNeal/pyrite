@@ -4966,8 +4966,8 @@ function replyBlock(job) {
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null,
-    h("p", {}, `An automatic match on the sender and company${looks ? ", and a guess at what it says from its words" : ""}, which changes nothing by itself. `
-      + `Read the email, then update the status if it's real.${more}`),
+    h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
+      + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
     h("div", { class: "row reply-actions" }, quick, h("button", { class: "btn", type: "button",
       onclick: () => tryAct(job.id, dismissReply(job)) }, "Dismiss")));
 }

@@ -7,15 +7,51 @@ research on the web and a Claude call this process waits for all count, whicheve
 drafts that Pyrite started by itself never does: it's asked to stop instead (tasks.recheck_aside).
 """
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import answers, claude_code, culture, localtax, outlook, outreach, prep, refresh, research, tasks, workday, worksearch
+from . import answers, claude_code, culture, drafthold, localtax, outlook, outreach, prep, refresh, research, tasks, workday, worksearch
 
 # The runs a button starts on one job, beside the rewrites, which refresh.going names. Each as what it's called and its states.
 _ON_A_JOB: tuple[tuple[str, Callable[..., dict[int, dict[str, Any]]]], ...] = (
     ("Interview prep", prep.states), ("Draft answers", answers.states), ("Picking facts for a first note", outreach.states),
     ("Autofill", workday.states))
+
+
+# What each of those, and a rewrite, logs as it starts, and the minutes past which it has said nothing for too long.
+_STARTS = {"Interview prep": ((prep.STARTED,), prep.STALE_MINUTES), "Draft answers": ((answers.STARTED,), answers.STALE_MINUTES),
+           "Picking facts for a first note": ((outreach.STARTED,), outreach.STALE_MINUTES),
+           "Autofill": ((workday.STARTED,), workday.STALE_MINUTES)}
+
+
+@dataclass
+class Silent:
+    """A run on one job that's still going past its limit. It says nothing between its start and its end."""
+    name: str
+    since: datetime
+    pid: int
+    mark: str  # The same for as long as it's the same run.
+
+
+def silent(conn, now: datetime) -> list[Silent]:
+    """The runs on one job whose process is there though their time is up, the longest going first (#906). One whose
+    process nobody can name counts as over by then, so it holds nothing up."""
+    rewrites, held = refresh.states(conn), drafthold.notes(conn, drafthold.REWRITE)
+    going = [(refresh.KINDS[run["which"]].label, job_id, run, tuple(kind.started for kind in refresh.KINDS.values()), refresh.STALE_MINUTES)
+             for job_id, run in rewrites.items()]
+    going += [(name, job_id, run, *_STARTS[name]) for name, states in _ON_A_JOB for job_id, run in states(conn).items()]
+    found = []
+    for name, job_id, run, kinds, limit in going:
+        since = datetime.fromisoformat(run["at"])
+        if run["state"] == "running" and now - since > timedelta(minutes=limit):
+            pid = claude_code.process_of(conn, job_id, kinds)
+            if not pid and run in rewrites.values() and held.get(job_id, {}).get("going"):
+                pid = int(held[job_id]["pid"])  # A rewrite started in a terminal is known only by its hold on the draft.
+            if pid:
+                found.append(Silent(name, since, pid, f"{job_id} {run['at']}"))
+    return sorted(found, key=lambda run: run.since)
 
 
 def _researched() -> Iterator[tuple[str, Path, int]]:

@@ -501,6 +501,16 @@ def note_process(conn, job_id: int, started: str, pid: int | None = None) -> Non
     conn.commit()
 
 
+def process_of(conn, job_id: int, kinds: Iterable[str]) -> int | None:
+    """The process that has a job's latest run of the kinds these events start, if one was noted for it and it's there."""
+    names = tuple(kinds)
+    row = conn.execute(f"SELECT id, job_id, kind FROM events WHERE job_id = ? AND kind IN ({', '.join('?' * len(names))}) "
+                       "ORDER BY id DESC LIMIT 1", (job_id, *names)).fetchone()
+    if row is None or not _process_there(conn, row):
+        return None
+    return int(json.loads(get_meta(conn, f"{RUN_PROCESS}{job_id}:{row['kind']}") or "{}")["pid"])
+
+
 def _process_there(conn, row) -> bool | None:
     """Whether the process noted for the run a started event began is still there, or None when none was noted, or it
     couldn't say when it started, so its id may be another's by now."""

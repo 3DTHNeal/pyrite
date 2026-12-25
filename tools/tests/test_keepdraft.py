@@ -719,8 +719,8 @@ class KilledForReal(Stopping):
         run = subprocess.Popen([sys.executable, str(worker)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(run.wait)
         self.addCleanup(run.kill)
-        for _ in range(200):
-            if HALF.encode() in self.resume.read_bytes():
+        for _ in range(200):  # Until it has written, and is on record, which can come just after on a slow computer.
+            if HALF.encode() in self.resume.read_bytes() and (keepdraft._read(self.folder) or {}).get("claude"):
                 break
             time.sleep(0.1)
         self.open()  # While it's going, it's left alone.

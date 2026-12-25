@@ -9,7 +9,6 @@ import sqlite3
 import struct
 import tempfile
 import threading
-import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -1510,13 +1509,14 @@ class StagePages(Base):
     def test_i_applied_moves_the_draft_at_once_and_a_state_asked_for_before_never_puts_it_back(self):
         # A real workspace's state takes seconds to work out. Here each one is held back once it's worked out, so the one
         # the page asks for before the click, as it does when you come back from the employer's site, answers after it.
-        held = threading.Event()
+        held, moved = threading.Event(), threading.Event()
+        self.addCleanup(moved.set)
         build = server.STATE._build
 
         def slow():
             state = build()
             if held.is_set():
-                time.sleep(3)
+                moved.wait(30)
             return state
 
         def look(browser, base):
@@ -1532,8 +1532,9 @@ class StagePages(Base):
             held.set()
             page.evaluate("() => { refresh(); }")
             support.i_applied(page, ".ready-desk button:text-is('I applied')")
-            # Sooner than any state can come back.
-            page.wait_for_function("(name) => document.querySelector('.ready-desk-co')?.textContent !== name", arg=sent, timeout=2500)
+            # No state comes back until it has moved.
+            page.wait_for_function("(name) => document.querySelector('.ready-desk-co')?.textContent !== name", arg=sent, timeout=20000)
+            moved.set()
             # The state asked for after the click is drawn, so the one asked for before it has come back too.
             page.wait_for_function("() => stateDrawn === stateAsked", timeout=30000)
             desks = page.evaluate("window.desks")

@@ -135,6 +135,7 @@ class SideList(SubMenus):
             page.wait_for_timeout(200)
             page.evaluate("() => { window.asked = []; window.confirm = (say) => { window.asked.push(say); return false; }; }")
             page.click(".profile-rail-step[data-section='roles']")
+            page.wait_for_function("() => window.asked.length")  # The page hears of a new address a moment after the click.
             reload = page.evaluate("() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))")
             return page.get_by_label("Miles from home").input_value(), page.evaluate("() => [location.hash, window.asked.length]"), page.inner_text(".profile-dirty"), reload
         self.assertEqual(self.browse(look, "#profile/where"), ("41", ["#profile/where", 1], "Unsaved changes", True))

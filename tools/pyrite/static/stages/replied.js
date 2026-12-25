@@ -163,7 +163,7 @@ function repliedNewMail(ctx, job) {
     mail.sender ? h("p", { class: "muted" }, `From ${mail.sender}`) : null,
     reply.excerpt ? repliedFold(ctx.memo, `mail-${job.id}`, "replied-mail-text", "Read its text",
       h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null,
-    h("p", { class: "muted" }, `An automatic match on the sender and company, which changes nothing by itself.${more}`),
+    h("p", { class: "muted" }, `An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
     h("div", { class: "row" },
       reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")]
         : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", note: "" }, {

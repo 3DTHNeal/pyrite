@@ -22,7 +22,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, notify, schedule, secondcopy, store, tasks, whyfailed
+from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, store, tasks, whyfailed
 from .discover import BOARD_KINDS
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -177,6 +177,33 @@ def _silent(conn, kind: str, task_id: int, now: datetime) -> tuple[str, int, dat
     return f"{task_id} {said}", int(row["pid"]), last
 
 
+def _still_silent(conn, check_id: str, mark: str, now: datetime) -> bool:
+    """Whether an earlier look, long enough ago, found the same run silent too."""
+    seen = json.loads(store.get_meta(conn, f"{SILENT}:{check_id}") or "{}")
+    first = _at(seen.get("at")) if seen.get("mark") == mark else None
+    return first is not None and now - first >= CONFIRM
+
+
+def _to_end(pid: int) -> str:
+    return f"taskkill /T /F /PID {pid}" if os.name == "nt" else f"kill {pid}"
+
+
+def _on_a_job(conn, now: datetime) -> dict[str, Any]:
+    """Whether a run on one job is hung, which holds up every update for as long as its process is there (#906)."""
+    label = LABELS["jobs"]
+    runs = inuse.silent(conn, now)
+    if not runs:
+        return _found("jobs", label, OK, "None has gone on past its limit.")
+    if not _still_silent(conn, "jobs", runs[0].mark, now):
+        return {**_found("jobs", label, OK, "One has gone on past its limit. The next look says whether it's stuck."), "silent": runs[0].mark}
+    each, stuck = ("its", "it if it's") if len(runs) == 1 else ("their", "any that's")
+    said = _join([f"{run.name}, going since {_since(run.since, now)} ({_to_end(run.pid)} in a terminal ends it)"
+                  for run in runs])
+    return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, then start "
+                                          "it again.", "silent"),
+            "silent": runs[0].mark}
+
+
 def _going(conn, check_id: str, label: str, run: dict[str, Any], now: datetime) -> dict[str, Any]:
     """The report on a run going now: hung, at the second look that finds it silent, or in the way of one that was set to
     start. Pyrite never ends one itself, since a silent run may only be slow."""
@@ -184,12 +211,9 @@ def _going(conn, check_id: str, label: str, run: dict[str, Any], now: datetime) 
     silent = _silent(conn, RUN_KINDS[check_id], run["id"], now)
     if silent:
         mark, pid, last = silent
-        seen = json.loads(store.get_meta(conn, f"{SILENT}:{check_id}") or "{}")
-        first = _at(seen.get("at")) if seen.get("mark") == mark else None
-        if first is not None and now - first >= CONFIRM:
-            end = f"taskkill /T /F /PID {pid}" if os.name == "nt" else f"kill {pid}"
+        if _still_silent(conn, check_id, mark, now):
             return _found(check_id, label, WARN, f"Going since {since}, but it has said nothing since {_since(last, now)}, and the "
-                                                 f"next can't start. If it's stuck, end process {pid}, with {end} in a terminal.", "silent")
+                                                 f"next can't start. If it's stuck, end process {pid}, with {_to_end(pid)} in a terminal.", "silent")
     refused = tasks.refused_while(conn, RUN_KINDS[check_id], run["id"])
     if refused:
         found = _found(check_id, label, WARN, f"Going now, since {since}. Another was to start {_when(_at(refused), now)} and "
@@ -357,8 +381,8 @@ def _database(conn, deep: bool) -> dict[str, Any]:
                                                 "backup.", "damaged", "; ".join(said[:5]))
 
 
-CHECKS = ("pan", "run", "claude", "boards", "mail", "backup", "disk", "database")
-LABELS = {**RUN_LABELS, "claude": "Claude calls", "boards": "Job boards", "mail": "Mail", "backup": "Backups",
+CHECKS = ("pan", "run", "jobs", "claude", "boards", "mail", "backup", "disk", "database")
+LABELS = {**RUN_LABELS, "jobs": "Runs on one job", "claude": "Claude calls", "boards": "Job boards", "mail": "Mail", "backup": "Backups",
           "disk": "Disk", "database": "Database"}
 
 
@@ -372,6 +396,7 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
     makers: dict[str, Callable[[], dict[str, Any]]] = {
         "pan": lambda: _run(conn, "pan", now, own, paused),
         "run": lambda: _run(conn, "run", now, own, paused),
+        "jobs": lambda: _on_a_job(conn, now),
         "claude": lambda: _claude(conn, now),
         "boards": lambda: _boards(conn, now),
         "mail": lambda: _mail(conn, cfg, now, paused),

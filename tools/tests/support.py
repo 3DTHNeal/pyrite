@@ -317,8 +317,9 @@ def page_code() -> str:
     return "\n".join(page_scripts().values())
 
 
-# How much CPU time each timing covers: four ticks of the clock Windows counts it with, which moves 64 times a second.
-TIMED_SECONDS = 0.06
+# How much CPU time each timing covers. Windows counts it with a clock that moves 64 times a second, so 16 ticks of it
+# there: with four, one tick either way was a quarter of the time, and a sound read could look like eight times.
+TIMED_SECONDS = 0.25 if os.name == "nt" else 0.06
 
 
 def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
@@ -326,9 +327,10 @@ def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: 
     quadratically, it takes sixteen. For any test that something long is read quickly, in place of a limit in seconds,
     which a quadratic read meets on a quick computer and a linear one misses on a busy one (#892).
 
-    A read is timed over as many runs as fill TIMED_SECONDS. A large one is held to the best of three small ones, or of
-    two that take half a second or more, and when it takes too long both are timed again, so what else the computer is
-    doing only costs a retry. What Pyrite remembers of the text read is forgotten before each run."""
+    A read is timed over as many runs as fill TIMED_SECONDS. A large one is held to the better of the small ones timed right
+    before and after it, since a computer others share can run at half the speed a moment later. One that takes too long
+    is timed again, and passes once it's under the best small one of all, or twice under those beside it. What Pyrite
+    remembers of the text read is forgotten before each run."""
     read(size // 8)  # Warmed up, so no read timed is also compiling patterns.
     kept = [each for name, module in sorted(sys.modules.items()) if name.split(".")[0] in ("pyrite", "assay", "drillcore")
             for each in vars(module).values() if isinstance(each, _lru_cache_wrapper)]
@@ -349,17 +351,20 @@ def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: 
                 return took / runs
             runs *= 2 if took > TIMED_SECONDS / 4 else 4
 
-    small = min(seconds(size), seconds(size))
-    if small < 0.5:
-        small = min(small, seconds(size))
-    large = seconds(4 * size)
-    for retried in range(5):
-        if large < 8 * small or (large > 12 * small and retried > (0 if large > 2 else 1)):  # The second, past a pause.
+    earlier = best = seconds(size)
+    under = 0
+    for retried in range(6):
+        large = seconds(4 * size)
+        after = seconds(size)
+        best, beside = min(best, earlier, after), min(earlier, after)
+        under += large < 8 * beside
+        if large < 8 * best or under == 2:
+            return
+        if large > 12 * beside and retried > (0 if large > 2 else 1):  # The second, past a pause.
             break
-        small, large = min(small, seconds(size)), min(large, seconds(4 * size))
-    if large >= 8 * small:
-        test.fail(f"Reading {4 * size:,} took {large:.3g} s, {large / small:.1f} times the {small:.3g} s that {size:,} took: "
-                  "read in linear time, that's about 4, and quadratically 16.")
+        earlier = after
+    test.fail(f"Reading {4 * size:,} took {large:.3g} s, {large / beside:.1f} times the {beside:.3g} s that {size:,} took: "
+              "read in linear time, that's about 4, and quadratically 16.")
 
 
 def lf(result: dict[str, Any], key: str) -> str:
