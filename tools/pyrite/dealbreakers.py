@@ -66,9 +66,15 @@ CONTRACT_TEXT = re.compile(
 # What makes such words say the role isn't one, read in the words just before them in their part of the sentence: a denial
 # of them, not of something else a contract role does without ("no visa sponsorship for a contract role"), or work done
 # on one, as in "You will manage a 12-month engagement" (#817). "This contract role" is one whatever is denied of it.
+# A denial ends where the sentence goes on to something else, as in "is not remote and is a contract position" and "do not
+# provide benefits for a contract position", unless it's the contract that's looked for, called so or filled with.
+_NOT = r"(?:\b(?:not|never|nor|without|rather than|instead of)|n['’]t)(?!\s+(?:just|only|merely|simply)\b)"
+_ENDS_DENIAL = (
+    r"(?:and|but|is|because|since)\b|(?<!\bnot\s)(?:with\b|(?<!\blooking\s)(?<!\bhiring\s)(?<!\brecruiting\s)(?<!\bsearching\s)(?<!\bapplying\s)for\b"
+    r"|(?<!ed\s)(?<!\bthis\s)(?<!\bit\s)as\b)")
 _DENIED = re.compile(
-    r"(?:\bno(?:\s+(?:current|longer))?|(?:\b(?:not|never|nor|without|rather than|instead of)|n['’]t)(?!\s+(?:just|only|merely|simply)\b)"
-    r"(?:\s+(?!(?:available|offered|provided|included|paid|eligible|covered|possible)\b)[\w'’-]+){0,6})\s*$", re.I)
+    rf"(?:\bno(?:\s+(?:current|longer))?|{_NOT}(?:\s+(?:fill|staff|cover|replace)(?:\s+[\w'’-]+){{1,4}}\s+with"
+    rf"|(?:\s+(?!(?:available|offered|provided|included|paid|eligible|covered|possible)\b|{_ENDS_DENIAL})[\w'’-]+){{0,6}}))\s*$", re.I)
 # Work needs a verb with the contract as its object, so "Contoso Staffing is hiring a contract position", "a leading bank
 # has" one and "You will support customers in" one are all contract roles. A verb that is a noun too, as "lead" and
 # "support" are, needs what makes it one before it, as "you will" does. Read up to the article the match starts with.
