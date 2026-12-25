@@ -646,8 +646,9 @@ def _yours_said(code: str, place: str) -> bool | None:
 def link_country(link: str) -> str | None:
     """The country a posting's link says it's in, as a code, where its host is that country's own and the country
     shares its code with a US state or is the United Kingdom, whose towns so many in the US are named after, or "US" for
-    a host only the US has: an employer's careers site or a job board on Germany's .de, say, or one of Indeed's sites for one country. None for any other host, as the boards Pyrite reads
-    are on .com or .io for every employer, Lever's on .co, and Personio's on .de for employers anywhere."""
+    a host only the US has: an employer's careers site or a job board on Germany's .de, say, or one of Indeed's sites
+    for one country. None for any other host, as the boards Pyrite reads are on .com or .io for every employer, Lever's on
+    .co, and Personio's on .de for employers anywhere."""
     try:
         host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
     except ValueError:  # Not a web address, as "http://[::1" isn't.
