@@ -302,11 +302,11 @@ def tailor(conn, cfg: dict[str, Any], job_id: int, claude: str, deadline: float,
     started has it (#616), and OutOfTime when the run's time is up with a try left to make. `say` hears each step before it starts, so a long job keeps showing signs of life on the
     dashboard. The run may read only its own job's folder. `budget` is what the run may still spend under your limits: a try it doesn't allow
     isn't made, so a draft stops as the assay last left it."""
-    folder = ensure_folder(conn, job_id)
-    with (drafthold.holding(conn, job_id, drafthold.RUN, lambda: refresh.rewriting(conn, job_id)),
-          claude_code.own_folder_only(ROOT, folder) as settings):
-        cmd = claude_code.command(claude, tailor_files(folder, cfg), cfg, settings)
-        return _tailor(conn, cfg, job_id, folder, cmd, deadline, say, budget)
+    with drafthold.holding(conn, job_id, drafthold.RUN, lambda: refresh.rewriting(conn, job_id)):
+        folder = ensure_folder(conn, job_id)  # Once it's held, since a tidy moves only a folder that nothing holds.
+        with claude_code.own_folder_only(ROOT, folder) as settings:
+            cmd = claude_code.command(claude, tailor_files(folder, cfg), cfg, settings)
+            return _tailor(conn, cfg, job_id, folder, cmd, deadline, say, budget)
 
 
 def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], deadline: float, say,

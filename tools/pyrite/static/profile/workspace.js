@@ -1,7 +1,7 @@
 "use strict";
 // Workspace and backup: the private folder in use, how it was chosen, and how data/pyrite.db is kept. The database is the
 // one file in it that can't be made again, so this section can copy it into data/backups, and each copy goes to a second
-// folder too, if you name one. That name is all it saves.
+// folder too, if you name one. It tidies the applications folder too (tidy.py). That name and how it tidies are all it saves.
 
 // 999,600 bytes would round to 1000 KB, so megabytes start where the rounding reaches them.
 const profileSize = (bytes) => (bytes >= 999.5e3 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
@@ -191,6 +191,99 @@ profileStep("workspace", {
         error);
     };
 
+    // The applications folder: what a tidy would do now, in full, before anything is touched. Nothing is deleted that this
+    // page didn't show, since Tidy now sends the drafts it names.
+    const tidyPanel = () => {
+      const panel = h("section", { class: "panel stack tidy", "aria-label": "Applications folder", tabindex: "-1" });
+      const heading = () => h("h3", { class: "profile-sub" }, "Your applications folder");
+      const day = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { month: "long", day: "numeric" });
+      const open = new Set(); // The lists you opened, kept as the panel is drawn again.
+      let unsaved = null; // Settings changed and not saved, kept the same way.
+
+      const show = (found) => {
+        if (found.demo) {
+          fill(panel, heading(), h("p", { class: "muted" }, "In your own workspace, this tidies applications/. It's off in the demo."));
+          return;
+        }
+        const error = h("p", { class: "error", role: "alert" });
+        const buttons = [];
+        // Every button here changes the folder, so one at a time.
+        const act = (button, body, before = () => true) => {
+          buttons.push(button);
+          button.addEventListener("click", async () => {
+            if (!before()) return;
+            buttons.forEach((each) => { each.disabled = true; });
+            error.textContent = "";
+            try {
+              const now = await api("/api/profile/tidy", body());
+              if (body().action === "settings") unsaved = null;
+              show(now);
+              panel.focus();
+              if (now.said) toast(now.said);
+              else if (body().action === "tidy") toast("Nothing was moved or deleted.");
+            } catch (err) {
+              error.textContent = err.message;
+              buttons.forEach((each) => { each.disabled = Boolean(found.busy) && each.dataset.waits === "yes"; });
+            }
+          });
+          return button;
+        };
+        const waits = { "data-waits": "yes", disabled: Boolean(found.busy) };
+        const { ready, in_progress: progress, archive, leaving } = found.places;
+        const named = (row) => h("span", {}, h("b", {}, row.company), ` · ${row.title}`);
+        const list = (key, title, rows, extra = () => null) => {
+          if (!rows.length) return null;
+          const box = h("details", { open: open.has(key) }, h("summary", {}, title),
+            h("ul", { class: "tidy-list" }, rows.map((row) => h("li", {}, named(row), extra(row)))));
+          box.addEventListener("toggle", () => (box.open ? open.add(key) : open.delete(key)));
+          return box;
+        };
+        const why = (row) => (row.why ? h("small", { class: "muted" }, row.why) : null);
+        const sure = (rows) => window.confirm(`Delete ${rows.length === 1 ? `the draft for ${rows[0].company}: ${rows[0].title}` : profileCount(rows.length, "draft")} for good? `
+          + "The jobs stay in Closed.");
+        const to = (place) => found.moves.filter((row) => row.to === place);
+        const going = to(leaving);
+        const waiting = (row) => {
+          const keep = h("button", { class: "btn small", type: "button", "aria-label": `Keep the draft for ${row.company}: ${row.title}` }, "Keep");
+          const now = h("button", { class: "btn small", type: "button", "aria-label": `Delete the draft for ${row.company}: ${row.title} now`, ...waits }, "Delete now");
+          return h("span", { class: "tidy-row" }, h("small", { class: "muted" }, `Goes ${day(row.on)}`),
+            act(keep, () => ({ action: "keep", id: row.id })),
+            act(now, () => ({ action: "delete", id: row.id }), () => sure([row])));
+        };
+        const tidy = act(h("button", { class: "btn primary", type: "button", ...waits }, "Tidy now"),
+          () => ({ action: "tidy", delete: found.delete.map((row) => row.id) }), () => !found.delete.length || sure(found.delete));
+        const some = found.moves.length + found.delete.length;
+        const days = h("input", { type: "number", min: 1, max: 365, step: 1, value: unsaved?.days ?? found.days, "aria-label": "Days before a draft is deleted" });
+        const itself = h("input", { type: "checkbox", checked: unsaved?.by_itself ?? found.by_itself });
+        const typed = () => ({ by_itself: itself.checked, days: settingsNumber(days) });
+        [days, itself].forEach((field) => field.addEventListener("input", () => { unsaved = { by_itself: itself.checked, days: days.value }; }));
+        const save = act(h("button", { class: "btn", type: "button" }, "Save"), () => ({ action: "settings", version: found.version, ...typed() }));
+        fill(panel, heading(),
+          h("p", {}, "Only drafts ready to send stay at the top of ", h("code", {}, `${ready}/`), ". Drafts being written or blocked go to ",
+            h("code", {}, `${progress}/`), ", and what you sent goes to ", h("code", {}, `${archive}/`),
+            ". If you passed on a job or its posting closed and you never applied, its draft waits in ",
+            h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}, then it's deleted. The job itself stays.`),
+          some ? h("p", {}, "Tidying now would do this:") : h("p", { class: "empty" }, "It's tidy. Nothing to move or delete."),
+          list("archive", `Archive ${profileCount(to(archive).length, "application")}`, to(archive), why),
+          list("progress", `Move ${profileCount(to(progress).length, "unfinished draft")} to in-progress`, to(progress)),
+          list("ready", `Move ${profileCount(to(ready).length, "ready draft")} back to the top`, to(ready)),
+          list("going", `Set ${profileCount(going.length, "draft")} to be deleted in ${profileCount(found.days, "day")}`, going),
+          list("delete", `Delete ${profileCount(found.delete.length, "draft")} whose wait is over`, found.delete, waiting),
+          some ? h("div", { class: "part-actions" }, tidy) : null,
+          found.busy ? h("p", { class: "muted" }, found.busy) : null,
+          error,
+          list("waiting", `${profileCount(found.waiting.length, "draft")} waiting to be deleted`, found.waiting, waiting),
+          list("kept", `${profileCount(found.kept.length, "draft")} never sent, kept rather than deleted`, found.kept, why),
+          list("left", `${profileCount(found.left.length, "folder")} left where ${found.left.length === 1 ? "it is" : "they are"}`, found.left, why),
+          h("div", { class: "part-actions" },
+            h("label", { class: "check" }, itself, " Tidy by itself after each board check and Claude run"),
+            h("label", {}, "Delete after ", days, " days"), save));
+      };
+      fill(panel, heading(), h("p", { class: "muted" }, "Loading…"));
+      api("/api/profile/tidy").then(show, (err) => fill(panel, heading(), h("p", { class: "error", role: "alert" }, err.message)));
+      return panel;
+    };
+
     // The dashboard runs with no window, so this is the way to end it without a terminal.
     const stopPanel = (about) => {
       const error = h("p", { class: "error", role: "alert" });
@@ -215,7 +308,10 @@ profileStep("workspace", {
         h("div", { class: "part-actions" }, button), error);
     };
 
+    // Made once, so a backup, which draws the rest again, leaves what you opened or typed in it.
+    let tidied = null;
     const draw = (about, copying = false) => {
+      tidied ??= tidyPanel();
       fill(box,
         h("section", { class: "panel stack", "aria-label": "Folder in use" },
           h("h3", { class: "profile-sub" }, "Folder in use"),
@@ -225,6 +321,7 @@ profileStep("workspace", {
             : `${about.chosen_by} names it. Pyrite's code is in ${about.code}, which never holds anything of yours.`)),
         copiesPanel(about),
         about.demo ? null : secondPanel(about, copying),
+        tidied,
         exportPanel(),
         about.demo ? null : gitPanel(about),
         about.demo ? null : stopPanel(about));

@@ -27,15 +27,25 @@ my-job-search/
   profile/         what's true of you and what to look for: facts.md, approved-terms.txt, resume.md,
                    cover-letter.md, run-notes.md, search.toml, and optionally seed.toml and workday-paste.md
   applications/    one folder per job: posting.md, the drafts, notes.md, the built documents, and sent/
+                   archive/, in-progress/ and to-delete/ are where a tidy moves them
   data/pyrite.db   everything Pyrite tracks
+  data/gap-notes/  the gaps named by drafts that were deleted
   data/backups/    copies of the database
 ```
 
 The profile is written by you and read by everything. `search.toml` is the settings file, and `facts.md` is the fact bank every draft is checked against, with the master resume, letter and `approved-terms.txt` beside it. [Your profile and facts](profile.md) covers each file.
 
-An application folder is made the first time a job needs one, by [`pipeline.py`](../tools/pyrite/pipeline.py) `ensure_folder()`. Its name is the month, up to three words of the company and up to six of the title, such as `applications/2026-11-acme-robotics-principal-robotics-software-engineer` for Acme Robotics, with `-2`, `-3` added if that's taken. It starts with `posting.md`, a copy of the posting, because postings vanish from boards and the drafts have to be read against what was asked.
+An application folder is made the first time a job needs one, by [`pipeline.py`](../tools/pyrite/pipeline.py) `ensure_folder()`. Its name is the month, up to three words of the company and up to six of the title, such as `applications/2026-11-acme-robotics-principal-robotics-software-engineer` for Acme Robotics, with `-2`, `-3` added if that's taken there or in the places a tidy moves folders to. It starts with `posting.md`, a copy of the posting, because postings vanish from boards and the drafts have to be read against what was asked.
 
 The database is the one file that can't be regenerated: each job's history, what passed the fact check and what you sent exist only there. That's why `init --git` keeps it in the workspace's repository on purpose, and why it has backups of its own.
+
+[`places.py`](../tools/pyrite/places.py) says where in `applications/` a folder can be, and every reader that goes through the folders asks it. [`tidy.py`](../tools/pyrite/tidy.py) does the moving and deleting. `look()` decides and changes nothing, and `run()` does what `look()` found, one folder at a time:
+
+1. It takes the job's draft hold, so nothing is writing the folder, and starts a write transaction, so nothing moves the job meanwhile.
+2. It renames the folder, then records `app_folder` and `files` in that transaction. If the record fails, the folder is renamed back.
+3. To delete one, it keeps the gaps its notes name, renames the folder to `to-delete/.going-<name>`, records that the draft is gone, and only then removes the files.
+
+`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. It runs before each tidy and as the dashboard starts.
 
 ## The database
 

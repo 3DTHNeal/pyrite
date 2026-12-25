@@ -74,6 +74,7 @@ from . import (
     outlook,
     outreach,
     pay,
+    places,
     prep,
     profile,
     recheck,
@@ -90,6 +91,7 @@ from . import (
     store,
     stretch,
     tasks,
+    tidy,
     tracking,
     unenforced,
     update,
@@ -411,14 +413,15 @@ def _attach_history(job: dict[str, Any], history: dict[str, Any], limit: int, ke
 def _status_before_pass(conn, job_id: int) -> str | None:
     """What a passed job was before you passed on it, if that was a job not yet sent. None means Pass can't be undone. One
     your filters left out was a prospect."""
-    if get_job(conn, job_id)["left_out"]:
+    job = get_job(conn, job_id)
+    if job["left_out"]:
         return "new"
     kinds = tracking.decisions(conn, job_id)
     if not kinds or kinds[0] != "passed":
         return None
     # A job found and passed has no status event before the pass.
     before = next((kind for kind in kinds if kind != "passed"), "new")
-    return before if before in NOT_SENT else None
+    return tracking.stands(conn, job, before) if before in NOT_SENT else None
 
 
 def _closing_notes(conn) -> dict[int, str]:
@@ -2114,6 +2117,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_workspace_page())
             if path == "/api/profile/rescore":
                 return self._json(_rescore_state())
+            if path == "/api/profile/tidy":
+                return self._json(_tidy_page())
             if path == "/api/profile/kept":
                 query = parse_qs(urlparse(self.path).query)
                 try:
@@ -3018,6 +3023,43 @@ def _second_copy(body: dict[str, Any]) -> dict[str, Any]:
     return _workspace_page()
 
 
+def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What a tidy of the applications folder would do now, with the version a save of its settings is based on, and what
+    the one just made did."""
+    with closing(connect()) as conn:
+        found = {} if IS_EXAMPLE else tidy.look(conn, load_config())
+    return {**found, "demo": IS_EXAMPLE, "places": {"ready": places.READY, "in_progress": places.IN_PROGRESS, "archive": places.ARCHIVE,
+            "leaving": places.LEAVING}, "version": _workspace_page()["version"], **({"done": done, "said": tidy.said(done)} if done else {})}
+
+
+def _tidy(body: dict[str, Any]) -> dict[str, Any]:
+    """Tidy the applications folder now, delete one draft now, keep one, or save how it's done
+    by itself. Only a draft the page showed is deleted: `delete` names each one."""
+    action = body.get("action")
+    if action == "settings":
+        options.save({"version": body.get("version"), "values": {tidy.BY_ITSELF: body.get("by_itself"), tidy.AFTER_DAYS: body.get("days")}},
+                     where="under Workspace and backup")
+        return _tidy_page()
+    with closing(connect()) as conn:
+        if action == "keep":
+            tidy.keep(conn, _job_number(body.get("id")))
+            return _tidy_page()
+        if action == "delete":  # One, and nothing else is moved.
+            done = tidy.run(conn, load_config(), delete=[_job_number(body.get("id"))], move=False)
+            return _tidy_page(done)
+        delete = body.get("delete")
+        if action != "tidy" or not isinstance(delete, list):
+            raise ValueError("Say what to tidy, and which drafts to delete.")
+        done = tidy.run(conn, load_config(), delete=[_job_number(each) for each in delete])
+    return _tidy_page(done)
+
+
+def _job_number(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError("A job is named by its number.")
+    return value
+
+
 def _rescore_state() -> dict[str, Any]:
     """What Rescore now needs, under Your prospects in Roles you want and Where you'll work: what a rescore would change
     now, why it can't run if it can't, and when the latest pan started, since the next one rescores too."""
@@ -3263,6 +3305,7 @@ PROFILE_WRITES = {
     "/api/profile/backup/second": _second_copy,
     "/api/profile/backup/there": lambda body: {"copies": secondcopy.there(secondcopy.config())},
     "/api/profile/rescore": _rescore_now,
+    "/api/profile/tidy": _tidy,
     "/api/gaps": _gap_question,
     "/api/gaps/chat": _gap_chat,
     "/api/offlimits/review": _offlimits_review,
@@ -3328,7 +3371,10 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
     try:
-        connect().close()
+        with closing(connect()) as conn:
+            if not IS_EXAMPLE:
+                with suppress(OSError, sqlite3.Error):  # A tidy puts it right too, and says so if it can't.
+                    tidy.heal(conn)
     except store.Unusable as err:  # The page says so too, and is where a copy is put back, so it opens all the same (#797).
         print(f"{err}\nThe dashboard opens all the same, to put a copy back.", file=sys.stderr, flush=True)
     server = make_server(port)

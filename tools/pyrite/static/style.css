@@ -1267,3 +1267,9 @@ ol.my-role-picks .my-role-pick::before { content: counter(pick) ". "; color: var
 .my-role-find { max-height: 320px; overflow-y: auto; }
 .my-role-suggested:focus { outline: none; }
 .my-role-suggested .my-role-find { max-height: none; }
+/* Workspace and backup's list of what a tidy of the applications folder would do. */
+.tidy-list { margin: 6px 0; padding-left: 18px; font-size: 13px; display: grid; gap: 6px; }
+.tidy-list small { display: block; }
+.tidy-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+.tidy input[type="number"] { width: 5em; }
+.tidy label.check { display: inline-flex; gap: 6px; align-items: center; }

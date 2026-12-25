@@ -41,6 +41,31 @@ A copy on this computer is lost with it. Under **A second folder** in the same s
 
 Without a second folder, the backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
 
+## Tidying the applications folder
+
+`applications/` gets a folder for every job you tailor for. **Your applications folder**, in the Profile tab's **Workspace and backup** section, puts each where it belongs, so what's left at the top is what's ready to send:
+
+| Where | What's in it |
+|---|---|
+| `applications/` | Drafts ready to send |
+| `applications/in-progress/` | Drafts still being written, or blocked by the fact check |
+| `applications/archive/` | What you sent, and drafts you never sent that hold more than Pyrite's own work |
+| `applications/to-delete/` | Drafts for jobs you passed on or whose posting closed, never sent |
+
+A draft waits in `to-delete` for 14 days from the day it's put there, then it's deleted for good. Until then **Undo pass**, **Reopen** or a posting that's listed again brings it back with its draft, and the next tidy puts it where it goes. The job itself always stays under Closed with its timeline, so it's never found again as new. If a job comes back after its draft was deleted, it's tailored again.
+
+- The section lists everything a tidy would do before you press **Tidy now**, and only what it showed you is deleted. A draft that's waiting has **Keep**, which archives it instead, and **Delete now**.
+- **Tidy by itself after each board check and Claude run** is off until you turn it on. It sets `by_itself` under `[tidy]` in `search.toml`, and the days are `delete_after_days`, from 1 to 365.
+- These are archived, never deleted, and the list says which: anything you ever marked as sent, even if you undid it; anything with a reply, an interview or a contact on it; a draft you edited; a folder with a file in it that Pyrite didn't write; and a draft you chose to keep.
+- A folder that `profile/search.toml` or `profile/run-notes.md` names, as a source for the fact check or a model to write from, stays where it is. So does one that two jobs share, and any that belongs to no job.
+- [Gaps to answer](profile.md) goes on counting the gaps a deleted draft's notes named. They're kept, without the rest of the draft, in `data/gap-notes/`.
+- It waits while a run is going. If it's stopped halfway, or an older database is put back, the next tidy or the dashboard's next start finds each folder again.
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py tidy        # say what it would do
+.venv/Scripts/python.exe tools/pyrite.py tidy --go   # do it
+```
+
 ## Moving to another computer
 
 1. Stop the dashboard and wait for any run to finish.

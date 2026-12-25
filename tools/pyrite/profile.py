@@ -197,7 +197,8 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "`pyrite where` in a terminal names the folder in use.",
      "why": "Your resumes, fact bank and tracking data live in a private folder on this computer. Pyrite's own code "
             "folder never holds them.",
-     "writes": ("data/backups › a copy of data/pyrite.db, when you make one", "search.toml › [backup] second_folder")},
+     "writes": ("data/backups › a copy of data/pyrite.db, when you make one", "search.toml › [backup] second_folder and [tidy]",
+                "applications › moved or deleted when you tidy")},
 )
 STEP_IDS = {step["id"] for step in STEPS}
 

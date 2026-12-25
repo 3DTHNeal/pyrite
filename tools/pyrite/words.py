@@ -229,6 +229,7 @@ EVENT_NAMES = {
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
     "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
     "draft_again_started": "Draft again started", "refresh_done": "Rewrite finished", "refresh_failed": "Rewrite failed",
+    "draft_to_delete": "Draft set to be deleted", "draft_deleted": "Draft deleted", "draft_kept": "Asked to keep the draft",
     "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest",
     "finding_allowed": "Allowed a finding", "finding_unallowed": "Stopped allowing a finding", "term_approved": "Approved a term",
     "answers_started": "Drafting answers to the form's questions",

@@ -25,7 +25,7 @@ from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT
 
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
-                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
+                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore", "tidy"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -1445,6 +1445,22 @@ def cmd_backup(args):
         print(second["said"])
 
 
+def cmd_tidy(args, conn):
+    """Say what a tidy of the applications folder would do, or do it with --go."""
+    from . import tidy
+
+    try:
+        found = tidy.run(conn, load_config()) if args.go else tidy.look(conn, load_config())
+    except ValueError as err:
+        sys.exit(str(err))
+    if _as_json(args):
+        _print_json(found)
+    elif args.go:
+        print(tidy.said(found) or "It's tidy. Nothing to move or delete.")
+    else:
+        print(tidy.would(found))
+
+
 def cmd_export(args, conn):
     """Save your applications as a spreadsheet, in a new file: one that's there may have your own notes in it."""
     from . import export
@@ -2125,6 +2141,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
     p.set_defaults(func=cmd_stop)
 
+    p = command("tidy", "say what tidying the applications folder would do, or do it with --go")
+    p.add_argument("--go", action="store_true", help="do it: move each folder where it belongs, and delete the drafts whose wait is over")
+    _json_flag(p)
+    p.set_defaults(func=_with_db(cmd_tidy))
     command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
     p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
     p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")

@@ -345,6 +345,19 @@ def decisions(conn, job_id: int) -> list[str]:
             if not (row["kind"] == "closed" and (row["detail"] or "").startswith(SAID_GONE))]
 
 
+# Logged when a tidy deletes a job's draft (tidy.py).
+DRAFT_DELETED = "draft_deleted"
+
+
+def stands(conn, job, status: str | None) -> str | None:
+    """Where a job goes back to, given where it stood: one whose draft was deleted since has none to send or fix, so it's
+    tailored again."""
+    if status in ("ready", "needs_fix") and not job["app_folder"] and conn.execute(
+            "SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job["id"], DRAFT_DELETED)).fetchone():
+        return "shortlisted"
+    return status
+
+
 def posting_gone(conn, job_id: int, note: str = "") -> None:
     """Close a job you haven't sent because its posting is gone, without passing on it."""
     job = get_job(conn, job_id)

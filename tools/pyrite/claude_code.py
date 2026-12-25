@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import drafthold, launch, runnotes, store, util, whyfailed
+from . import drafthold, launch, places, runnotes, store, util, whyfailed
 from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -349,6 +349,8 @@ def other_reads(root: Path, folder: str) -> list[str]:
             prefix = "/".join(parts[:depth])
             rules += [f"Read(./{prefix}/{entry.name}/**)" if entry.is_dir() else f"Read(./{prefix}/{entry.name})"
                       for entry in sorted(here.iterdir()) if entry.name != own]
+    # Whether or not they're there yet, since a tidy may make them while the run goes.
+    rules += [rule for place in places.PLACES[1:] if not f"{folder}/".startswith(f"{place}/") and (rule := f"Read(./{place}/**)") not in rules]
     return rules
 
 

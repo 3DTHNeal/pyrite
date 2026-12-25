@@ -15,7 +15,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, score, signals, store, util
+from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -617,16 +617,14 @@ def ensure_folder(conn, job_id: int) -> str:
         return job["app_folder"]
     month = date.today().strftime("%Y-%m")
     base = f"{month}-{slug(job['company'], 3)}-{slug(job['title'])}"
-    folder = store.ROOT / "applications" / base
-    suffix = 2
-    while folder.exists():
-        folder = store.ROOT / "applications" / f"{base}-{suffix}"
-        suffix += 1
+    # A name no folder has in any place, since a tidy finds a folder it was stopped moving by its name (tidy.heal).
+    folder = store.ROOT / places.READY / places.free_name(store.ROOT, base)
     folder.mkdir(parents=True)
     write_posting(folder, job)
     rel = folder.relative_to(store.ROOT).as_posix()
     conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (rel, job_id))
     conn.commit()
+    places.drop_gaps(store.ROOT, job_id)  # Its new notes name them again.
     return rel
 
 
@@ -742,7 +740,9 @@ JUDGED_ON = "judged_on"
 def posting_digest(job) -> str:
     """A hash of what a verdict reads of a job besides its folder and the sources."""
     posting = job["description"] or checks.saved_posting(store.ROOT / job["app_folder"])
-    return seal.value_digest([job[key] or "" for key in JUDGED_BY if key != "description"] + [posting])
+    # The folder as it was first made: one that's been tidied into another place is the same draft.
+    judged = {**{key: job[key] or "" for key in JUDGED_BY}, "app_folder": places.as_first_made(job["app_folder"] or "")}
+    return seal.value_digest([judged[key] for key in JUDGED_BY if key != "description"] + [posting])
 
 
 def _judged_on(cfg: dict[str, Any], job) -> dict[str, Any]:

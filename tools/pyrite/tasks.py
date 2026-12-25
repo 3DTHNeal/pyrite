@@ -764,6 +764,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         _finish(conn, task_id, False, CHECK_STOPPED if kind in (CHECK, RECHECK) else STOPPED)
         raise
     _finish(conn, task_id, True, said)
+    if kind in (SWEEP, *DRAFTERS):
+        from . import tidy  # Here, since it asks what's going, and through that this module.
+
+        tidy.after_check(conn, cfg)  # Before the day's backup, so the copy has each folder where it is.
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:
         _after_pan(conn, cfg)

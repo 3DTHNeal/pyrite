@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from .. import factsdoc, profile, store, tomledit
+from .. import factsdoc, places, profile, store, tomledit
 from ..checks import signature, signs_as
 from ..steps import Draft, _keep_end, _list, _one_line, _written, contact_parts, drafter, view_part, with_contact
 
@@ -147,11 +147,10 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
 
 def _unsent_drafts() -> Iterator[tuple[Path, dict[str, str]]]:
     """Each application folder you haven't sent from, with the text of its resume and letter. A sent draft is a record
-    of what went, so it's left out."""
-    apps = store.ROOT / "applications"
+    of what went, so it's left out, as is one that's waiting to be deleted."""
     known = store.sent_folders()
-    for folder in sorted(apps.iterdir()) if apps.is_dir() else []:
-        if not folder.is_dir() or store.holds_record(folder, known):
+    for folder in places.folders(store.ROOT):
+        if places.where(folder.relative_to(store.ROOT).as_posix()) == places.LEAVING or store.holds_record(folder, known):
             continue
         rows = {}
         for draft in ("resume.md", "cover-letter.md"):

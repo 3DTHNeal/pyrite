@@ -1351,7 +1351,7 @@ def _reopen_if_closed(conn, job, ts: str) -> None:
     """A job the sweep closed because its posting vanished goes back to where it was: a prospect, or one being tailored.
     Your own decisions are left alone."""
     if job["status"] == "closed":
-        status = _status_before_closing(conn, job["id"])
+        status = tracking.stands(conn, job, _status_before_closing(conn, job["id"]))
         if status is None:
             return
         if status == "ready" and (json.loads(job["check_result"] or "null") or {}).get("ok") is False:
