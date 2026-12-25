@@ -79,6 +79,51 @@ class OnProfileTyped(OnProfile):
                 asks = 0 if section == "interview" else 1
                 self.assertEqual(found[section, at], (False, True, asks, "#profile/blocked" if not asks else f"#profile/{section}", text))
 
+    def type_term(self, page):
+        """What the box for a term holds once someone has tried to type in it."""
+        page.evaluate("(at) => document.querySelector(at).focus()", TERM)
+        page.keyboard.type("Kestrel")
+        return page.locator(TERM).input_value()
+
+    def test_nothing_is_typed_into_a_section_about_to_be_drawn_again(self):
+        """Opening a section, or coming back to the one that was open, reads the profile first. What was typed meanwhile went
+        with the old drawing, unasked."""
+        def look(page, go):
+            found = []
+            for way in ("#profile/blocked", "#todo"):
+                go("skills")
+                held = support.Held(page, "**/api/profile")
+                page.evaluate("(at) => { location.hash = at; }", way)
+                if way == "#todo":
+                    page.wait_for_selector(TERM, state="hidden")
+                    page.evaluate("() => { location.hash = '#profile/skills'; }")
+                held.out()
+                found.append(self.type_term(page))
+                held.go()
+                support.settled(page)
+                if way == "#todo":
+                    found.append(self.type_term(page))  # Drawn again, it takes what you type.
+                page.unroute("**/api/profile")
+            return found
+
+        self.assertEqual(self.browse(look), ["", "", "Kestrel"])
+
+    def test_of_two_sections_pressed_one_after_the_other_only_the_last_is_drawn(self):
+        def look(page, go):
+            go("blocked")
+            held = support.Held(page, "**/api/profile")
+            for section in ("companies", "skills"):
+                page.evaluate("(at) => { location.hash = `#profile/${at}`; }", section)
+            held.out(2)
+            held.waiting.pop(0).continue_()
+            page.wait_for_function("() => window.asking === 1")
+            early = page.locator(TERM).count()
+            held.go()
+            support.settled(page)
+            return early, self.type_term(page)
+
+        self.assertEqual(self.browse(look), (0, "Kestrel"))
+
     def test_a_save_with_a_fact_half_built_asks_and_keeps_it(self):
         def look(page, go):
             go("achievements")

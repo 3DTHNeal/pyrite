@@ -252,9 +252,17 @@ class WhatsThere(Companies):
 
     def test_a_name_is_one_company_however_its_written_and_never_two(self):
         same = [("Acme, Inc.", "ACME"), ("Nestlé", "Nestle"), ("Société Générale", "Societe Generale"), ("Straße AG", "Strasse AG"),
-                ("AT&T", "at&t corp"), ("Ａｃｍｅ", "Acme"), ("The Co", "the co.")]
+                ("AT&T", "at&t corp"), ("Ａｃｍｅ", "Acme"), ("The Co", "the co."),
+                # A suffix at the end, whatever follows it there, and one that no name has as a word of its own.
+                ("Contoso Co., Ltd.", "Contoso"), ("Contoso Company, LLC", "Contoso Co"), ("Contoso, Inc. (US)", "Contoso (US)"),
+                ("Contoso Co. (Remote)", "Contoso Company, Remote"), ("Contoso Inc. USA", "Contoso USA"), ("Contoso & Co.", "Contoso & Company"),
+                ("Contoso Corp. of America", "Contoso Corporation of America"), ("Contoso Co. of Ohio", "Contoso Company of Ohio"),
+                # A plus or a hash that joins two words, or leads one, says nothing.
+                ("Quill + Tern", "Quill & Tern"), ("Quill+Tern", "Quill-Tern"), ("#1 Tern", "1 Tern"), ("C＋＋ Labs", "C++ Labs")]
         apart = [("株式会社青空", "Яндекс"), ("北京科技 Group", "上海集团 Group"), ("Éclair", "Clair Inc"), ("Zoë Labs", "Zo Labs"),
-                 ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme")]
+                 ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme"),
+                 ("Co-Star Group", "Star Group"), ("The Company Store", "The Store"), ("Inc Magazine", "Magazine Inc"), ("Tern Co-op", "Tern Op"),
+                 ("C++ Inc", "C# LLC"), ("C++ Inc", "C Inc"), ("C# LLC", "C LLC"), ("Tern+", "Tern")]
         for one, other in same:
             with self.subTest(same=(one, other)):
                 self.assertEqual(outcomes.company_key(one), outcomes.company_key(other))

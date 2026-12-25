@@ -13,6 +13,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -135,8 +136,53 @@ class BroughtUpToDate(Database):
                 self.assertEqual({row["source_key"]: row["listed_at"] and row["listed_at"][:10] for row in conn.execute("SELECT * FROM source_status")},
                                  {"lever:lists": "2026-12-04", "lever:listed": "2026-12-01", "lever:left-out": "2026-11-20",
                                   "lever:never": None, "inbox:imap": None})
-                self.assertEqual({(row["empty_since"], row["missed"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None)})
+                self.assertEqual({(row["empty_since"], row["missed"], row["workplaces_read"]) for row in conn.execute("SELECT * FROM source_status")}, {(None, None, None)})
                 self.assertEqual({row["board_closes_on"] for row in conn.execute("SELECT board_closes_on FROM jobs")}, {None})
+
+    def test_what_you_said_of_a_company_keeps_to_its_name_however_often_the_step_runs(self):
+        # Step 5 (#769): the key a name is stored under kept no suffix, wherever it stood, nor "+" and "#".
+        self.older()
+        rows = (("star group", "Co-Star Group", 1, "co star group"), ("c", "C++ Inc", 0, "c++"), ("tern", "Tern, Inc.", 1, "tern"),
+                ("typed for another", "Quill Company Store", 1, "typed for another"))
+        with closing(store.connect(self.path)) as conn:
+            for key, name, you, _ in rows:
+                conn.execute("INSERT INTO companies (key, name, you) VALUES (?, ?, ?)", (key, name, you))
+                conn.execute("INSERT INTO company_signs (key, day, kind, created_at) VALUES (?, '2026-12-01', 'other', '2026-12-01')", (key,))
+            conn.execute("PRAGMA user_version = 4")
+            conn.commit()
+        for again in (False, True):
+            with self.subTest(again=again), closing(store.connect(self.path)) as conn:
+                if again:
+                    store._add_board_record(conn)
+                self.assertEqual([tuple(row) for row in conn.execute("SELECT key, name, you FROM companies ORDER BY rowid")],
+                                 [(key, name, you) for _, name, you, key in rows])
+                self.assertEqual([row["key"] for row in conn.execute("SELECT key FROM company_signs ORDER BY id")], [key for *_, key in rows])
+
+    def test_the_day_this_version_first_ran_is_kept_for_the_weeks_counted_before_it(self):
+        # Step 5 (#769). A new workspace has no such weeks, nor has one with nothing tracked or logged in it.
+        kept = lambda conn: store.get_meta(conn, store.ONE_NAME_FROM)
+        with closing(store.connect(self.path)) as conn:
+            self.assertIsNone(kept(conn))
+        for name, tracked, logged, day in (("jobs", True, False, "2027-01-14"), ("logged", False, True, "2027-01-14"), ("neither", False, False, None)):
+            with self.subTest(name):
+                self.older()
+                with closing(sqlite3.connect(self.path)) as conn:
+                    if not tracked:
+                        for table in ("events", "listings", "jobs"):
+                            conn.execute(f"DELETE FROM {table}")
+                    if logged:
+                        conn.execute("INSERT INTO work_search (day, kind, created_at) VALUES ('2026-11-02', 'job_fair', '2026-11-02T12:00:00+00:00')")
+                    conn.commit()
+
+                class January(date):
+                    @classmethod
+                    def today(cls):
+                        return cls(2027, 1, 14)
+
+                with mock.patch.object(store, "date", January), closing(store.connect(self.path)) as conn:
+                    self.assertEqual(kept(conn), day)
+                with closing(store.connect(self.path)) as conn:
+                    self.assertEqual(kept(conn), day)
 
     def test_one_that_is_up_to_date_is_only_opened(self):
         store.connect(self.path).close()

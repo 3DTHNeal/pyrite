@@ -204,9 +204,31 @@ class OnTwoBoards(Boards):
         store.set_status(self.conn, 1, status)
 
     def after(self, days, lever=(), ashby=DOWN, cfg=None):
-        self.clock.advance(days * DAY)
-        self.both(lever, ashby, cfg)
+        """Whether its posting is down after a check a day for so many days."""
+        for _ in range(days):
+            self.clock.advance(DAY)
+            self.both(lever, ashby, cfg)
         return bool(self.job()["posting_closed_at"])
+
+    def test_three_weeks_with_no_checks_and_then_one_failed_read_mark_nothing(self):
+        self.on_both()
+        self.clock.advance(21 * DAY)
+        self.assertFalse(self.after(1))
+        # Counted from the first check that couldn't read it.
+        self.assertFalse(self.after(13))
+        self.assertTrue(self.after(2))
+
+    def test_nor_does_one_failed_read_after_reads_that_said_nothing_of_it(self):
+        class Short(list):
+            complete = False
+        self.on_both()
+        other = Short([self.posting("8", FAR, title="Head Baker", board="ashby")])
+        with mock.patch.object(discover, "_read_feed", side_effect=lambda kind, *_: other if kind == "ashby" else
+                               [self.posting("7", FAR, title="Head Baker")]):
+            for _ in range(20):
+                self.clock.advance(DAY)
+                discover.run(self.conn, cfg=self.CFG)
+        self.assertFalse(self.after(1))
 
     def test_one_you_sent_comes_down_once_the_other_was_not_seen_for_that_long(self):
         self.on_both()
@@ -331,6 +353,42 @@ class WhatARescoreSays(Boards):
         self.assertEqual((stats["rescored"]["dropped"], self.job()["left_out"]), (1, "location"))
 
 
+    def full_disk(self):
+        return mock.patch.object(discover, "copy_first", side_effect=OSError(28, "No space left on device", "pyrite.db"))
+
+    def test_while_it_is_put_off_nothing_that_came_back_is_scored_or_left_out(self):
+        self.check(self.posting())
+        had = self.job()["score"]
+        self.check()
+        self.assertEqual(self.job()["status"], "closed")
+        for settings in (MOVED, FEWER):
+            with self.full_disk():
+                stats = self.check(self.posting(), cfg=settings)
+            self.assertEqual((stats["rescore_put_off"], self.job()["status"], self.job()["score"]), (self.PUT_OFF, "new", had))
+        self.check(self.posting(), cfg=MOVED)
+        self.assertEqual(self.job()["left_out"], "location")
+
+    def test_nor_one_that_follows_another_listing_of_it(self):
+        cfg = lambda settings: {**settings, "watch": {"lever": {"acme": "Acme"}, "ashby": {"acme": "Acme"}}}
+        far = {"ashby": [self.posting("9", REMOTE, board="ashby")]}
+        self.check(self.posting(), cfg=cfg(SETTINGS), also=far)
+        had = self.job()["score"]
+        with self.full_disk():
+            self.check(cfg=cfg(MOVED), also=far)
+        self.assertEqual((self.job()["location"], self.job()["status"], self.job()["score"]), (REMOTE, "new", had))
+        self.check(cfg=cfg(MOVED), also=far)
+        self.assertEqual(self.job()["left_out"], "location")
+
+    def test_nor_one_whose_text_came_at_last(self):
+        light = {**MOVED, "watch": {"greenhouse": {"acme": "Acme"}}}
+        self.check(self.posting(board="greenhouse"), cfg={**SETTINGS, "watch": light["watch"]}, board="greenhouse")
+        self.conn.execute("UPDATE jobs SET description = ''")
+        self.conn.commit()
+        with self.full_disk(), mock.patch.object(sources, "greenhouse_detail", return_value=self.posting(board="greenhouse")):
+            self.check(self.posting(text="", board="greenhouse"), cfg=light, board="greenhouse")
+        self.assertEqual((self.job()["description"], self.job()["status"]), (TEXT, "new"))
+
+
 class ItsClosingDateMoved(Boards):
     """#764: a job its board still lists isn't passed on for a date the board has since moved."""
     LIGHT = {**SETTINGS, "watch": {"greenhouse": {"acme": "Acme"}}}
@@ -440,6 +498,38 @@ class ItsClosingDateMoved(Boards):
             self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
             self.assertEqual(self.shown(), (self.later.isoformat(), False))
 
+    def noted(self, on):
+        """A draft ready to send whose notes give this closing date, and the board's text the one it was found with."""
+        folder = tempfile.TemporaryDirectory(dir=store.ROOT)
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "notes.md").write_text(f"- **Deadline:** {on.isoformat()}\n", encoding="utf-8")
+        self.conn.execute("UPDATE jobs SET status = 'ready', app_folder = ?", (Path(folder.name).name,))
+        self.conn.commit()
+
+    def test_a_date_in_the_notes_gives_way_to_one_ahead_that_its_board_never_moved(self):
+        self.check(self.closing(self.later))
+        self.noted(self.first)
+        self.wait(5)
+        self.assertEqual(self.shown(), (self.first.isoformat(), True))
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
+        self.assertEqual((self.job()["status"], self.shown()), ("ready", (self.later.isoformat(), False)))
+        self.assertEqual(self.said("closing_moved"), [f"Its board says {self.later:%b} {self.later.day}, not {self.first:%b} {self.first.day}"])
+
+    def test_a_date_in_the_notes_passes_a_job_whose_board_gives_none(self):
+        self.check(self.closing(None))
+        self.noted(self.first)
+        self.wait(5)
+        self.assertEqual(self.check(self.closing(None))["expired"], 1)
+        self.assertEqual((self.job()["status"], self.said("closing_moved")), ("passed", []))
+
+    def test_one_whose_text_did_not_come_waits_for_the_next_check(self):
+        listed = self.closing(self.first, board="greenhouse")
+        self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["new"], 1)
+        self.wait(5)
+        stats, asked = self.light(listed, answer=lambda *_: dataclasses.replace(listed, description=" "))
+        self.assertEqual((stats["expired"], asked, self.job()["status"], self.said("closing_moved")), (0, ["1"], "new", []))
+        self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["expired"], 1)
+
     def light(self, *listed, answer):
         """A check of a board that sends each posting's text apart, and the ids it was asked for."""
         with mock.patch.object(sources, "greenhouse_detail", side_effect=answer) as detail:
@@ -468,6 +558,13 @@ class ItsClosingDateMoved(Boards):
         self.assertEqual(self.job()["status"], "new")
         self.wait(14)
         self.assertEqual(self.check(TimeoutError("timed out"))["expired"], 1)
+
+    def test_after_weeks_with_no_checks_one_failed_read_passes_on_nothing(self):
+        self.found()
+        self.wait(21)
+        self.assertEqual((self.check(TimeoutError("timed out"))["expired"], self.job()["status"]), (0, "new"))
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
+        self.assertEqual(self.shown(), (self.later.isoformat(), False))
 
     def test_one_the_board_took_down_closes_and_one_on_no_board_you_watch_passes(self):
         self.found()
@@ -550,6 +647,78 @@ class DroppedForItsWording(Boards):
         self.sweep()
         self.assertEqual(self.left_out(), {"4": "not_open", "5": "title"})
         self.assertEqual(self.sweep()[1], [])
+
+
+class AWorkplaceReadByOlderRules(Boards):
+    """#763: "Remote; not hybrid" was stored as hybrid, and a board check never looks again at the workplace of a listing it knows."""
+
+    def older(self, *listed, cfg=SETTINGS):
+        """The jobs on a board as an older version left them, each hybrid."""
+        self.check(*(dataclasses.replace(posting, workplace="hybrid") for posting in listed), cfg=cfg)
+        self.conn.execute("UPDATE source_status SET workplaces_read = NULL")
+        self.conn.commit()
+
+    def says(self, workplace, **more):
+        return dataclasses.replace(self.posting(**more), workplace=workplace)
+
+    def workplaces(self, job_id=1):
+        return (self.job(job_id)["workplace"], self.conn.execute("SELECT workplace FROM listings WHERE job_id = ?", (job_id,)).fetchone()[0])
+
+    def test_one_left_out_for_it_comes_back(self):
+        taken = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}}
+        self.older(self.posting(location=FAR), cfg=taken)
+        self.assertEqual(self.workplaces(), ("hybrid", "hybrid"))
+        discover.rescore(self.conn, SETTINGS)
+        self.assertEqual(self.job()["left_out"], "location")
+        self.check(self.says("Remote; not hybrid", location=FAR))
+        self.assertEqual(self.workplaces(), ("remote", "remote"))
+        self.assertEqual((self.job()["left_out"], self.job()["location_kind"]), (None, "remote"))
+
+    def test_so_does_the_kind_of_place_of_a_draft_and_nothing_of_one_you_sent(self):
+        taken = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}}
+        listed = [{"sid": str(at), "location": FAR, "title": f"{TITLE} {team}", "text": f"{TEXT} {team}"} for at, team in enumerate(("Radar", "Sonar"), 1)]
+        self.older(*(self.posting(**one) for one in listed), cfg=taken)
+        for job, status in ((1, "ready"), (2, "applied")):
+            store.set_status(self.conn, job, status)
+        had = [self.job(job)["score"] for job in (1, 2)]
+        self.check(*(self.says("Remote; not hybrid", **one) for one in listed), cfg=SETTINGS)
+        self.assertEqual([(*self.workplaces(job), self.job(job)["location_kind"], self.job(job)["status"]) for job in (1, 2)],
+                         [("remote", "remote", "remote", "ready"), ("hybrid", "remote", "local", "applied")])
+        self.assertEqual([self.job(job)["score"] for job in (1, 2)], had)
+
+    def test_a_board_that_says_nothing_or_the_same_changes_nothing(self):
+        for says in ("", "Hybrid", "Flexible"):
+            with self.subTest(says=says):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.older(self.posting())
+                self.check(self.says(says))
+                self.assertEqual({tuple(row) for row in self.conn.execute("SELECT workplace, (SELECT workplace FROM listings) FROM jobs")},
+                                 {("hybrid", "hybrid")})
+
+    def test_each_board_is_read_so_once_and_a_failed_read_is_none(self):
+        self.older(self.posting())
+        self.check(TimeoutError("timed out"))
+        self.assertEqual(self.workplaces(), ("hybrid", "hybrid"))
+        for says in ("Remote; not hybrid", "On-site"):
+            self.check(self.says(says))
+            self.assertEqual(self.workplaces(), ("remote", "remote"))
+
+    def test_one_you_added_keeps_the_workplace_you_gave_it(self):
+        job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, location=HOME)
+        had = self.job(job)["workplace"]
+        self.older(self.posting())
+        self.assertEqual(self.job(job)["source_key"], "lever:acme")
+        self.check(self.says("Remote; not hybrid"))
+        self.assertEqual(self.workplaces(job), (had, "remote"))
+
+    def test_with_scoring_put_off_it_keeps_its_score_until_the_next_check(self):
+        self.older(self.posting(location=FAR), cfg={**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR]}})
+        had = self.job()["score"]
+        with mock.patch.object(discover, "copy_first", side_effect=OSError(28, "No space left on device", "pyrite.db")):
+            self.check(self.says("Remote; not hybrid", location=FAR), cfg=FEWER)
+        self.assertEqual((self.workplaces()[0], self.job()["score"], self.job()["location_kind"]), ("remote", had, "local"))
+        self.check(self.says("Remote; not hybrid", location=FAR), cfg=FEWER)
+        self.assertEqual((self.job()["left_out"], self.job()["location_kind"]), (None, "remote"))
 
 
 class CountsAndSuburbs(Boards):

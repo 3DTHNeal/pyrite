@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS source_status (
     left_out TEXT,
     listed_at TEXT,
     empty_since TEXT,
-    missed TEXT
+    missed TEXT,
+    workplaces_read TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
@@ -1219,19 +1220,46 @@ def _add_gone_by(conn) -> None:
         conn.execute("ALTER TABLE listings ADD COLUMN gone_by TEXT")
 
 
+# The day this version first ran on a database with something in it: the first on which two spellings of an employer's name
+# are one on the work search record (interviews.one_name_from, #769).
+ONE_NAME_FROM = "one_name_from"
+
+
+def _keep_weeks_counted(conn) -> None:
+    """Keep today as the first day of that, once, since an earlier week may be certified and stays as it was counted. A new
+    workspace has no earlier weeks, so it has no such day."""
+    if any(conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("jobs", "work_search")):
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ONE_NAME_FROM, date.today().isoformat()))
+
+
+def _rekey_companies(conn) -> None:
+    """Move what you said of a company to the key its name has now that a suffix counts only as one and "C++" isn't "C"
+    (util.company_key). The old key had neither, so no two rows meet. A row whose key isn't its name's is left as it is."""
+    for row in conn.execute("SELECT key, name FROM companies").fetchall():
+        key = util.company_key(row["name"])
+        words = [word for word in re.sub("[+#]", " ", key).split() if word not in util.LEGAL_SUFFIXES]
+        if key != row["key"] == " ".join(words):
+            conn.execute("UPDATE OR IGNORE companies SET key = ? WHERE key = ?", (key, row["key"]))
+            conn.execute("UPDATE company_signs SET key = ? WHERE key = ?", (key, row["key"]))
+
+
 def _add_board_record(conn) -> None:
     """What came of reading a board, past whether it answered: when it last listed a posting, the first check since then to
     find it listing none, and the postings that fit it couldn't read (discover._missed). A board read before these were
     kept listed something last at its last good read, or, where that found none, when one of its postings was last seen.
-    And the closing date a job's own board gives, for a board that has one."""
+    When its listings' workplaces were read by today's rules, which no board's are yet (discover._read_workplaces_again).
+    The closing date a job's own board gives, for a board that has one. The day the step ran (_keep_weeks_counted). And
+    each company's key as it's worked out now (_rekey_companies)."""
     for table, column in (("source_status", "listed_at"), ("source_status", "empty_since"), ("source_status", "missed"),
-                          ("jobs", "board_closes_on")):
+                          ("source_status", "workplaces_read"), ("jobs", "board_closes_on")):
         if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     conn.execute("UPDATE source_status SET listed_at = COALESCE(CASE WHEN last_count > 0 THEN last_ok END, "
                  "(SELECT MAX(last_seen) FROM listings WHERE source_key = source_status.source_key), "
                  "(SELECT MAX(COALESCE(listed, ts)) FROM rejected WHERE source_key = source_status.source_key)) "
                  "WHERE listed_at IS NULL AND source_key NOT LIKE 'inbox:%'")
+    _keep_weeks_counted(conn)
+    _rekey_companies(conn)
 
 
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the

@@ -719,13 +719,23 @@ const profileNext = (step) => {
 const profileCount = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const profileWhen = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+// Reads the profile and draws it. The section on show is drawn over once the answer's in, so nothing can be typed into it
+// until then, and of several reads only the last one draws: an earlier one's answer would leave a form to be drawn over too.
+let profileLoads = 0;
 async function loadProfile() {
+  const load = profileLoads += 1;
+  const shown = $("profile-view").querySelector(".profile-work"); // Not its heading, which Go to gives the focus.
+  if (shown) shown.inert = true;
+  let data = null;
+  let error = "";
   try {
-    profileTake(await api("/api/profile"));
-    profileError = "";
+    data = await api("/api/profile");
   } catch (err) {
-    profileError = err.message;
+    error = err.message;
   }
+  if (load !== profileLoads) return;
+  if (data) profileTake(data);
+  profileError = error;
   renderProfile();
 }
 
