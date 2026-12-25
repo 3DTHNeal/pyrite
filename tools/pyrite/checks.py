@@ -6571,7 +6571,7 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
 
 # #870: a fact that says what you didn't do, as "Studied for the PMP, but has not sat the exam" does, approves its words,
 # and nothing read its limit. A draft that says more of what it names than its other words do is worth a look. These few
-# words are the limits read, by the Product Owner's ruling: "the only engineer" and "not only" limit nothing, and what
+# words are the limits read: "the only engineer" and "not only" limit nothing, and what
 # "isn't on record" is the record's own gap.
 _DENIES = re.compile(r"\b(?:not|never|cannot|someone\s+else)\b|n['’]t\b", re.I)
 _LIMIT = re.compile(rf"{_DENIES.pattern}|(?<!\bthe )(?<!\bmy )(?<!\bour )(?<!-)\bonly\b(?!-|\s+other\b)", re.I)

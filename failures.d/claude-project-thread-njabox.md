@@ -1,6 +1,6 @@
 ### 2026-12-24 A posting taken down on Workday was never seen to be gone
 
-- **Symptom:** Travis opened a ready draft's posting and found a dead page. The board checks had asked about it every day.
+- **Symptom:** A ready draft's posting opened on a dead page. The board checks had asked about it every day.
 - **Cause:** Workday answers a posting that was taken down with a 403 and its own code, and only a 404 or a 410 counted as gone. "Couldn't tell" was dropped without a word, so nothing showed that the same posting couldn't be told for weeks.
 - **Rule:** proposed: **Count what you couldn't tell.** A check that can answer "don't know" says how often it did, so an answer that never comes is seen.
 

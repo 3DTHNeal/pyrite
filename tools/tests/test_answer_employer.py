@@ -76,7 +76,7 @@ REFUSED = (
     "I wanted to join Contoso and did.",
     "I want to join\n\nContoso tuning was my daily work.",
     "I admire what Contoso has built.",
-    # A plain no keeps blocking until the owner says it may pass (#744).
+    # A plain no keeps blocking until you say it may pass (#744).
     "I have not used Contoso.",
     "No, I have not used Contoso.",
     "I have no experience with Contoso.",

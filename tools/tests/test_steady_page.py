@@ -51,8 +51,9 @@ class Steady(test_announce.InTheBrowser):
 
     @staticmethod
     def up(page):
-        """The page drawn from the server's own state, not the copy it keeps."""
-        page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt")
+        """The page drawn from the server's own state, not the copy it keeps, with no newer one on its way: drawn between a
+        press and its release, that takes the button away, and the press with it."""
+        page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
 
     @staticmethod
     def again(page):
@@ -155,7 +156,7 @@ class OnePressOneJob(Steady):
                 def look(page, button=button):
                     self.up(page)
                     first = page.locator(f"#stage-page button:text-is('{button}')").first
-                    page.mouse.click(*first.evaluate(MIDDLE))
+                    first.click()  # Once it has stopped moving.
                     page.wait_for_selector("#toast:not([hidden])")
                     page.wait_for_function("() => stateDrawn === stateAsked")
                     # Wherever the next one is drawn, the second click is on it.
