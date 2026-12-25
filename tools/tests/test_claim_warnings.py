@@ -4,7 +4,7 @@ it, that measures something else (#595), and a win over an event the record give
 import unittest
 from unittest import mock
 
-from support import SOURCES, assert_linear
+from support import CFG, SOURCES, assert_linear
 
 import test_title_corpus as corpus
 from pyrite import checks
@@ -548,6 +548,49 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.found(piece * (size // len(piece)))
             with self.subTest(piece):
                 assert_linear(self, read, 30_000)
+
+
+class GapsOnAResume(unittest.TestCase):
+    """#927: a resume line that says you haven't done something under "Unsupported" is worth taking out."""
+
+    GAPS = ("I have not worked under ISO 26262.", "Have not worked under ISO 26262.", "Not certified to ISO 26262.", "No ISO 26262 experience.",
+            "**No ISO 26262 certification yet.**", "I haven’t led safety certification.", "Never led safety certification.",
+            "Wrote motor-control firmware, though I have never worked under ISO 26262.", "ISO 26262 was a plus, and I have not done it.",
+            "I have never reproduced field failures in simulation.", "I have not claimed any field failures reproduced in simulation.")
+    OTHERS = ("Supported a team whose products were not certified to ISO 26262.", "Wrote test plans for a customer with no ISO 26262 process.",
+              "Kept the bench running for the ISO 26262 team, not the drives team.", "Not only wrote firmware, but tested it.",
+              "I have not missed a release.", "Never missed a date the ISO 26262 team set.", "I have not used an outside lab.", "No ISO 26262 work was needed on the drives.", "Never shipped a drive that failed its bench test.")
+    CLAIMS = ("Worked under ISO 26262.", "Led safety certification to ISO 26262.")
+
+    def found(self, line, kind="resume"):
+        errors, warnings = checks.check_text(f"- {line}", kind, CFG, SOURCES)
+        return ([error for error in errors if "unsupported claim" in error], [warning for warning in warnings if "what you haven't done" in warning])
+
+    def test_a_gap_is_warned_about_and_only_on_a_resume(self):
+        for line in self.GAPS:
+            with self.subTest(line):
+                errors, warnings = self.found(line)
+                self.assertEqual((errors, len(warnings)), ([], 1))
+                self.assertEqual(checks.polish_requests({"warnings": warnings}), [])
+                for kind in ("letter", "answer"):
+                    self.assertEqual(self.found(line, kind)[1], [])
+
+    def test_a_line_that_names_it_for_another_reason_isnt(self):
+        for line in self.OTHERS:
+            with self.subTest(line):
+                self.assertEqual(self.found(line)[1], [])
+
+    def test_a_claim_still_blocks(self):
+        for line in self.CLAIMS:
+            with self.subTest(line):
+                errors, warnings = self.found(line)
+                self.assertEqual((len(errors), warnings), (1, []))
+
+    def test_a_long_line_takes_linear_time(self):
+        patterns = CFG["guard"]["unsupported"]
+        for piece in ("I have not worked under ISO 26262, ", "I have not worked, and ", "ISO 26262 "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.gap_warnings([piece * n], patterns, "", "Resume", []), 400)
 
 
 if __name__ == "__main__":

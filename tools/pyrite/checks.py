@@ -1956,6 +1956,8 @@ def check_text(
     warnings += count_warnings(measured, known_numbers, label)
     warnings += unsupported_warnings([line for line in lines if line not in exempt], unbacked, label, set_aside_text,
                                      disclaimer_patterns(guard), unsupported)
+    if kind == "resume":
+        warnings += gap_warnings([line for line in lines if line not in exempt], guard["unsupported"], unbacked, label, errors)
     warnings += limit_warnings([line for line in lines if line not in exempt], _without_terms(sources, cfg), label,
                                set_aside_text, disclaimer_patterns(guard))
     if record:
@@ -7297,6 +7299,56 @@ def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_
                 quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
                 warnings.append(f"{label} may claim what you've ruled out in {quoted!r}, but your sources say {line[:120]!r} is "
                                 "unsupported. Take the claim out, or say plainly that you haven't done it.")
+    return list(dict.fromkeys(warnings))
+
+
+# What says a lack is your own: "I have not ...", or a line of a resume that opens with one, "Not certified to ...", as far as
+# the clause goes. Or after the thing itself, "ISO 26262 was a plus there, and I have not done it".
+_NOT_DONE_YET = (r"(?:(?:have|had|did|do|was|am|can|could)\s+(?:not|never)|(?:have|had|did|do|was|ca|could)n['’]t|cannot|never|lack(?:ed|s)?|"
+                 r"have\s+no|had\s+no)\b(?!\s+only\b)")
+_OWN_LACK = re.compile(rf"(?:^\W*(?:(?:I|we)\s+)?(?:{_NOT_DONE_YET}|not\b(?!\s+only\b)|no\b|lacking\b)|\b(?:I|we)\s+(?:\w+ly\s+)?{_NOT_DONE_YET})", re.I)
+_LACK_ENDS = re.compile(r"[;:.!?]|\b(?:who|whose|that|which|but|because|since|although|though|while|after|before)\b|,\s", re.I)
+_LACKED_AFTER = re.compile(rf"^[^;:.]{{0,80}}?\b(?:I|we)\s+{_NOT_DONE_YET}(?:\s+[\w'’]+){{1,3}}?\s+(?:it|that|one)\b", re.I)
+# "No ISO 26262 work was needed" is no lack of yours, and "No ISO 26262 experience" is.
+_NO_OPENS = re.compile(r"^\W*no\b", re.I)
+_LACK_IS_ALL = re.compile(r"^\W*(?:(?:formal|direct|hands-on|prior|certified|professional)\s+)?"
+                          r"(?:(?:certification|experience|training|background|exposure|work|knowledge|credentials?)\s*)?(?:yet|so\s+far|to\s+date)?\W*$", re.I)
+LACK_REACH = 160
+
+
+def gap_warnings(rows: Iterable[str], patterns: list[str], unsupported: str, label: str, blocked: list[str]) -> list[str]:
+    """A warning for each sentence of a resume that says you haven't done something under "Unsupported" (#927), by its pattern
+    under [guard] or the words of its line. It tells the employer only what's missing. A sentence that claims it is in
+    `blocked`, and one that says it of someone else, or only names it, is left alone."""
+    things = [named for line in dict.fromkeys(unsupported.splitlines()) for named in _things_unsupported(line)]
+
+    def names_one(text: str) -> int:
+        """Where the text's first thing under "Unsupported" ends, or 0."""
+        ends = [found.end() for pattern in patterns if (found := re.search(pattern, text, re.I)) and found.group(0).strip()]
+        return min(ends) if ends else len(text) if any(_near(text, named) for named in things) else 0
+
+    warnings: list[str] = []
+    for row in rows:
+        if row.startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(row):
+            said = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence)
+            own = _OWN_LACK.search(said)
+            if own is None or any(repr(sentence.strip()[:140]) in error for error in blocked):
+                continue
+            after = said[own.end():own.end() + LACK_REACH]
+            stop = _LACK_ENDS.search(after)
+            after = after[:stop.start()] if stop else after
+            ends = names_one(after)
+            if ends and _NO_OPENS.match(own.group(0)) and not _LACK_IS_ALL.match(after[ends:]):
+                ends = 0
+            if not ends:
+                before = max(0, own.start() - LACK_REACH)
+                at = names_one(said[before:own.start()])
+                ends = at if at and _LACKED_AFTER.match(said[before + at:own.end() + LACK_REACH]) else 0
+            if ends:
+                quoted = " ".join(said.split())[:160]
+                warnings.append(f"{label} says what you haven't done in {quoted!r}. A resume is for what you have done, so take that out.")
     return list(dict.fromkeys(warnings))
 
 
