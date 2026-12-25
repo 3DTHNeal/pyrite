@@ -481,7 +481,7 @@ function offerAccept(job, ctx) {
   keepDraft(job.id, "acceptNote", note, "");
   const go = h("button", { class: "btn primary", type: "button", onclick: () => window.confirm(acceptQuestion(job))
     && stageSave(job, go, ["acceptNote"], { action: "accept", note: note.value.trim() }, async () => {
-      toast(`Took the offer from ${stageNamed(job)}. This page now lists what's left to wrap up.`, () => undoMove(job.id));
+      toast(`Took the offer from ${stageNamed(job)}. This page now lists what's left to wrap up.${replyStays(job, { action: "accept" })}`, () => undoMove(job.id));
       await refresh();
     }) }, "Accept");
   const fold = h("details", { class: "offer-decline offer-accept", open: open[job.id] || offerDrafted(job, "acceptNote") },
@@ -502,7 +502,7 @@ function offerDecline(job, ctx) {
     const why = note.value.trim();
     if (!window.confirm(`Decline the offer from ${job.company}?\n\nThe job moves to Closed as withdrawn${why ? ", with your note" : ""}.`)) return;
     stageSave(job, go, ["update"], { action: "status", status: "withdrawn", note: why }, async () => {
-      toast(`Declined the offer from ${stageNamed(job)}. It's under Closed now.`, () => undoMove(job.id));
+      toast(`Declined the offer from ${stageNamed(job)}. It's under Closed now.${replyStays(job, { action: "status" })}`, () => undoMove(job.id));
       await refresh();
     });
   } }, "Decline");

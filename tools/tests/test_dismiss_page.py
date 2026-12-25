@@ -5,7 +5,7 @@ import unittest
 import support  # First, before anything from pyrite.
 
 import test_announce
-from pyrite import store
+from pyrite import interviews, store
 
 LINE = "From Dana <dana@brightwater.example> | Subject: {} | Date: 2026-12-0{} 16:30 UTC"
 TEXT = "A line of the email.\n" * 60
@@ -103,23 +103,16 @@ class Dismiss(test_announce.InTheBrowser):
         self.assertIn("The same email is also on:", drawer)
         self.assertEqual([self.left(job) for job in jobs], [1, 1, 1])
 
-    def test_more_than_five_are_cut_to_four_that_open_in_place(self):
-        self.shared(*(f"Engineer {number}" for number in range(7)))
-
-        def look(page):
-            page.locator("#orders .reply-jobs").wait_for()
-
-            def shown():
-                return page.locator("#orders .reply-jobs li:visible").count()
-            before = shown(), page.inner_text("#orders .reply-more")
-            page.click("#orders .reply-more")
-            return before, shown(), page.evaluate("() => document.activeElement.textContent")
-        self.assertEqual(self.browse(look, "#todo"), ((5, "3 more"), 7, "Engineer 4"))
+    def test_every_job_a_press_settles_is_named_however_many(self):
+        titles = [f"Engineer {number}" for number in range(9)]
+        self.shared(*titles)
+        said = self.browse(lambda page: page.inner_text("#orders .reply-jobs"), "#todo")
+        self.assertEqual([title for title in titles if title not in said], [])
 
     def test_two_with_one_title_are_told_apart(self):
         self.shared("Controls Engineer", "Controls Engineer")
         said = self.browse(lambda page: page.inner_text("#orders .reply-jobs"), "#todo")
-        self.assertEqual(said.count("applied "), 2)
+        self.assertEqual(len({line for line in said.splitlines() if line}), 2, said)  # Applied the same day, so by number.
 
     PLACED = """(label) => {
         const button = [...document.querySelectorAll('#stage-page button, #drawer button')].find((b) => b.textContent === label);
@@ -132,7 +125,7 @@ class Dismiss(test_announce.InTheBrowser):
     def test_a_jobs_own_pages_offer_both_and_name_the_others(self):
         for status, at in (("applied", "#pipeline/waiting"), ("responded", "#pipeline/replied"), ("interviewing", "#pipeline/interviewing"),
                            ("offer", "#pipeline/offer"), ("applied", "#job-{}")):
-            for label, left, said in (("Not about this job", [0, 1, 1], "Still listed for 2 other jobs."), ("Dismiss for all 3 jobs", [0, 0, 0], "Dismissed for all 3 jobs")):
+            for label, left, said in (("Dismiss for this job only", [0, 1, 1], "Still listed for 2 other jobs."), ("Dismiss for all 3 jobs", [0, 0, 0], "Dismissed for all 3 jobs")):
                 with self.subTest(at=at, label=label):
                     jobs = self.shared(*self.THREE, company=f"Brightwater {at} {label}", status=status)
 
@@ -266,6 +259,126 @@ class Dismiss(test_announce.InTheBrowser):
         self.assertTrue(whole)
         self.assertIn("Message 1", said)
         self.assertNotIn("UTC", said)  # In your own time, as every other page has it.
+
+    def test_a_double_click_never_logs_what_is_drawn_under_it(self):
+        # The email you opened is dismissed, and Log the rejection for the other lands where Dismiss was.
+        for pause, status in ((120, "applied"), (400, "applied")):
+            with self.subTest(pause=pause):
+                job = self.replied(count=2, company=f"Brightwater {pause}")
+                self.conn.execute("UPDATE reply_mail SET kind = 'rejection' WHERE detail LIKE '%Message 2%'")
+                self.conn.commit()
+
+                def look(page, pause=pause):
+                    page.evaluate("() => { window.at = 5000; performance.now = () => window.at; }")
+                    page.locator("#orders li li", has_text="Message 1").locator("button.order").click()
+                    page.locator("#drawer " + DISMISS).wait_for()
+                    spot = page.locator("#drawer " + DISMISS).bounding_box()
+                    at = spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2
+                    page.mouse.click(*at)
+                    page.wait_for_selector("#drawer button:text-is('Log the rejection')")
+                    page.evaluate("(pause) => { window.at += pause; }", pause)
+                    under = page.evaluate("([x, y]) => document.elementFromPoint(x, y).textContent", at)
+                    page.mouse.click(*at)
+                    support.settled(page)
+                    return under
+                self.assertIn("Log the rejection", self.browse(look, "#todo"))
+                self.assertEqual((store.get_job(self.conn, job)["status"], self.left(job)), (status, 1))
+                self.conn.execute("DELETE FROM events WHERE job_id = ?", (job,))
+                self.conn.commit()
+
+    def test_a_reply_logged_where_one_was_already_offers_no_undo(self):
+        # Nothing moved, so Undo would take back an older move.
+        job = self.replied("responded")
+        self.conn.execute("UPDATE reply_mail SET kind = ''")
+        interviews.add_round(self.conn, job, {"at": "2026-11-05T10:00", "kind": "phone_screen"})
+        self.conn.commit()
+
+        def look(page):
+            page.click("#drawer .callout button:text-is('Log the reply')")
+            page.wait_for_function("() => !document.querySelector('#toast').hidden")
+            return page.inner_text("#toast")
+        self.assertNotIn("Undo", self.browse(look, f"#job-{job}"))
+
+    def test_an_item_settled_since_says_so(self):
+        job = self.replied(count=2)
+
+        def look(page):
+            page.locator("#orders li li " + DISMISS).first.wait_for()
+            store.dismiss_reply(self.conn, job, next(one["detail"] for one in store.open_replies(self.conn)[job] if "Message 1" in one["detail"]))
+            self.conn.commit()
+            page.locator("#orders li li", has_text="Message 1").locator("button.order").click()
+            page.wait_for_selector("#drawer .reply-detail")
+            first = page.inner_text("#drawer .callout:has(.reply-detail)")
+            page.click("#drawer " + DISMISS)
+            page.wait_for_function("() => !document.querySelector('#drawer .reply-detail')")
+            return first
+        self.assertIn("The email you opened was settled already.", self.browse(look, "#todo"))
+
+    def test_from_the_keyboard_dismiss_and_undo_keep_your_place(self):
+        self.replied(count=3)
+        self.shared(*self.THREE, company="Halcyon Labs")
+        where = "() => [document.activeElement.textContent, (document.activeElement.closest('li[data-key]') || { dataset: { key: '' } }).dataset.key]"
+
+        def look(page):
+            page.locator("#orders li li", has_text="Message 3").locator(DISMISS).focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => !document.querySelector('#orders').innerText.includes('Message 3')")
+            support.settled(page)
+            after = page.evaluate(where)
+            page.locator("#toast button").focus()
+            page.evaluate("() => { replyPress.at = -Infinity; }")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.querySelector('#orders').innerText.includes('Message 3')")
+            support.settled(page)
+            return after, page.evaluate(where)
+        after, back = self.browse(look, "#todo")
+        self.assertIn("Message 2", after[1])
+        self.assertEqual((back[0], "Message 3" in back[1]), ("Dismiss", True))
+
+    def test_on_waiting_to_hear_the_next_with_mail_is_where_you_land(self):
+        jobs = self.shared(*self.THREE)
+        later = self.replied(company="Halcyon Labs")
+        self.assertGreater(later, max(jobs))
+
+        def look(page):
+            page.locator("#stage-page button:text-is('Dismiss for all 3 jobs')").last.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => !document.querySelector('#stage-page').innerText.includes('Dismiss for all 3 jobs')")
+            support.settled(page)
+            self.assertEqual(page.evaluate("() => [document.activeElement.textContent, document.activeElement.dismisses]"), ["Dismiss", later])
+            box = page.evaluate("() => { const b = document.activeElement.getBoundingClientRect(); return [b.top, b.bottom, innerHeight]; }")
+            return box
+        top, bottom, height = self.browse(look, "#pipeline/waiting")
+        self.assertTrue(0 <= top < bottom <= height)
+
+    def test_a_key_held_on_dismiss_takes_one_message(self):
+        job = self.replied(count=3)
+        others = [self.replied(company=name) for name in ("Halcyon Labs", "Contoso")]
+
+        def look(page):
+            page.evaluate("() => { window.at = 5000; performance.now = () => window.at; }")
+            page.locator("#stage-page " + DISMISS).first.focus()
+            for _press in range(6):
+                page.keyboard.down("Enter")  # Down again without up: a repeat.
+                support.settled(page)
+                page.evaluate("() => { window.at += 100; }")
+        self.browse(look, "#pipeline/waiting")
+        self.assertEqual(sum(map(self.left, (job, *others))), 4)
+
+    def test_every_way_of_logging_says_its_still_on_the_others(self):
+        for status, at, button in (("applied", "#job-{}", ".job-actions button:text-is('Got a reply')"), ("interviewing", "#pipeline/interviewing", "#stage-page button:text-is('Rejected')"),
+                                   ("applied", "#pipeline/waiting", "#stage-page button:text-is('Got a reply')")):
+            with self.subTest(at=at):
+                jobs = self.shared(*self.THREE, company=f"Brightwater {at}", status=status)
+
+                def look(page, button=button):
+                    page.locator(button).first.click()
+                    page.wait_for_function("() => !document.querySelector('#toast').hidden")
+                    return page.inner_text("#toast")
+                self.assertIn("The email is still listed for 2 other jobs.", self.browse(look, at.format(jobs[0])))
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("UPDATE jobs SET status = 'withdrawn'")
+                self.conn.commit()
 
     def test_from_the_keyboard_focus_stays_by_the_offer(self):
         job = self.replied("offer")

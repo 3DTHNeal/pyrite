@@ -185,6 +185,8 @@ class Message:
     body: str = ""
     # Where an IMAP mailbox keeps it, so its text can be read once it turns out to match.
     uid: str = ""
+    # Whether its line gives the second it was sent, to tell it from another one sent that minute (`_told_apart`).
+    to_the_second: bool = False
 
     @property
     def address(self) -> str:
@@ -208,7 +210,7 @@ class Message:
 
     def detail(self) -> str:
         sender = f"{self.name} <{self.address}>" if self.name else self.address
-        when = self.date.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        when = self.date.astimezone(UTC).strftime(f"%Y-%m-%d %H:%M{':%S' if self.to_the_second else ''} UTC")
         return f"From {sender} | Subject: {self.subject or '(none)'} | Date: {when}"
 
 
@@ -767,6 +769,21 @@ def _live_first(matched: list[sqlite3.Row], have: list[sqlite3.Row]) -> list[sql
     return [job for job in matched if job["id"] not in ids or job["id"] in has_it or company_key(job["company"]) not in taken]
 
 
+def _told_apart(messages: Sequence[Message]) -> list[Message]:
+    """The messages with a line each. A line goes to the minute, so of several from one sender with one subject in that
+    minute, such as a yes for one job and a no for another, all but the first give the second too. Under one line they'd
+    be shown as one email, with one text, and dismissed as one."""
+    first: dict[str, Message] = {}
+    for message in sorted(messages, key=lambda message: message.date):
+        first.setdefault(message.detail(), message)
+    return [message if message.mark() == first[message.detail()].mark() else dataclasses.replace(message, to_the_second=True) for message in messages]
+
+
+def _lines(message: Message) -> set[str]:
+    """Both lines a message may be on a timeline under, since the one sent before it may be gone from a later check."""
+    return {dataclasses.replace(message, to_the_second=exact).detail() for exact in (False, True)}
+
+
 def _on_timelines(conn, jobs: list[sqlite3.Row]) -> dict[int, set[str]]:
     """The mail already on each job's timeline."""
     return {job["id"]: {row["detail"] for row in conn.execute(
@@ -793,7 +810,7 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     `domains` is `all_domains()`, where the caller has it already. `receipts`, when given, gains the mark of each
     message left out. Everything is matched before anything is written, so the database is never held while it is."""
     domains = all_domains(jobs, cfg, contacts) if domains is None else domains
-    seen = _on_timelines(conn, jobs)
+    seen, messages = _on_timelines(conn, jobs), _told_apart(messages)
     matches = []
     for message in messages:
         about, sure = senders_jobs(jobs, message, domains)
@@ -806,6 +823,7 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         elif targets:
             matches.append((message, targets, sure))
     talked = interviews.interviewed(conn, booked=True) if matches else set()
+    firsts = {(job["id"], message.detail()) for message, targets, _ in matches if not message.to_the_second for job in targets}
     forget_old_text(conn)
     found = []
     for message, targets, sure in matches:
@@ -814,7 +832,8 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
         kind = message.kind(any(job["id"] in talked for job in targets))
         kind = "" if kind == mailtext.RECEIPT or not sure else kind  # A late one, or maybe not theirs, so there's no telling.
         for job in targets:
-            if detail in seen[job["id"]]:
+            # A line to the minute is another message's where that one is about this job too.
+            if any(line in seen[job["id"]] and (line == detail or (job["id"], line) not in firsts) for line in _lines(message)):
                 if message.text:
                     # First recorded without its text, by a check that couldn't read it, so this is what it says.
                     conn.execute("UPDATE reply_mail SET kind = ?, excerpt = ? WHERE detail = ? AND kind = '' AND ts >= ?",
@@ -925,7 +944,7 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
             receipts.add(message.mark())  # Kept for as long as the mailbox search still finds it.
             return False
         about, _ = senders_jobs(jobs, message, domains)
-        return any(message.detail() not in seen[job["id"]] for job in _belongs_to(conn, about, message))
+        return any(not _lines(message) & seen[job["id"]] for job in _belongs_to(conn, about, message))
 
     try:
         # Nothing is written until the network is done, so a slow mailbox never holds the database.

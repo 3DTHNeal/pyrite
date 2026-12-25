@@ -124,16 +124,19 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 // says afterwards, and `ask` a question to confirm first, or a function that asks it and answers what to add to `body`, or
 // null for no. The button is off until the page has what the press did, however often it's drawn meanwhile, or while `off`.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
-// said to a screen reader as well as shown, and `left` is called as soon as a move has taken the job off the page. One
-// that moves the job offers Undo, as the panel's do (#877), and so does one given `undo`, which answers how from what the
-// server answered, as `done` may too. Interview goes on to ask its day, in the job's panel.
+// said to a screen reader as well as shown. It may be a function asked for it at the press, with the button, which may
+// answer another that puts it there. `left` is called as soon as a move has taken the job off the page. One that moves
+// the job offers Undo, as the panel's do (#877), and so does one given `undo`, which answers how from what the server
+// answered, as `done` may too. Interview goes on to ask its day, in the job's panel.
 function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "", off = false, undo = null } = {}) {
-  const press = async () => {
+  const press = async (event) => {
+    const at = event.currentTarget;
     const more = typeof ask === "function" ? await ask() : !ask || window.confirm(ask) ? {} : null;
     if (!more) return;
     const note = askNote ? window.prompt(askNote, "") : "";
     if (note === null) return;
     const moves = movesTo(job, body);
+    const next = typeof focus === "function" ? focus(at) : focus;
     let refused = null;
     await pressOnce(job.id, body, async () => {
       let answer;
@@ -145,7 +148,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       }
       // Those on show stay off: the page isn't drawn while you type on it, and until it is it can't show what this did.
       pressButtons(job.id, body).forEach((button) => { button.off = true; });
-      const said = typeof done === "function" ? done(answer) : done;
+      const said = (typeof done === "function" ? done(answer) : done) + (done ? replyStays(job, body) : "");
       if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined);
       if (left) left();
       if (asksRoundDay(body)) {
@@ -156,9 +159,10 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
         return;
       }
       await refresh();
-      if (focus) {
+      if (next) {
         if (said) announce(said);
-        focusWhenDrawn(focus);
+        if (typeof next === "function") next();
+        else focusWhenDrawn(next);
       }
     });
     if (!refused) return;

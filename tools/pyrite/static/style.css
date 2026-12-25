@@ -441,7 +441,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .row-actions .btn + .btn { margin-left: 4px; }
 .btn.small { padding: 2px 8px; font-size: 12px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10; display: flex; gap: 12px; align-items: center;
+.toast { position: fixed; left: 50%; width: max-content; bottom: 20px; transform: translateX(-50%); z-index: 10; display: flex; gap: 12px; align-items: center;
   max-width: calc(100vw - 32px); padding: 10px 14px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
 .toast .btn { background: transparent; color: inherit; border-color: color-mix(in srgb, var(--bg) 50%, transparent); }
 .drawer .nav { justify-content: space-between; }
@@ -482,7 +482,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .reply-jobs { margin: 4px 0; font-size: 13px; }
 .reply-jobs ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .reply-jobs ul li { display: block; overflow-wrap: anywhere; }
-.reply-jobs ul li[hidden] { display: none; }
 .reply-jobs .linkish { font-weight: 500; color: var(--accent-ink); text-decoration: underline; min-height: 24px; }
 .reply-strip { margin-top: 10px; }
 .reply-strip details { margin-top: 8px; }

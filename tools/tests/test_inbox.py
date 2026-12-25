@@ -1081,7 +1081,41 @@ class OneEmailAtATime(InboxBase):
         self.conn.commit()
         self.scan(mail("dana@reyes-search.example", "Next steps", date="Fri, 06 Nov 2026 16:30:00 +0000"))
         [item] = self.items()
-        self.assertEqual((item["text"], {job["company"] for job in item["jobs"]}), ("May be about 2 jobs", {"Contoso", "Fabrikam"}))
+        self.assertEqual((item["text"], {job["company"] for job in item["jobs"]}), ("Contoso or Fabrikam: may be about 2 jobs", {"Contoso", "Fabrikam"}))
+
+    def two_in_a_minute(self, *kept):
+        """A yes for one job and a no for another, with one subject, 20 seconds apart."""
+        both = [mail(self.NO_TITLE[0], self.NO_TITLE[1], date=f"Fri, 06 Nov 2026 16:30:{second} +0000", body=body) for second, body in (
+            ("05", "We'd love to schedule an interview for Firmware Lead. What times work this week?"),
+            ("25", "Unfortunately, we have decided not to move forward with your application for Test Engineer."))]
+        return self.scan(*(both[number] for number in kept or (0, 1)))
+
+    def test_two_emails_in_one_minute_with_one_subject_stay_two(self):
+        jobs = [self.applied(title=title) for title in ("Firmware Lead", "Test Engineer")]
+        self.two_in_a_minute()
+        self.assertEqual({item["job_id"]: item["reply_kind"] for item in self.items()}, dict(zip(jobs, ("response", "rejection"), strict=True)))
+        for item in self.items():
+            self.assertIn("interview" if item["reply_kind"] == "response" else "Unfortunately", item["mail_text"])
+        # Read again, together or one at a time, neither is listed twice nor comes back once dismissed.
+        self.act(jobs[1], action="dismiss_reply", reply=next(item["reply"] for item in self.items() if item["job_id"] == jobs[1]))
+        for kept in ((0, 1), (1,), (0,)):
+            self.two_in_a_minute(*kept)
+            self.assertEqual((self.open_on(jobs), [len(self.replies(job)) for job in jobs]), ([1, 0], [1, 1]))
+
+    def test_two_in_one_minute_on_one_job_are_both_listed(self):
+        job = self.applied()
+        for _check in range(2):
+            self.scan(*(mail(self.NO_TITLE[0], "Hello", date=f"Fri, 06 Nov 2026 16:30:{second} +0000", body=body)
+                        for second, body in (("05", "First note."), ("25", "Second note."))))
+            self.assertEqual(sorted(item["mail_text"] for item in self.items()), ["First note.", "Second note."])
+        self.assertEqual(len(self.replies(job)), 2)
+
+    def test_one_recorded_before_lines_gave_the_second_isnt_listed_again(self):
+        jobs = [self.applied(title=title) for title in ("Firmware Lead", "Test Engineer")]
+        for job in jobs:
+            store.log_event(self.conn, job, store.REPLY_DETECTED, "From dana@contoso.com | Subject: An update on your application | Date: 2026-11-06 16:30 UTC")
+        self.two_in_a_minute()
+        self.assertEqual([len(self.replies(job)) for job in jobs], [1, 1])
 
     def test_a_check_counts_it_once(self):
         self.three()
@@ -1442,7 +1476,7 @@ class GhostedByTheBoardCheck(InboxBase):
         at = app.index("function replyBlock(")
         code = """const h = (tag, props, ...kids) => tag === "button" ? [`<${kids.join("")}>`] : kids.flat(9).filter(Boolean);
 const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
-const replyGuard = (button) => button, replyShown = (job) => job.possible_reply, replyAlso = () => null, replyPresses = () => [{ label: "Dismiss" }];
+const replyGuard = (button) => button, replyShown = (job) => job.possible_reply, replyAlso = () => null, replyPresses = () => [{ label: "Dismiss" }], REPLY_MORE = () => "", replyOpened = null;
 const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {};
 """ + app[at:app.index("\n}\n", at) + 3]
         both = ["Log the reply", "Log the rejection", "Dismiss"]

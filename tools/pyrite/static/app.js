@@ -385,7 +385,10 @@ const HEARD_BACK = { reply: "responded", interview: "interviewing", offer: "offe
 function movesTo(job, body) {
   if (body.action === "status") return body.status;
   // Another reply on a job that heard back already leaves it where it is.
-  if (body.action === "heard_back") return body.kind === "reply" && ["interviewing", "offer"].includes(job.status) ? "" : HEARD_BACK[body.kind] || "";
+  if (body.action === "heard_back") {
+    const to = HEARD_BACK[body.kind] || "";
+    return to === job.status || (body.kind === "reply" && ["interviewing", "offer"].includes(job.status)) ? "" : to;
+  }
   if (body.action === "accept") return "accepted";
   if (body.action === "posting_gone") return "closed";
   if (body.action === "reopen" && job.status === "accepted") return "offer";
@@ -4365,8 +4368,8 @@ async function moveWithUndo(job, body) {
   const tell = (now) => {
     told = true;
     if (!now) return;
-    const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
-      : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+    const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.${replyStays(job, body)}`
+      : `${job.company}: ${job.title} is now ${statusName(now)}.${replyStays(job, body)}`;
     toast(said, () => undoMove(job.id));
   };
   try {
@@ -4622,7 +4625,8 @@ function toastClear() {
   box.style.bottom = top > 0 && top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
 }
 
-// A toast with `undo` offers Undo for ten seconds. An Undo that's refused, such as one a change since has made stale,
+// A toast with `undo` offers Undo for ten seconds. It may answer how to put focus back, and whether that worked, for once
+// the page is drawn again. An Undo that's refused, such as one a change since has made stale,
 // says why in its place.
 // Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
 // the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
@@ -4634,8 +4638,9 @@ function toast(text, undo, heard = true) {
   const before = document.activeElement;
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
+    let back;
     try {
-      await undo();
+      back = await undo();
     } catch (err) {
       toast(`Couldn't undo that: ${err.message}`);
       await refresh();
@@ -4649,7 +4654,8 @@ function toast(text, undo, heard = true) {
     if (title) {
       title.tabIndex = -1;
       title.focus();
-    } else if (before && before.isConnected && before !== document.body) before.focus();
+    } else if (typeof back === "function" && back()) return;
+    else if (before && before.isConnected && before !== document.body) before.focus();
   } }, "Undo") : null);
   box.hidden = false;
   toastClear();
@@ -5077,7 +5083,7 @@ const REPLY_LOOKS = { rejection: "looks like a rejection", response: "looks like
 // A matched email's line as inbox.py stores it ends "Date: 2026-12-08 10:18 UTC". The line is also what a later match
 // is told apart by, so it's stored as it is and only shown with the time where you are, as every other date here is.
 function replyDetailShown(line) {
-  const found = /^(.*\| Date: )(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/s.exec(line || "");
+  const found = /^(.*\| Date: )(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(?::\d{2})? UTC$/s.exec(line || "");
   if (!found) return line || "";
   const when = new Date(`${found[2]}T${found[3]}:00Z`);
   if (Number.isNaN(when.getTime())) return line;
@@ -5099,32 +5105,28 @@ function openReplyJob(id, line, list) {
   return openJob(id, list);
 }
 
-// The jobs one email may be about, each opening its own. A press on Dismiss settles it on all of them, so all are named:
-// more than five are cut to four, and the rest open in place.
-const repliesNamed = new Set();
+// The jobs one email may be about, each opening its own. Dismiss settles it on all of them, so all are named, however
+// many. Two with one title say when you applied, or their numbers where that's the same day too.
 function replyJobs(line, jobs, lead, list) {
   const at = (job) => job.company.trim().toLowerCase();
   const across = jobs.some((job) => at(job) !== at(jobs[0]));
-  const plain = (job) => (across ? `${job.company}: ${job.title}` : job.title);
-  const name = (job) => plain(job) + (jobs.filter((other) => plain(other) === plain(job)).length > 1 && job.applied_at ? `, applied ${shortDate(job.applied_at)}` : "");
-  const cut = jobs.length > 5 && !repliesNamed.has(line) ? 4 : jobs.length;
-  const item = (job, i) => h("li", { hidden: i >= cut }, h("button", { class: "linkish", type: "button", onclick: () => openReplyJob(job.id, line, list) }, name(job)),
-    job.interviewed ? h("span", { class: "muted" }, " (interviewed)") : null);
-  const items = jobs.map(item);
-  const more = cut < jobs.length ? h("li", {}, h("button", { class: "linkish reply-more", type: "button", onclick: () => {
-    repliesNamed.add(line);
-    items.forEach((one) => { one.hidden = false; });
-    items[cut].querySelector("button").focus();
-    more.remove();
-  } }, `${jobs.length - cut} more`)) : null;
-  return h("div", { class: "reply-jobs" }, lead ? h("span", { class: "muted" }, lead) : null, h("ul", {}, items, more));
+  const title = (job) => (across ? `${job.company}: ${job.title}` : job.title);
+  const dated = (job) => (job.applied_at ? `${title(job)}, applied ${shortDate(job.applied_at)}` : title(job));
+  const alone = (name) => (job) => jobs.filter((other) => name(other) === name(job)).length === 1;
+  const name = (job) => (alone(title)(job) ? title(job) : alone(dated)(job) ? dated(job) : `${dated(job)}, job ${job.id}`);
+  return h("div", { class: "reply-jobs" }, lead ? h("span", { class: "muted" }, lead) : null, h("ul", {}, jobs.map((job) => h("li", {},
+    h("button", { class: "linkish", type: "button", onclick: () => openReplyJob(job.id, line, list) }, name(job)),
+    job.interviewed ? h("span", { class: "muted" }, " (interviewed)") : null))));
 }
+
+const REPLY_MORE = (reply) => `One of ${reply.count} messages here. The next shows once this one is dismissed.`;
 
 // On a job's own page: the others the same email is on.
 const replyAlso = (reply) => (reply.also && reply.also.length ? replyJobs(reply.detail, reply.also, "The same email is also on:") : null);
 
-// What logging a reply or a rejection leaves: it settles the mail on that job alone, since only you know if it answers the rest.
-function replyStays(reply) {
+// What a press that logs a status leaves: it settles the mail on that job alone, since only you know if it answers the rest.
+function replyStays(job, body) {
+  const reply = ["heard_back", "status", "accept"].includes(body.action) && job.possible_reply ? replyShown(job) : null;
   const also = reply && reply.also ? reply.also.length : 0;
   return also ? ` The email is still listed for ${plural(also, "other job")}.` : "";
 }
@@ -5136,37 +5138,70 @@ function replyPresses(job, reply) {
   const body = { action: "dismiss_reply", reply: reply.detail };
   const press = (label, more, title, said) => ({ label, title, body: { ...body, ...more },
     done: (answer) => (answer.dismissed.length ? said(answer.dismissed.length) : "That email was settled already."),
-    undo: (answer) => (answer.dismissed.length ? () => api(`/api/job/${job.id}/action`, { action: "undo_dismiss", events: answer.dismissed }) : null) });
+    undo: (answer) => (answer.dismissed.length ? async () => {
+      await api(`/api/job/${job.id}/action`, { action: "undo_dismiss", events: answer.dismissed });
+      // Then focus goes to the button that dismissed it, which is back.
+      return () => {
+        const back = pressButtons(job.id, { ...body, ...more }).find(focusShown);
+        if (!back) return false;
+        back.focus({ preventScroll: true });
+        back.scrollIntoView({ block: "nearest" });
+        return true;
+      };
+    } : null) });
   const left = reply.count > 1 ? ` ${plural(reply.count - 1, "message")} left there.` : "";
   if (!also.length) {
     return [press("Dismiss", {}, "It isn't a reply to this application, or there's nothing in it to act on. The timeline keeps it.",
       () => `Dismissed for ${stageNamed(job)}.${left}`)];
   }
-  const all = also.length + 1;
+  const all = also.length === 1 ? "both" : `all ${also.length + 1}`;
   const at = (one) => one.company.trim().toLowerCase();
   const where = also.every((other) => at(other) === at(job)) ? ` at ${job.company}` : "";
-  return [press(`Dismiss for all ${all} jobs`, { jobs: [job.id, ...also.map((other) => other.id)] },
+  return [press(`Dismiss for ${all} jobs`, { jobs: [job.id, ...also.map((other) => other.id)] },
     "There's nothing in it to act on for any of the jobs named here. Their timelines keep it.",
-    (count) => `Dismissed for ${count === all ? `all ${all} jobs` : plural(count, "job")}${where}.`),
-  press("Not about this job", {}, "Dismisses it here only. It stays listed for the other jobs named.",
+    (count) => `Dismissed for ${count === also.length + 1 ? `${all} jobs` : plural(count, "job")}${where}.`),
+  press("Dismiss for this job only", {}, "It stays listed for the other jobs named.",
     () => `Dismissed for ${stageNamed(job)}. Still listed for ${plural(also.length, "other job")}.`)];
 }
 
-// A second press at the same spot this soon is a double click's, or a key held down: the next message's Dismiss is drawn
-// right under it, so it does nothing.
+// A second press at the same spot this soon after a Dismiss is a double click's, or a key held down. What's drawn under
+// it by then is the next message's Dismiss, or worse a button that logs a rejection, so nothing gets it.
 const REPLY_AGAIN_MS = 700;
 let replyPress = { x: 0, y: 0, at: -Infinity };
-function replyGuard(button) {
-  button.addEventListener("click", (event) => {
-    const last = replyPress;
-    replyPress = { x: event.clientX, y: event.clientY, at: performance.now() };
-    if (replyPress.at - last.at < REPLY_AGAIN_MS && Math.hypot(replyPress.x - last.x, replyPress.y - last.y) < 12) event.stopImmediatePropagation();
-  }, { capture: true });
-  return button;
-}
+const replyGuard = (button, id) => Object.assign(button, { dismisses: id });
+document.addEventListener("click", (event) => {
+  const now = { x: event.clientX, y: event.clientY, at: performance.now() };
+  const again = now.at - replyPress.at < REPLY_AGAIN_MS && Math.hypot(now.x - replyPress.x, now.y - replyPress.y) < 12;
+  const button = event.target.closest ? event.target.closest("button") : null;
+  if (again || (button && button.dismisses)) replyPress = now;
+  if (!again) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, { capture: true });
 function replyDismiss(job, reply = job && job.possible_reply, cls = "btn small") {
   if (!job || !reply) return null;
-  return replyPresses(job, reply).map((press) => replyGuard(stageAct(job, press.label, press.body, { cls, title: press.title, done: press.done, undo: press.undo })));
+  return replyPresses(job, reply).map((press) => replyGuard(stageAct(job, press.label, press.body, { cls, title: press.title, done: press.done, undo: press.undo,
+    focus: (at) => replyNext(at, press.body.jobs || [job.id]) }), job.id));
+}
+
+// Waiting to hear moves each job an email was dismissed for out of its group, so focus goes on to the Dismiss of the next
+// that still has mail, or back to the one before, unless you've gone somewhere yourself. A job with another message keeps it.
+function replyNext(at, settled) {
+  if (stageAt !== "waiting" || $("view-stage").hidden) return "";
+  const dismisses = () => [...$("stage-page").querySelectorAll("button")].filter((button) => button.dismisses && focusShown(button));
+  const left = dismisses().filter((button) => !settled.includes(button.dismisses));
+  const next = left.find((button) => at.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) || left[left.length - 1];
+  let gone = false;
+  const go = () => { gone = true; };
+  ["keydown", "pointerdown"].forEach((kind) => document.addEventListener(kind, go, { capture: true, once: true }));
+  return () => {
+    ["keydown", "pointerdown"].forEach((kind) => document.removeEventListener(kind, go, { capture: true }));
+    const on = (id) => dismisses().find((button) => button.dismisses === id);
+    const target = on(at.dismisses) || (next && on(next.dismisses));
+    if (gone || stageAt !== "waiting" || !target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+  };
 }
 
 // The Dismiss of an email's item on To do, for every job it names.
@@ -5183,21 +5218,21 @@ function replyStrip(job) {
   return h("div", { class: "callout reply-strip", "data-job": String(job.id) },
     h("strong", {}, REPLY_LOOKS[reply.kind] ? `Possible reply: ${REPLY_LOOKS[reply.kind]}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
-    h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, `One of ${reply.count} messages: Dismiss shows the next.`) : null),
+    h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, REPLY_MORE(reply)) : null),
     reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
 
 function replyBlock(job) {
   const reply = replyShown(job);
   if (!reply) return null;
-  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
+  const more = reply.count > 1 ? ` ${REPLY_MORE(reply)}` : "";
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
     onclick: () => {
       const body = { action: "heard_back", kind, ...more };
       const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
       const what = kind === "reply" ? "reply" : "rejection";
-      tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(reply)}`, undo) });
+      tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(job, body)}`, undo) });
     } }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
   // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
@@ -5209,11 +5244,16 @@ function replyBlock(job) {
       ghosted ? log("Log the reply", "reply", {}, "btn") : null]
     : either ? [log("Log the reply", "reply"), log("Log the rejection", "rejected", {}, "btn")]
       : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
+  const gone = replyOpened && replyOpened.id === job.id && reply.waiting && !reply.waiting.some((one) => one.detail === replyOpened.line);
   return h("div", { class: "callout" },
+    gone ? h("p", { class: "muted" }, "The email you opened was settled already. This is another one.") : null,
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
     h("div", { class: "row reply-actions" }, quick, replyPresses(job, reply).map((press) => replyGuard(h("button", { class: "btn", type: "button", title: press.title,
-      onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => toast(press.done(answer), press.undo(answer)) }) }, press.label)))),
+      onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => {
+        replyOpened = null;
+        toast(press.done(answer), press.undo(answer));
+      } }) }, press.label), job.id))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);

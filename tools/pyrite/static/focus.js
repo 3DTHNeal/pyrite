@@ -44,7 +44,9 @@ const focusVerb = (name) => name.split(" ")[0];
 // The job a row, a card or a To do item is about, as app.js's orderKey() and the pages' data- attributes give it.
 function focusJob(row) {
   if (!row) return null;
-  return row.dataset.id || row.dataset.job || (row.dataset.key || "").split("|")[1] || null;
+  const key = row.dataset.key || "";
+  // One that may be about several jobs, or one of several emails on a job, is known by its email.
+  return row.dataset.id || row.dataset.job || (key.startsWith("Possible reply|") ? key : key.split("|")[1]) || null;
 }
 
 const focusRowKey = (row) => ["id", "job", "key", "round"].filter((name) => name in row.dataset)
@@ -99,7 +101,7 @@ function focusAgain(place) {
 // A job's card, row or item on the page on show.
 function focusJobOn(scope, job) {
   if (!scope || !job) return null;
-  const of = (row) => (row.matches(FOCUS_ON) ? row : row.querySelector(".order, .linkish, .stage-open, button, a[href]"));
+  const of = (row) => (row.matches(FOCUS_ON) ? row : row.querySelector("button.order, .linkish, .stage-open, button, a[href]"));
   return [...scope.querySelectorAll(FOCUS_ROW)].filter((row) => focusJob(row) === job).map(of).find(focusShown) || null;
 }
 

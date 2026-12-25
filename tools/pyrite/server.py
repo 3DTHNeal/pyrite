@@ -522,11 +522,10 @@ def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
         jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
         one = jobs[0] if len(jobs) == 1 else None
-        companies_ = {job["company"].strip().lower() for job in jobs}
-        about = f"may be about {len(jobs)} jobs"
+        at = list({job["company"].strip().lower(): job["company"] for job in jobs}.values())
+        who = f"{', '.join(at[:-1])} or {at[-1]}" if 1 < len(at) < 4 else at[0] if len(at) == 1 else f"{len(at)} employers"
         orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": one["id"] if one else None, "drawer": "overview",
-                       "text": f"{one['company']}: {one['title']}" if one else
-                       f"{jobs[0]['company']}: {about}" if len(companies_) == 1 else about.capitalize(),
+                       "text": f"{one['company']}: {one['title']}" if one else f"{who}: may be about {len(jobs)} jobs",
                        "detail": _joined(looks and f"{looks}.", mail_["detail"]), "reply": mail_["detail"], "jobs": jobs,
                        "reply_kind": mail_["kind"], "mail_text": mail_["excerpt"]})
     return orders
@@ -799,7 +798,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
-    "Possible reply": "Mail that may answer an application of yours, each email once. Open its job to log what it says, or Dismiss it.",
+    "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
     "Act now": "Interviews today, and interviews and offers with a next step that's due.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
