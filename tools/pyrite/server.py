@@ -3045,8 +3045,8 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
     action = body.get("action")
     if action == "settings":
         if body.get("by_itself") is True and tidy.settings(load_config())["by_itself"] is None:
-            raise ValueError("Look over the first list of drafts to go and press Tidy now first. Nothing was saved.")
-        # Without by_itself, the first list of drafts to go still waits for a yes, and only the days are set.
+            raise ValueError("Look over the first list and press Tidy now first. Nothing was saved.")
+        # Without by_itself, the first list still waits for a yes, and only the days are set.
         said = {} if body.get("by_itself") is None else {tidy.BY_ITSELF: body["by_itself"]}
         options.save({"version": body.get("version"), "values": {**said, tidy.AFTER_DAYS: body.get("days")}},
                      where="under Workspace and backup")
@@ -3056,11 +3056,7 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
             tidy.keep(conn, _job_number(body.get("id")))
             return _tidy_page()
         if action == "let_go":
-            ids = body.get("ids")
-            if not isinstance(ids, list) or not ids:
-                raise ValueError("Say which drafts can go.")
-            for job_id in [_job_number(each) for each in ids]:
-                tidy.let_go(conn, job_id)
+            tidy.let_go(conn, _job_number(body.get("id")))  # One at a time, since each may hold words of yours.
             return _tidy_page()
         if action == "delete":  # One, and nothing else is moved.
             done = tidy.run(conn, load_config(), delete=[_job_number(body.get("id"))], move=False)
@@ -3075,6 +3071,8 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
             if why:
                 raise ValueError(why)
             options.save({"version": body.get("version"), "values": {tidy.BY_ITSELF: by_itself}}, where="under Workspace and backup")
+        if body.get("agreed") is True and not tidy.busy(conn):
+            tidy.agree(conn)
         done = tidy.run(conn, load_config(), delete=ids)
     return _tidy_page(done)
 

@@ -5,9 +5,9 @@ draft for a job you passed on or whose posting closed, never sent, to applicatio
 `delete_after_days`, so Undo pass, Reopen or a posting that comes back still has its draft, and then it's deleted. The
 job itself always stays, with its timeline, so the pass still counts and the posting never comes back as new.
 
-`look()` says what there is to do and `run()` does it. Each board check ends with one, unless you turn that off. Until
-you've said yes to the first list of drafts to go, by pressing Tidy now, it archives what you sent and sorts the drafts
-you're still working on, and nothing is put in to-delete or deleted.
+`look()` says what there is to do and `run()` does it. Nothing happens by itself until you've looked over the first list
+and pressed Tidy now with Tidy by itself ticked, and each board check and Claude run ends with one from then on. No draft
+is put in to-delete by itself until a list you pressed it under had drafts to go (`agree`).
 
 What's deleted is only what Pyrite is known to have made, for an application that never went anywhere. Anything that was
 ever marked sent, has a reply, an interview or a person on it, or holds a file or a word that may be yours is archived
@@ -17,6 +17,7 @@ Safe to stop anywhere. A folder is renamed first and the database told next, in 
 folder whose move wasn't recorded by its name, which no two folders share. One being deleted is renamed out of sight
 first, so a stop leaves it either whole, and it goes back, or on record as deleted, and the rest of it goes the next time.
 """
+import errno
 import json
 import os
 import re
@@ -38,10 +39,12 @@ BY_ITSELF, AFTER_DAYS = "tidy.by_itself", "tidy.delete_after_days"
 PUT_THERE, DELETED, KEPT, LET_GO = "draft_to_delete", tracking.DRAFT_DELETED, "draft_kept", "draft_let_go"
 EVENTS = (PUT_THERE, DELETED, KEPT, LET_GO)
 MOVING = Path("data") / "moving-draft.json"  # The last folder that got a new name as it moved, for heal().
+AGREED = "tidy_agreed"  # In meta, so an older database put back only asks again.
 GOING = ".going-"  # Before a folder's name in to-delete once its deletion has begun.
 OVER = ("passed", "closed")
 IN_USE = "Something in it is open in another program. Close that, then tidy again."
 NOT_WHOLE = "Something in it changed as it was moved, such as a link to a file elsewhere, so it was put back."
+FULL = "The disk is full. Make some room, then tidy again."
 BUSY = "The database was busy, so it's left for the next time."
 RUNNING = "Pyrite is working on it now, so it's left for the next time."
 
@@ -56,8 +59,8 @@ AFTER_SENT = tuple(status for status in store.STATUSES if status not in (*tracki
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:
-    """How it's tidied by itself: `by_itself` is None until you've said, by the first tidy from the page or its switch.
-    Until then nothing is set aside or deleted by itself."""
+    """How it's tidied by itself: `by_itself` is None until you've said, by the first tidy from the page. Nothing moves by
+    itself until then."""
     table = cfg.get("tidy")
     table = table if isinstance(table, dict) else {}
     days = table.get("delete_after_days", DAYS)
@@ -217,6 +220,16 @@ def _still_asked(conn, job, today: date) -> bool:
         "SELECT closed_at, last_seen, gone_by FROM listings WHERE job_id = ?", (job["id"],)) if row["gone_by"] in discover.GONE_BY)
 
 
+def agreed(conn) -> bool:
+    """Whether you've said yes to a list with drafts to go, so later ones may go by themselves."""
+    return bool(store.get_meta(conn, AGREED))
+
+
+def agree(conn) -> None:
+    store.set_meta(conn, AGREED, store.now())
+    conn.commit()
+
+
 def _claimed(conn) -> Counter[str]:
     """How many jobs have each folder, however their rows spell it."""
     return Counter(_path(job).lower() for job in conn.execute("SELECT app_folder FROM jobs WHERE app_folder != ''"))
@@ -235,7 +248,8 @@ def look(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     ones that stay where they are, with "why"."""
     today, days = today or date.today(), settings(cfg)["days"]
     named, claimed = _your_files(), _claimed(conn)
-    found: dict[str, Any] = {"moves": [], "delete": [], "waiting": [], "kept": [], "left": [], "busy": busy(conn), **settings(cfg)}
+    found: dict[str, Any] = {"moves": [], "delete": [], "waiting": [], "kept": [], "left": [], "busy": busy(conn), "agreed": agreed(conn),
+                             **settings(cfg)}
     for job in conn.execute("SELECT * FROM jobs WHERE app_folder != '' ORDER BY company, title, id").fetchall():
         rel = _path(job)
         at, folder = places.where(rel), store.ROOT / rel
@@ -257,7 +271,7 @@ def look(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
             on = _on(conn, job, days, today)
             asked = _still_asked(conn, job, today)
             due = on is not None and on <= today and not asked
-            row["why"] = "Pyrite still checks whether its posting is back." if asked else ""
+            row["why"] = "Pyrite still checks whether its posting is back." if asked and on is not None and on <= today else ""
             found["delete" if due else "waiting"].append({**row, "on": (on or today + timedelta(days=days)).isoformat(), "since": on is not None})
     return found
 
@@ -413,6 +427,15 @@ def heal(conn) -> int:
     return len(moved)
 
 
+def _trouble(err: OSError | sqlite3.OperationalError) -> str:
+    """Why a folder was left where it was, in words."""
+    if isinstance(err, NotWhole):
+        return NOT_WHOLE
+    if getattr(err, "errno", None) == errno.ENOSPC or getattr(err, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+        return FULL
+    return IN_USE if isinstance(err, OSError) else BUSY
+
+
 def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] | None = None, move: bool = True,
         aside: bool = True) -> dict[str, Any]:
     """Do what look() says, a folder at a time. `delete` names the drafts in to-delete to delete, waited or not, as the
@@ -457,7 +480,7 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
             done["skipped"].append({**row, "why": RUNNING})
         except (OSError, sqlite3.OperationalError) as err:
             conn.rollback()
-            done["skipped"].append({**row, "why": NOT_WHOLE if isinstance(err, NotWhole) else IN_USE if isinstance(err, OSError) else BUSY})
+            done["skipped"].append({**row, "why": _trouble(err)})
         else:
             done["moved" if to else "deleted"].append(row)
     return done
@@ -500,11 +523,10 @@ def said(done: dict[str, Any]) -> str:
     text = f"Tidied applications: {', '.join(parts)}." if parts else ""
     if done["deleted"]:
         text += f" Deleted: {claude_code.some([row['title'] + ' at ' + row['company'] for row in done['deleted']], NAMED)}."
-    changed = sum(row["why"] == NOT_WHOLE for row in done["skipped"])
-    if len(done["skipped"]) > changed:
-        text += f" {util.plural(len(done['skipped']) - changed, 'folder')} left for the next time, being in use."
-    if changed:
-        text += f" {util.plural(changed, 'folder')} put back where found, since something inside changed as it moved."
+    left = Counter({NOT_WHOLE: "since something inside changed as it moved", FULL: "since the disk is full"}.get(row["why"], "being in use")
+                   for row in done["skipped"])
+    for why, count in left.items():
+        text += f" {util.plural(count, 'folder')} left for the next time, {why}."
     return text.strip()
 
 
@@ -535,13 +557,15 @@ def after_check(conn) -> str:
         by_itself = settings(cfg)["by_itself"]
         if by_itself is False or store.IS_EXAMPLE or busy(conn):
             return ""
-        if by_itself is None:  # You haven't seen what would be deleted yet.
-            text, found = said(run(conn, cfg, delete=[], aside=False)), look(conn, cfg)
-            count = len(found["delete"]) + sum(row["to"] == places.LEAVING for row in found["moves"])
-            ask = (f"{util.plural(count, 'draft')} for jobs that are over can be cleared away. Look over the list in Profile, under "
-                   "Workspace and backup, and press Tidy now.") if count else ""
-            return f"{text} {ask}".strip()
-        return said(run(conn, cfg))
+        if by_itself and agreed(conn):
+            return said(run(conn, cfg))
+        text = said(run(conn, cfg, delete=[], aside=False)) if by_itself else ""
+        found = look(conn, cfg)
+        going = len(found["delete"]) + sum(row["to"] == places.LEAVING for row in found["moves"])
+        waits = (f"{util.plural(going, 'draft')} for jobs that are over can be cleared away" if by_itself and going else
+                 f"{util.plural(len(found['moves']) + len(found['delete']), 'application folder')} can be tidied"
+                 if not by_itself and (found["moves"] or found["delete"]) else "")
+        return f"{text} {waits}. Look over the list in Profile, under Workspace and backup, and press Tidy now.".strip() if waits else text
     except Exception as err:
         conn.rollback()
         return f"The applications folder couldn't be tidied: {err}"

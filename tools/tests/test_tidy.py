@@ -1,10 +1,14 @@
 """Tidying the applications folder: what's ready to send stays in it, what you sent goes to an archive, and a draft for a
 job that's over and was never sent waits in to-delete, where it can still come back, and then goes for good."""
 import contextlib
+import errno
 import io
 import json
 import os
 import shutil
+import sqlite3
+import sys
+import tempfile
 import unittest.mock as mock
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -770,6 +774,228 @@ class Stopped(Tidying):
                 self.assertNotEqual(places.free_name(store.ROOT, name), name)  # Another job's folder is never taken for it.
 
 
+class CutOff(Tidying):
+    """The power goes at any line of a move or a deletion: what's on the disk and saved in the database just then is
+    enough to put everything right."""
+
+    STEPS = (tidy._move, tidy._delete, tidy._record_move, tidy._record_deleted, tidy._said_there, tidy._remove, tidy._put_back, tidy._as_it_is,
+             gaps.keep_notes, places.add_deleted)
+
+    def cut_at_every_line(self, change):
+        """The workspace and the saved database as they stand before each line of STEPS that `change` runs, and the line."""
+        kept, codes = [], {step.__code__ for step in self.STEPS}
+        path = self.conn.execute("PRAGMA database_list").fetchone()["file"]
+        held = Path(tempfile.mkdtemp(dir=self.tmp.name))
+
+        def line(frame, event, _arg):
+            if event == "line":
+                at = held / str(len(kept))
+                shutil.copytree(APPS, at / "applications", symlinks=True)
+                shutil.copytree(store.ROOT / "data", at / "data", ignore=shutil.ignore_patterns("*.db*")) if (store.ROOT / "data").is_dir() else None
+                with contextlib.closing(sqlite3.connect(path)) as saved, contextlib.closing(sqlite3.connect(at / "saved.db")) as copy:
+                    saved.backup(copy)
+                kept.append((at, f"{frame.f_code.co_name}:{frame.f_lineno - frame.f_code.co_firstlineno}"))
+            return line
+        was = sys.gettrace()
+        sys.settrace(lambda frame, event, arg: line if frame.f_code in codes else None)
+        try:
+            change()
+        finally:
+            sys.settrace(was)
+        self.assertGreater(len(kept), 8)
+        return kept
+
+    def as_it_was(self, at):
+        """Put the workspace and the database back as they were cut off, and start again."""
+        shutil.rmtree(APPS)
+        shutil.copytree(at / "applications", APPS, symlinks=True)
+        for name in ("gap-notes", "deleted-drafts.txt", "moving-draft.json"):
+            now, then = store.ROOT / "data" / name, at / "data" / name
+            shutil.rmtree(now) if now.is_dir() else now.unlink(missing_ok=True)
+            if then.is_dir():
+                shutil.copytree(then, now)
+            elif then.exists():
+                shutil.copy2(then, now)
+        self.conn.commit()
+        with contextlib.closing(sqlite3.connect(at / "saved.db")) as saved:
+            saved.backup(self.conn)
+        self.conn.execute("DELETE FROM meta WHERE key LIKE 'draft_hold:%'")  # Its process has ended.
+        self.conn.commit()
+
+    def copies(self, name):
+        return [path for path in APPS.rglob(f"*{name}*") if path.is_dir()]
+
+    def test_a_move(self):
+        for taken in (False, True):  # A name that's taken there takes a few more steps.
+            job = self.job(f"Sent {taken}", "applied", applied_at=store.now(), files={"sent/resume.md": "# Me\n"})
+            name = self.at(job).rpartition("/")[2]
+            if taken:
+                (store.ROOT / places.ARCHIVE / name).mkdir(parents=True)
+            was = tidy._as_it_is(store.ROOT / self.at(job))
+            for at, step in self.cut_at_every_line(self.tidy):
+                with self.subTest(step, taken=taken):
+                    self.as_it_was(at)
+                    self.assertEqual([tidy._as_it_is(path) for path in self.copies(name) if any(path.iterdir())], [was])  # One whole copy, there and then.
+                    tidy.heal(self.conn)
+                    self.assertEqual(tidy._as_it_is(store.ROOT / self.at(job)), was)
+                    self.tidy()
+                    self.assertEqual((self.place(job), tidy._as_it_is(store.ROOT / self.at(job))), (places.ARCHIVE, was))
+
+    def test_a_deletion(self):
+        job = self.job("Passed", "passed")
+        self.tidy()
+        was, name = tidy._as_it_is(store.ROOT / self.at(job)), self.at(job).rpartition("/")[2]
+        before = [(group["id"], group["count"]) for group in gaps.view(self.conn)["groups"]]
+        ends = set()
+        for at, step in self.cut_at_every_line(lambda: self.delete_now(job)):
+            with self.subTest(step):
+                self.as_it_was(at)
+                tidy.heal(self.conn)
+                self.assertEqual([(group["id"], group["count"]) for group in gaps.view(self.conn)["groups"]], before)
+                self.assertEqual(self.row(job)["title"], "Passed")
+                ends.add(bool(self.at(job)))
+                if self.at(job):  # It's all here, or it's all gone and the row says so.
+                    self.assertEqual(tidy._as_it_is(store.ROOT / self.at(job)), was)
+                    self.assertEqual(places.deleted(store.ROOT), set())
+                else:
+                    self.assertEqual(self.copies(name), [])
+                    self.assertTrue(self.conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job, tidy.DELETED)).fetchone())
+        self.assertEqual(ends, {True, False})
+
+    def test_an_older_database_put_back_after_a_move_and_after_a_deletion(self):
+        moved, gone = self.job("Sent", "applied", applied_at=store.now()), self.job("Passed", "passed")
+        older = Path(self.tmp.name) / "older.db"
+        with contextlib.closing(sqlite3.connect(older)) as copy:
+            self.conn.backup(copy)
+        self.tidy()
+        self.delete_now(gone)
+        with contextlib.closing(sqlite3.connect(older)) as copy:
+            copy.backup(self.conn)
+        self.assertEqual(self.at(gone), "applications/2026-11-acme-passed")
+        tidy.heal(self.conn)
+        self.assertEqual((self.place(moved), self.at(gone), self.row(gone)["status"]), (places.ARCHIVE, "", "passed"))
+
+
+class InTheWay(Tidying):
+    """What the disk, another program or a path can put in the way. Each leaves the folder whole, and says why."""
+
+    def left_whole(self, job, why, do):
+        folder = store.ROOT / self.at(job)
+        was, rel = tidy._as_it_is(folder), self.at(job)
+        done = do()
+        self.conn.rollback()
+        self.assertEqual([(row["id"], row["why"]) for row in done["skipped"]], [(job, why)])
+        self.assertEqual((self.at(job), tidy._as_it_is(folder)), (rel, was))
+        self.assertEqual((places.deleted(store.ROOT), places.kept_gaps(store.ROOT)), (set(), []))
+
+    def test_a_full_disk(self):
+        def full(*_args, **_kw):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def full_database(*_args, **_kw):
+            err = sqlite3.OperationalError("database or disk is full")
+            err.sqlite_errorcode = sqlite3.SQLITE_FULL
+            raise err
+        for number, (target, name, raises) in enumerate(((tidy.os, "rename", full), (tidy, "_record_move", full_database), (tidy, "_said_there", full_database))):
+            job = self.job(f"Moving {number}", "passed")
+            with self.subTest(name), mock.patch.object(target, name, side_effect=raises):
+                self.left_whole(job, tidy.FULL, self.tidy)
+            self.tidy()
+        for number, (target, name, raises) in enumerate(((tidy.gaps, "keep_notes", full), (tidy.places, "add_deleted", full), (tidy.os, "rename", full),
+                                                         (tidy, "_record_deleted", full_database))):
+            job = self.job(f"Going {number}", "passed")
+            self.tidy()
+            with self.subTest(name), mock.patch.object(target, name, side_effect=raises):
+                self.left_whole(job, tidy.FULL, lambda job=job: self.delete_now(job))
+        self.assertIn("since the disk is full", tidy.said({"moved": [], "deleted": [], "skipped": [{"why": tidy.FULL}]}))
+
+    def test_a_file_open_in_another_program(self):
+        """Windows won't move a folder with a file open in it, and any other computer will."""
+        moving = self.job("Moving", "passed")
+        with (store.ROOT / self.at(moving) / "resume.md").open(encoding="utf-8"):
+            if os.name == "nt":
+                self.left_whole(moving, tidy.IN_USE, self.tidy)
+            else:
+                self.tidy()
+                self.assertEqual(self.place(moving), places.LEAVING)
+        self.tidy()
+        with (store.ROOT / self.at(moving) / "resume.md").open(encoding="utf-8"):
+            if os.name == "nt":
+                self.left_whole(moving, tidy.IN_USE, lambda: self.delete_now(moving))
+        self.delete_now(moving)
+        self.assertEqual(self.at(moving), "")
+
+    def test_a_name_taken_as_it_moves(self):
+        job = self.job("Passed", "passed")
+        other = store.ROOT / places.LEAVING / self.at(job).rpartition("/")[2]
+        other.mkdir(parents=True)
+        (other / "yours.txt").write_text("yours", encoding="utf-8")
+        with mock.patch.object(tidy.places, "free_name", side_effect=lambda root, name, others=(): name):  # Free as it looked, and taken since.
+            self.left_whole(job, tidy.IN_USE, self.tidy)
+        self.assertEqual((other / "yours.txt").read_text(encoding="utf-8"), "yours")
+
+    def test_a_folder_outside_applications_is_never_touched(self):
+        outside = store.ROOT / "elsewhere" / "mine"
+        outside.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, outside.parent)
+        (outside / "resume.md").write_text("mine", encoding="utf-8")
+        for rel in ("elsewhere/mine", "applications/../elsewhere/mine", "applications/archive/../../elsewhere/mine", str(outside), "../mine", "applications/..",
+                    "applications/archive", "applications", "applications/to-delete/.."):
+            with self.subTest(rel):
+                job = self.job(f"Out {self.count}", "passed")
+                shutil.rmtree(store.ROOT / self.at(job))
+                self.conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (rel, job))
+                self.conn.commit()
+                tidy.heal(self.conn)
+                self.tidy()
+                done = self.tidy(self.later(90), delete=[job], move=False)
+                self.assertEqual((done["moved"], done["deleted"], self.at(job)), ([], [], rel))
+                self.assertTrue((outside / "resume.md").is_file())
+
+    def link(self, at, to):
+        try:
+            at.symlink_to(to, target_is_directory=to.is_dir())
+        except OSError:
+            self.skipTest("Making links needs a permission this account hasn't got.")
+
+    def test_a_link_is_never_followed(self):
+        outside = store.ROOT / "elsewhere" / "mine"
+        outside.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, outside.parent)
+        (outside / "resume.md").write_text("mine", encoding="utf-8")
+        linked, holds = self.job("Linked", "passed"), self.job("Holds", "passed")
+        folder = store.ROOT / self.at(linked)
+        shutil.rmtree(folder)
+        self.link(folder, outside)  # The folder itself is a link.
+        self.link(store.ROOT / self.at(holds) / "pictures", outside)  # And one with a link in it, which is yours, so it's kept.
+        self.tidy()
+        self.assertEqual((self.at(linked), self.place(holds)), ("applications/2026-11-acme-linked", places.ARCHIVE))
+        tidy.let_go(self.conn, holds)
+        self.tidy()
+        self.assertEqual(names(self.delete_now(holds)["deleted"]), ["Holds"])
+        self.assertEqual((outside / "resume.md").read_text(encoding="utf-8"), "mine")
+
+    def test_what_changed_since_the_list_was_drawn_is_not_deleted(self):
+        def edited(job):
+            (store.ROOT / self.at(job) / "resume.md").write_text("mine now", encoding="utf-8")
+
+        def reopened(job):
+            server.apply_action(self.conn, job, {"action": "reopen"}, CFG)
+
+        def sent(job):
+            store.set_status(self.conn, job, "applied")
+            self.conn.commit()
+        for change in (edited, reopened, sent):
+            for day, move in ((self.later(90), True), (None, False)):  # Tidy now, and Delete now.
+                with self.subTest(change.__name__, move=move):
+                    job = self.job(f"{change.__name__} {move}", "passed")
+                    self.tidy()
+                    self.assertIn(job, [row["id"] for row in self.look(self.later(90))["delete"]])
+                    change(job)
+                    self.assertEqual(self.tidy(day, delete=[job], move=move)["deleted"], [])
+                    self.assertTrue((store.ROOT / self.at(job) / "resume.md").is_file())
+
+
 class EveryReader(Tidying):
     """Whatever finds a folder without asking the database finds it in every place."""
 
@@ -819,7 +1045,6 @@ class EveryReader(Tidying):
         self.conn.commit()
         database = store.ROOT.parent / "older.db"
         self.addCleanup(database.unlink, missing_ok=True)
-        import sqlite3
         copy = sqlite3.connect(database)
         self.conn.backup(copy)
         copy.close()
@@ -827,8 +1052,14 @@ class EveryReader(Tidying):
         self.assertEqual(list(secondcopy._sent_files(database, store.ROOT)), [f"{self.at(job)}/sent/resume.md"])
 
     def test_a_lost_database_is_told_by_what_was_sent_in_the_archive(self):
-        self.job("Sent", "applied", at=places.ARCHIVE, files={"sent/resume.md": "# Me\n"})
-        self.assertTrue([folder for folder in places.folders(store.ROOT) if (folder / store.SENT_FOLDER).is_dir()])
+        job = self.job("Sent", "applied", files={"sent/resume.md": "# Me\n"}, applied_at=store.now())
+        self.tidy()
+        self.assertEqual(self.place(job), places.ARCHIVE)
+        from pyrite import backup
+        with mock.patch.object(backup, "copies", return_value=[]), mock.patch.object(secondcopy, "has_one", return_value=False):
+            self.assertIn("is missing", store.lost(store.ROOT / "data" / "pyrite.db"))
+            shutil.rmtree(store.ROOT / places.ARCHIVE)
+            self.assertEqual(store.lost(store.ROOT / "data" / "pyrite.db"), "")
 
     def test_the_fill_sheets_paths_follow_the_folder(self):
         job = self.job("Blocked", "needs_fix")
@@ -845,18 +1076,30 @@ class ByItself(Tidying):
         with mock.patch.object(store, "load_config", return_value=cfg):
             return tidy.after_check(self.conn)
 
-    def test_until_your_first_yes_a_check_archives_what_you_sent_and_deletes_nothing(self):
-        passed, sent, gone = self.job("Passed", "passed"), self.job("Sent", "applied", applied_at=store.now()), self.job("Waited", "passed")
-        tidy._move(self.conn, self.row(gone), self.at(gone), places.LEAVING)
-        self.conn.execute("UPDATE events SET ts = '2026-01-01T12:00:00+00:00' WHERE job_id = ?", (gone,))
-        self.conn.execute("UPDATE jobs SET status_changed_at = '2026-01-01T12:00:00+00:00' WHERE id = ?", (gone,))
+    def waited(self, title):
+        """A draft in to-delete whose wait was over long ago."""
+        job = self.job(title, "passed")
+        tidy._move(self.conn, self.row(job), self.at(job), places.LEAVING)
+        self.conn.execute("UPDATE events SET ts = '2026-01-01T12:00:00+00:00' WHERE job_id = ?", (job,))
+        self.conn.execute("UPDATE jobs SET status_changed_at = '2026-01-01T12:00:00+00:00' WHERE id = ?", (job,))
         self.conn.commit()
-        said = self.after(CFG)
+        return job
+
+    def test_nothing_moves_by_itself_before_your_first_yes(self):
+        jobs = [self.job("Passed", "passed"), self.job("Sent", "applied", applied_at=store.now()), self.job("Blocked", "needs_fix"), self.waited("Waited")]
+        was = [self.at(job) for job in jobs]
+        self.assertEqual(self.after(CFG), "4 application folders can be tidied. Look over the list in Profile, under Workspace and backup, and press Tidy now.")
+        self.assertEqual([self.at(job) for job in jobs], was)
+
+    def test_the_first_drafts_to_go_wait_for_a_list_that_shows_them(self):
+        on = {**CFG, "tidy": {"by_itself": True}}
+        passed, sent, gone = self.job("Passed", "passed"), self.job("Sent", "applied", applied_at=store.now()), self.waited("Waited")
+        said = self.after(on)
         self.assertEqual([self.place(job) for job in (passed, sent, gone)], [places.READY, places.ARCHIVE, places.LEAVING])
-        self.assertIn("1 application archived", said)
-        self.assertIn("2 drafts for jobs that are over can be cleared away", said)
+        self.assertIn("1 application archived. 2 drafts for jobs that are over can be cleared away. Look over", said)
         self.assertNotIn("deleted", said)
-        said = self.after({**CFG, "tidy": {"by_itself": True}})
+        tidy.agree(self.conn)
+        said = self.after(on)
         self.assertEqual((self.place(passed), self.at(gone)), (places.LEAVING, ""))
         self.assertIn("1 draft deleted. Deleted: Waited at Acme.", said)
 
@@ -876,6 +1119,7 @@ class ByItself(Tidying):
 
     def test_a_run_goes_by_the_settings_as_they_are_when_it_ends(self):
         job = self.job("Passed", "passed")
+        tidy.agree(self.conn)
         on, off = ({**CFG, "tidy": {"by_itself": value}} for value in (True, False))
         for began, ended, place, says in ((on, off, places.READY, False), (off, on, places.LEAVING, True)):
             with (self.subTest(place), mock.patch.object(store, "load_config", return_value=ended), mock.patch("pyrite.recheck.run", return_value="Checked."),
@@ -933,6 +1177,8 @@ class AskedFor(Tidying):
                     save.assert_not_called()
                     self.ask(action="tidy", delete=[], version="v", by_itself=ticked)
                     self.assertEqual(save.call_args.args[0], {"version": "v", "values": {tidy.BY_ITSELF: ticked}})
+        self.assertFalse(tidy.agreed(self.conn))  # Neither said there were drafts to go in the list.
+        self.assertTrue(self.ask(action="tidy", delete=[], agreed=True)["agreed"])
         with mock.patch.object(server.options, "save") as save:
             self.ask(action="settings", version="v", by_itself=None, days=30)
             self.assertEqual(save.call_args.args[0]["values"], {tidy.AFTER_DAYS: 30})
@@ -957,7 +1203,7 @@ class AskedFor(Tidying):
         self.tidy()
         for body in ({}, {"action": "tidy"}, {"action": "tidy", "delete": "all"}, {"action": "tidy", "delete": [str(job)]},
                      {"action": "delete"}, {"action": "delete", "id": True}, {"action": "keep", "id": None}, {"action": "let_go"},
-                     {"action": "let_go", "ids": []}, {"action": "let_go", "ids": [str(job)]}):
+                     {"action": "let_go", "id": str(job)}, {"action": "let_go", "ids": [job]}, {"action": "let_go", "id": [job]}):
             with self.subTest(str(body)), self.assertRaises(ValueError):
                 self.ask(**body)
         self.assertEqual(self.place(job), places.LEAVING)
