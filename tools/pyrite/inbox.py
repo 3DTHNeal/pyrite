@@ -16,6 +16,7 @@ import email.policy
 import getpass
 import hashlib
 import imaplib
+import io
 import json
 import os
 import re
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import hosts, interviews, mailtext
+from . import hosts, interviews, mailtext, net
 from .hosts import within as _within
 from .outcomes import company_key
 from .sources import strip_invisible
@@ -65,7 +66,8 @@ FOLDER_META = "inbox_folders"
 # What the last good check read: the receipts among it, which aren't on any timeline and so would be read again at
 # every check, and where it stopped (`Place`).
 READ_META = "inbox_read"
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 60  # For each read.
+WITHIN_SECONDS = 600  # For one look at the mailbox in all, however steadily its server sends (#820).
 DEFAULT_LOOKBACK_DAYS = 14
 BATCH_SIZE = 200
 # Messages whose headers are read in each folder a check reads. With more, half of these go to the newest and half to
@@ -255,9 +257,37 @@ def load_credentials(path: Path) -> Credentials:
     return Credentials(user, password, host, port, values.get("IMAP_FOLDER", ""))
 
 
+class Mailbox(imaplib.IMAP4_SSL):
+    """A mail server's connection that raises net.TooSlow once `ends` is past, so one that sends a byte now and then can't
+    hold a board check. IMAP4's `read` and `readline` are the two ways it reads, which its documentation says to override."""
+    LINE = 1_000_000  # As imaplib's own.
+
+    def __init__(self, *args, ends: float, **kwargs) -> None:
+        self._ends = ends
+        super().__init__(*args, **kwargs)
+
+    def open(self, host: str = "", port: int | None = 993, timeout: float | None = None) -> None:
+        super().open(host, port or 993, timeout)
+        self._paced = io.BufferedReader(net.Paced(self.sock.makefile("rb", buffering=0), self.sock, self._ends))
+
+    def read(self, size: int) -> bytes:
+        return self._paced.read(size)
+
+    def readline(self) -> bytes:
+        line = self._paced.readline(self.LINE + 1)
+        if len(line) > self.LINE:
+            raise self.error(f"got more than {self.LINE} bytes")
+        return line
+
+    def shutdown(self) -> None:
+        self._paced.close()
+        super().shutdown()
+
+
 def open_client(creds: Credentials):
     # imaplib doesn't verify certificates unless given a context, and this carries a password.
-    return imaplib.IMAP4_SSL(creds.host, creds.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    return Mailbox(creds.host, creds.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS,
+                   ends=net.ends_in(WITHIN_SECONDS))
 
 
 def _clean(text, limit: int) -> str:

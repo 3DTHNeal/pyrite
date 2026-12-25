@@ -306,6 +306,17 @@ def mend(conn, job_id: int) -> bool:
     return _left_in(conn, job_id) is None
 
 
+def mend_all(conn) -> None:
+    """mend() for every unsent draft, before a list says where each stands (#898): a run killed while it cleared warnings may
+    have left the draft that passed reading as blocked. It looks for one file for each, and one that can't be put back now,
+    or whose database is busy, waits for the next time."""
+    marks = ", ".join("?" * len(store.ACTIVE))
+    for job_id, folder in conn.execute(f"SELECT id, app_folder FROM jobs WHERE applied_at IS NULL AND app_folder != '' AND status IN ({marks})",
+                                       tuple(store.ACTIVE)).fetchall():
+        if (store.ROOT / folder / KEPT / RECORD).is_file():
+            mend(conn, job_id)
+
+
 def mend_generic(folder: Path, verdict: str) -> None:
     """mend() for a generic resume, which has no job: its run is told by its process."""
     record = _read(folder)
@@ -371,8 +382,12 @@ def _mend(conn, folder: Path, job_id: int | None, verdict: Callable[[], str], ke
         for name, data in copies.items():
             if data is not None:
                 _aside(folder, name, data)
+        it = "it" if len(differ) == 1 else "them"
         there = f" The earlier version is in {SET_ASIDE}/ in its folder." if copies else ""
-        _log(conn, job_id, [(kind, f"{' and '.join(differ)} changed after a run on this draft stopped, so your version stays.{there}")])
+        # Told by the clock, which goes on while the computer sleeps, so it can be the run's own after all (#898).
+        unsure = (f" If you didn't change {it}, the run did, as it can once the computer has slept, and may have left {it} half "
+                  "written.") if record["wrote"] is None else ""
+        _log(conn, job_id, [(kind, f"{' and '.join(differ)} changed after a run on this draft stopped, so your version stays.{unsure}{there}")])
         _settle(folder)
         return
     if not whole:

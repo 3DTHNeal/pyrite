@@ -531,10 +531,11 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
+def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled: bool = False) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
-    the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
-    shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
+    the daily run has, it first waits its turn behind a pan or the other writing run. One a timer starts, as `scheduled`
+    says of the board check and the daily run, is shown on the dashboard as failed when it can't start, with why, rather
+    than lost without a word (#289, #820)."""
     from . import tasks
 
     with stop_on_signals(), closing(_open_db()) as conn:
@@ -569,8 +570,9 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
         try:
             task_id = tasks.begin(conn, kind, args, here=True)
         except ValueError as err:
-            if wait:
-                tasks.record_refusal(conn, kind, str(err))
+            if scheduled:
+                with suppress(sqlite3.Error):
+                    tasks.record_refusal(conn, kind, str(err))
             sys.exit(str(err))
         except sqlite3.OperationalError as err:
             if not store.busy(err):
@@ -729,10 +731,25 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     return True
 
 
+@contextmanager
+def _tells(run: str) -> Iterator[None]:
+    """A scheduled run whose database can't be opened has nowhere to say so but a notification: nobody reads a timer's
+    output, and `cli.main` prints it there."""
+    try:
+        yield
+    except sqlite3.DatabaseError as err:
+        if (isinstance(err, store.Unusable) or store.damaged(err)) and not _on_terminal():
+            from . import health
+
+            health.cant_open(run)
+        raise
+
+
+@_tells("board check")
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
     if not _held(args, pan=True):
-        _run_task("sweep")
+        _run_task("sweep", scheduled=True)
 
 
 def cmd_run(args):
@@ -747,8 +764,9 @@ def cmd_run(args):
         with closing(_open_db()) as conn:
             print(spend.daily_said(conn, load_config()))
         return
-    if not _held(args, limits=True):
-        _run_task("claude", wait=True)
+    with _tells("daily run"):
+        if not _held(args, limits=True):
+            _run_task("claude", wait=True, scheduled=True)
 
 
 def cmd_generic(args):

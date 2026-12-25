@@ -23,7 +23,7 @@ from assay import seal
 
 from . import aiusage, checks, claude_code, confirm, factsdoc, findings, keepdraft, pipeline, runnotes, store
 from .claude_code import ClaudeFailed, find_claude
-from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
+from .daily import ATTEMPTS, LOOSENING, ProfileChanged
 
 FOLDER = "applications/generic"
 RECORD = "generic.json"
@@ -206,12 +206,7 @@ def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[
 
 def _ask(conn, cmd: list[str], text: str, deadline: float) -> str:
     seconds = min(claude_code.ASK_MINUTES * 60, deadline - time.monotonic())
-    try:
-        return claude_code.ask(conn, None, KIND, cmd, text, store.ROOT, seconds, claude_code.ASK_MINUTES)
-    except ClaudeFailed as err:
-        if "auth login" in str(err):
-            raise NotSignedIn(str(err)) from err
-        raise
+    return claude_code.ask(conn, None, KIND, cmd, text, store.ROOT, seconds, claude_code.ASK_MINUTES)
 
 
 def _text(data: bytes | None) -> str:

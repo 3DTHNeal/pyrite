@@ -298,7 +298,7 @@ class Boards:
 @contextlib.contextmanager
 def read_by(boards: Boards) -> Iterator[None]:
     """Have a board check read these boards, in the order search.toml lists them, whichever answers first."""
-    with (mock.patch.object(sources, "_request", boards.request), mock.patch.object(discover, "as_completed", list),
+    with (mock.patch.object(sources, "_request", boards.request), mock.patch.object(discover, "_as_read", lambda items, read, until: map(read, items)),
           mock.patch.object(sources, "html_to_text", cache(sources.html_to_text))):
         yield
 

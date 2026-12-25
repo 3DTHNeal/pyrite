@@ -347,7 +347,8 @@ def ask_web(conn, claude: str, kind: str, text: str, model: str, minutes: int) -
     cmd = command(claude, model)
     try:
         with tempfile.TemporaryDirectory(prefix="pyrite-web-") as nowhere:
-            out = claude_code.run_process(cmd, input=text, cwd=Path(nowhere), timeout=minutes * 60)
+            with claude_code.asking(kind):
+                out = claude_code.run_process(cmd, input=text, cwd=Path(nowhere), timeout=minutes * 60)
     except subprocess.TimeoutExpired as err:
         slow = f"Claude hadn't finished after {minutes} minutes."
         claude_code.record(conn, None, kind, claude_code.cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)

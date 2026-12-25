@@ -22,7 +22,7 @@ import tomllib
 import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,6 +59,7 @@ from . import (
     health,
     inbox,
     interviews,
+    inuse,
     keepdraft,
     launch,
     link,
@@ -1346,8 +1347,11 @@ class SharedState:
     def __init__(self, build: Callable[[], dict[str, Any]]) -> None:
         self._build = build
         self._lock = threading.Lock()
+        self._quiet = threading.Condition(self._lock)
         self._changes = 0  # Changes begun through the dashboard.
         self._changing = 0  # Changes still going.
+        self._settling = 0  # Those of them that wait in settle(), which wait for no other that does.
+        self._mine = threading.local()  # Whether this thread has a change going.
         self._going: _Build | None = None
 
     @contextmanager
@@ -1356,11 +1360,25 @@ class SharedState:
         with self._lock:
             self._changes += 1
             self._changing += 1
+        self._mine.going = True
         try:
             yield
         finally:
+            self._mine.going = False
             with self._lock:
                 self._changing -= 1
+                self._quiet.notify_all()
+
+    def settle(self, seconds: float) -> bool:
+        """Wait up to this long for every change but this thread's own to be over, and say whether they are."""
+        mine = int(getattr(self._mine, "going", False))
+        with self._lock:
+            self._settling += mine
+            self._quiet.notify_all()
+            try:
+                return self._quiet.wait_for(lambda: self._changing <= self._settling, seconds)
+            finally:
+                self._settling -= mine
 
     def get(self) -> dict[str, Any]:
         with self._lock:
@@ -1401,11 +1419,14 @@ class SharedState:
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
         cfg = load_config()
-        try:
-            recheck.by_itself(conn, cfg)
-        except Exception:  # The page never goes without its state for it: the drafts stay marked for Check all.
-            conn.rollback()
-            traceback.print_exc()
+        # What a killed run left of a draft is settled first, or To do would list it as it isn't. The page never goes without
+        # its state for either: a draft stays as it is until it's opened, or marked for Check all.
+        for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
+            try:
+                settles()
+            except Exception:
+                conn.rollback()
+                traceback.print_exc()
         return build_state(conn, cfg)
 
 
@@ -2211,7 +2232,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 # One that's only in the second folder, as after a lost disk, is brought here first.
                 secondcopy.fetch(store.ROOT, secondcopy.config(), body.get("name"))
-                done = backup.restore(store.ROOT, str(body.get("name") or ""))
+                with _nothing_going("nothing was put back. Try again"):
+                    done = backup.restore(store.ROOT, str(body.get("name") or ""))
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
             # Started again, so nothing the dashboard worked out from the database before stays on the page.
@@ -2384,13 +2406,11 @@ class Handler(BaseHTTPRequestHandler):
         if not updates_on(cfg):
             raise ValueError("check_updates = false under [dashboard], so Pyrite doesn't ask GitHub. Update with "
                              "`git pull` instead.")
-        running = _going()
-        if running:
-            raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
         done = _apply_update(switch=switch)
         restart = getattr(self.server, "restart_soon", None)
         self._json({**done, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
+            STATE.settle(SETTLE_SECONDS)  # For a save begun while the update went.
             restart()
 
     def _restart(self) -> None:
@@ -2401,8 +2421,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("The dashboard already runs the code in Pyrite's folder, so there's nothing to restart for.")
         if IS_EXAMPLE:
             raise ValueError(RESTART_DEMO)
-        with suppress(ValueError, sqlite3.Error), closing(connect(newer_ok=True)) as conn, tasks.recheck_aside(conn):
-            pass  # Its worker started on the older code, and the next goes on. A restart never waits for more than that.
+        with _nothing_going("a restart could cut it off. Restart"), _no_recheck():
+            pass
         restart = getattr(self.server, "restart_soon", None)
         self._json({**moved, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
@@ -2455,17 +2475,65 @@ def updates_on(cfg: dict[str, Any]) -> bool:
     return cfg.get("dashboard", {}).get("check_updates", True) is not False
 
 
+# How long an update, a restart or Put back waits for a save that's under way before it refuses (#794).
+SETTLE_SECONDS = 5.0
+UNDER_IT = "updating the code under it could break it. Update"
+
+
 def _going() -> str | None:
-    """The run going now, by its label, which an update waits for. Asked of a database newer than this code too, since
-    an update is what that needs."""
-    with closing(connect(newer_ok=True)) as conn:
-        return tasks.going(conn)
+    """What an update, a restart or Put back waits for, as inuse.going says it. Asked of a database newer than this code
+    too, since an update is what that needs. One that's lost or damaged has nothing going that could finish, and what asks
+    may be its way out."""
+    try:
+        with closing(connect(newer_ok=True)) as conn:
+            return inuse.going(conn)
+    except sqlite3.DatabaseError as err:
+        if isinstance(err, store.Unusable) or store.damaged(err):
+            return None
+        raise ValueError(_why_not_asked(err)) from err
+
+
+def _why_not_asked(err: sqlite3.Error) -> str:
+    return store.busy_said() if store.busy(err) else f"Pyrite couldn't tell whether anything is going: {err}. Try again."
+
+
+def _refuse_going(why: str) -> None:
+    busy = _going()
+    if busy:
+        raise ValueError(f"{busy}, and {why} once it's done.")
+
+
+@contextmanager
+def _nothing_going(why: str) -> Iterator[None]:
+    """Around a change to the code or the database under this dashboard: raises ValueError, naming it, while anything is
+    using them, and gives a save that's under way SETTLE_SECONDS. No Claude run starts
+    here meanwhile. `why` follows "A board check is going, and"."""
+    _refuse_going(why)
+    if not STATE.settle(SETTLE_SECONDS):
+        _refuse_going(why)  # A Claude call begun meanwhile, by its name.
+        raise ValueError(f"Something you saved is still being worked on, and {why} once it's done.")
+    with claude_code.none_starts("Pyrite is being updated or restarted, or a backup is being put back. Try again in a minute."):
+        _refuse_going(why)  # Asked again, in case one started since.
+        yield
+
+
+@contextmanager
+def _no_recheck() -> Iterator[None]:
+    """tasks.recheck_aside, on a connection of its own, or nothing with no database that opens to have a check going."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(tasks.recheck_aside(stack.enter_context(closing(connect(newer_ok=True)))))
+        except sqlite3.DatabaseError as err:
+            if not (isinstance(err, store.Unusable) or store.damaged(err)):
+                raise ValueError(_why_not_asked(err)) from err
+        yield
 
 
 def _apply_update(switch: bool = False) -> dict[str, Any]:
-    """Move the code on, once a check of the ready drafts that Pyrite started by itself is out of its way (#813)."""
-    with closing(connect(newer_ok=True)) as conn, tasks.recheck_aside(conn):
-        return update.apply(switch=switch)
+    """Move the code on, once nothing is using it, and a check of the ready drafts that Pyrite started by itself has stopped
+    (#813)."""
+    with _nothing_going(UNDER_IT), _no_recheck():
+        return update.apply(switch=switch, last=lambda: _refuse_going(UNDER_IT))
 
 
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -2485,7 +2553,7 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:
-            found["why_not"] = f"A {running} is going, and updating the code under it could break it. Update once it's done."
+            found["why_not"] = f"{running}, and {UNDER_IT} once it's done."
     return found
 
 
@@ -2937,6 +3005,11 @@ def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
     """Rescore now: copy data/pyrite.db into data/backups, as Back up now does, then score the prospects again as
     `pyrite rescore` does, and say what that did. Refused in the demo, and while any run is going, as an update is."""
     with closing(connect()) as conn:
+        why_not = tasks.refusal(conn, tasks.RESCORE)  # Before waiting for a save, so a Claude call is named at once.
+        if why_not:
+            raise ValueError(why_not)
+        if not STATE.settle(SETTLE_SECONDS):
+            raise ValueError("Something you saved is still being worked on. Rescore once it's done.")
         result = tasks.rescore(conn, load_config())
     return {**result, "said": words.rescore(result), "backup": {**(result["backup"] or {}), "folder": backup.FOLDER.as_posix()},
             **_rescore_state()}
@@ -3251,6 +3324,7 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     finally:
         stop.set()
         server.server_close()
+        claude_code.end_calls()
     # Only an update or setup sets it, and only to True. Anything else standing in for a server must never start a dashboard.
     if server.restarting is True:
         home = server.restart_home if isinstance(server.restart_home, Path) else None

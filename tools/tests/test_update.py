@@ -598,7 +598,7 @@ class AutoUpdate(unittest.TestCase):
     def test_an_update_that_can_be_done_is_installed_and_the_dashboard_restarts_on_it(self):
         self.assertEqual(self.look(self.cfg(auto_update=True)), self.DONE)
         # Only ever as the button does it, never switching branch.
-        self.applied.assert_called_once_with(switch=False)
+        self.applied.assert_called_once_with(switch=False, last=mock.ANY)
         self.httpd.restart_soon.assert_called_once_with()
 
     def test_it_holds_back_wherever_the_dialog_would_say_why_or_ask_first(self):

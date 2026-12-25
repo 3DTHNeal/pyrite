@@ -15,7 +15,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base, ClaudeRun
 
-from pyrite import aiusage, checks, cli, drafts, pipeline, server, store, words
+from pyrite import aiusage, checks, cli, drafts, keepdraft, pipeline, server, store, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -288,6 +288,15 @@ class PassedOnARetry(ClaudeRun):
         found = self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"), ("needs_fix", SECOND),
                              ("ready", "Tailored and passed the assay"), ("polished", put_back))
         self.assertEqual(found, {"blocked": 1, "first": FIRST, "findings": [FIRST]})
+
+    def test_a_killed_polish_says_nothing_of_its_own_and_the_tries_before_it_still_count(self):
+        # Killed before it was judged, the pass logged no block: the pair before its line is the real one (#898).
+        for stopped in ("the draft", "the rewrite"):
+            with self.subTest(stopped):
+                self.conn.execute("DELETE FROM events WHERE job_id = ?", (self.job,))
+                line = keepdraft.stopped_clearing(stopped.partition(" ")[2])
+                found = self.history(("needs_fix", FIRST), ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"), line)
+                self.assertEqual(found, {"blocked": 2, "first": FIRST, "findings": [FIRST]})
 
     def test_every_finding_of_the_first_try_is_kept_each_whole(self):
         # A quoted line may hold "; " and a capital: the split is between findings, never inside a quote (#524).

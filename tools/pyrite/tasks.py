@@ -52,6 +52,7 @@ WAIT_SECONDS = 30
 PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
+REFUSED = "run_refused"
 CHECK_STOPPED = "It was stopped before it finished."
 
 
@@ -260,8 +261,12 @@ def refusal(conn, kind: str) -> str | None:
     why = not_ready(kind)
     if why:
         return why
-    if kind == RESCORE and (busy := going(conn)):
-        return f"A {busy} is going, and a rescore could leave out a prospect it's working on. Rescore once it's done."
+    if kind == RESCORE:
+        from . import inuse  # Here, since it reaches the runs on one job, and through them this module.
+
+        busy = inuse.going(conn)
+        if busy:
+            return f"{busy}, and a rescore could leave out a prospect it's working on. Rescore once it's done."
     running ={name for name, run in latest(conn).items() if run["state"] == "running"}
     if kind in running or (kind == SWEEP and _scheduled_sweep_running(conn)):
         return f"A {LABELS[kind]} is already going."
@@ -425,12 +430,23 @@ def _wait_turn(conn, kind: str, say) -> str | None:
         time.sleep(WAIT_SECONDS)
 
 
+def refused_while(conn, kind: str, task_id: int) -> str | None:
+    """When another run of its kind was last refused because this one was going, or None."""
+    which, _, at = (store.get_meta(conn, f"{REFUSED}:{kind}") or "").partition(" ")
+    return at if which == str(task_id) else None
+
+
 def record_refusal(conn, kind: str, why: str) -> None:
     """Show a run that couldn't start as one that failed, saying why, so a scheduled run that didn't happen isn't
-    missed. Not while one of its kind is going, which the record would hide, and never in the demo."""
-    if IS_EXAMPLE or kind not in LABELS or latest(conn).get(kind, {}).get("state") == "running":
+    missed. While one of its kind is going, which the record would hide, only that it was refused is kept, for health to
+    say of that one (#820). Never in the demo."""
+    if IS_EXAMPLE or kind not in LABELS:
         return
-    ts = now()
+    ts, same = now(), latest(conn).get(kind, {})
+    if same.get("state") == "running":
+        store.set_meta(conn, f"{REFUSED}:{kind}", f"{same['id']} {ts}")
+        conn.commit()
+        return
     conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 0, ?)",
                  (kind, ts, ts, ts, why[:1500]))
     conn.commit()
@@ -494,8 +510,8 @@ def end_all(conn) -> None:
 # While an update, a restart or Put back needs the check of ready drafts (RECHECK) out of its way, it says so in `meta` under
 # this, with its process, so one that was stopped holds nothing off.
 ASIDE = "recheck_aside:"
-# How long it waits for the check to end: longer than any one draft takes. And how long it waits for the database to say so.
-ASIDE_SECONDS = 60.0
+# How long it waits for the check to end: longer than checking any one draft takes. And how long for the database to say so.
+ASIDE_SECONDS = 10.0
 ASIDE_WRITE_SECONDS = 2
 
 

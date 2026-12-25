@@ -1,5 +1,6 @@
 """The assay's findings, as Claude is told them (#874). A finding is written for you, and may say how to put your own
 record right: approve a term, add a fact, use Edit. A run may change none of those files, so its prompt leaves that out."""
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -10,11 +11,16 @@ HEADLINE = ", or add it to headline_titles under [guard] in profile/search.toml"
 ADD_FACT = ", add it to your fact bank; if not, "  # After "If the line is true" or "If 40 people is true", which goes too.
 LICENCE = ": add it there under a heading for licences, such as ## Certifications, and "
 
+# A title you may have held, which can stay, or which a line in your fact bank would let through.
+HELD_TITLE = re.compile(r" If you held it, (?:it can stay too(?:, and a line in your fact bank that says so, as in Served as .{1,200}?, lets it "
+                        r"pass)?|your fact bank has to say so, as in Served as .{1,200}?)\.(?= If it reads|$)")
+
 
 def for_claude(finding: str) -> str:
     """One finding, or one warning, less what it asks of you."""
     for yours in (APPROVE_TERMS, HEADLINE, checks.ELSEWHERE):
         finding = finding.replace(yours, "")
+    finding = HELD_TITLE.sub("", finding)
     said, fact, rest = finding.rpartition(ADD_FACT)
     before, condition, _ = said.rpartition(" If ")
     if fact and condition:

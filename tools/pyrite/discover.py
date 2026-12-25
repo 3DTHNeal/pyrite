@@ -1,18 +1,19 @@
 """Pull postings from every watched company, filter, rank and store the keepers."""
 import hashlib
 import json
+import queue
 import re
 import sqlite3
-import time
-from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, checks, deadline, nearby, quality, sources, store, words
+from . import backup, checks, deadline, nearby, net, quality, sources, store, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -565,7 +566,7 @@ def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, An
     closed: list[str] = []
     live: list[str] = []
     for path in open_ids:
-        if path in hits or time.monotonic() > deadline:
+        if path in hits or net.clock() > deadline:
             continue
         try:
             gone = sources.is_workday_closed(spec, path)
@@ -576,20 +577,27 @@ def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, An
     return closed, live
 
 
+NOT_REACHED = "Not reached before the board check's time limit."
+
+
+def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
+    """What comes of a board that wasn't read."""
+    kind, ident, spec = item
+    return {"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "postings": [], "seen": [], "dates": {},
+            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}}
+
+
 def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str], rejected: set[str], deadline: float,
                open_ids: list[str] | None = None, textless: Iterable[str] = ()) -> dict[str, Any]:
     kind, ident, spec = item
     source_key = f"{kind}:{ident}"
-    company = _company(ident, spec)
-    result: dict[str, Any] = {"source_key": source_key, "company": company, "postings": [], "seen": [], "dates": {}, "error": "",
-                              "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {},
-                              "links": {}}
     # One entry written the wrong way fails only its own source, saying how to write it.
-    result["error"] = watch_problem(kind, ident, spec)
+    result = _unread(item, watch_problem(kind, ident, spec))
+    company = result["company"]
     if result["error"]:
         return result
-    if time.monotonic() > deadline:
-        result["error"] = "Not reached before the board check's time limit."
+    if net.clock() > deadline:
+        result["error"] = NOT_REACHED
         return result
     try:
         if kind == "workday":
@@ -614,7 +622,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 workplace = str(hit.get("remoteType") or "").lower()
                 if not _is_candidate(title, listed, cfg, workplace, company):
                     result["postings"].append(sources.Posting(source_key, path, company, title, listed, workplace))
-                elif time.monotonic() < deadline:
+                elif net.clock() < deadline:
                     try:
                         result["postings"].append(sources.workday_detail(spec, company, path))
                     except Exception:
@@ -641,7 +649,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             if (posting.description or kind not in sources.DETAILS
                     or not _is_candidate(posting.title, posting.location, cfg, posting.workplace, company)):
                 result["postings"].append(posting)
-            elif time.monotonic() < deadline:
+            elif net.clock() < deadline:
                 try:
                     result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
@@ -661,11 +669,56 @@ def _read_texts(source_ids: Iterable[str], read: Callable[[str], sources.Posting
     """The postings of jobs stored with no text, read again."""
     found = {}
     for source_id in source_ids:
-        if time.monotonic() > deadline:
+        if net.clock() > deadline:
             break
         with suppress(Exception):  # Asked for again another day.
             found[source_id] = read(source_id)
     return found
+
+
+BOARDS_AT_ONCE = 3  # Light on purpose: heavier loads caused DNS failures across whole sources.
+# How long past its limit a board check waits for the boards it's in the middle of: one last answer's own limit, and a
+# little. All of it is less than tasks.STALE_MINUTES gives a board check to say something.
+MARGIN_MINUTES = 6
+
+
+def _as_read(items: list[Any], read: Callable[[Any], dict[str, Any]], until: float) -> Iterator[dict[str, Any]]:
+    """What `read` makes of each board, as each finishes, until `until`, when the ones still being read are given up on.
+    A read that never ends is left behind on a thread that doesn't keep the process from ending, as a pool's would (#820)."""
+    waiting: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    done: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    over = threading.Event()
+    for item in items:
+        waiting.put(item)
+
+    def work() -> None:
+        while not over.is_set():
+            try:
+                item = waiting.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                done.put(read(item))
+            except BaseException as err:  # Raised where the board check itself can see it.
+                done.put(err)
+
+    for _ in range(min(BOARDS_AT_ONCE, len(items))):
+        threading.Thread(target=work, daemon=True).start()
+    try:
+        for _ in items:
+            while True:
+                left = until - net.clock()
+                try:
+                    found = done.get(timeout=max(0.01, min(1, left)))  # A second at a time, so Ctrl+C is heard on Windows.
+                    break
+                except queue.Empty:
+                    if left <= 0:
+                        return
+            if isinstance(found, BaseException):
+                raise found
+            yield found
+    finally:
+        over.set()  # Stopped, failed or given up on: the boards not yet started are dropped.
 
 
 # The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
@@ -681,6 +734,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+    conn.commit()  # So the check is seen to have begun, and nothing else waits on this one's write (#822).
     try:
         if fresh:
             conn.execute("DELETE FROM rejected")
@@ -691,6 +745,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         if only:
             boards = [item for item in boards if only.lower() in f"{item[0]}:{item[1]}".lower()]
         untitled = _read_untitled_again(conn, {f"{kind}:{ident}" for kind, ident, _ in boards})
+        conn.commit()
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
@@ -719,7 +774,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
 
         items = boards
 
-        deadline = time.monotonic() + max_minutes * 60
+        deadline = net.clock() + max_minutes * 60
         stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
                  "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
                  # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
@@ -733,42 +788,31 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         if read_again:
             stats["read_again"] = read_again
 
-        # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
         # What this pan knows that the database doesn't: the boards it has yet to save, the ones it read, the ones you
         # watch, and the listings left until every board is read.
         pan: dict[str, Any] = {"pending": {f"{kind}:{ident}" for kind, ident, _ in items}, "read": set(),
                                "watched": {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}, "deferred": []}
-        pool = ThreadPoolExecutor(max_workers=3)
-        try:
-            futures = [
-                pool.submit(
-                    _fetch_one, item, cfg,
-                    known.get(f"{item[0]}:{item[1]}", set()),
-                    rejected.get(f"{item[0]}:{item[1]}", set()),
-                    deadline,
-                    open_ids.get(f"{item[0]}:{item[1]}", []),
-                    textless.get(f"{item[0]}:{item[1]}", ()),
-                )
-                for item in items
-            ]
-            for future in as_completed(futures):
-                result = future.result()
-                before = _pan_copy(pan)
-                try:
-                    _save_result(conn, result, cfg, started, stats, pan)
-                    saved.append(result)
-                except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
-                    conn.rollback()
-                    pan.clear()
-                    pan.update(before)
-                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
-        except BaseException:
-            # Stopped, or failed: the boards not yet started are dropped, rather than read while the pan waits to end.
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
-        pool.shutdown()
+
+        def read(item: tuple[str, str, Any]) -> dict[str, Any]:
+            key = f"{item[0]}:{item[1]}"
+            return _fetch_one(item, cfg, known.get(key, set()), rejected.get(key, set()), deadline, open_ids.get(key, []),
+                              textless.get(key, ()))
+
+        for result in _as_read(items, read, deadline + MARGIN_MINUTES * 60):
+            before = _pan_copy(pan)
+            try:
+                _save_result(conn, result, cfg, started, stats, pan)
+                saved.append(result)
+            except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                conn.rollback()
+                pan.clear()
+                pan.update(before)
+                _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
+        for item in items:
+            if f"{item[0]}:{item[1]}" in pan["pending"]:
+                _save_result(conn, _unread(item, NOT_REACHED), cfg, started, stats, pan)
         _take_in_deferred(conn, pan, items, cfg, stats, started)
         # Only the ones a board still lists were read again. The rest are gone from the boards, so there was nothing to read.
         reread = sum(len(untitled.get(result["source_key"], set()) & set(result["seen"])) for result in saved)
@@ -930,7 +974,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
          *NOT_SENT)).rowcount
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
     if changed and row:
-        _judge_again(conn, row, cfg)
+        _apply(conn, row, *_judgement(row, cfg))
 
 
 def _read_places_again(conn, cfg: dict[str, Any]) -> int:
@@ -1612,11 +1656,16 @@ def _let_in(conn, job, why: str = "") -> None:
     log_event(conn, job["id"], LET_IN, why)
 
 
-def _judge_again(conn, row, cfg: dict[str, Any]) -> tuple[str, str]:
-    """Score one of the _JUDGED jobs as it is now, and leave it out or let it in. Returns what came of it, "kept",
-    "back", "out", "held" or "dropped", and the reason where it doesn't pass."""
+def _judgement(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str, bool]:
+    """What `judge` makes of a job, and whether its place can't be measured yet."""
     verdict, reason = judge(row, cfg)
-    if _unmeasured_place(reason, row, cfg):
+    return verdict, reason, _unmeasured_place(reason, row, cfg)
+
+
+def _apply(conn, row, verdict: scoring.Verdict, reason: str, unmeasured: bool) -> tuple[str, str]:
+    """Give one of the _JUDGED jobs the score it was judged to have now, and leave it out or let it in. Returns what came
+    of it, "kept", "back", "out", "held" or "dropped", and the reason where it doesn't pass."""
+    if unmeasured:
         return "out" if row["left_out"] else "kept", reason
     if not reason:
         _score(conn, row["id"], verdict)
@@ -1630,7 +1679,7 @@ def _judge_again(conn, row, cfg: dict[str, Any]) -> tuple[str, str]:
     return "out" if row["left_out"] else "dropped", reason
 
 
-def rescore(conn, cfg=None) -> dict[str, Any]:
+def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
     """Re-apply the current scoring and filters to prospects: jobs still new, found on a board. Nothing is ever deleted.
 
     Each one that passes gets its score and reasons again. One that no longer passes is left out, with the reason
@@ -1639,29 +1688,49 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     again comes back, counted as `back`. A posting you added is scored again too, and never left out. Jobs past new, and
     ones you imported, keep the score they were decided on. Ask through tasks.rescore, which copies the database first.
     Records that the prospects now have this code's scoring and these settings, so the next sweep doesn't do it again.
+
+    Every prospect is judged before anything is written, so the database is held only while the results go in. `lists` is
+    False from a board check, which has asked for the Census lists already (#822).
     """
     cfg = cfg or load_config()
     check_patterns(cfg)
-    nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
+    conn.commit()  # Never a download with a write open: everything else would wait for it.
+    if lists:
+        nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
     count = {"kept": 0, "dropped": 0, "held": 0, "back": 0, "out": 0}
     removed = []
     _fill_in_existing(conn, cfg)
     if get_meta(conn, LEFT_OUT_VERSION) is None:
         set_meta(conn, LEFT_OUT_VERSION, str(scoring_version(conn)))  # For the next pan, before this records the new one.
+    conn.commit()
     at_best = _at_best(conn, cfg)
-    for job in conn.execute(f"SELECT * FROM jobs WHERE {_JUDGED}").fetchall():
+
+    def on_a_board(job) -> tuple[Any, tuple[scoring.Verdict, str, bool]]:
         row = at_best(job)
+        return row, _judgement(row, cfg)
+
+    def yours(job) -> scoring.Verdict:
+        verdict = scoring.evaluate(job["title"], job["location"], job["workplace"], job["description"], cfg, job["company"],
+                                   added=True, link=job["url"] or "")
+        verdict.track = verdict.track or scoring.ADDED_TRACK
+        return verdict
+
+    prospects, added = f"SELECT * FROM jobs WHERE {_JUDGED}", "SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'"
+    judged = {tuple(job): on_a_board(job) for job in conn.execute(prospects).fetchall()}
+    scored = {tuple(job): yours(job) for job in conn.execute(added).fetchall()}
+    # Read again now that nothing else can write: one you changed meanwhile, or that came in, is judged as it is.
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    for job in conn.execute(prospects).fetchall():
+        row, judgement = judged.get(tuple(job)) or on_a_board(job)
         if _moves(job, row):
             _move(conn, job, row)
-        came, reason = _judge_again(conn, row, cfg)
+        came, reason = _apply(conn, row, *judgement)
         count[came] += 1
         if came == "dropped":
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
-    for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'").fetchall():
-        verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
-                                   added=True, link=row["url"] or "")
-        verdict.track = verdict.track or scoring.ADDED_TRACK
-        _score(conn, row["id"], verdict)
+    for job in conn.execute(added).fetchall():
+        _score(conn, job["id"], scored.get(tuple(job)) or yours(job))
         count["kept"] += 1
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))
@@ -1702,7 +1771,8 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
 def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """Rescore when the prospects were scored otherwise than they would be now: by an older version of this code, or
     with search.toml settings that have changed since, as a save in Roles you want or Where you'll work changes them.
-    Returns what `rescore` did, the versions, and whether the settings had changed, or None when the scores are current.
+    For a board check, which has the Census lists. Returns what `rescore` did, the versions, and whether the settings had
+    changed, or None when the scores are current.
 
     A database from before the settings were recorded takes the ones in search.toml now as the ones it was scored with,
     so an update alone doesn't rescore it."""
@@ -1720,7 +1790,7 @@ def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
         copy = copy_first(conn)
     except (OSError, ValueError, sqlite3.Error):
         return None
-    return {**rescore(conn, cfg), "from": before, "to": scoring.VERSION, "settings": had != key, "backup": copy and copy["name"]}
+    return {**rescore(conn, cfg, lists=False), "from": before, "to": scoring.VERSION, "settings": had != key, "backup": copy and copy["name"]}
 
 
 def copy_first(conn, kind: str = "auto") -> dict[str, Any] | None:
@@ -1961,7 +2031,8 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
         _score(conn, job["id"], verdict)
         _let_in(conn, job, f"You passed on it in {job['location']}, and it's listed near you too: {best['location']}")
     elif job["status"] == "new" or job["left_out"]:
-        _judge_again(conn, get_job(conn, job["id"]), cfg)
+        there = get_job(conn, job["id"])
+        _apply(conn, there, *_judgement(there, cfg))
     elif not reason:
         _score(conn, job["id"], verdict)
     else:

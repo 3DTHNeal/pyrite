@@ -1417,8 +1417,8 @@ class BoardHiccups(Discovery):
         sources.FEEDS["lever"] = lambda board, company: self.on_lever
         self.order = ["greenhouse:acme", "lever:acme"]
         # Boards are saved as they finish, so a test sets the order they finish in.
-        patcher = mock.patch.object(discover, "as_completed",
-                                    lambda futures: sorted(futures, key=lambda f: self.order.index(f.result()["source_key"])))
+        patcher = mock.patch.object(discover, "_as_read", lambda items, read, until: sorted(
+            map(read, items), key=lambda result: self.order.index(result["source_key"])))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -2090,7 +2090,7 @@ class SweepRobustness(Discovery):
         def flaky(request, timeout=None):
             calls.append(1)
             raise ConnectionResetError("reset")
-        with mock.patch.object(sources.urllib.request, "urlopen", side_effect=flaky), mock.patch.object(sources.time, "sleep"):
+        with mock.patch.object(sources.net, "_open", side_effect=flaky), mock.patch.object(sources.time, "sleep"):
             with self.assertRaises(ConnectionResetError):
                 sources._request("https://x.test", retries=2)
         self.assertEqual(len(calls), 3)

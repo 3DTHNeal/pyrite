@@ -1923,8 +1923,10 @@ def passed_after(conn, job_id: int) -> dict[str, Any] | None:
     for row in rows:
         if row["kind"] != "polished":
             seen.append((row["kind"], row["detail"] or ""))
-        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-2:]] == ["needs_fix", "ready"]:
-            del seen[-2:]  # The pass's own block, and the draft that passed put back.
+        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-3:]] == ["ready", "needs_fix", "ready"]:
+            # The pass's own block, and the draft that passed put back. With no pass before them, as when the run was killed
+            # before the pass was judged, they're the tries that led to this one (#898).
+            del seen[-2:]
     if not seen or seen[-1][0] != "ready":
         return None
     blocked = []

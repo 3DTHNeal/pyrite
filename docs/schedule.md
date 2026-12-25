@@ -89,7 +89,7 @@ A writing run gets everything it needs in its prompt: `profile/facts.md`, `profi
 
 ### When your profile changes during a run
 
-After each draft, a run looks at what drafts are judged by: your approved sources, such as `facts.md`, `approved-terms.txt` and your resume, the rules under `[guard]` and your name in `search.toml`, and `run-notes.md` apart from My roles. If any changed while Claude was writing, the run puts that draft back as it was and stops, since the draft was written against facts that no longer hold. Its field report says what it did first and how many drafts wait for the next run. Saving any other setting, or a new file in the folder, doesn't stop it. The status line at the top says which files changed and, for `facts.md`, `approved-terms.txt` or `search.toml`, what the change lets drafts say that they couldn't before. The job's timeline keeps it too.
+After each draft, a run looks at what drafts are judged by: your approved sources, such as `facts.md`, `approved-terms.txt` and your resume, the rules under `[guard]` and your name in `search.toml`, and `run-notes.md` apart from My roles. If any changed while Claude was writing, the run puts that draft back as it was and stops, since the draft was written against facts that no longer hold. Its field report, or the status line for **Tailor these now**, says what it did first and how many drafts wait for the next run. Saving any other setting, or a new file in the folder, doesn't stop it. The status line at the top says which files changed and, for `facts.md`, `approved-terms.txt` or `search.toml`, what the change lets drafts say that they couldn't before. The job's timeline keeps it too.
 
 An edit of your own on the Profile tab is the usual cause, so the status line offers two answers:
 
@@ -131,7 +131,7 @@ These are estimates. A call's size depends on the posting and on what the assay 
 Two limits under **Settings › Daily run › Limits on Claude calls**, both off (0) until you set them, and never set by Pyrite. They're `max_calls` and `max_calls_week` under `[run]` in `search.toml`.
 
 - **Stop a run after this many Claude calls** ends a run once it has made that many.
-- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
+- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them, except those that never reached the model because your plan's limit or credit was used up, Claude Code wasn't signed in or couldn't start, or the model isn't one it knows. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
 
 They hold the daily run, whether the schedule, **Run Claude now** or `pyrite run` started it, and **Tailor these now**. `pyrite run --anyway` runs while the daily runs are paused, and still keeps to them. **Refresh resume** and the other buttons for one job ask you every time, so the limits don't hold them, though their calls count towards the week's.
 

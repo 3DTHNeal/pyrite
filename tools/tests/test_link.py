@@ -134,9 +134,10 @@ class PublicAddressesOnly(unittest.TestCase):
             self.assertIn("isn't a web address", str(caught.exception))
 
     def test_a_redirect_to_a_private_address_is_refused(self):
-        request = urllib.request.Request("https://jobs.example.com/1")
+        request = net._Request("https://jobs.example.com/1")
+        request.public_only = True
         with self.assertRaises(net.NotPublic):
-            net._PublicRedirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
+            net._Redirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
 
     def test_a_redirect_to_something_that_is_not_a_web_address_is_unreadable(self):
         with mock.patch.object(net, "fetch", side_effect=net.NotWeb("ftp://example.com/x")), addresses("93.184.216.34"), \
