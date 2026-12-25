@@ -5992,7 +5992,7 @@ function refreshButtons(job) {
   keepDraft(job.id, "rewriteAsk", askEl, "");
   const button = (which) => h("button", { class: "btn", type: "button", disabled: refreshing(job) || inDemo(), title: demoTitle(),
     onclick: () => startRefresh(job, which, askEl) }, refreshing(job) && rewriteOf(job) === REWRITES[which] ? REWRITES[which].running : REWRITES[which].label);
-  return [askEl, button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
+  return [askEl, job.letter_blocks ? null : button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
 }
 
 function refreshBlock(job) {

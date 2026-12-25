@@ -418,6 +418,8 @@ function tailoringRefresh(job, detail) {
   const busy = tailoringRefreshing(job);
   const waits = rewriteWaits(job);
   const kind = busy ? rewriteOf(job) : REWRITES[(detail && detail.rewrite_fix) || "resume"];
+  // It leaves the letter as it is, so while that's blocked too, no new resume could pass (#734).
+  if (!busy && kind === REWRITES.resume && detail && detail.letter_blocks) return null;
   const button = stageAct(job, busy ? kind.running : kind.label, { action: kind.action }, {
     cls: "btn small", done: `Claude is rewriting the ${kind.noun} for ${job.company}. It replaces the draft only if it passes.`,
     ask: `${kind.question}${spendLead(kind.spend)}${editsLost(detail || job)}\n\n${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`,

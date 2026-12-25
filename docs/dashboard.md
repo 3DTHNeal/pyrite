@@ -249,7 +249,7 @@ It lists what Claude writes next.
 
 **In line** groups them by the run that would reach each, **Next run** first, with its day and time once the daily run is scheduled, as things stand now: postings the run judges that morning join the line by the same rules. Under the line, a note says how many prospects your dealbreakers keep from being judged.
 
-**Failed the fact check** has each draft the assay blocked, with each line it blocked and what for, how many of its `fix_attempts` it has used, **Refresh resume** (**Refresh cover letter** when only the letter is blocked), **Edit the draft** (or, when the PDF converter failed, what to do about that instead) and **Check again**. Its place **In line** has no buttons of its own.
+**Failed the fact check** has each draft the assay blocked, with each line it blocked and what for, how many of its `fix_attempts` it has used, **Refresh resume** (**Refresh cover letter** when only the letter is blocked, and neither when both are), **Edit the draft** (or, when the PDF converter failed, what to do about that instead) and **Check again**. Its place **In line** has no buttons of its own.
 
 One you edited by hand is yours to finish, since a run would write over the edit, so it has **Edit the draft** first and **Refresh resume** last. Those no run will touch, since it's stopped retrying them or they're yours to finish, come first.
 
@@ -363,7 +363,7 @@ On a draft the assay blocked, it's what fixes the draft now, as its verdict read
 - **Review the blocked line** when it was blocked only for a line you could confirm as honest, which opens Documents at that line;
 - **Refresh cover letter** when only the letter was blocked;
 - **Check again** when what blocked it isn't in the draft's text, such as a build that failed;
-- **Edit the draft** when you've edited it by hand since Claude wrote it, which a rewrite would throw away, or when the letter's contact line isn't yours as it is now, which **Refresh resume** doesn't change;
+- **Edit the draft** when you've edited it by hand since Claude wrote it, which a rewrite would throw away, or when the resume and the letter are both blocked, since **Refresh resume** doesn't change the letter;
 - **Refresh resume** otherwise, which asks first, takes the line typed under Documents if there is one, and keeps the resume now as `resume.previous.md`.
 
 **Retry on the next run**, under **More**, puts it first in line for the next daily run instead, with a fresh set of tries.
@@ -446,7 +446,7 @@ For a draft blocked for a title, a role or a win, each line that's the cause has
 
 The rest, in order:
 
-- **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
+- **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume** (not while the letter is blocked), **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
 - **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF. One that passed, or that you sent, is drawn as it reads, with its headings and bullets, and shown whole. One with something to fix shows the file as written, since what was found names its lines.
 - **Read it? Apply on the employer's site**, under a draft that's ready to send: what a stretch is missing and the **Before you send** list, then **Open posting** and the resume and cover letter to upload, all as on Overview.
 - **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)). It's folded until you've pasted one.

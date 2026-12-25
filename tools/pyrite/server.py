@@ -1628,6 +1628,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
     job["resume_blocks"] = refresh.resume_blocks(job)
+    # Nor can one blocked for its letter by a new resume, which isn't offered until that's fixed (#734).
+    job["letter_blocks"] = job["status"] == "needs_fix" and bool(drafts.letter_errors(job["check_result"]))
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
