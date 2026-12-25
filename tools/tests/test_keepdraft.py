@@ -351,6 +351,7 @@ class NeverOverSomethingNewer(Stopping):
                 self.assertSettled()
                 # And it stays yours to the run that comes next, as an edit saved on the dashboard does.
                 self.assertEqual(handedit.edited(self.conn, store.get_job(self.conn, self.job)), ["resume.md"])
+                self.assertTrue(drafts.hand_edited(self.conn, self.job), "so the page asks before a rewrite throws it away")
                 self.resume.write_text(self.draft, encoding="utf-8")
                 self.pass_it()
 

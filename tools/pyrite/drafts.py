@@ -276,15 +276,16 @@ WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
 
 
 def hand_edited(conn, job_id: int) -> bool:
-    """Whether the draft still holds an edit you made on the dashboard, so a rewrite, which starts again from the
-    posting and the fact bank, would throw the edit away (#569): a file is still as you saved it (handedit). A save
-    made before saves kept a digest is read by time, against the last Claude run that could have written the draft."""
-    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
-    if not edited:
-        return False
+    """Whether the draft still holds an edit of yours, so a rewrite, which starts again from the posting and the fact
+    bank, would throw the edit away (#569): a file is still as you saved it on the dashboard, or as you left it after a
+    run was stopped (handedit). A save made before saves kept a digest is read by time, against the last Claude run that
+    could have written the draft."""
     kept = handedit.edited(conn, get_job(conn, job_id))
     if kept is not None:
         return bool(kept)
+    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
+    if not edited:
+        return False
     wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
                          (job_id, *WRITERS)).fetchone()[0]
     return wrote is None or edited >= wrote
