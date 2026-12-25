@@ -1,0 +1,224 @@
+/* The new look for Profile, Settings and Sources (look.js). Always loaded, and every rule waits for data-look on the
+   page, so with it off nothing here applies. Colours are style.css's, which have a light and a dark value each.
+   Three ideas: a list lies on the ground and its page is one sheet; a sheet is ruled into rows, never boxes in boxes;
+   and what your facts back is drawn as the assay it is, a square an ask. */
+
+/* The widest windows get more of each page, not wider gaps. */
+@media (min-width: 2200px) {
+  :root[data-look="new"] main:has(> :is(#view-profile, #view-settings, #view-sources):not([hidden])) { max-width: 2144px; }
+}
+
+/* ---- Profile's overview ---- */
+:root[data-look="new"] .look-top { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch; }
+:root[data-look="new"] .look-left { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: stretch; min-width: 0; }
+:root[data-look="new"] .look-top.alone { grid-template-columns: minmax(0, 1fr); }
+:root[data-look="new"] .look-assay { container: look-assay / inline-size; }
+:root[data-look="new"] .look-assay-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+:root[data-look="new"] .look-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 12px; font-size: 12px; color: var(--ink-3); }
+:root[data-look="new"] .look-key span { display: inline-flex; gap: 6px; align-items: center; }
+:root[data-look="new"] .look-squares { --cube: 12px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, var(--cube)); grid-auto-columns: var(--cube); gap: 2px; justify-content: start; }
+:root[data-look="new"] .look-key i { --cube: 8px; }
+:root[data-look="new"] :is(.look-squares, .look-key) i { width: var(--cube); height: var(--cube); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-look="new"] :is(.look-squares, .look-key) i.two { background: var(--brass); box-shadow: inset 1px 1px 0 var(--brass-hi), inset -1px -1px 0 var(--brass-lo); }
+:root[data-look="new"] :is(.look-squares, .look-key) i.one { box-shadow: inset 0 0 0 1px var(--brass-lo), inset 0 calc(var(--cube) / -2) 0 var(--brass); }
+:root[data-look="new"] .look-assay-row { display: grid; grid-template-columns: 240px 288px 56px minmax(0, 1fr); gap: 6px 24px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+:root[data-look="new"] .look-assay-row b { overflow-wrap: anywhere; }
+:root[data-look="new"] .look-assay-row small { display: block; font-size: 12px; color: var(--ink-3); }
+:root[data-look="new"] .look-share { font: 650 20px/1 var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+:root[data-look="new"] .look-share.low { color: var(--warn); }
+:root[data-look="new"] .look-thin { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+:root[data-look="new"] .look-quiet { padding-top: 11px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+@container look-assay (max-width: 1000px) {
+  :root[data-look="new"] .look-squares { --cube: 8px; }
+  :root[data-look="new"] .look-assay-row { grid-template-columns: 170px 208px 48px minmax(0, 1fr); gap: 6px 16px; }
+}
+@container look-assay (max-width: 680px) {
+  :root[data-look="new"] .look-assay-row { grid-template-columns: minmax(0, 1fr) auto; }
+  :root[data-look="new"] .look-squares { grid-column: 1 / -1; grid-row: 2; }
+  :root[data-look="new"] .look-thin { grid-column: 1 / -1; }
+}
+/* What needs you, over the last saves, as one sheet beside it. */
+:root[data-look="new"] .look-side { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 0 18px; min-width: 0; }
+:root[data-look="new"] .look-side > .panel { border: 0; border-radius: 0; background: none; box-shadow: none; padding: 16px 0; }
+:root[data-look="new"] .look-side > .panel + .panel { border-top: 1px solid var(--line); }
+:root[data-look="new"] .look-top:not(.alone) .profile-need { grid-template-columns: 4px minmax(0, 1fr); gap: 8px 12px; }
+:root[data-look="new"] .look-top:not(.alone) .profile-need::before { grid-row: 1 / span 2; }
+:root[data-look="new"] .look-top:not(.alone) .profile-need > .btn { grid-column: 2; justify-self: start; }
+:root[data-look="new"] .look-saves ol { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+:root[data-look="new"] .look-saves time { display: block; font: 12px var(--mono); color: var(--ink-3); }
+:root[data-look="new"] .look-saves p { font-size: 13px; }
+/* The sections, ruled into columns as today. */
+:root[data-look="new"] .profile-group h3 { font-size: 12px; color: var(--ink-2); }
+:root[data-look="new"] .profile-card.not_set b { font-weight: 500; color: var(--ink-2); }
+:root[data-look="new"] .profile-card.not_set .sum { color: var(--ink-3); }
+@media (max-width: 1100px) {
+  :root[data-look="new"] .look-top { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- One section of Profile, and Settings: the list on the ground, and one sheet beside it ---- */
+:root[data-look="new"] .profile-step { grid-template-columns: 200px minmax(0, 1fr); gap: 24px; background: none; border: 0; border-radius: 0; }
+:root[data-look="new"] .profile-rail { top: 64px; border: 0; padding: 2px 0 12px; gap: 14px; }
+:root[data-look="new"] .profile-back { border: 0; background: none; box-shadow: none; padding: 0 8px; font: 700 20px/1.4 var(--sans); letter-spacing: -.01em; }
+:root[data-look="new"] .profile-back:hover { color: var(--accent-ink); }
+:root[data-look="new"] :is(.profile-rail-group p, .look-group) { display: block; margin: 0; padding: 0 8px 4px; font: 650 11px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+:root[data-look="new"] .profile-rail-group p::before { display: none; }
+/* Only one that needs you is marked. The rest are said to a screen reader, as before. While setting up, each keeps its
+   mark, since what's left to do is what the list is for. */
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step { grid-template-columns: minmax(0, 1fr) auto; }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step.not_set:not(.current) { color: var(--ink-3); }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .dot { display: none; }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step.attention .dot { display: block; order: 3; width: 6px; height: 6px; border: 0; border-radius: 0; }
+:root[data-look="new"] .profile-stage { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+:root[data-look="new"] .profile-stage-head { padding: 18px 24px 4px; }
+:root[data-look="new"] .profile-stage-head p { max-width: 100ch; }
+:root[data-look="new"] .profile-work { padding: 12px 24px 8px; gap: 32px; }
+:root[data-look="new"] .profile-main { max-width: none; gap: 14px; container: look-main / inline-size; }
+/* What was a box is a part of the sheet, with a rule over it. So is each heading that stands alone. */
+:root[data-look="new"] .profile-form { gap: 14px; }
+:root[data-look="new"] .profile-form > :is(section, details, .panel, .profile-employer, .profile-sub), :root[data-look="new"] .profile-main :is(.stack, .profile-pair) > :is(.profile-employer, .panel), :root[data-look="new"] .gap-list > .gap-row {
+  margin: 0; padding: 16px 0 4px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="new"] .gap-list { gap: 12px; }
+:root[data-look="new"] .profile-pair { column-gap: 28px; }
+:root[data-look="new"] .profile-tool > .btn { justify-self: start; }
+:root[data-look="new"] .profile-sub { font-size: 14px; font-weight: 600; margin: 0; }
+:root[data-look="new"] :is(.profile-advanced, .profile-writes) > summary { color: var(--ink); font-size: 14px; font-weight: 600; }
+:root[data-look="new"] .profile-writes { margin: 0 24px; padding: 14px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+:root[data-look="new"] .profile-foot { padding: 10px 24px; border-radius: 0 0 var(--radius) var(--radius); }
+:root[data-look="new"] .profile-aside { gap: 18px; align-content: start; border-left: 1px solid var(--line); padding: 4px 0 0 24px; font-size: 13px; color: var(--ink-2); }
+:root[data-look="new"] .profile-aside .panel { border: 0; border-radius: 0; background: none; box-shadow: none; padding: 0; }
+:root[data-look="new"] .profile-aside .panel .profile-sub { display: flex; align-items: center; gap: 8px; font: 650 12px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); }
+:root[data-look="new"] .profile-aside .panel .profile-sub::before { content: ""; flex: none; width: 6px; height: 6px; background: var(--brass); box-shadow: 1px 1px 0 var(--brass-lo); }
+:root[data-look="new"] .profile-aside input[type="text"] { width: 100%; }
+
+/* A row that opens: its name, what it holds in a few words, and Edit. */
+:root[data-look="new"] .look-shut > :not(.row, .error) { display: none; }
+:root[data-look="new"] .look-fold > .row { display: grid; grid-template-columns: minmax(180px, 316px) minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+:root[data-look="new"] .look-fold.look-fold > .row { margin: 0; }
+:root[data-look="new"] .profile-form > .look-fold { padding: 8px 0 0; }
+:root[data-look="new"] .profile-form > .look-fold:not(.look-shut) { padding-bottom: 8px; }
+:root[data-look="new"] .look-said { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+:root[data-look="new"] .profile-form .look-role.look-role { padding: 8px 0; gap: 14px; }
+:root[data-look="new"] .profile-form .look-role.look-role:not(.look-shut) { padding-bottom: 20px; }
+:root[data-look="new"] .profile-form .look-fold.look-shut.look-shut { gap: 0; }
+/* Open, a part shows what it holds itself. */
+:root[data-look="new"] .look-fold:not(.look-shut) > .look-bar > .look-said { visibility: hidden; }
+:root[data-look="new"] .look-role > .row { grid-template-columns: 16px minmax(160px, 296px) minmax(0, 1fr) repeat(4, auto); gap: 4px; }
+:root[data-look="new"] .look-role > .row > small { font: 600 13px var(--mono); }
+:root[data-look="new"] .look-role > .row > .look-said { padding: 0 8px; }
+:root[data-look="new"] .look-role > :not(.row) { margin-left: 20px; }
+/* Its name reads as the row's title until you go to change it. */
+:root[data-look="new"] .look-role .profile-employer-name { width: 100%; padding: 4px 8px; font-weight: 600; text-overflow: ellipsis; }
+:root[data-look="new"] .look-role.look-shut .profile-employer-name:not(:hover, :focus) { border-color: transparent; background: none; }
+:root[data-look="new"] .profile-form section:has(> .stack > .look-role) > .stack { gap: 0; }
+@container look-main (max-width: 720px) {
+  :root[data-look="new"] .look-fold > .row { grid-template-columns: minmax(0, 1fr) auto; }
+  :root[data-look="new"] .look-fold > .row > .look-said { grid-column: 1 / -1; grid-row: 2; }
+  :root[data-look="new"] .look-role > .row > .look-said { padding: 0 9px; }
+  :root[data-look="new"] .look-role > .row { grid-template-columns: 16px minmax(0, 1fr) repeat(4, auto); }
+  :root[data-look="new"] .look-role > .row > .look-said { grid-column: 2 / -1; }
+}
+
+/* ---- Settings ---- */
+:root[data-look="new"] #view-settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 24px; align-items: start; }
+:root[data-look="new"] #view-settings > .view-head { margin: 2px 0 12px; padding: 0 8px; }
+:root[data-look="new"] #settings-form { display: contents; }
+:root[data-look="new"] .subnav-side { grid-column: 1; grid-row: 2; gap: 14px; }
+:root[data-look="new"] .subnav-side > .btn { margin-left: 8px; }
+:root[data-look="new"] .subnav button { padding: 3px 8px; line-height: 20px; }
+:root[data-look="new"] .look-group:not(:first-child) { padding-top: 12px; }
+:root[data-look="new"] .settings-section { grid-column: 2; grid-row: 1 / span 2; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 24px 8px; }
+:root[data-look="new"] #settings-error { grid-column: 2; }
+:root[data-look="new"] .look-title { font-size: 20px; margin-bottom: 2px; }
+:root[data-look="new"] .settings-panels { display: block; }
+:root[data-look="new"] .settings-section .panel { margin: 0; padding: 18px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+:root[data-look="new"] .look-row { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px 40px; }
+:root[data-look="new"] .look-why { min-width: 0; }
+:root[data-look="new"] .look-why h2 { margin-bottom: 8px; }
+:root[data-look="new"] .look-why p { font-size: 13px; }
+:root[data-look="new"] .look-controls { min-width: 0; }
+:root[data-look="new"] .look-controls .option-fields input[type="number"] { font-family: var(--mono); }
+/* One alone has the row to itself, so its words aren't stacked beside an empty sheet. */
+:root[data-look="new"] .look-controls .option-fields > :only-child { grid-column: 1 / -1; max-width: 80ch; }
+:root[data-look="new"] .look-controls .option-fields { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); max-width: 1040px; }
+:root[data-look="new"] .look-controls .option-fields input[type="number"] { width: 232px; }
+:root[data-look="new"] .look-controls > :is(.error:empty, :last-child) { margin-bottom: 0; }
+:root[data-look="new"] .settings .settings-lead { max-width: 100ch; }
+/* One Save for the rows over it stands under their controls. */
+@container settings-section (min-width: 901px) {
+  :root[data-look="new"] div:has(> .look-row) > .part-actions { margin: 0 0 18px 340px; }
+}
+@container settings-section (max-width: 900px) {
+  :root[data-look="new"] .look-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- Sources: what was read, what each filter left out and what none did, with the two short panels beside it ---- */
+:root[data-look="new"] #view-sources { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr; gap: 0 16px; align-items: start; }
+:root[data-look="new"] #view-sources > :is(.view-head, #source-summary) { grid-row: 1; grid-column: 1 / -1; }
+:root[data-look="new"] #source-summary { margin: 5px 0 16px 96px; }
+:root[data-look="new"] #view-sources > .table-wrap { grid-column: 1; grid-row: 2 / span 2; }
+:root[data-look="new"] #view-sources > .manual { grid-column: 2; grid-row: 2; margin: 0 0 16px; }
+:root[data-look="new"] #view-sources > .usage { grid-column: 2; grid-row: 3; margin: 0; }
+:root[data-look="new"] .manual-list { grid-template-columns: minmax(0, 1fr); font-size: 13px; }
+:root[data-look="new"] #sources .pill.good { border-color: transparent; background: none; padding: 0; font-weight: 400; color: var(--ink-3); }
+:root[data-look="new"] #sources tr:has(.pill.bad) td:nth-child(2) { font-weight: 650; }
+:root[data-look="new"] #sources th.num { text-align: right; }
+:root[data-look="new"] #sources .look-kept { color: var(--accent-ink); font-weight: 650; }
+:root[data-look="new"] #sources .look-kept.none { color: var(--warn); }
+:root[data-look="new"] #sources .look-told { display: none; }
+/* Each kind of run in two lines: its name and cost, then its calls, time and tokens. */
+:root[data-look="new"] #usage :is(tbody, tr) { display: block; }
+:root[data-look="new"] #usage thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+:root[data-look="new"] #usage tbody tr { display: flex; flex-wrap: wrap; gap: 1px 12px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+:root[data-look="new"] #usage tbody tr:last-child { border-bottom: 0; }
+:root[data-look="new"] #usage td { order: 2; padding: 0; border: 0; font: 12px/1.5 var(--sans); color: var(--ink-2); }
+:root[data-look="new"] #usage td:first-child { order: 0; flex: 1 0 calc(100% - 90px); font-size: 13px; color: var(--ink); }
+:root[data-look="new"] #usage td:last-child { order: 1; font: 13px var(--mono); color: var(--ink); }
+:root[data-look="new"] #usage td:nth-child(2)::before { content: "Calls "; }
+:root[data-look="new"] #usage td:nth-child(4)::after { content: " in"; }
+:root[data-look="new"] #usage td:nth-child(5)::after { content: " out"; }
+@media (max-width: 1100px) {
+  :root[data-look="new"] #sources :is(th, td) { padding-left: 7px; padding-right: 7px; }
+  :root[data-look="new"] #sources th { white-space: normal; vertical-align: bottom; }
+}
+@media (max-width: 1500px) {
+  :root[data-look="new"] #view-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root[data-look="new"] #view-sources > .table-wrap { grid-column: 1 / -1; grid-row: 2; margin-bottom: 16px; }
+  :root[data-look="new"] #view-sources > .manual { grid-column: 1; grid-row: 3; }
+  :root[data-look="new"] #view-sources > .usage { grid-column: 2; grid-row: 3; }
+}
+
+/* ---- A narrow window: the list is a box, as today, and each page is one column ---- */
+@container profile-stage (max-width: 780px) {
+  :root[data-look="new"] .profile-aside { border-left: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
+}
+@media (max-width: 820px) {
+  :root[data-look="new"] #view-settings, :root[data-look="new"] #settings-form, :root[data-look="new"] #view-sources { display: block; }
+  :root[data-look="new"] #view-settings > .view-head { padding: 0; }
+  :root[data-look="new"] #view-sources > * { margin: 0 0 14px; }
+}
+@media (max-width: 760px) {
+  :root[data-look="new"] .profile-step { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  :root[data-look="new"] .profile-rail { padding: 0; }
+  :root[data-look="new"] :is(.profile-rail-group, .profile-back) { display: none; }
+  :root[data-look="new"] :is(.profile-stage-head, .profile-work) { padding-left: 14px; padding-right: 14px; }
+  :root[data-look="new"] .profile-writes { margin: 0 14px; }
+  :root[data-look="new"] .profile-foot { padding: 10px 14px; }
+  :root[data-look="new"] .settings-section { padding: 14px 14px 4px; }
+}
+/* Each source is a block where its columns don't fit, as it is on a phone today: how it's doing, whose it is and what
+   it said, then its figures by name. */
+@media (max-width: 820px) {
+  :root[data-look="new"] #sources, :root[data-look="new"] #sources tbody { display: block; }
+  :root[data-look="new"] #sources thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  :root[data-look="new"] #sources tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  :root[data-look="new"] #sources tr:last-child { border-bottom: 0; }
+  :root[data-look="new"] #sources td { display: block; padding: 0; border: 0; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+  :root[data-look="new"] #sources td:nth-child(2) { flex: 1; font-weight: 600; }
+  :root[data-look="new"] #sources td:nth-child(3) { flex: 0 0 100%; }
+  :root[data-look="new"] #sources td::before { content: none; }
+  :root[data-look="new"] #sources td[data-name] { flex: 0 0 auto; font-size: 12px; color: var(--ink-2); }
+  :root[data-look="new"] #sources td[data-name]:empty { display: none; }
+  :root[data-look="new"] #sources td[data-name]::before { content: attr(data-name) " "; font-family: var(--sans); }
+  :root[data-look="new"] #sources td:last-child { font-size: 12px; color: var(--ink-2); }
+  :root[data-look="new"] #sources td:last-child::before { content: "Last good read "; }
+}

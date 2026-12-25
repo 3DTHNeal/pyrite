@@ -71,6 +71,7 @@ profileStep("roles", {
       const track = form.tracks.find((t) => lacks(t) && needs.has(t));
       if (!track) return false;
       const field = needs.get(track).boxes[lacks(track)];
+      if (lookOn) lookOpen(field);
       field.scrollIntoView({ block: "center" });
       field.focus({ preventScroll: true });
       return true;
@@ -221,7 +222,7 @@ profileStep("roles", {
         }
       });
       cards.set(track, card);
-      return card;
+      return lookOn ? lookRole(card, track) : card;
     };
     const drawTracks = () => {
       let live = 0;
