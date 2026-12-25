@@ -28,7 +28,7 @@ KEYWORDS = _names(
 # What a / after opens a pattern rather than divides.
 BEFORE_A_PATTERN = _names("return typeof case in of do else void delete throw await yield new")
 BROWSER = _names("""
-    AbortController Array Blob Boolean CSS Date Error EventSource FileReader FormData IntersectionObserver Intl JSON Map
+    AbortController Array Blob Boolean CSS Date Error Event EventSource FileReader FormData IntersectionObserver Intl JSON Map
     Math MutationObserver Node Number Object Promise RegExp ResizeObserver Set String TextEncoder TypeError URL
     URLSearchParams WeakMap alert atob btoa cancelAnimationFrame clearInterval clearTimeout confirm decodeURIComponent
     encodeURIComponent fetch getComputedStyle isNaN matchMedia parseFloat parseInt prompt queueMicrotask
