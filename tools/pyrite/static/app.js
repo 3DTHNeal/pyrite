@@ -4262,6 +4262,11 @@ const recheckButton = (job) => (job.can_recheck
 function changedBlock(job) {
   const changed = job.changed_since_check || [];
   if (!changed.length) return null;
+  if (job.unread_source) {
+    return h("div", { class: "callout bad" },
+      h("strong", {}, "It can't be checked as things are"), h("p", {}, `${job.unread_source} Then check it again before you send it.`),
+      recheckButton(job));
+  }
   return h("div", { class: "callout bad" },
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${job.changed_said} ${(job.stale_job || []).length ? "Check again doesn't change your drafts, so change it with Edit, or Draft again." : "Check it again before you send it."}`),
@@ -4441,8 +4446,11 @@ function actionButtons(job, noteEl) {
       return fix ? [fix, triageButton("Pass", "pass", "btn", "P"), retry, appliedAnyway]
         : [triageButton(tailorFirstLabel(job), "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     }
-    case "ready":
-      return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
+    case "ready": {
+      // With a file it was judged by that can't be read, it isn't one to send, so sending it isn't the button to press.
+      const applied = h("button", { class: job.unread_source ? "btn" : "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied");
+      return job.unread_source ? [triageButton("Pass", "pass"), applied] : [applied, triageButton("Pass", "pass")];
+    }
     case "applied":
       return [button("Got a reply", heard("reply"), "btn primary"), button("Interview", heard("interview")),
         button("Rejected", heard("rejected")), encouraged, button("Ghosted", status("ghosted")), button("Withdraw", status("withdrawn"))];
@@ -6528,7 +6536,8 @@ async function openJob(id, list, advance = false, still = () => true) {
   const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
-  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : jobStatus(job);
+  } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL
+    : job.unread_source ? "Check again before you send it" : jobStatus(job);
   const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
     ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],

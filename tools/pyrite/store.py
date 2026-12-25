@@ -740,7 +740,7 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
     if problems := guard_problems(cfg):
-        cfg[GUARD_UNREAD], cfg["guard"] = problems, _guard_read(_table(cfg, "guard"))
+        cfg[GUARD_UNREAD], cfg["guard"] = problems, guard_read(_table(cfg, "guard"))
     return cfg
 
 
@@ -872,7 +872,7 @@ def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
     return found
 
 
-def _guard_read(guard: dict[str, Any]) -> dict[str, Any]:
+def guard_read(guard: dict[str, Any]) -> dict[str, Any]:
     """[guard] with what guard_problems() names left out, for the pages to open with. Nothing is judged by it."""
     kept = {**guard}
     for key in dict.fromkeys(("approved_sources", *GUARD_PATTERNS)):

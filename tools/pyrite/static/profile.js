@@ -976,7 +976,7 @@ async function profileShowKept(entry, box, save) {
   const put = h("button", { class: "btn small", type: "button", disabled: !profileData.editable || kept.same }, `Put back ${entry.path}`);
   const actions = h("div", { class: "part-actions" }, put,
     kept.same ? h("span", { class: "muted" }, "The file is already the same as this copy.")
-      : h("span", { class: "muted" }, profileData.editable ? "Lines marked + come back and lines marked − go. The file as it is now is kept in History too."
+      : h("span", { class: "muted" }, profileData.editable ? `Lines marked + come back and lines marked − go.${kept.unread ? " What can't be read in the file now shows as \uFFFD." : ""} The file as it is now is kept in History too.`
         : "Putting back is off in the demo."));
   put.addEventListener("click", () => profilePutBack({ key: entry.key, stamp: entry.stamp }, entry.path, put, actions, error));
   const others = save.files.filter((file) => file.key !== entry.key);
