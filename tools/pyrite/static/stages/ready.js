@@ -29,7 +29,7 @@ function readyGroups(jobs) {
 // In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
 // "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
 // them, so a deadline is never lost behind a better fit. Then postings that look live before those that may not be open, then
-// strong fits before good before stretch, then priority.
+// strong fits before good before stretch, then priority. One whose place is closed to you goes after them all.
 const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
 const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 
@@ -38,7 +38,8 @@ const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 function readyLineNote() {
   const days = state && state.run ? state.run.decide_days : null;
   const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
-  return `Closing ${within} first, then postings that look live, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
+  const last = state && state.jobs.some((job) => job.send_place && job.out_of_reach) ? " Any closed to where you live go last." : "";
+  return `Closing ${within} first, then postings that look live, then strong fits before good and stretch, then by priority.${last} Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
@@ -104,7 +105,7 @@ function readyHolds(job) {
 // you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...historyPills(job), ...rest].filter(Boolean);
+  return [worthLookPill(job.worth_a_look), deadlinePill(job), ...outsidePills(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.
@@ -181,7 +182,7 @@ function readyHead(job) {
       // At the limit it's under Before you apply. Below it, it's worth knowing, as a card says.
       job.applied_here && !job.over_limit
         ? h("span", { title: `Applications already sent to ${job.company}. ${sentLimit(job)}` }, `${job.applied_here} sent here before`) : null),
-    h("div", { class: "signals" }, deadlinePill(job),
+    h("div", { class: "signals" }, deadlinePill(job), outsidePills(job),
       job.fit ? fitPill(job) : null),
     job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }

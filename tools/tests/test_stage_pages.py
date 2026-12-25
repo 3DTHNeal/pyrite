@@ -246,14 +246,14 @@ class StaysOnTheDesk(ReadyDrafts):
                 ("to be written again", "UPDATE jobs SET status = 'shortlisted' WHERE company = 'Halcyon'",
                  "Halcyon: Controls Engineer left the desk. It's now Being tailored."),
                 ("passed", closed, "Halcyon: Controls Engineer left the desk. It's now Passed: Its deadline passed."),
-                ("passed with no reason given", "UPDATE jobs SET status = 'passed' WHERE company = 'Halcyon'", "Halcyon: Controls Engineer left the desk. It's now Passed."),
+                ("passed with no reason given", closed, "Halcyon: Controls Engineer left the desk. It's now Passed."),
                 ("removed", "DELETE FROM jobs WHERE company = 'Halcyon'", "Halcyon: Controls Engineer left the desk. It's no longer in Pyrite.")):
             for width, height in ((1366, 768), (390, 844)):
                 with self.subTest(name, width=width):
-                    def act(page, sql=sql):
+                    def act(page, sql=sql, name=name):
                         page.locator(".ready-checklist input").nth(1).check()
                         page.locator(".ready-desk button:text-is('Pass')").focus()
-                        if sql == closed:
+                        if name == "passed":
                             self.elsewhere("INSERT INTO events (job_id, ts, kind, detail) SELECT id, ?, 'passed', 'Its deadline passed.' FROM jobs WHERE company = 'Halcyon'", store.now())
                         self.elsewhere(sql)
                         page.evaluate("look()")
@@ -330,3 +330,42 @@ class StaysOnTheDesk(ReadyDrafts):
             return page.evaluate(self.DESK)
         now = self.seen(act)
         self.assertEqual((now["desk"], now["gone"]), ("Quill", ""))
+
+
+class ClosedToYou(ReadyDrafts):
+    """A draft whose posting is open only to people elsewhere says so wherever it's listed, and never says Remote (Remote -
+    TX, read from Madison, WI)."""
+
+    def test_the_list_the_desk_the_card_the_panel_and_to_do_say_the_same(self):
+        self.drafts(("Halcyon", "Quill"))
+        self.conn.execute("UPDATE jobs SET location = 'Remote - TX', location_kind = 'remote', score = 99 WHERE company = 'Quill'")
+        self.conn.commit()
+        quill = self.conn.execute("SELECT id FROM jobs WHERE company = 'Quill'").fetchone()[0]
+
+        def look(page):
+            page.wait_for_selector(".ready-pick.on")
+            first = page.inner_text(".ready-desk-co")
+            note = page.inner_text(".ready-picker .stage-hint")
+            page.click(".ready-pick:has-text('Quill')")
+            said = {"list": page.inner_text(".ready-pick.on"), "desk": page.inner_text(".ready-desk-head"), "why": page.inner_text(".ready-main .stage-hint")}
+            title = page.get_attribute(".ready-desk-head .pill:has-text('Outside your area')", "title")
+            wide = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.goto(page.url.split("#")[0] + "#pipeline")
+            said["card"] = page.inner_text(f".card[data-id='{quill}']")
+            page.goto(page.url.split("#")[0] + "#todo")
+            said["to do"] = page.inner_text("#orders li:has-text('Quill')")
+            page.goto(page.url.split("#")[0] + f"#job-{quill}")
+            page.wait_for_selector("#drawer:not([hidden]) dl.facts")
+            said["panel"] = page.inner_text("#drawer dl.facts")
+            return first, note, said, title, wide
+        for width, height in ((1366, 768), (390, 844)):
+            with self.subTest(width=width):
+                first, note, said, title, wide = self.browse(look, "#pipeline/ready", width=width, height=height)
+                self.assertEqual((first, title, wide), ("Halcyon", "The posting gives its place as “Remote - TX”.", True))
+                self.assertIn("Any closed to where you live go last.", note)
+                self.assertIn("Quill is outside your area (Remote - TX).", said.pop("why"))
+                for where, text in said.items():
+                    self.assertIn("outside your area", text.lower(), where)
+                    if where != "card":
+                        self.assertIn("Remote - TX", text, where)
+                    self.assertNotRegex(text, r"Remote(?! - TX)", where)

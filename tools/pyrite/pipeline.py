@@ -15,8 +15,8 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store, util
-from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
+from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, score, signals, store, util
+from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -62,6 +62,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
         job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
+        place_now(job, row, cfg, context)
         job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
         job["your_town"] = row["location_kind"] == "unknown" and score.names_your_town(
@@ -69,6 +70,32 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         job["judge_skip"] = judge_skip(not (row["description"] or "").strip(), unclear.get(row["id"], 0))
         return job
     return ranked
+
+
+def place_now(job: dict[str, Any], row, cfg: dict[str, Any], context: signals.Context) -> None:
+    """Reads the place of a draft you haven't sent by today's rules, for this look alone: nothing stored changes, nor do its
+    Score and Priority. A rescore leaves drafts as they were found, so one could say Remote and lead the line while its
+    posting, "Remote - TX", is open only to people elsewhere. One outside your area carries that mark, whatever keeps it.
+    `out_of_reach` is one the filters would refuse if it were new, which goes last in send_order(); where you'd relocate,
+    none is. A remote job's limit says nothing until home says which state you live in, and settings the filters can't use
+    say nothing either, so both leave the place as it was stored. So does another of its listings that's still up and open
+    to you, which the next board check has the job follow."""
+    if job["status"] not in ("ready", "needs_fix") or job["applied_at"]:
+        return
+    def read(location: str, workplace: str, link: str) -> str:
+        return score.place_kind(location, workplace, cfg, row["company"] or "", row["title"] or "", row["description"] or "", link)
+    try:
+        kind = read(row["location"] or "", row["workplace"] or "", row["url"] or "")
+        if kind == "out" and any(read(*listing) != "out" for listing in context.listed.get(row["id"], ())):
+            return
+        if kind == "out" and score.REMOTE.search(row["location"] or "") and not nearby.home_state(cfg["location"]):
+            return
+        job["out_of_reach"] = kind == "out" and not cfg["location"].get("accept_relocation")
+    except (KeyError, TypeError, ValueError, AttributeError, re.error):
+        return
+    outside = kind in ("out", score.ELSEWHERE)
+    job["location_kind"] = score.ELSEWHERE if outside else kind
+    job["flags"] = ([score.ELSEWHERE_FLAG] if outside else []) + [flag for flag in job["flags"] if flag != score.ELSEWHERE_FLAG]
 
 
 def _yours(job: dict[str, Any]) -> bool:
@@ -296,17 +323,18 @@ def _doubt(job: dict[str, Any], name: str) -> tuple[int, str]:
 def send_order(jobs) -> list[dict[str, Any]]:
     """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
-    a deadline is never lost behind a better fit. Then postings that look live before those that may not be open
+    a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other, however
+    soon it closes, since you can't take the job. Then postings that look live before those that may not be open
     (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good before stretch, and the best
     priority first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
     its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
     orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
     order they came in."""
-    def key(job: dict[str, Any]) -> tuple[bool, int, int, int, float, float, str, int]:
+    def key(job: dict[str, Any]) -> tuple[bool, bool, int, int, int, float, float, str, int]:
         soon = bool(job.get("decide_soon"))
         days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
-        return (not soon, days, _doubt(job, "")[0], SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0),
-                -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
+        return (bool(job.get("out_of_reach")), not soon, days, _doubt(job, "")[0], SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)),
+                -(job.get("rank") or 0), -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
     return sorted(jobs, key=key)
 
 
@@ -376,6 +404,10 @@ def _told_apart(ahead: dict[str, Any], behind: dict[str, Any]) -> tuple[str, str
     return named[0], named[1]
 
 
+# How much of a posting's place a sentence quotes. Some list dozens.
+PLACE_SAID = 80
+
+
 def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str:
     """What put `ahead` before `behind` in send_order(), the key that decided it: said on the first in line (`first`),
     against the one after it, or on any other, against the one just before it. One sentence, with what decided it before
@@ -384,6 +416,11 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
     No name is made possessive, which reads badly after one ending in s."""
     a, b = _told_apart(ahead, behind)
     lead = f"Ahead of {b}" if first else f"After {a}"
+    if behind.get("out_of_reach") and not ahead.get("out_of_reach"):
+        # One ahead may be outside your area too, kept for a city or an industry you'd move for.
+        place = shorten(behind.get("location") or "", PLACE_SAID)
+        return (f"{lead}: you'd move for {a}, not for {b} ({place})." if ahead.get("location_kind") == score.ELSEWHERE
+                else f"{lead}: {b} is outside your area ({place}).")
     soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
     if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
         return f"{lead}: {a} {_closes(ahead)}" + (f"; {b} {_closes(behind)}." if soon_b else ".")

@@ -65,6 +65,8 @@ class Context:
     ticked: frozenset[str] = frozenset()
     # When each board last answered with postings, by its source key. An empty answer is likelier an outage.
     boards: dict[str, str] = field(default_factory=dict)
+    # The place, workplace and link of each listing still up of a draft you haven't sent, by job id.
+    listed: dict[int, list[tuple[str, str, str]]] = field(default_factory=dict)
 
 
 def decide_days(cfg: dict[str, Any]) -> int:
@@ -84,8 +86,12 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     watched = (today - date.fromisoformat(first[:10])).days if first else None
     turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
     boards = {row[0]: row[1] for row in conn.execute("SELECT source_key, last_ok FROM source_status WHERE last_ok IS NOT NULL AND last_count > 0")}
+    listed: dict[int, list[tuple[str, str, str]]] = {}
+    for row in conn.execute("SELECT job_id, listings.location, listings.workplace, listings.url FROM listings JOIN jobs ON jobs.id = listings.job_id "
+                            "WHERE jobs.status IN ('ready', 'needs_fix') AND jobs.applied_at IS NULL AND listings.closed_at IS NULL"):
+        listed.setdefault(row[0], []).append((row[1] or "", row[2] or "", row[3] or ""))
     return Context(today, pay.peers(rows, pay.settings(cfg)["currency"]), local, watched, decide_days(cfg), counted=True,
-                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn), boards=boards)
+                   turned_down=turned_down, keen=companies.keen(conn, today), ticked=companies.ticked(conn), boards=boards, listed=listed)
 
 
 def alone(cfg: dict[str, Any], today: date) -> Context:

@@ -837,7 +837,7 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then postings that look live, then strong fits before good and stretch, then priority.`;
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then postings that look live, then strong fits before good and stretch, then priority. One that's closed to where you live goes last.`;
 
 // How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
 function closeDeadline() {
@@ -1350,8 +1350,10 @@ const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of t
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
 
-// The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
-const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
+// The posting's own sentence behind a flag, quoted, or the place it gives for Outside your area. Nothing when it has none.
+const OUTSIDE = "Outside your area";
+const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”`
+  : flag === OUTSIDE && job.location ? `The posting gives its place as “${clip(job.location, CARD_REASON)}”.` : undefined);
 
 // A warning when it costs points or is a dealbreaker of yours, as the server says, or has no points to go by, as Outside
 // your area. One that adds is good news, and one at 0 is grey: it says something and leaves what to make of it to you.
@@ -1359,7 +1361,8 @@ function flagTone(job, flag) {
   const points = (job.flag_points || {})[flag] ?? 1;
   return points > 0 || (job.flag_warns || []).includes(flag) ? "warn" : points < 0 ? "good" : "muted";
 }
-const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+const flagPills = (job, flags = job.flags || []) => flags.map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+const outsidePills = (job) => flagPills(job, (job.flags || []).filter((flag) => flag === OUTSIDE));
 
 // What happens next to a job under Being tailored, in To do's words (#575). It's said once on its card, the column
 // counts its cards by it, and the stage's page goes by the same. A job past the next run's share waits for a later one,
@@ -6102,7 +6105,7 @@ async function openJob(id, list, advance = false, still = () => true) {
     pickDrawerTab("documents", true);
     $("drawer").scrollTop = 0;
   } }, "Blocked by the fact check") : job.encouraged && job.status === "rejected" ? ENCOURAGED_LABEL : jobStatus(job);
-  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
+  const facts = [["Status", status], ["Location", [job.location || "Not stated", " ", NOT_SENT.includes(job.status) ? outsidePills(job) : null]], ["Also listed in", (job.also_listed || []).join("; ")], ["Pay", job.comp],
     ["Track", [job.track, MANAGES[job.manages]].filter(Boolean).join(" · ")], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],

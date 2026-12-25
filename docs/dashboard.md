@@ -167,6 +167,8 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then postings that look live, before any marked **Possible ghost** or not seen by the last full board check, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
 
+A draft whose place your settings read as closed to you, such as “Remote - TX” when you live in Wisconsin, goes after all of those, however soon it closes. The place is read afresh each time, so this holds for a draft written before the posting or your settings changed. Any draft outside your area, that one or one you'd move for, is marked **Outside your area** on To do, on its card, in Ready to send and in its panel, with the place as the posting gives it. With **I'll relocate for an onsite role** on under Where you'll work, the mark shows and the order doesn't change.
+
 The first is tagged **Send first**, the draft the field report names. When it has warnings, both say to read them first, as **(read its 1 thing worth a look first)**, and its place stays, since a warning can be a false alarm.
 
 A draft that passed with warnings is tagged **Worth a look** on its Pipeline card and in the Ready to send list too, and the group says how many have something worth a look. It can still be sent, after you've read them.
@@ -260,7 +262,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 

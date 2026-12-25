@@ -103,6 +103,7 @@ from . import score as scoring
 from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
+    PLACE_SAID,
     build_trouble,
     changed_said,
     changed_since_check,
@@ -111,6 +112,7 @@ from .pipeline import (
     fit_disagreement,
     judge_skip,
     near_places,
+    place_now,
     read_first,
     ready_to_send,
     recheck_after_facts,
@@ -332,6 +334,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # The deadline, pay, skills' ages and rarity, with what pay and rarity add to the priority.
     context = context or signals.alone(cfg, date.fromisoformat(today))
     signals.apply(job, signals.read(dict(row), cfg, context, ROOT / job["app_folder"] if job["app_folder"] else None))
+    place_now(job, row, cfg, context)  # A draft's place as today's rules read it, before anything is said of it.
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = scoring.miles(job["location"], job["location_kind"], cfg)
@@ -583,9 +586,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             ghost_days: int = 0) -> list[dict[str, Any]]:
     """Today's to-do list, most urgent first."""
     def soon(job):
-        """Urgent: closing within SOON days, or a floor date already past."""
+        """Urgent: closing within SOON days, or a floor date already past. Never one whose place is closed to you."""
         days = job["days_to_deadline"]
-        return bool(job.get("decide_soon")) and days is not None and days <= SOON
+        return bool(job.get("decide_soon")) and not job.get("out_of_reach") and days is not None and days <= SOON
 
     def joined(*parts):
         return " ".join(part for part in parts if part)
@@ -657,7 +660,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
+        outside = f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
         if job["changed_since_check"]:
+            first = joined(outside, first)
             # Not ready to send: the pass no longer covers what's on file.
             named, reached = bool(job.get("stale_name") or job.get("stale_sign_off")), bool(job.get("stale_contact"))
             if named or reached:
@@ -679,7 +684,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548). The first
         # is tagged Send first, and the one after it says the comparison (#635).
         why = job.get("send_why", "") if any(order["kind"] == "Send" for order in orders) else ""
-        detail = joined(detail, why)
+        detail = joined(outside, detail, why)
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
@@ -1561,7 +1566,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["culture"] = culture.status(row["company"]) if culture.company_key(row["company"]) else None
     job["culture_links"] = culture.links(row["company"])
     # For a job that asks you to move: its pay after taxes and prices there, against yours now where you live.
-    job["relocation"] = relocate.for_job(job, cfg)
+    # By the place as it was found: one that says Outside your area since isn't one you've asked to move for.
+    job["relocation"] = relocate.for_job({**job, "location_kind": row["location_kind"]}, cfg)
     return job
 
 
