@@ -69,8 +69,9 @@ _CUES = (
     # The job, or you, doing the reporting. "Write reports to the VP" and "who report to you" are neither.
     re.compile(rf"\b(?:role|position|job|you|you['’]ll|you\s+will)\s+(?:will\s+)?reports?{_HOW}", re.I),
     re.compile(rf"(?<!who )(?<!that )(?<!team )(?<!s )\bwill\s+report{_HOW}", re.I),
-    # Opening a sentence: "Reporting to the CEO, you will". Inside one it's most often someone else's.
-    re.compile(rf"(?:^|(?<=[.!?:]\s)|(?<=[•*\-–]\s))Reporting{_HOW}", re.M),
+    re.compile(r"\bto\s+report\s+directly\s+(?:in)?to\b", re.I),
+    # Opening a sentence, or after a comma: "Reporting to the CEO, you will". Elsewhere in one it's most often someone else's.
+    re.compile(rf"(?:^|(?<=[.!?:]\s)|(?<=[•*\-–]\s))Reporting{_HOW}|(?<=,\s)reporting{_HOW}", re.M),
 )
 _HAS_A_TITLE = re.compile(r"\b(?:director|manager|mgr|[sea]?vp|president|head|chief|c[a-z]o|leader|lead|founder|supervisor|partner|superintendent)\b",
                           re.I)
@@ -81,11 +82,14 @@ MOST_WORDS = 12
 
 
 def _title_at(text: str) -> str:
-    """The title that starts here: its words up to the end of the sentence, or what comes after it."""
+    """The title that starts here: its words up to the end of the sentence, or what comes after it. None when "on" comes
+    after it: reporting to the director on spending is one of the job's duties."""
     words: list[str] = []
     line = text.lstrip(" \t").partition("\n")[0]
-    for word in re.sub(r"^(?:the|our|an?|your)\s+", "", line, flags=re.I).split()[:MOST_WORDS]:
-        bare = word.rstrip(",;:.!?)*_")
+    for word in re.sub(r"^(?:(?:the|our|an?|your)\s+)?(?:team['’]s\s+)?\[?", "", line, flags=re.I).split()[:MOST_WORDS]:
+        bare = word.rstrip(",;:.!?)]*_")
+        if bare.lower() == "on":
+            return ""
         if not re.fullmatch(r"&|[^\W\d_][\w&/'’.+-]*", bare) or bare.lower() in (_AFTER_COMMA if words and words[-1].endswith(",") else _TITLE_STOPS):
             break
         if words and (words[-1] == "and" or words[-1].endswith(",")) and bare[0].islower():
@@ -112,8 +116,10 @@ def reports_to(description: str | None) -> str:
 
 # ---- Searches to open yourself ----
 
-_ROLE_WORDS = re.compile(r"\b(?:senior|sr|staff|principal|lead|leader|associate|junior|jr|head|chief|director|managers?|vp|svp|evp|vice|president|engineer"
-                         r"|developer|architect|scientist|analyst|specialist|technician|coordinator|officer|of|i{1,3}|iv|v)\b\.?", re.I)
+_LEVELS = r"(?:senior|sr|staff|principal|lead|leader|associate|junior|jr|head|chief|director|managers?|[sea]?vp|vice|president|of|i{1,3}|iv|v)"
+_ROLES = r"(?:engineer|developer|architect|scientist|analyst|specialist|technician|coordinator|officer)"
+# A level where a part of a title starts, and a role or a level where it ends: "AI Developer Productivity" keeps its words.
+_AROUND = re.compile(rf"^(?:{_LEVELS}\b\.?\s*)+|(?:(?:^|\s+)(?:{_LEVELS}|{_ROLES})\b\.?)+$", re.I)
 
 
 def _one_up(title: str) -> str:
@@ -123,7 +129,7 @@ def _one_up(title: str) -> str:
         return "CEO"
     over = ("vice president" if re.search(r"\b(?:director|head)\b", title, re.I)
             else "manager" if manages.read(title) == manages.OWN else "director")
-    fields = [" ".join(_ROLE_WORDS.sub(" ", part).split()) for part in re.split(r"[,:|]|\s[-–—]\s", title)]
+    fields = [_AROUND.sub("", " ".join(part.split())) for part in re.split(r"[,:|]|\s[-–—]\s", title)]
     named = [field for field in fields if field]
     return f"{named[-1] if named else ''} {over}".strip()
 

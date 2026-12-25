@@ -66,7 +66,12 @@ class ReportsTo(unittest.TestCase):
                 ("Reports to: Head of Platform\nLocation: Remote", "Head of Platform"),
                 ("**Reports To:** Vice President, Product\n", "Vice President, Product"),
                 ("The position reports to the Chief Technology Officer (CTO).", "Chief Technology Officer"),
-                ("Reporting directly into the Engineering Manager, you own", "Engineering Manager")):
+                ("Reporting directly into the Engineering Manager, you own", "Engineering Manager"),
+                ("You'll join the controls group in the CTO's organization, reporting to the Senior Director, Controls", "Senior Director, Controls"),
+                ("A senior role with high autonomy, reporting directly to the VP of Product and Engineering", "VP of Product and Engineering"),
+                ("Acme is seeking an executive to report directly to the Chief Executive Officer.", "Chief Executive Officer"),
+                ("You'll report to the [Head of Lab PMO] and be matrixed to IT.", "Head of Lab PMO"),
+                ("This role will report to the team’s Engineering Director.", "Engineering Director")):
             with self.subTest(text=text):
                 self.assertEqual(whoto.reports_to(text), title)
 
@@ -75,6 +80,8 @@ class ReportsTo(unittest.TestCase):
                      "Lead a team of five engineers reporting to you.", "Three managers report to this role.",
                      "Report to work on time.", "Report to the front desk.", "You report to nobody.", "Prepare reports to the Director of Finance.",
                      "Write weekly status reports to the VP of Sales.", "Responsible for reporting to the Board of Directors on risk.",
+                     "Track the metrics and report to the Director of Finance.", "Build dashboards, reporting to the VP on progress.",
+                     "- Reporting to the Director of Finance on spend each month.",
                      "Managers reporting to the Director of Controls will meet weekly.", "", "No outside recruiters, please."):
             with self.subTest(text=text):
                 self.assertEqual(whoto.reports_to(text), "")
@@ -309,6 +316,8 @@ class Searches(unittest.TestCase):
                 ("Director, Automation & Controls Engineering", "", "Acme Automation & Controls Engineering vice president"),
                 ("Vice President, Product Management", "", "Acme CEO"),
                 ("Lead Software Engineer - Additive Manufacturing (Remote)", "", "Acme Additive Manufacturing manager"),
+                ("Senior Manager, Software Engineering - AI Developer Productivity (Agents)", "", "Acme AI Developer Productivity director"),
+                ("Lead Robotics System Architect", "", "Acme Robotics System manager"),
                 ("", "", "Acme manager")):
             with self.subTest(title=title):
                 self.assertEqual(self.words("Acme, Inc.", title, boss)["Likely managers"], wanted)
