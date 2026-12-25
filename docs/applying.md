@@ -105,6 +105,8 @@ It isn't there while mail that may be their reply waits for you, unless you've l
 
 Often it can't tell, and says so, since a wrong name is worse than none. Pyrite keeps a person only when a page the run cites gave that name that title, and says how many it left out. That shows the page says so, not that they're hiring for this job, so open the page before you write. It never looks for, guesses or shows an email address, and sites that sell contact details don't count as pages.
 
+How they fit and why are Claude's own words, marked as not checked, except that they have the title the posting names, which Pyrite compares itself. Someone whose page doesn't place them at this employer, or may say they've left, has no **Write to them**: if it's them after all, add them under **People** yourself.
+
 **Write to them** puts a person on the job under **People** as its **Likely hiring manager**. The note then greets them, and asks "If this isn't your team, could you point me to who it is?" Once you know who it is, add them as **Hiring manager**, who is greeted over a guess. `pyrite who <id>` does the look from the command line. It uses Sonnet unless `model` under `[who]` in `search.toml` says otherwise, or the Settings tab's **Who to write to** does.
 
 ### The note you're due

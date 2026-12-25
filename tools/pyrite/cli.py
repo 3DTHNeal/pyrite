@@ -388,7 +388,7 @@ def cmd_who(args, conn):
     if not args.worker and store.IS_EXAMPLE:
         sys.exit("The demo doesn't run Claude. Point PYRITE_HOME at your own workspace to look for who to write to.")
     try:
-        if not args.worker and whoto.status(args.id)["state"] == "running":
+        if not args.worker and whoto.status(store.get_job(conn, args.id))["state"] == "running":
             sys.exit("Claude is already looking for who to write to about that job.")
         report = whoto.run(conn, load_config(), args.id)
     except (ClaudeFailed, ValueError, store.JobNotFound) as err:

@@ -33,8 +33,8 @@ TIME_LIMIT_MINUTES = 15
 # The statuses it's offered in: sent, and not yet talking with anyone who could tell you.
 WAITING = ("applied", "responded")
 # How a person fits the job, the surest first, and what the panel says of each.
-RELATIONS = {"boss": "Has the title the posting says this job reports to", "team": "Seems to lead this job's team",
-             "above": "Is over a wider group, so they could point you on"}
+RELATIONS = {"boss": "Has the title the posting says this job reports to", "team": "Claude thinks they lead this job's team",
+             "above": "Claude thinks they're over a wider group, so they could point you on"}
 MOST_PEOPLE = 3
 MAX_TITLE = 80
 MAX_WHY = 240
@@ -51,8 +51,17 @@ def folder() -> Path:
     return ROOT / "data" / "whoto"
 
 
-def _record(job_id: int) -> research.Record:
-    return research.Record(folder() / f"{int(job_id)}.json", {"job": job_id}, TIME_LIMIT_MINUTES)
+class _Look(research.Record):
+    """One job's look, read only while the file is about this job. A job's number can come to be another's, as when a backup
+    is put back, and what was found for one employer says nothing of another."""
+
+    def load(self) -> dict[str, Any]:
+        record = super().load()
+        return record if all(record.get(key) == value for key, value in self.identity.items()) else {}
+
+
+def _record(job) -> _Look:
+    return _Look(folder() / f"{int(job['id'])}.json", {"job": job["id"], "company": job["company"] or "", "title": job["title"] or ""}, TIME_LIMIT_MINUTES)
 
 
 def _whole(report: Any) -> bool:
@@ -63,12 +72,12 @@ def _whole(report: Any) -> bool:
             and isinstance(report.get("reports_to"), str) and each(report.get("sources"), ("url", "title", "date"))
             and all(isinstance(source.get("n"), int) for source in report["sources"]) and each(report.get("people"), ("name", "title", "why", "relation"))
             and all(person["relation"] in RELATIONS and isinstance(person.get("sources"), list) and isinstance(person.get("caveats"), list)
-                    for person in report["people"]))
+                    and isinstance(person.get("doubt"), str) for person in report["people"]))
 
 
-def status(job_id: int) -> dict[str, Any]:
+def status(job) -> dict[str, Any]:
     """The latest run's state, and the last answer that came through, which a failed redo leaves in place."""
-    found = _record(job_id).status()
+    found = _record(job).status()
     return {**found, "report": found["report"] if _whole(found["report"]) else None}
 
 
@@ -223,11 +232,12 @@ def start(conn, job_id: int) -> None:
     """The dashboard button: check it can work, then look in the background so the page doesn't wait."""
     if IS_EXAMPLE:
         raise ValueError("The demo doesn't run Claude. In your own workspace, this looks for who to write to.")
-    if no := _refusal(get_job(conn, job_id)):
+    job = get_job(conn, job_id)
+    if no := _refusal(job):
         raise ValueError(no)
-    if status(job_id)["state"] == "running":
+    if status(job)["state"] == "running":
         raise ValueError("Claude is already looking for who to write to about this job.")
-    research.launch(_record(job_id), ["who", str(job_id)], cant="nobody can be looked for")
+    research.launch(_record(job), ["who", str(job_id)], cant="nobody can be looked for")
 
 
 def prompt(job, today: str) -> str:
@@ -389,15 +399,15 @@ def vet(answer: str, pages: dict[str, list[outlook.Shown]], company: str, boss: 
         # A date counts only when what was shown of the page has its year, and not in a copyright line, and has come.
         dates = {i: sources[i]["date"] if sources[i]["date"] and _age(sources[i]["date"], today) is not None
                  and re.search(rf"(?<!\d){sources[i]['date'][:4]}(?!\d)", _COPYRIGHT.sub("", text)) else "" for i, (text, _) in proof.items()}
-        caveats = [dated(max(dates.values()), today)]
-        if any(place.left for _, given in proof.values() for place in given):
-            caveats.append("The page may be saying they've left that role.")
+        # What makes them nobody to write to: they may have left, or be at another employer.
+        doubts = ["The page may be saying they've left that role."] if any(place.left for _, given in proof.values() for place in given) else []
         if not any((f" {employer} " in _flat(text) or employer.replace(" ", "") in _host(sources[i]["url"]).split("."))
                    and not all(place.elsewhere for place in given) for i, (text, given) in proof.items()):
-            caveats.append(f"What was seen of the page doesn't say they're at {company}, so check it's the same employer.")
+            doubts.append(f"What was seen of the page doesn't say they're at {company}, so check it's the same employer.")
+        caveats = [dated(max(dates.values()), today), *doubts]
         relation = raw.get("relation") if isinstance(raw.get("relation"), str) and raw.get("relation") in RELATIONS else "above"
         kept.append({"name": name, "title": title, "relation": "team" if relation == "boss" and not same_title(title, boss) else relation,
-                     "why": "" if _contact(why) else why, "caveats": [words for words in caveats if words],
+                     "why": "" if _contact(why) else why, "caveats": [words for words in caveats if words], "doubt": " ".join(doubts),
                      "sources": list(proof), "dates": dates})
     dropped = len(data["people"]) - len(kept)
     kept = sorted(kept, key=lambda person: list(RELATIONS).index(person["relation"]))[:MOST_PEOPLE]
@@ -417,7 +427,8 @@ def vet(answer: str, pages: dict[str, list[outlook.Shown]], company: str, boss: 
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> dict[str, Any]:
     """Look for who may be hiring for one job, and keep whoever a page bears out. Nobody is an answer too."""
-    job, record = get_job(conn, job_id), _record(job_id)
+    job = get_job(conn, job_id)
+    record = _record(job)
     if no := _refusal(job):
         if record.load().get("state") == "running":  # It moved on between the button and here.
             record.finish(False, no)
@@ -455,7 +466,7 @@ def panel(conn, job) -> dict[str, Any] | None:
         return None
     boss = reports_to(job["description"], job["title"])
     on_it = {_flat(person["name"]) for person in interviews.people(conn, job["id"])}
-    found = status(job["id"])
+    found = status(job)
     if report := found["report"]:
         # The posting may name another boss than it did when this was found.
         people = [{**person, "fits": RELATIONS["team" if person["relation"] == "boss" and not same_title(person["title"], boss) else person["relation"]],
@@ -466,11 +477,13 @@ def panel(conn, job) -> dict[str, Any] | None:
 
 def pick(conn, job_id: int, name: Any) -> None:
     """Put a person the last look found on the job, as its likely hiring manager, for the note to greet."""
-    person = next((each for each in (status(job_id)["report"] or {}).get("people", []) if each["name"] == name), None)
+    person = next((each for each in (status(get_job(conn, job_id))["report"] or {}).get("people", []) if each["name"] == name), None)
     if person is None:
         raise ValueError("That person isn't one the last look found. Reload the page, or add them under People.")
     if any(_flat(each["name"]) == _flat(person["name"]) for each in interviews.people(conn, job_id)):
         return
+    if person["doubt"]:
+        raise ValueError(f"{person['doubt']} If it's them after all, add them under People.")
     interviews.add_person(conn, job_id, {"name": person["name"], "role": "likely_manager"})
 
 
@@ -487,7 +500,8 @@ def text(report: dict[str, Any], shown: dict[str, Any] | None) -> str:
     urls = {source["n"]: source for source in report["sources"]}
     lines = [f"The posting says it reports to: {report['reports_to']}"] if report["reports_to"] else []
     for person in report["people"]:
-        lines += [f"{person['name']}, {person['title']}", f"  {RELATIONS[person['relation']]}. {person['why']}".rstrip()]
+        lines += [f"{person['name']}, {person['title']}", f"  {RELATIONS[person['relation']]}."]
+        lines += [f"  Claude's reason, not checked: {person['why']}"] if person["why"] else []
         lines += [f"  Check: {caveat}" for caveat in person["caveats"]]
         lines += [f"  {urls[n]['url']}" + (f" ({urls[n]['date']})" if urls[n]["date"] else "") for n in person["sources"]]
     if report["dropped"]:

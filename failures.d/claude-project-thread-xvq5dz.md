@@ -27,3 +27,9 @@
 - **Symptom:** after the fix above, QA found that a page listing titles before names, "Director of Sales: Dana Okafor" and then "Director of Controls: Sam Lee", still gave the first person the second one's title, with nothing to say it was doubtful.
 - **Cause:** the check looked for the nearest title to a name, and its tests listed every person name first.
 - **Rule:** proposed: **Generate the layouts.** A reader of other people's pages is tested on every order, separator and heading a list can have, made by code, with the wrong answer asserted for each, not on the few layouts its author thought of.
+
+### 2026-12-25 A doubt was shown beside a button that ignored it
+
+- **Symptom:** a later review found that someone the page put at another employer still had **Write to them**, that Claude's reason read as a fact, and that a reused job number showed another employer's person.
+- **Cause:** each doubt was worked out and worded, but nothing that acts on a person read it, and the kept look was found by its job's number alone.
+- **Rule:** proposed: **A doubt has to stop something.** When a check says a result may be wrong, name what each action does with it. And a file kept for a job says which job, by more than its number.

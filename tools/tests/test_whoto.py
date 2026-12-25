@@ -148,6 +148,9 @@ class Research(Base):
             self.ran = ran
             return whoto.run(self.conn, CFG, self.job, claude="claude")
 
+    def row(self):
+        return store.get_job(self.conn, self.job)
+
     def names(self, *args):
         return [found["name"] for found in self.look(*args)["people"]]
 
@@ -190,13 +193,13 @@ class TheRun(Research):
     def test_finding_nobody_is_an_answer_and_not_a_failure(self):
         report = self.look(answer([], []))
         self.assertEqual((report["people"], report["dropped"]), ([], 0))
-        self.assertEqual(whoto.status(self.job)["state"], "done")
+        self.assertEqual(whoto.status(self.row())["state"], "done")
 
     def test_an_answer_that_isnt_one_fails_and_keeps_the_last(self):
         self.look()
         with self.assertRaises(claude_code.ClaudeFailed):
             self.look("Sorry, I couldn't search today.")
-        status = whoto.status(self.job)
+        status = whoto.status(self.row())
         self.assertEqual((status["state"], len(status["report"]["people"])), ("failed", 1))
         self.assertEqual([tuple(row) for row in self.conn.execute("SELECT ok FROM claude_runs ORDER BY id")], [(1,), (0,)])
 
@@ -395,11 +398,11 @@ class Starting(Research):
         self.assertEqual(popen.call_args.args[0][-3:], ["who", str(self.job), "--worker"])
 
     def test_a_job_that_moved_on_before_the_look_began_is_said_to_have_failed(self):
-        whoto._record(self.job).begin()
+        whoto._record(self.row()).begin()
         self.conn.execute("UPDATE jobs SET status = 'rejected' WHERE id = ?", (self.job,))
         with self.assertRaises(ValueError):
             whoto.run(self.conn, CFG, self.job, claude="claude")
-        self.assertEqual(whoto.status(self.job)["state"], "failed")
+        self.assertEqual(whoto.status(self.row())["state"], "failed")
 
     def test_only_for_an_application_youve_sent_and_are_waiting_on(self):
         for status in ("shortlisted", "ready", "rejected", "ghosted", "interviewing", "offer"):
@@ -534,6 +537,30 @@ class Picking(Research):
         self.assertTrue(self.note().startswith("Hi Morgan,"), self.note())
         self.assertNotIn("isn't your team", self.note())
 
+    def test_someone_elsewhere_or_who_may_have_left_cant_be_picked(self):
+        for text in ("Dana Okafor, Director of Controls at Zenith, spoke at Acme in 2026.", "Dana Okafor, Director of Controls, 2026.",
+                     "Acme 2026. Dana Okafor, Director of Controls at Acme until March 2024.", "Dana Okafor, Director of Controls, Zenith Foods. Sam Lee, CTO, Acme, 2026."):
+            with self.subTest(text=text):
+                self.look(None, fetched(text=text))
+                self.assertTrue(self.detail()["who"]["report"]["people"][0]["doubt"])
+                with self.assertRaisesRegex(ValueError, "add them under People"):
+                    self.pick()
+                self.assertEqual(interviews.people(self.conn, self.job), [])
+
+    def test_a_job_number_that_became_another_jobs_shows_nobody(self):
+        self.look()
+        before = self.row()
+        for change in ("company = 'Zenith'", "company = 'Acme, Inc.', title = 'Buyer'"):
+            with self.subTest(change=change):
+                self.conn.execute(f"UPDATE jobs SET {change} WHERE id = ?", (self.job,))
+                who = self.detail()["who"]
+                self.assertEqual((who["state"], who["report"]), (None, None))
+                with self.assertRaises(ValueError):
+                    self.pick()
+        whoto._record(self.row()).begin()  # Nor does a new look carry the old one along.
+        self.assertIsNone(whoto.status(self.row())["report"])
+        self.assertEqual(before["title"], "Staff Firmware Engineer")
+
     def test_a_recruiter_you_know_gets_the_follow_up_before_a_guess(self):
         self.look()
         self.pick()
@@ -548,7 +575,8 @@ class Picking(Research):
         for report in ([], "x", {}, {**good, "people": None}, {**good, "people": [{}]}, {**good, "people": [person(relation="sure", caveats=[])]},
                        {**good, "people": ["Dana"]}, {**good, "sources": None}, {**good, "sources": [3]}, {**good, "generated_at": 5}):
             with self.subTest(report=report):
-                whoto._record(self.job).save({"job": self.job, "state": "done", "report": report})
+                record = whoto._record(self.row())
+                record.save({**record.identity, "state": "done", "report": report})
                 who = self.detail()["who"]
                 self.assertIsNone(who["report"])
                 with self.assertRaises(ValueError):
@@ -630,6 +658,19 @@ class OnTheDashboard(OnThePage, Research):
     def test_everyone_left_out_isnt_more(self):
         self.look(answer([person(name="Morgan Hale")]))
         self.assertIn("Claude named one person, left out", self.on_page(lambda page, dialogs: self.open_job(page).inner_text()))
+
+    def test_claudes_reason_is_marked_and_a_doubtful_person_has_no_button(self):
+        self.look(answer([person(why="Posted that she is hiring for this role."), person(name="Sam Lee", relation="team")]),
+                  fetched(text="Dana Okafor, Director of Controls at Acme, 2026. Sam Lee, Director of Controls at Zenith."))
+
+        def look(page, dialogs):
+            block = self.open_job(page)
+            return block.inner_text(), block.get_by_role("button", name="Write to").count()
+        said, buttons = self.on_page(look)
+        self.assertRegex(said, "Claude's reason, not checked: .?Posted that she is hiring")
+        self.assertIn("Not one to write to on this page alone", said)
+        self.assertEqual(buttons, 1)
+        self.assertIn("What leaves this computer", said)  # Look again says what it sends, as the first look does.
 
     def test_a_look_that_failed_or_found_nobody_says_so(self):
         for final, wanted in (("not an answer", "The last try didn't finish"), (answer([], []), "Couldn't tell who's hiring")):

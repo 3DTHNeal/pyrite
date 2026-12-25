@@ -6058,8 +6058,8 @@ function whoBlock(job) {
   const found = report ? report.people : [];
   let line;
   if (running) line = `Searching the web, started ${ago(who.started_at)}. This takes a few minutes, and you can close this panel meanwhile.`;
-  else if (who.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${who.detail}${report ? " What's below is from the one before it." : ""}`);
-  else if (report) line = `Looked ${ago(report.generated_at)}.`;
+  else if (who.state === "failed") line = [h("span", { class: "alert" }, `The last try didn't finish: ${who.detail}${report ? " What's below is from the one before it." : ""}`), h("span", {}, ` ${spendShort("who")} `), sendsLine("who")];
+  else if (report) line = [`Looked ${ago(report.generated_at)}. ${spendShort("who")} `, sendsLine("who")];
   else line = [`Claude searches public pages for who may be hiring for this job. Often it can't tell. ${spendShort("who")} `, sendsLine("who")];
   const sources = new Map(report ? report.sources.map((s) => [s.n, s]) : []);
   const page = (n) => {
@@ -6075,10 +6075,12 @@ function whoBlock(job) {
     found.length ? [
       h("ul", { class: "who-found" }, found.map((person, i) => h("li", {},
         h("div", {}, h("strong", {}, person.name), `, ${person.title}`),
-        h("p", { class: "muted" }, `${person.fits}. ${person.why}`.trim()),
+        h("p", { class: "muted" }, `${person.fits}.`),
+        person.why ? h("p", { class: "muted" }, "Claude's reason, not checked: ", h("q", {}, person.why)) : null,
         person.caveats.map((words) => h("p", { class: "who-caveat" }, words)),
         h("ul", { class: "who-pages" }, person.sources.map(page)),
         person.picked ? h("span", { class: "muted", id: `who-picked-${i}`, tabindex: "-1" }, "On this job, under People.")
+          : person.doubt ? h("span", { class: "muted" }, "Not one to write to on this page alone. If it's them after all, add them under People.")
           : h("button", { class: "btn small", type: "button", "aria-label": `Write to ${person.name}`,
             onclick: async () => {
               // To where the button was, never the next person's, which a second Enter would pick instead.
