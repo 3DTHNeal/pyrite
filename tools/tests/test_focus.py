@@ -509,12 +509,13 @@ class Help(test_announce.InTheBrowser):
 
     def test_profiles_section_box_goes_back_when_you_keep_your_edits(self):
         def look(page):
-            page.evaluate("() => { window.confirm = () => false; }")
+            page.evaluate("() => { window.asked = 0; window.confirm = () => { window.asked += 1; return false; }; }")
             page.locator("#profile-view input[type=text]:visible").first.fill("Changed")
             box = page.get_by_role("combobox", name="Section", exact=True)
             box.focus()
             page.keyboard.press("ArrowDown")
-            page.wait_for_timeout(150)
+            page.wait_for_function("() => window.asked")
+            support.settled(page)
             return box.input_value(), page.evaluate("() => location.hash"), page.locator("#profile-view input[type=text]:visible").first.input_value()
         self.assertEqual(self.browse(look, "#profile/basics", width=390, height=844), ("basics", "#profile/basics", "Changed"))
 
