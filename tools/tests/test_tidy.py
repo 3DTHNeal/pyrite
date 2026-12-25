@@ -862,6 +862,30 @@ class CutOff(Tidying):
                     self.assertTrue(self.conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job, tidy.DELETED)).fetchone())
         self.assertEqual(ends, {True, False})
 
+    def test_a_deletion_cut_off_part_way_through_its_files_never_comes_back_as_half_a_draft(self):
+        for number, older in enumerate((False, True)):
+            with self.subTest(older=older):
+                job = self.job(f"Passed {number}", "passed")
+                self.tidy()
+                name, before = self.at(job).rpartition("/")[2], Path(self.tmp.name) / f"before{number}.db"
+                with contextlib.closing(sqlite3.connect(before)) as copy:
+                    self.conn.backup(copy)
+
+                def one_file(folder, **_kw):
+                    (Path(folder) / "resume.md").unlink()
+                    raise KeyboardInterrupt
+                with mock.patch.object(tidy.shutil, "rmtree", side_effect=one_file), self.assertRaises(KeyboardInterrupt):
+                    self.delete_now(job)
+                self.conn.rollback()
+                self.assertEqual(self.at(job), "")  # Said before the first file went.
+                self.conn.execute("DELETE FROM meta WHERE key LIKE 'draft_hold:%'")  # Its process has ended.
+                self.conn.commit()
+                if older:
+                    with contextlib.closing(sqlite3.connect(before)) as copy:
+                        copy.backup(self.conn)
+                tidy.heal(self.conn)
+                self.assertEqual((self.at(job), self.copies(name)), ("", []))
+
     def test_an_older_database_put_back_after_a_move_and_after_a_deletion(self):
         moved, gone = self.job("Sent", "applied", applied_at=store.now()), self.job("Passed", "passed")
         older = Path(self.tmp.name) / "older.db"
@@ -907,6 +931,10 @@ class InTheWay(Tidying):
             self.tidy()
             with self.subTest(name), mock.patch.object(target, name, side_effect=raises):
                 self.left_whole(job, tidy.FULL, lambda job=job: self.delete_now(job))
+        for err, why in ((OSError(errno.EDQUOT, "quota"), tidy.FULL), (OSError(errno.EROFS, "read-only"), tidy.STUCK), (PermissionError(13, "in use"), tidy.IN_USE),
+                         (sqlite3.OperationalError("database is locked"), tidy.BUSY), (sqlite3.OperationalError("disk I/O error"), tidy.STUCK)):
+            with self.subTest(str(err)):
+                self.assertEqual(tidy._trouble(err), why)
         self.assertIn("since the disk is full", tidy.said({"moved": [], "deleted": [], "skipped": [{"why": tidy.FULL}]}))
 
     def test_a_file_open_in_another_program(self):
@@ -931,7 +959,7 @@ class InTheWay(Tidying):
         other.mkdir(parents=True)
         (other / "yours.txt").write_text("yours", encoding="utf-8")
         with mock.patch.object(tidy.places, "free_name", side_effect=lambda root, name, others=(): name):  # Free as it looked, and taken since.
-            self.left_whole(job, tidy.IN_USE, self.tidy)
+            self.left_whole(job, tidy.STUCK, self.tidy)
         self.assertEqual((other / "yours.txt").read_text(encoding="utf-8"), "yours")
 
     def test_a_folder_outside_applications_is_never_touched(self):
@@ -1182,10 +1210,12 @@ class AskedFor(Tidying):
         with mock.patch.object(server.options, "save") as save:
             self.ask(action="settings", version="v", by_itself=None, days=30)
             self.assertEqual(save.call_args.args[0]["values"], {tidy.AFTER_DAYS: 30})
-            self.ask(action="settings", version="v", by_itself=False, days=30)
             save.reset_mock()
-            with self.assertRaises(ValueError):  # Only Tidy now under the first list is a yes to it.
-                self.ask(action="settings", version="v", by_itself=True, days=30)
+            for value in (True, False):  # Only Tidy now under the first list says either.
+                with self.assertRaises(ValueError):
+                    self.ask(action="settings", version="v", by_itself=value, days=30)
+            with self.assertRaises(ValueError):
+                server._save_options({"version": "v", "values": {tidy.BY_ITSELF: True}})
             save.assert_not_called()
 
     def test_nothing_goes_when_that_cannot_be_saved(self):

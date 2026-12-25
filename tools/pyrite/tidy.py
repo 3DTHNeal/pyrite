@@ -40,11 +40,13 @@ PUT_THERE, DELETED, KEPT, LET_GO = "draft_to_delete", tracking.DRAFT_DELETED, "d
 EVENTS = (PUT_THERE, DELETED, KEPT, LET_GO)
 MOVING = Path("data") / "moving-draft.json"  # The last folder that got a new name as it moved, for heal().
 AGREED = "tidy_agreed"  # In meta, so an older database put back only asks again.
-GOING = ".going-"  # Before a folder's name in to-delete once its deletion has begun.
+GOING = ".going-"  # Before a folder's name in to-delete once its deletion has begun, whole and able to come back.
+GONE = ".gone-"  # And once its files are going, so what a stop leaves of them is never taken for the draft.
 OVER = ("passed", "closed")
 IN_USE = "Something in it is open in another program. Close that, then tidy again."
 NOT_WHOLE = "Something in it changed as it was moved, such as a link to a file elsewhere, so it was put back."
 FULL = "The disk is full. Make some room, then tidy again."
+STUCK = "The computer wouldn't move it, so it's where it was. If that goes on, look at the folder."
 BUSY = "The database was busy, so it's left for the next time."
 RUNNING = "Pyrite is working on it now, so it's left for the next time."
 
@@ -350,11 +352,17 @@ def _record_deleted(conn, job, folder: Path) -> None:
 
 def _remove(folder: Path) -> None:
     """Delete a folder for good. What's open in another program goes the next time."""
+    gone = folder.with_name(GONE + folder.name.removeprefix(GOING).removeprefix(GONE))
+    if gone != folder:
+        try:
+            os.rename(folder, gone)
+        except OSError:
+            return
     def writable(function, path, _err):
         with suppress(OSError):
             os.chmod(path, stat.S_IREAD | stat.S_IWRITE | stat.S_IEXEC)
             function(path)
-    shutil.rmtree(folder, onerror=writable)
+    shutil.rmtree(gone, onerror=writable)
 
 
 def _delete(conn, job, rel: str) -> None:
@@ -418,7 +426,7 @@ def heal(conn) -> int:
         moved.append((store.ROOT / rel, store.ROOT / there[0]))
     leaving = store.ROOT / places.LEAVING
     named = {str(path).lower() for path in (store.ROOT / f"{places.LEAVING}/{GOING}{rel.rpartition('/')[2]}" for rel in _claimed(conn))}
-    left = [path for path in leaving.glob(f"{GOING}*") if str(path).lower() not in named] if leaving.is_dir() else []
+    left = [path for path in leaving.glob(f"{GOING}*") if str(path).lower() not in named] + list(leaving.glob(f"{GONE}*")) if leaving.is_dir() else []
     conn.commit()
     for old, new in moved:
         _fix_sheet(old, new)
@@ -431,9 +439,11 @@ def _trouble(err: OSError | sqlite3.OperationalError) -> str:
     """Why a folder was left where it was, in words."""
     if isinstance(err, NotWhole):
         return NOT_WHOLE
-    if getattr(err, "errno", None) == errno.ENOSPC or getattr(err, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+    if getattr(err, "errno", None) in (errno.ENOSPC, errno.EDQUOT) or store.disk_full(err):
         return FULL
-    return IN_USE if isinstance(err, OSError) else BUSY
+    if isinstance(err, PermissionError):  # As Windows says it of a folder with a file open in it.
+        return IN_USE
+    return BUSY if re.search("locked|busy", str(err), re.I) and not isinstance(err, OSError) else STUCK
 
 
 def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] | None = None, move: bool = True,
@@ -523,8 +533,8 @@ def said(done: dict[str, Any]) -> str:
     text = f"Tidied applications: {', '.join(parts)}." if parts else ""
     if done["deleted"]:
         text += f" Deleted: {claude_code.some([row['title'] + ' at ' + row['company'] for row in done['deleted']], NAMED)}."
-    left = Counter({NOT_WHOLE: "since something inside changed as it moved", FULL: "since the disk is full"}.get(row["why"], "being in use")
-                   for row in done["skipped"])
+    reasons = {NOT_WHOLE: "since something inside changed as it moved", FULL: "since the disk is full", STUCK: "since the computer wouldn't move it"}
+    left = Counter(reasons.get(row["why"], "being in use") for row in done["skipped"])
     for why, count in left.items():
         text += f" {util.plural(count, 'folder')} left for the next time, {why}."
     return text.strip()

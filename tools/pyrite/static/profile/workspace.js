@@ -287,7 +287,7 @@ profileStep("workspace", {
             ". If you passed on a job or its posting closed and you never applied, its draft waits in ",
             h("code", {}, `${leaving}/`), ` for ${profileCount(found.days, "day")}. The first tidy after that deletes it. The job itself stays.`),
           found.by_itself === null ? h("p", {}, "Nothing moves until you've looked over the first list and pressed Tidy now. After that, with ", h("b", {}, "Tidy by itself"),
-            " ticked, it's done after each board check and Claude run, which names each draft it deleted.")
+            " ticked, it's done after each board check and Claude run, which names the drafts it deleted.")
             : found.by_itself && asks ? h("p", {}, "These are the first drafts to go, so they wait for you to press Tidy now. Later ones go by themselves.") : null,
           some ? h("p", {}, "Tidying now would do this:") : h("p", { class: "empty" }, "It's tidy. Nothing to move or delete."),
           list("archive", `Archive ${profileCount(to(archive).length, "application")}`, to(archive), why),

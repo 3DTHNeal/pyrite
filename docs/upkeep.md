@@ -54,7 +54,7 @@ Without a second folder, the backup is the database alone: `profile/` and `appli
 
 A draft waits in `to-delete` for at least 14 days from the day it's put there, and for as long as Pyrite still checks whether a closed job's posting is back. The first tidy after that deletes it for good. Until then **Undo pass**, **Reopen** or a posting that's listed again brings it back with its draft, and the next tidy puts it where it goes. The job itself always stays under Closed with its timeline, so it's never found again as new. If a job comes back after its draft was deleted, its timeline says so and it's tailored again.
 
-- Nothing is moved or deleted until you've looked over the first list and pressed **Tidy now**. If **Tidy by itself** is ticked beside the button, as it is unless you untick it, each board check and Claude run tidies from then on, and its summary names each draft it deleted.
+- Nothing is moved or deleted until you've looked over the first list and pressed **Tidy now**. If **Tidy by itself** is ticked beside the button, as it is unless you untick it, each board check and Claude run tidies from then on, and its summary names the drafts it deleted.
 - The first drafts to go always wait for you. If there were none in the list you pressed the button under, the next ones are shown and wait too.
 - The section lists everything a tidy would do before you press the button, and only the drafts it showed you are deleted. A draft that's waiting has **Keep**, which archives it for good, and **Delete now**.
 - **Tidy by itself after each board check and Claude run** sets `by_itself` under `[tidy]` in `search.toml`, which isn't there until you've said. The days are `delete_after_days`, from 14 to 365.

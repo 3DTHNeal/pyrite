@@ -2690,6 +2690,8 @@ def _save_settings(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_options(body: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(body.get("values"), dict) and tidy.BY_ITSELF in body["values"]:
+        raise ValueError("How applications are tidied is set in Profile, under Workspace and backup. Nothing was saved.")
     options.save(body)
     return _settings_page()
 
@@ -3044,7 +3046,7 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
     by itself. Only a draft the page showed is deleted: `delete` names each one."""
     action = body.get("action")
     if action == "settings":
-        if body.get("by_itself") is True and tidy.settings(load_config())["by_itself"] is None:
+        if body.get("by_itself") is not None and tidy.settings(load_config())["by_itself"] is None:
             raise ValueError("Look over the first list and press Tidy now first. Nothing was saved.")
         # Without by_itself, the first list still waits for a yes, and only the days are set.
         said = {} if body.get("by_itself") is None else {tidy.BY_ITSELF: body["by_itself"]}
