@@ -28,6 +28,7 @@ from typing import Any
 
 from . import util
 from .store import ROOT, now
+from .util import FileStamp
 
 BUILT_IN = Path(__file__).with_name("skill_ages.toml")
 KIND = "skills"
@@ -135,17 +136,15 @@ def _load_learned() -> dict[str, Any]:
     return data if isinstance(data, dict) and isinstance(data.get("phrases"), dict) else {}
 
 
-_learned_cache: dict[str, tuple[int, tuple[Skill, ...], frozenset[str]]] = {}
+_learned_cache: dict[str, tuple[FileStamp, tuple[Skill, ...], frozenset[str]]] = {}
 
 
 def _learned() -> tuple[tuple[Skill, ...], frozenset[str]]:
     """The skills research dated, and every phrase it has looked at, dated or not. Read again only when the file changes."""
-    path = learned_path()
-    try:
-        stamp = path.stat().st_mtime_ns
-    except OSError:
+    stamp = _stamp()
+    if not stamp[1]:
         return (), frozenset()
-    cached = _learned_cache.get(str(path))
+    cached = _learned_cache.get(stamp[0])
     if cached and cached[0] == stamp:
         return cached[1], cached[2]
     phrases = _load_learned().get("phrases", {})
@@ -159,7 +158,7 @@ def _learned() -> tuple[tuple[Skill, ...], frozenset[str]]:
             if skill:
                 skills.append(skill)
     result = (tuple(skills), frozenset(phrases))
-    _learned_cache[str(path)] = (stamp, *result)
+    _learned_cache[stamp[0]] = (stamp, *result)
     return result
 
 
@@ -277,12 +276,15 @@ def describe(ask: Ask) -> str:
             f"(since {ask.skill.since:%B %Y}), so it asks for {ask.years / ask.existed:.0%} of its whole life." if ask.existed else "")
 
 
-def _stamp() -> int:
-    """Which version of the researched skills is on disk, so a cached reading made before research changes isn't used."""
+def _stamp() -> FileStamp:
+    """Which version of the researched skills is on disk, so a cached reading made before research changes isn't used. The
+    size as well as the time, since two writes a moment apart can have the same time (#902). The time is 0 with no file."""
+    path = learned_path()
     try:
-        return learned_path().stat().st_mtime_ns
+        now = path.stat()
     except OSError:
-        return 0
+        return str(path), 0.0, 0
+    return str(path), now.st_mtime, now.st_size
 
 
 def signals(text: str, today: date) -> dict[str, Any]:
@@ -292,7 +294,7 @@ def signals(text: str, today: date) -> dict[str, Any]:
 
 
 @lru_cache(maxsize=20000)
-def _signals(text: str, today: date, stamp: int) -> dict[str, Any]:
+def _signals(text: str, today: date, stamp: FileStamp) -> dict[str, Any]:
     found = [ask for ask in asks(text, today) if ask.existed < YOUNG_YEARS]
     return {
         "skill_asks": [{"skill": ask.skill.name, "years": ask.years, "existed": round(ask.existed, 1),
@@ -308,7 +310,7 @@ def only_restates(blocker: str, today: date) -> bool:
 
 
 @lru_cache(maxsize=5000)
-def _only_restates(blocker: str, today: date, stamp: int) -> bool:
+def _only_restates(blocker: str, today: date, stamp: FileStamp) -> bool:
     found = asks(blocker, today)
     return bool(found) and all(ask.impossible for ask in found)
 

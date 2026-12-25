@@ -1025,15 +1025,16 @@ def _read(text: str, days_first: bool = False) -> tuple[str | None, bool, list[t
     return deadline, firm, list(unique.values())[:_MAX_BLOCKERS]
 
 
-_cache: dict[tuple[Path, bool], tuple[int, tuple[str | None, bool, list[tuple[str, str]]]]] = {}
+_cache: dict[tuple[Path, bool], tuple[FileStamp, tuple[str | None, bool, list[tuple[str, str]]]]] = {}
 
 
 def _notes(folder: Path, days_first: bool = False) -> tuple[str | None, bool, list[tuple[str, str]]]:
     path = folder / "notes.md"
     try:
-        stamp = path.stat().st_mtime_ns
+        now = path.stat()
     except OSError:
         return None, True, []
+    stamp: FileStamp = (str(path), now.st_mtime, now.st_size)  # The size too: two writes can have one time (#902).
     cached = _cache.get((path, days_first))
     if cached and cached[0] == stamp:
         return cached[1]
