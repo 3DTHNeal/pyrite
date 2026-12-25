@@ -137,13 +137,14 @@ _scheduled: dict[str, Any] = {}
 
 
 def _own_tasks() -> dict[str, Any] | None:
-    if _scheduled and time_now() - _scheduled["at"] < SCHEDULE_SECONDS:
+    asked = schedule.changes
+    if _scheduled and _scheduled["changes"] == asked and time_now() - _scheduled["at"] < SCHEDULE_SECONDS:
         return _scheduled["tasks"]
     try:
         found = schedule.own_tasks()
     except Exception:
         found = None  # A scheduler that can't be asked is one with nothing to say, so the run's history judges.
-    _scheduled.update(at=time_now(), tasks=found)
+    _scheduled.update(at=time_now(), tasks=found, changes=asked)
     return found
 
 
@@ -199,8 +200,8 @@ def _on_a_job(conn, now: datetime) -> dict[str, Any]:
     each, stuck = ("its", "it if it's") if len(runs) == 1 else ("their", "any that's")
     said = _join([f"{run.name}, going since {_since(run.since, now)} ({_to_end(run.pid)} in a terminal ends it)"
                   for run in runs])
-    return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, then start "
-                                          "it again.", "silent"),
+    return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, or "
+                                          "restart the computer, then start it again.", "silent"),
             "silent": runs[0].mark}
 
 
@@ -251,16 +252,23 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     if planned is not None and planned.get("disabled"):
         return _found(check_id, label, WARN, f"Its scheduled task is turned off, so it won't run by itself. Last ran "
                                              f"{_when(last, now)}.", "disabled")
-    if last is None:
-        return _found(check_id, label, OFF, "Hasn't run yet.", "never")
     # A run the pause held back counts as if it had started when the pause ended.
     resumed = _pause_ended(conn)
-    counted = max(last, resumed) if resumed and resumed <= now else last
+    counted = max((at for at in (last, resumed if resumed and resumed <= now else None) if at), default=None)
     if planned is not None:
-        due = _last_due(str(planned.get("time") or ""), now)
-        if due is not None and counted < due - EARLY:
-            return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it's set for "
-                                                 f"{planned['time']} each day.", "overdue")
+        at = str(planned.get("time") or "")
+        due = _last_due(at, now)
+        if due is not None and (counted is None or counted < due - EARLY):
+            # Nor does it count for a time that had passed before the run was set for it (#784).
+            since = _at(schedule.seen_since(conn, check_id, at))
+            if since is not None and since < due:
+                ran = f"Hasn't run since {_since(last, now)}" if last else "Hasn't run yet"
+                return _found(check_id, label, FAIL, f"{ran}, though it's set for {at} each day.", "overdue")
+            if last is not None:
+                return _found(check_id, label, OK, f"Set for {at} each day. Last ran {_when(last, now)}.", "set")
+    if last is None:
+        return _found(check_id, label, OFF, "Hasn't run yet.", "never")
+    if planned is not None:
         return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
     # Not one Pyrite set up, or no scheduler to ask: a run that has been starting most days is taken to be daily, as
     # one set up by hand or with cron would be.
@@ -269,9 +277,18 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     if len(week) < REGULAR_DAYS:
         return _found(check_id, label, OFF, f"Not on a daily schedule Pyrite can see. Settings › Daily run sets it up. "
                                             f"Last ran {_when(last, now)}.", "unscheduled")
-    if now - counted > timedelta(days=1) + GRACE:
+    if now - (counted or last) > timedelta(days=1) + GRACE:
         return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it had been running daily.", "overdue")
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
+
+
+def _timer(check_id: str, own: dict[str, Any] | None) -> dict[str, str]:
+    """The time a run is set for now, for `record` to note since when: "" for one that isn't set up or is turned off, so
+    one turned on again counts from then. Nothing when the scheduler can't say."""
+    if own is None:
+        return {}
+    planned = own.get(check_id) or {}
+    return {"timer": "" if planned.get("disabled") else str(planned.get("time") or "")}
 
 
 def _why_failing(conn, call: sqlite3.Row) -> tuple[str, int | None]:
@@ -411,8 +428,8 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
     paused = interviews.paused(conn)
     own = _own_tasks()
     makers: dict[str, Callable[[], dict[str, Any]]] = {
-        "pan": lambda: _run(conn, "pan", now, own, paused),
-        "run": lambda: _run(conn, "run", now, own, paused),
+        "pan": lambda: {**_run(conn, "pan", now, own, paused), **_timer("pan", own)},
+        "run": lambda: {**_run(conn, "run", now, own, paused), **_timer("run", own)},
         "jobs": lambda: _on_a_job(conn, now),
         "claude": lambda: _claude(conn, now),
         "boards": lambda: _boards(conn, cfg, now),
@@ -458,6 +475,10 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             key = f"{SILENT}:{check['id']}"
             if json.loads(store.get_meta(conn, key) or "{}").get("mark") != check["silent"]:
                 store.set_meta(conn, key, json.dumps({"mark": check["silent"], "at": ts}))
+        if "timer" in check:
+            since = schedule.seen_since(conn, check["id"], check["timer"])
+            if since is None or since > ts:  # Dated ahead, it was noted while the clock was wrong.
+                schedule.note_seen(conn, check["id"], check["timer"], ts)
         row = open_now.get(check["id"])
         if check["state"] in (WARN, FAIL):
             if row is None:
@@ -468,7 +489,7 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                              (check["state"], check["detail"], row["id"]))
         elif row is not None and check["cause"] != UNCHECKED:
             conn.execute("UPDATE health_incidents SET resolved_at = ? WHERE id = ?", (ts, row["id"]))
-            if row["notified_at"] and check["state"] == OK:
+            if row["notified_at"] and check["state"] == OK and check["cause"] != "set":  # Moved, it hasn't run again yet.
                 recovered.append(check)
     # Each failure open and untold: a new one, one a warning turned into, and one a notification couldn't show
     # before. An overdue run waits until it has been overdue a while, since a computer that has just woken starts it.
