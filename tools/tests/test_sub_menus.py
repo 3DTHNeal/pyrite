@@ -298,7 +298,7 @@ class Phone(SubMenus):
 
     def test_a_section_opened_by_name_on_a_phone_puts_focus_on_the_sections_box(self):
         def look(page):
-            page.wait_for_selector(".view:not([hidden])")
+            page.wait_for_function("() => state")  # Until it has something to go to, Go to doesn't open.
             page.keyboard.press("Control+k")
             page.fill("#palette-input", "Mail")
             page.locator("#palette-list [role=option]:has-text('Settings')").first.click()

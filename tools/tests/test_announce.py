@@ -93,6 +93,7 @@ class InTheBrowser(Base):
                     page = browser.new_page(viewport={"width": width, "height": height})
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.add_init_script(f"({LISTEN})()")
+                    page.add_init_script(support.COUNT_ASKS)
                     page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
                     return look(page)
                 finally:
@@ -335,6 +336,7 @@ class OfferSaves(InTheBrowser):
         def look(page):
             card = page.locator(f".offer-card[data-offer='{job}']")
             card.wait_for()
+            support.settled(page)  # Drawn again while a save is out, the page takes focus to another part's button, a fault still in it.
             found = []
             for box, value, save, part in (("input[aria-label^='Base pay from']", "158,000", "Save terms", "terms"),
                                            ("textarea[aria-label^='Your notes on the offer']", "Four day week.", "Save notes", "notes")):
@@ -343,7 +345,8 @@ class OfferSaves(InTheBrowser):
                 page.evaluate("() => { window.saidLog = []; }")
                 page.keyboard.press("Enter")
                 card.locator(f"[data-open={part}]").wait_for()
-                page.wait_for_timeout(300)
+                support.settled(page)
+                page.wait_for_timeout(200)  # What's said is, 150 ms after what it's about.
                 found.append(page.evaluate("""() => [window.saidLog, document.activeElement.dataset.open || document.activeElement.textContent,
                   document.activeElement.closest(".offer-card")?.dataset.offer]"""))
             return found

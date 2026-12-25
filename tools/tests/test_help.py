@@ -14,7 +14,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, answered
 
 from pyrite import __version__, demo, guide, server, store, update
 
@@ -252,7 +252,7 @@ class InTheBrowser(Folder, Base):
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         off = mock.patch.object(server, "update_state", return_value={"available": False, "off": True}) if quiet else contextlib.nullcontext()
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), off, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), off, answered(httpd), sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
@@ -346,6 +346,7 @@ class InTheBrowser(Folder, Base):
 
     def test_question_mark_lists_the_keys_and_go_to_offers_them(self):
         def look(page):
+            page.wait_for_function("() => state")  # What Go to offers is read from it below.
             page.keyboard.press("?")
             page.wait_for_selector("#keys-dialog[open] table")
             shown = page.evaluate("document.querySelector('#keys-dialog').textContent")

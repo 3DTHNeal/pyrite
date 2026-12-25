@@ -18,9 +18,11 @@ import tempfile
 import unittest
 import unittest.mock as mock
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from functools import _lru_cache_wrapper
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic, process_time, sleep
 from typing import Any
@@ -239,6 +241,33 @@ _keys = tempfile.TemporaryDirectory(prefix="pyrite-key-", ignore_cleanup_errors=
 atexit.register(_keys.cleanup)
 dashkey.PATH = Path(_keys.name) / "dashboard-key"
 server.Handler.require_key = False
+
+# A test's server ends once every request it was sent has been answered. By default one still going when its test ends is
+# left to finish by itself, and what it writes lands in the next test's database. One that never ends is stopped by the
+# limit above, which prints where it is.
+ThreadingHTTPServer.daemon_threads = False
+
+# A test can pass only because the server answers at once: it reads what the page drew first, or looks for what a press did
+# before the server has heard of it. PYRITE_TEST_SLOW_ANSWERS has every request a page makes under /api/ wait that many
+# seconds first, as `tools/run_tests.py --slow-answers` sets it. The page and its scripts come at once: until they have,
+# there's nothing to press or read. Nor does what a test asks for itself wait, which no browser sent: it has the answer
+# before its next line either way.
+SLOW_ANSWERS_SECONDS = float(os.environ.get("PYRITE_TEST_SLOW_ANSWERS") or 0)
+
+
+def _answer_late(answer):
+    def late(self):
+        # A test of the server's own may hand it a request with no path.
+        if getattr(self, "path", "").startswith("/api/") and "Mozilla/" in self.headers.get("User-Agent", ""):
+            sleep(SLOW_ANSWERS_SECONDS)
+        answer(self)
+    late.late = True  # type: ignore[attr-defined]
+    return late
+
+
+if SLOW_ANSWERS_SECONDS > 0 and not hasattr(server.Handler.do_GET, "late"):  # Once in a process, as above.
+    server.Handler.do_GET = _answer_late(server.Handler.do_GET)  # type: ignore[method-assign]
+    server.Handler.do_POST = _answer_late(server.Handler.do_POST)  # type: ignore[method-assign]
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
 # "Finish setup" items at the top of every to-do list, and the Claude runs would refuse to start. Here the copy stands in
@@ -510,6 +539,48 @@ def i_applied(page, press="#drawer button.primary:text-is('I applied')", answer=
     return asked
 
 
+# Counts a page's requests still on their way, from before its own scripts run. One is over once what read its answer has
+# drawn it: a timer set as the answer is handed over runs after everything that was waiting for it. An answer that nothing
+# has begun to read by then never will be, so it's over too.
+COUNT_ASKS = """(() => {
+  window.asking = 0;
+  const ask = window.fetch, unread = new WeakSet(), over = () => setTimeout(() => { window.asking -= 1; });
+  window.fetch = (...what) => {
+    window.asking += 1;
+    return ask(...what).then((res) => {
+      unread.add(res);
+      setTimeout(() => { if (unread.delete(res)) window.asking -= 1; });
+      return res;
+    }, (err) => { over(); throw err; });
+  };
+  for (const how of ["json", "text", "blob", "arrayBuffer"]) {
+    const read = Response.prototype[how];
+    Response.prototype[how] = function () { return unread.delete(this) ? read.call(this).finally(over) : read.call(this); };
+  }
+})()"""
+
+
+def settled(page) -> None:
+    """Waits until the page has every answer it asked for and has drawn them, however long the server takes: in place of
+    page.wait_for_timeout(), which is right only where the server is quicker. For a page opened with COUNT_ASKS. What the
+    page asks for after a pause of its own, such as once typing stops, isn't asked for yet: wait for what that shows."""
+    if not page.evaluate("() => 'asking' in window"):
+        raise AssertionError("Nothing counts this page's requests. Before page.goto(), call page.add_init_script(support.COUNT_ASKS).")
+    page.wait_for_function("() => window.asking === 0")
+
+
+@contextmanager
+def answered(httpd: ThreadingHTTPServer) -> Iterator[None]:
+    """Ends the server with this block, once it has answered everything. Last but the browser in a `with` that stands in
+    for something, such as the database: a request still going is then answered with the stand-in, not the real one. Ending
+    the server a second time, as a `finally` around it all may, does nothing."""
+    try:
+        yield
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 class OnThePage:
     """For a ClaudeRun test that opens the dashboard on its workspace in Chromium, as a person would, so the page's own
     code is what's tested. Skips without Playwright. Nothing it presses starts a run: what it asked for is in `started`."""
@@ -535,7 +606,7 @@ class OnThePage:
                   mock.patch.object(tasks, "not_ready", return_value=None),
                   mock.patch.object(tasks, "start", side_effect=lambda conn, kind, args=None: self.started.append(kind)),
                   mock.patch.object(refresh, "start", side_effect=lambda conn, job, which, ask=None: self.started.append(which)),
-                  sync_playwright() as pw):
+                  answered(httpd), sync_playwright() as pw):
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
@@ -544,6 +615,7 @@ class OnThePage:
                     dialogs, broke = [], []
                     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
                     page.on("pageerror", lambda err: broke.append(str(err)))
+                    page.add_init_script(COUNT_ASKS)
                     page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{where}")
                     page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
                     seen = look(page, dialogs)
