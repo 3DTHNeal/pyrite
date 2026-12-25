@@ -2,6 +2,7 @@
 import io
 import json
 import sqlite3
+import threading
 import unittest.mock as mock
 import urllib.error
 from datetime import timedelta
@@ -374,14 +375,19 @@ class SlowAndBroken(Checked):
         self.add(source_key="manual", source_id="m", url="https://x.test/m")
         self.links["https://x.test/m"] = link.GONE
         ticks = {"at": 0.0}
-        answer = link.answer
+        answer, begun = link.answer, threading.Event()
 
         def slow(url):
-            ticks["at"] += "slow" in url
+            if "slow" in url:
+                begun.wait(30)  # Two sites are asked side by side, so ten minutes never go by on one before the other's first.
+                ticks["at"] += 1
+            else:
+                begun.set()
             return answer(url)
         with mock.patch.object(link, "answer", side_effect=slow), mock.patch.object(net, "clock", side_effect=lambda: ticks["at"]):
             for _ in range(4):
                 ticks["at"] = 0
+                begun.clear()
                 self.check(self.other())
         self.assertEqual(self.job("m")["status"], "closed")
 
