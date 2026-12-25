@@ -415,6 +415,125 @@ class ReplyMatching(InboxBase):
         self.assertEqual(self.replies(job), [])
 
 
+LIST = "List-Unsubscribe: <mailto:u@list.example>\r\n"
+# Mail from the first part of an employer's name, as its web address often is (#912): who it's from, the subject, the
+# application it's about, and any more header lines. The first table is shown with no label, the second goes nowhere.
+SHORTER_ADDRESS = (
+    ("Tessellate Robotics Talent <no-reply@tessellate.example>", "Update on your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <jobs@tessellate.example>", "Your application", ""),
+    ("Sam Lee <sam@tessellate.example>", "Your Tessellate Robotics application", ""),
+    ("Tessellate Robotics Hiring <hr@mail.tessellate.example>", "Regarding your recent application", ""),
+    ("Tessellate Robotics <talent@tessellate.example>", "Firmware Engineer II", ""),
+    ("Sam Lee <sam@tessellate.example>", "Firmware Engineer II at Tessellate Robotics", ""),
+    ("Tessellate Robotics <talent@tessellate.example>", "Thank you for your interest in Tessellate Robotics", ""),
+    ("Tessellate Robotics <talent@tessellate.example>", "Thanks for applying", ""),
+    ("Sam Lee <sam@tessellate.example>", "Interview with Tessellate Robotics", ""),
+    ("Tessellate Robotics Recruiting <r@tessellate.example>", "Next steps", ""),
+    ("TESSELLATE ROBOTICS <r@TESSELLATE.EXAMPLE>", "YOUR APPLICATION STATUS", ""),
+    ('"Tessellate Robotics, Inc." <r@tessellate.example>', "Re: your candidacy", ""),
+    ("Tessellate Robotics Hiring Team <r@tessellate.example>", "Tessellate Robotics Hiring: your application", ""),
+    ("Tessellate Robotics <r@tessellate.co.uk>", "Application status", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "An update on your application", LIST),
+    ("Tessellate Robotics <r@tessellate.example>", "The position you applied for", LIST),
+    ("Tessellate Robotics <r@tessellate.example>", "Your interview on Thursday", ""),
+    ("Sam Lee <sam@tessellate.example>", "Tessellate Robotics | Video Interview Confirmation", ""),
+    ("Sam Lee <sam@tessellate.example>", "Scheduling an introductory conversation at Tessellate Robotics", ""),
+)
+NOT_FROM_A_SHORTER_ADDRESS = (
+    # Newsletters, alerts and the shop.
+    ("Tessellate Robotics <news@tessellate.example>", "Tessellate Robotics news for November", LIST),
+    ("Tessellate Robotics <news@tessellate.example>", "An interview with the founder of Tessellate Robotics", LIST),
+    ("Tessellate Robotics <news@tessellate.example>", "Five applications of Tessellate Robotics arms", ""),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "New jobs at Tessellate Robotics", LIST),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Job alert: Firmware Engineer II at Tessellate Robotics", ""),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Tessellate Robotics is hiring a Firmware Engineer II", ""),
+    ("Tessellate Robotics Careers <jobs@tessellate.example>", "Finish your application to Tessellate Robotics", LIST),
+    ("Tessellate Robotics <shop@tessellate.example>", "Your order from Tessellate Robotics", ""),
+    ("Tessellate Robotics <shop@tessellate.example>", "Your application for a Tessellate Robotics credit card", ""),
+    # Look-alikes, and anyone who only types the name.
+    ("Tessellate Robotics <hr@tessellate-careers.example>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <hr@tesselate.example>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <hr@tessellate.evil.example>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <hr@tessellate.top>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <tessellate@" + "gmail.com>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <hr@robotics.example>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics <hr@tess.example>", "Your application to Tessellate Robotics", ""),
+    ("Tessellate Robotics via LinkedIn <jobs@linkedin.com>", "Your application to Tessellate Robotics", ""),
+    # Another employer with the same first word, and one that says only that word.
+    ("Tessellate Health <hr@tessellate.example>", "Your application to Tessellate Health", ""),
+    ("Tessellate <hr@tessellate.example>", "Your application", ""),
+    ("Tessellate Tiles <hr@tessellate.example>", "Your application for Firmware Engineer II", ""),
+)
+
+
+class FromAShorterAddress(InboxBase):
+    REJECTS = "Unfortunately, we have decided to move forward with other candidates."
+
+    def shown(self, sender, subject, extra="", body=REJECTS, company="Tessellate Robotics", title="Firmware Engineer II"):
+        """What one message to a new application there is kept as: None when it's left out."""
+        job = self.applied(company, title=title)
+        self.scan(mail(sender, subject, extra=extra, body=body))
+        kept = store.possible_replies(self.conn).get(job)
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("DELETE FROM reply_mail")
+        self.conn.execute("DELETE FROM jobs")
+        return kept
+
+    def test_mail_naming_the_employer_and_your_application_is_shown_with_no_label(self):
+        for sender, subject, extra in SHORTER_ADDRESS:
+            for body in (self.REJECTS, "We'd like to schedule an interview with you."):
+                with self.subTest(sender=sender, subject=subject, body=body):
+                    kept = self.shown(sender, subject, extra, body)
+                    self.assertIsNotNone(kept)
+                    self.assertEqual(kept["kind"], "")
+                    self.assertIn(body[:20], kept["excerpt"])
+
+    def test_nothing_else_from_there_or_like_it_is(self):
+        for sender, subject, extra in NOT_FROM_A_SHORTER_ADDRESS:
+            with self.subTest(sender=sender, subject=subject):
+                self.assertIsNone(self.shown(sender, subject, extra))
+
+    def test_a_name_of_ordinary_words_isnt_made_of_any_mail_that_uses_them(self):
+        for company, sender, subject in (
+                ("General Robotics", "General Robotics <hr@general.example>", "Your application to General Robotics"),
+                ("Relay", "Post Office <hr@post.example>", "Relay your application"),
+                ("Next Steps Labs", "Course <hi@next.example>", "Next steps with your application"),
+                ("The Orchard", "The Orchard <hr@the.example>", "Your application to The Orchard"),
+                ("Harbor Point Labs", "Harbor Inn <stay@harbor.example>", "Your application for a parking pass")):
+            with self.subTest(company=company, sender=sender):
+                self.assertIsNone(self.shown(sender, subject, company=company))
+        # One whose name holds a word the rule turns away, and one that leaves out its "The", are still found.
+        for company, sender in (("Harbor Insurance Group", "hr@harbor.example"), ("The Orchard", "hr@orchard.example"),
+                                ("Orchard Mortgage", "hr@orchard.example")):
+            with self.subTest(company=company):
+                self.assertIsNotNone(self.shown(sender, f"Your application to {company}", company=company))
+
+    def test_mail_goes_to_the_employer_it_names_of_two_that_share_a_first_word(self):
+        robotics, health = self.applied("Summit Robotics"), self.applied("Summit Health")
+        longer = self.applied("Summit Health Partners")
+        self.scan(mail("Summit Health <hr@summit.example>", "Your application to Summit Health"),
+                  mail("Summit Health Partners <hr@summit.example>", "Your application, November"))
+        self.assertEqual([len(self.replies(job)) for job in (robotics, health, longer)], [0, 1, 1])
+        self.assertIn("Your application to Summit Health", self.replies(health)[0])
+
+    def test_an_address_that_is_another_employers_own_stays_theirs(self):
+        summit, robotics = self.applied("Summit"), self.applied("Summit Robotics")
+        self.scan(mail("Summit <hr@summit.example>", "Your application to Summit Robotics", body=self.REJECTS))
+        self.assertEqual((len(self.replies(summit)), len(self.replies(robotics))), (1, 0))
+
+    def test_a_scam_from_such_an_address_is_no_reply_and_isnt_read_again(self):
+        job = self.applied("Tessellate Robotics")
+        scam = mail("Tessellate Robotics <hr@tessellate.example>", "Your application to Tessellate Robotics",
+                    body="Please add me on WhatsApp to begin the interview, and buy gift cards.")
+        scan = inbox.run
+        for _ in range(2):
+            self.fake = FakeImap([scam])
+            with mock.patch.object(inbox, "run", lambda conn, cfg, **more: scan(conn, cfg, self.creds, lambda creds: self.fake, **more)):
+                mailcheck.check(self.conn, FAR_FUTURE_LOOKBACK)
+            self.assertEqual(self.replies(job), [])
+        self.assertFalse([command for command in self.fake.commands if inbox.BODY_FETCH in command])
+
+
 class ReplyMailboxAccess(InboxBase):
     def test_access_is_read_only_and_only_a_matched_message_has_its_text_read(self):
         job = self.applied()
