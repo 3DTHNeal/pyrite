@@ -6483,10 +6483,12 @@ def _limits(sources: str) -> tuple[tuple[_Limited, ...], frozenset[str], frozens
 
 def _doings(clause: str, opens: bool) -> list[str]:
     """The words of a clause that say what was done, "Holds" or "shipped", or "running" where there's no other. `opens`
-    says it opens its sentence, where a capital is no name's."""
+    says it opens its sentence, where a capital is no name's. The "have" of "have used" says nothing of its own."""
     words = _LIMIT_WORD.findall(clause)
-    return ([word for i, word in enumerate(words) if _verb_like(word.lower()) or word.lower() in IRREGULAR_VERBS
-             or opens and i == 0 and re.fullmatch(r"[A-Z][a-z]+(?:s|ed)", word)] or [word for word in words if word.endswith("ing")])
+    done = [word for i, word in enumerate(words) if _verb_like(word.lower()) or word.lower() in IRREGULAR_VERBS or word.lower() == "used"
+            or opens and i == 0 and re.fullmatch(r"[A-Z][a-z]+(?:s|ed)", word)]
+    return ([word for i, word in enumerate(done) if word.lower() not in ("have", "has", "had") or i == len(done) - 1]
+            or [word for word in words if word.endswith("ing")])
 
 
 def limit_warnings(rows: Iterable[str], sources: str, label: str, set_aside_text: Callable[[str], str],

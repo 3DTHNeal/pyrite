@@ -56,6 +56,8 @@ class FactsWithALimit(Warned):
         ("Shipped the palletizer's vision module to customers.", MODULE),
         ("Released the vision module of the palletizer.", MODULE),
         ("Administered Azure DevOps for the plant.", DEVOPS),
+        ("I administered Azure DevOps.", DEVOPS),
+        ("I used and administered Azure DevOps.", DEVOPS),
         ("Ran Kubernetes in production.", "Set up a Kubernetes test cluster, never in production"),
         ("Led the Terraform rollout.", "Helped plan the Terraform rollout, which I didn't lead"),
         ("Skills: Kubernetes, Python.", "Kubernetes (coursework only)"),
@@ -68,6 +70,9 @@ class FactsWithALimit(Warned):
         ("Studied for the PMP.", PMP),
         ("Built the palletizer's vision module as a prototype.", MODULE),
         ("Used Azure DevOps for release tracking.", DEVOPS),
+        ("I used Azure DevOps.", DEVOPS),
+        ("I have used Azure DevOps.", DEVOPS),
+        ("At the plant I used Azure DevOps.", DEVOPS),
         # It carries the limit itself.
         ("Studied for the PMP but has not sat it.", PMP),
         ("Released the palletizer's vision module as a prototype only.", MODULE),
