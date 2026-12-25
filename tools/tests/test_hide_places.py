@@ -27,7 +27,17 @@ class PlacesNamed(unittest.TestCase):
             "St. Louis, MO": [("MO", ["st louis"])], "Bethesda, Montgomery County, MD": [("MD", ["bethesda"])],
             "New York, NY": [("NY", ["new york"])], "New York City": [("NY", ["new york city", "new york"])],
             "Washington, DC": [("DC", ["washington"])], "Washington, District of Columbia": [("DC", ["washington"])],
-            "Delaware, OH": [("OH", ["delaware"])], "Bay Area, CA": [("CA", ["bay"])],
+            "Bay Area, CA": [("CA", ["bay"])],
+            # The country run on to the state, and a town with its state's name after it.
+            "Dayton, OH United States": [("OH", ["dayton"])], "Austin TX USA": [texas], "Austin, TX. USA": [texas], "Austin, TX U.S.": [texas],
+            "Austin, Texas United States of America": [texas], "Texas United States": [("TX", [])], "Remote, TX US": [("TX", [])],
+            "New York, NY United States": [("NY", ["new york"])], "Washington, DC USA": [("DC", ["washington"])],
+            "Dayton, OH United States | Remote United States": [("OH", ["dayton"]), "Remote United States"],
+            "REMOTE IN USA": ["REMOTE IN USA"], "REMOTE OR USA": ["REMOTE", "USA"], "Gary, IN USA": [("IN", ["gary"])], "GARY, IN USA": [("IN", ["gary"])],
+            "Remote IN USA": ["Remote IN USA"], "REMOTE, IN USA": ["REMOTE, IN USA"], "Anywhere IN USA": ["Anywhere IN USA"], "REMOTE OK US": ["REMOTE OK US"],
+            "US, NY, New York": [("NY", ["new york"])], "US, DC, Washington": [("DC", ["washington"])], "US, New York": [("NY", [])],
+            "US, NY, New York State": [("NY", [])], "US, DC, Virginia": [("DC", []), ("VA", [])], "US, DC, Washington State": [("DC", []), ("WA", [])],
+            "Virginia, DC USA": [("VA", []), ("DC", [])], "Texas, FL United States": [("TX", []), ("FL", [])],
             # A state with no town, and several states in one place.
             "Remote - Texas": [("TX", [])], "Remote, US-TX": [("TX", [])], "West Virginia": [("WV", [])], "Washington State": [("WA", [])],
             "Remote (TX, FL)": [("TX", []), ("FL", [])], "Remote - US (Texas, Florida)": [("TX", []), ("FL", [])],
@@ -55,7 +65,7 @@ class PlacesNamed(unittest.TestCase):
 
     def test_an_odd_place_is_read_quickly(self):
         """A posting's place is anyone's text. Four thousand tabs once took minutes, read again from every one."""
-        for odd in ("\t", "a, ", "(no ", "+1 ", "- ", "a/", " remote", "(", "Austin, TX, "):
+        for odd in ("\t", "a, ", "(no ", "+1 ", "- ", "a/", " remote", "(", "Austin, TX, ", "REMOTE IN USA, ", "US, NY, New York, "):
             def read(size, odd=odd):
                 nearby.places_named(odd * (size // len(odd)))
             with self.subTest(odd=odd):
@@ -70,6 +80,10 @@ class PlacesNamed(unittest.TestCase):
             nearby.places_named.cache_clear()
             self.addCleanup(nearby.places_named.cache_clear)
             self.assertEqual(named("Fresno, CA"), [("CA", ["fresno"])])  # Without the list, the state is the likelier.
+            self.assertEqual(named("Delaware, OH"), [("OH", ["delaware"])])
+        with mock.patch.object(nearby, "points", lambda town, state: [(40.3, -83.1)] if (town, state) == ("Delaware", "OH") else []):
+            nearby.places_named.cache_clear()
+            self.assertEqual(named("Delaware, OH"), [("OH", ["delaware"])])  # As in the whole list, which has it.
 
 
 # Fictional postings by place. The remote one names no state, and the last lists two places.

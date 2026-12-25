@@ -45,3 +45,9 @@
 - **Symptom:** the product owner's cycle: text typed in a Profile section between pressing Save and the answer was gone.
 - **Cause:** the answer draws the section again from the files, and only the button was off meanwhile.
 - **Rule:** proposed: **What an answer will replace takes no edits until it's in.** Test each save with a slow answer.
+
+### 2026-12-24 A test split a file on Unix line endings and failed on Windows
+
+- **Symptom:** seven tests of typed text failed in CI on Windows only, each before it reached the page.
+- **Cause:** the set-up looked for a heading and a bare newline, and a Windows checkout writes the example with its own line endings.
+- **Rule:** proposed: **Run new tests once on the example with Windows line endings.** It takes a minute in a spare worktree, and a red job takes twenty.

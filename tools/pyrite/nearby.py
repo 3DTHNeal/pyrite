@@ -29,7 +29,7 @@ import urllib.error
 import zipfile
 from collections.abc import Iterable, Iterator
 from datetime import date
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -433,6 +433,8 @@ _NOT_THERE = re.compile(r"\b(?:not|no|except|excluding|excludes?|other than|outs
 # Places it doesn't name: "Austin, TX, +2 more".
 _MORE = re.compile(r"(?:\bplus )?(?:\+ ?\d{1,3}|\b\d{1,3} (?:more|others?|additional))\b[^,|;]*"
                    r"|\b(?:multiple|various|other) (?:locations|places|cities|sites)\b", re.I)
+_NOWHERE = re.compile(r"(?:remote|anywhere|home|hybrid|work)\W*$", re.I)
+_US_FIRST = re.compile(r"\s*(?:US|USA|United States)\b", re.I)
 _REMOTE = re.compile(r"\bremote\b", re.I)
 _WIDE = re.compile(r"^(?:europe|eu|emea|apac|latam|asia|north america|latin america)$", re.I)
 # A part beside a town that names no other town: a street, a site's number or a ZIP code.
@@ -447,6 +449,20 @@ def _state_ways() -> tuple[re.Pattern[str], re.Pattern[str]]:
     names = "|".join(sorted(score.US_STATES.values(), key=len, reverse=True))
     return (re.compile(rf"\b({names})\s+state\b", re.I),
             re.compile(rf"\bUSA?\s?-\s?({'|'.join(score.US_STATES)}|{names})\b(?:\s?-\s?)?"))
+
+
+@lru_cache(maxsize=1)
+def _run_on() -> re.Pattern[str]:
+    """A state with its country run on to it, as in "Dayton, OH United States" and "Austin, TX. USA"."""
+    names = "|".join(sorted(score.US_STATES.values(), key=len, reverse=True))
+    return re.compile(rf"(,\s*)?\b({'|'.join(score.US_STATES)}|(?i:{names}))\.?\s+(?=(?:USA?|(?i:United States(?: of America)?))\b)")
+
+
+def _apart(capitals: bool, run: re.Match[str]) -> str:
+    """The state and a comma, so the country is a part of its own. "Remote IN USA" is in no one state, nor is anything with
+    a word for its code where it's all in `capitals`, unless a comma says so."""
+    word = run[2] in ("IN", "OR", "ME", "OK", "HI") and ((capitals and not run[1]) or _NOWHERE.search(run.string, max(0, run.start() - 20), run.start()))
+    return run[0] if word else f"{run[1] or ''}{run[2]}, "
 
 
 @lru_cache(maxsize=20000)
@@ -464,6 +480,7 @@ def places_named(location: str) -> tuple[dict[str, Any], ...]:
         if kept:
             # A code in small letters after a comma, as in "Austin, Tx", is still the state's.
             kept = re.sub(r"(,\s*)([A-Za-z]{2})(?=\s*(?:$|[,(]))", lambda m: m[1] + (m[2].upper() if m[2].upper() in score.US_STATES else m[2]), kept)
+            kept = _run_on().sub(partial(_apart, kept.isupper()), kept)
             found += _in_states(kept) or _in_none(kept)
         elif place.strip(" ,-("):
             found.append({"text": place.strip(" ,-(")})
@@ -516,16 +533,23 @@ def _in_states(place: str) -> list[dict[str, Any]]:
     # "Bethesda, Montgomery County, MD" is the town. A county alone beside its state is all there is to go on.
     parts = [part for part in parts if not re.search(r"\bcounty$", part, re.I)] if len(parts) > 2 else parts
     states = [_state(part) for part in parts]
-    # "Delaware, OH", "New York, NY" and "Washington, DC" are towns with a state's name. "Texas, Florida" is two states.
+    # "Delaware, OH", "New York, NY" and "Washington, DC" are towns with a state's name. "Texas, Florida" is two states, as
+    # "Texas, FL" is once the Census list is here to say Florida has no Texas.
     for at in range(len(parts) - 1):
-        beside = states[at + 1]
-        if states[at] and beside and len(parts[at]) > 2 and (len(parts[at + 1]) == 2 or beside in (states[at], "DC")):
+        held, beside = states[at], states[at + 1]
+        if held and beside and len(parts[at]) > 2 and (held == beside or (held, beside) == ("WA", "DC")
+                                                       or (len(parts[at + 1]) == 2 and (not have() or points(parts[at], beside)))):
             states[at] = None
+    # The other way about, "US, NY, New York" and "US, DC, Washington" end in the town, but not "US, NY, New York State".
+    if _US_FIRST.match(place) and not said.search(place):
+        for at in range(1, len(parts)):
+            if len(parts[at - 1]) == 2 and (states[at - 1], parts[at].lower()) in (("NY", "new york"), ("DC", "washington")):
+                states[at] = None
     if not any(states):
         return []
     # "US, WI, Madison" and "Wisconsin - Madison" put each state before its towns. "New York, San Francisco" is two towns.
     first = bool(states[0])
-    sure = not first or bool(re.match(r"\s*(?:US|USA|United States)\b", place, re.I)) or bool(re.search(r"\s[-–—]\s", place))
+    sure = not first or bool(_US_FIRST.match(place)) or bool(re.search(r"\s[-–—]\s", place))
     found: list[dict[str, Any]] = []
     runs: list[list[str]] = [[]]  # What else it names, each run of parts together, as "Toronto, Canada" is.
     towned: set[str] = set()
