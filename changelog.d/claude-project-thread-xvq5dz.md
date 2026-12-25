@@ -1,0 +1,3 @@
+### Added
+
+- **Who to write to**, under **Reaching out** on an application you've sent, helps find the hiring manager. It shows the title the posting says the job reports to, and **Look with Claude** searches public pages for who may hold it or lead the team, each with the page that says so and what makes them doubtful. Often it can't tell, and says so. It never guesses an email address, and links LinkedIn searches for you to open. **Write to them** puts a person on the job as its **Likely hiring manager**, and your note greets them and asks to be pointed on if it isn't their team. `pyrite who <id>` does the same look.

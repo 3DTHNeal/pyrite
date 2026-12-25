@@ -79,6 +79,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _model("market.model", "Industry outlooks", "Researches an outlook when you ask for one.", outlook.DEFAULT_MODEL),
               _model("skills.model", "Skill ages", "Used when Look up how long a skill has existed is on, under Daily run.", outlook.DEFAULT_MODEL),
               _model("culture.model", "Employer research", "Researches how an employer works when you ask, from a job's panel.", outlook.DEFAULT_MODEL),
+              _model("who.model", "Who to write to", "Looks for the likely hiring manager when you ask, from a job's panel.", outlook.DEFAULT_MODEL),
               _model("relocation.model", "Local tax research", "Looks up the local taxes where you live, from Settings › Relocation.",
                      outlook.DEFAULT_MODEL),
               _model("work_search.model", "Work search rules", "Looks up your state's unemployment work search rule, from the Work search tab.",

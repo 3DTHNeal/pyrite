@@ -178,7 +178,7 @@ def _to(conn, job, which: Due) -> list[str]:
     else:
         to = SENT_TO.match(sent[-1]["detail"] or "") if sent else None
         names = _names(TO_ENDS.split(to.group(1))[0]) if to else []
-        roles = ("hiring_manager",) if which.kind == "reach_out" else ("hiring_manager", "recruiter", "outside_recruiter")
+        roles = ("hiring_manager", "likely_manager", *(() if which.kind == "reach_out" else ("recruiter", "outside_recruiter")))
     if names:
         return names
     people = interviews.people(conn, job["id"])
@@ -187,6 +187,15 @@ def _to(conn, job, which: Due) -> list[str]:
         if found:
             return found if len(found) == 1 else []
     return []
+
+
+def _guessed(conn, job, to: list[str]) -> bool:
+    """Whether everyone the note greets is on the job only as someone who may be the hiring manager."""
+    known: dict[str, set[bool]] = {}
+    for person in interviews.people(conn, job["id"]):
+        for name in _names(person["name"], job["company"])[:1]:
+            known.setdefault(name, set()).add(person["role"] == "likely_manager")
+    return bool(to) and all(known.get(name) == {True} for name in to)
 
 
 # ---- Pyrite's own sentences ----
@@ -234,6 +243,8 @@ def frame(conn, job, which: Due, cfg: dict[str, Any], lines: list[str]) -> str:
                    else f"I'm following up on my application for {role}, which I sent on {applied}")
         still = " I'm still interested, and I'd be glad to hear where things stand."
         ask = "Is there anything else you need from me?"
+    if not which.round and not _talked(conn, job) and _guessed(conn, job, to):
+        ask += " If this isn't your team, could you point me to who it is?"
     # "Acme Inc." brings a full stop of its own.
     middle = [" ".join(lines)] if lines else []
     return "\n\n".join([hello, f"{opening.removesuffix('.')}.{still}", *middle, ask, f"Best,\n{_plain(str(cfg['candidate']['name']))}"])

@@ -5541,7 +5541,9 @@ const refreshing = (job) => Boolean(job.refresh && job.refresh.state === "runnin
 const prepping = (job) => Boolean(job.prep && job.prep.state === "running");
 const researching = (job) => Boolean(job.culture && job.culture.state === "running");
 const noting = (job) => Boolean(job.note_run && job.note_run.state === "running");
-const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job) || noting(job);
+// Claude is looking for who may be hiring for it.
+const lookingForWho = (job) => Boolean(job.who && job.who.state === "running");
+const working = (job) => refreshing(job) || prepping(job) || researching(job) || lookingForWho(job) || answering(job) || noting(job);
 const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).join("/")}`;
 
 // The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
@@ -6033,6 +6035,55 @@ function noteBlock(job) {
     error);
 }
 
+// Who may be the hiring manager: whoever Claude's last look found, each with the page that says so and what makes them
+// doubtful, or that it couldn't tell, and searches to open yourself. Picking one puts them on the job as a guess.
+function whoBlock(job) {
+  const who = job.who;
+  if (!who) return null;
+  const { report } = who;
+  const running = lookingForWho(job);
+  const error = h("p", { class: "error", role: "alert" });
+  const look = h("button", { class: "btn", type: "button", disabled: running || inDemo(), title: demoTitle(), onclick: async () => {
+    look.disabled = true;
+    try {
+      await api(`/api/job/${job.id}/who`, {});
+      await openJob(job.id);
+    } catch (err) {
+      error.textContent = err.message;
+      look.disabled = false;
+    }
+  } }, running ? "Looking…" : report ? "Look again" : "Look with Claude");
+  const found = report ? report.people : [];
+  let line;
+  if (running) line = `Searching the web, started ${ago(who.started_at)}. This takes a few minutes, and you can close this panel meanwhile.`;
+  else if (who.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${who.detail}${report ? " What's below is from the one before it." : ""}`);
+  else if (report) line = `Looked ${ago(report.generated_at)}.`;
+  else line = [`Claude searches public pages for who may be hiring for this job. Often it can't tell. ${spendShort("who")} `, sendsLine("who")];
+  const sources = new Map(report ? report.sources.map((s) => [s.n, s]) : []);
+  const page = (n) => {
+    const source = sources.get(n);
+    const href = source && safeHref(source.url);
+    return href ? h("li", {}, h("a", { href, target: "_blank", rel: "noopener noreferrer" }, source.title), source.date ? h("span", { class: "muted" }, ` · ${source.date}`) : null) : null;
+  };
+  return h("div", { id: "who-to-write-to" }, h("h4", { tabindex: "-1" }, "Who to write to"),
+    who.reports_to ? h("p", {}, "The posting says this job reports to: ", h("strong", {}, who.reports_to)) : null,
+    h("div", { class: "outlook-head" }, look, h("span", { class: "muted" }, line)), error,
+    found.length ? [
+      h("ul", { class: "who-found" }, found.map((person) => h("li", {},
+        h("div", {}, h("strong", {}, person.name), `, ${person.title}`),
+        h("p", { class: "muted" }, `${person.fits}. ${person.why}`.trim()),
+        person.caveats.map((words) => h("p", { class: "who-caveat" }, words)),
+        h("ul", { class: "who-pages" }, person.sources.map(page)),
+        person.picked ? h("span", { class: "muted" }, "On this job, under People.")
+          : h("button", { class: "btn small", type: "button", "aria-label": `Write to ${person.name}`,
+            onclick: () => tryAct(job.id, { action: "write_to", name: person.name }, "Couldn't add them") }, "Write to them")))),
+      h("p", { class: "info-note" }, "None of them is confirmed as the hiring manager. Pyrite kept only names and titles it saw on these pages, so open the page before you write. "
+        + "Write to them puts one on the job as its likely hiring manager, and the note then asks to be pointed on if it isn't their team."),
+    ] : report && !running ? h("p", { class: "info-note" }, "Couldn't tell who's hiring for this job from public pages. A search below may do better, or write to a recruiter there.") : null,
+    who.links.length ? h("p", { class: "muted" }, "Look on LinkedIn yourself, since it doesn't allow automated reading: ",
+      who.links.flatMap((link, i) => [i ? " · " : "", h("a", { href: safeHref(link.url), target: "_blank", rel: "noopener noreferrer" }, link.name)])) : null);
+}
+
 // Logs a note or message about a sent application. Each one shows in the timeline, and the follow-up reminder moves to a week after it.
 function outreachBlock(job) {
   if (!job.can_reach_out) return null;
@@ -6047,7 +6098,7 @@ function outreachBlock(job) {
     ? "Logged in the timeline. Log each note you send."
     : job.note && job.note.kind === "reach_out" ? "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it."
     : "Logging a note moves the follow-up reminder to a week after it.";
-  return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), noteBlock(job),
+  return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), whoBlock(job), noteBlock(job),
     h("div", { class: "stack" }, to, note, h("div", { class: "row" }, day,
       h("button", { class: "btn", type: "button",
         onclick: () => tryAct(job.id, { action: "reached_out", date: day.value, to: to.value, note: note.value }, "Couldn't log that",

@@ -12,6 +12,7 @@ Your workspace (the folder `PYRITE_HOME` points to) holds:
 - `data/history/`: the earlier text of each profile file you change on the dashboard, so any save can be put back;
 - `data/market/`: the official employment numbers downloaded for the Industries tab, and the research each industry's outlook found;
 - `data/culture/`: what the research on each employer you asked about found;
+- `data/whoto/`: who each look for a hiring manager found, with their title and the page that gives it;
 - `data/prices/`: the regional price levels and the list of each metro area's principal cities that **Moving for it** compares with, as downloaded;
 - `data/local-taxes.json` and `data/skill-ages.json`: what the local tax and skill-age lookups found;
 - `data/places/`: the Census Bureau's list of places, and of ZIP code areas, that measures miles from home, as downloaded.
@@ -67,6 +68,7 @@ Each of these goes to Anthropic, through Claude Code signed in to your own accou
 | Gaps to answer, **Send** in the chat | The chat so far, the gaps you chose with what your drafts' notes say of them and how you've sized them, your fact bank's lines about your work, and what it lists under Unsupported. |
 | An industry's outlook, **Research with Claude** | The industry's name and codes, the metro area, state and country you set, the employers you follow in it, and the official numbers. It searches the web, so its searches and the pages it opens go to search providers and those sites. |
 | Employer research, **Research with Claude** | The employer's name, the job's title and the posting's link, and nothing about you. It searches the web, so its searches and the pages it opens go to search providers and those sites. |
+| **Who to write to**, **Look with Claude** | The employer's name, the job's title and place, the title its posting says it reports to, if any, and the posting's link, and nothing about you. It searches the web, so its searches and the pages it opens go to search providers and those sites. |
 | Local taxes, **Look up with Claude** | The town or county you type, and nothing else about you: not your pay. It searches the web, so its searches and the pages it opens go to search providers and those sites. |
 | Work search, **Look up your state's rule with Claude** | Your state's name, and nothing else about you. It searches the web, so its searches and the pages it opens go to search providers and those sites. |
 

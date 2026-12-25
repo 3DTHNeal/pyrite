@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -83,8 +84,9 @@ def finish(name: str, ok: bool, detail: str, report: dict[str, Any] | None = Non
     _record(name).finish(ok, detail, report)
 
 
-def command(claude: str, model: str) -> list[str]:
-    """Web search and fetch, and nothing else. dontAsk refuses anything these rules don't allow.
+def command(claude: str, model: str, barred: Iterable[str] = ()) -> list[str]:
+    """Web search and fetch, and nothing else. dontAsk refuses anything these rules don't allow. A site in `barred`, and
+    any under it, can't be opened, though a search may still list it.
 
     stream-json keeps every tool call and result, which is how the sources get checked afterwards.
     """
@@ -93,7 +95,8 @@ def command(claude: str, model: str) -> list[str]:
         "--strict-mcp-config", "--setting-sources", "project", "--permission-mode", "dontAsk", "--max-turns", "40",
         "--tools", "WebSearch,WebFetch",
         "--allowedTools", "WebSearch,WebFetch",
-        "--disallowedTools", "Write,Edit,NotebookEdit,Bash,PowerShell,Read,Agent,Task",
+        "--disallowedTools", ",".join(["Write,Edit,NotebookEdit,Bash,PowerShell,Read,Agent,Task",
+                                       *(f"WebFetch(domain:{prefix}{site})" for site in barred for prefix in ("", "*."))]),
     ]
 
 
@@ -162,18 +165,28 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _urls(value: Any) -> list[str]:
-    """Every "url" field anywhere in a search result."""
+@dataclass(frozen=True)
+class Shown:
+    """What a run was shown of one page: the title a search listed it by, or the text WebFetch gave back, which is a
+    smaller model's answer to what it was `asked` of the page."""
+    text: str
+    asked: str = ""
+    opened: bool = False
+
+
+def _links(value: Any) -> list[tuple[str, str]]:
+    """Every "url" field anywhere in a search result, with the title beside it."""
     if isinstance(value, dict):
-        own = [value["url"]] if isinstance(value.get("url"), str) else []
-        return own + [url for item in value.values() for url in _urls(item)]
+        title = value.get("title")
+        own = [(value["url"], title if isinstance(title, str) else "")] if isinstance(value.get("url"), str) else []
+        return own + [link for item in value.values() for link in _links(item)]
     if isinstance(value, list):
-        return [url for item in value for url in _urls(item)]
+        return [link for item in value for link in _links(item)]
     return []
 
 
-def _search_links(text: str) -> list[str]:
-    """The links a WebSearch result lists, from the JSON after "Links:" in its text."""
+def _search_links(text: str) -> list[tuple[str, str]]:
+    """The links a WebSearch result lists, from the JSON after "Links:" in its text, each with its title."""
     found = []
     decoder = json.JSONDecoder()
     for match in re.finditer(r"Links:\s*", text):
@@ -181,7 +194,7 @@ def _search_links(text: str) -> list[str]:
             value, _ = decoder.raw_decode(text, match.end())
         except ValueError:
             continue
-        found += _urls(value)
+        found += _links(value)
     return found
 
 
@@ -199,8 +212,14 @@ def read_stream(output: str) -> tuple[str, dict[str, Any], set[str]]:
     """Claude's closing message, the run's result, and the pages this run came across: each address WebFetch opened, and
     each link a WebSearch result listed. An address WebFetch was asked for and couldn't open isn't one, since Claude may
     have made it up (#765). Nor is one that only appears inside a fetched page, since the page's author wrote it."""
-    seen: set[str] = set()
-    fetches: dict[str, str] = {}
+    answer, result, pages = read_pages(output)
+    return answer, result, set(pages)
+
+
+def read_pages(output: str) -> tuple[str, dict[str, Any], dict[str, list[Shown]]]:
+    """As `read_stream`, with what the run was shown of each page, for a check that needs more than the page's address."""
+    pages: dict[str, list[Shown]] = {}
+    fetches: dict[str, tuple[str, str]] = {}
     searches: set[str] = set()
     result: dict[str, Any] = {}
     for line in output.splitlines():
@@ -218,7 +237,7 @@ def read_stream(output: str) -> tuple[str, dict[str, Any], set[str]]:
                 if not isinstance(block, dict) or block.get("type") != "tool_use" or not isinstance(block.get("id"), str):
                     continue
                 if block.get("name") == "WebFetch" and isinstance(_dict(block.get("input")).get("url"), str):
-                    fetches[block["id"]] = block["input"]["url"]
+                    fetches[block["id"]] = (block["input"]["url"], str(block["input"].get("prompt") or ""))
                 elif block.get("name") == "WebSearch":
                     searches.add(block["id"])
         elif kind == "user":
@@ -226,12 +245,14 @@ def read_stream(output: str) -> tuple[str, dict[str, Any], set[str]]:
                 if not isinstance(block, dict) or block.get("type") != "tool_result" or not isinstance(block.get("tool_use_id"), str):
                     continue
                 if block["tool_use_id"] in fetches and _opened(block, event.get("tool_use_result")):
-                    seen.add(fetches[block["tool_use_id"]])
+                    url, asked = fetches[block["tool_use_id"]]
+                    pages.setdefault(url, []).append(Shown(claude_code._result_text(block.get("content")), asked, opened=True))
                 elif block["tool_use_id"] in searches:
-                    seen.update(link for text in _texts(block.get("content")) for link in _search_links(text))
                     # Claude Code also gives the result as data beside the message, links and all.
-                    seen.update(_urls(_dict(event.get("tool_use_result")).get("results")))
-    return str(result.get("result") or "").strip(), result, seen
+                    for url, title in [*(link for text in _texts(block.get("content")) for link in _search_links(text)),
+                                       *_links(_dict(event.get("tool_use_result")).get("results"))]:
+                        pages.setdefault(url, []).append(Shown(title))
+    return str(result.get("result") or "").strip(), result, pages
 
 
 def _opened(block: dict[str, Any], beside: Any) -> bool:
@@ -336,15 +357,16 @@ def vetted_sources(data: dict[str, Any], seen: Iterable[str]) -> tuple[dict[int,
     return sources, unconfirmed
 
 
-def ask_web(conn, claude: str, kind: str, text: str, model: str, minutes: int) -> tuple[str, set[str]]:
-    """One web-only Claude run: its closing message, and the pages it came across, for checking what it cites.
+def ask_web(conn, claude: str, kind: str, text: str, model: str, minutes: int, barred: Iterable[str] = ()) -> tuple[str, set[str]]:
+    """One web-only Claude run: its closing message, and the pages it came across, for checking what it cites. The message
+    also has what the run was shown of each, as `pages`. It can't open a site in `barred`.
     Recorded under `kind` for the usage panel. Raises ClaudeFailed when it doesn't finish.
 
     It starts in an empty folder of its own, not the workspace. It reads no files, and a run that can fetch any page
     shouldn't carry what Claude Code picks up from where it starts, such as the workspace's CLAUDE.md and the recent
     commits in its git history, which name the employers applied to. A page it reads could ask for them in a link."""
     began = time.monotonic()
-    cmd = command(claude, model)
+    cmd = command(claude, model, barred)
     try:
         with tempfile.TemporaryDirectory(prefix="pyrite-web-") as nowhere:
             with claude_code.asking(kind):
@@ -355,7 +377,7 @@ def ask_web(conn, claude: str, kind: str, text: str, model: str, minutes: int) -
         raise ClaudeFailed(slow) from err
     except OSError as err:
         raise ClaudeFailed(f"Couldn't run Claude Code: {err}") from err
-    answer, result, seen = read_stream(out.stdout or "")
+    answer, result, pages = read_pages(out.stdout or "")
     failed = bool(out.returncode or result.get("is_error") or not result)
     said = claude_code.failure(cmd, answer or (out.stderr or "").strip(), out.returncode) if failed else ""
     run_id = claude_code.record(conn, None, kind, result, time.monotonic() - began, ok=not failed, said=said)
@@ -364,7 +386,8 @@ def ask_web(conn, claude: str, kind: str, text: str, model: str, minutes: int) -
     # Remembers its run, so a run whose answer turns out to be no use can be counted as failed.
     kept = claude_code.Answer(answer)
     kept.run_id = run_id
-    return kept, seen
+    kept.pages = pages
+    return kept, set(pages)
 
 
 def cited(url: str, seen: Iterable[str]) -> bool:

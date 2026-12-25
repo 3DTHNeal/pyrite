@@ -13,7 +13,7 @@ run's, by its job, from the event that started it.
 from dataclasses import dataclass
 from typing import Any
 
-from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, outreach, prep, refresh, skillage, tasks, worksearch
+from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, outreach, prep, refresh, skillage, tasks, whoto, worksearch
 from .calllimit import calls
 from .daily import ATTEMPTS, RUN_KINDS
 from .pipeline import queue
@@ -54,6 +54,7 @@ ACTIONS: dict[str, Action] = {
                        "a review, and up to two more for lines the evidence doesn't bear out", task=tasks.AI_USAGE),
     "outlook": Action((outlook.KIND,), 1, _WEB),
     "culture": Action((culture.KIND,), 1, _WEB),
+    "who": Action((whoto.KIND,), 1, _WEB),
     "localtax": Action((localtax.KIND,), 1, _WEB),
     "worksearch": Action((worksearch.KIND,), 1, _WEB),
     "fact_import": Action(("fact_import",), 1, "one, with no tools"),

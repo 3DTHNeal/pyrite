@@ -23,7 +23,7 @@ const WAITING_KINDS = {
   quiet: { label: "Gone quiet", tone: "warn", count: ["gone quiet", "gone quiet"],
     cause: "No reply in a long while. Mark each ghosted, or send one last note and log it." },
   reach: { label: "Reach out", tone: "info", count: ["note to send", "notes to send"],
-    cause: "Sent in the last few days with no note to the hiring manager logged. Find them, send one short note, then log it with I reached out." },
+    cause: "Sent in the last few days with no note to the hiring manager logged. Open the job to look for who that may be, send one short note, then log it with I reached out." },
 };
 
 // What each status button sends, and what the toast says once it has gone through.

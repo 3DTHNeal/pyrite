@@ -1168,6 +1168,10 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 
 /* Interview rounds and the people on a job. */
 .rounds, .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.who-found { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; }
+.who-found p { margin: 2px 0; }
+.who-caveat { font-size: 13px; color: var(--warn); }
+.who-pages { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; overflow-wrap: anywhere; }
 .round { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .round-notes { white-space: pre-wrap; color: var(--ink-2); }
 .add-round > summary, .add-person > summary, .add-sign > summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; margin-top: 6px; }

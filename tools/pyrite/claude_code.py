@@ -100,7 +100,7 @@ def model_problem(name: str, conn=None) -> str | None:
 KIND_LABELS = {"refresh": "Refresh resume", "refresh_letter": "Refresh cover letter", "redraft": "Draft again",
                "answers": "Application questions", "note": "Facts for a first note", "prep": "Interview prep",
                "triage": "Judging postings", "tailor": "Tailoring resumes",
-               "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "skills": "Skill ages",
+               "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "who": "Who to write to", "skills": "Skill ages",
                "localtax": "Local tax research", "worksearch": "Work search rules", "model": "Checking a model's name",
                "fact_import": "Importing facts", "fact_interview": "Interview me", "generic": "Generic resumes",
                "ai_usage": "AI usage review", "role_picks": "Suggesting picks",
@@ -714,6 +714,7 @@ class Answer(str):
     run_id: int | None = None
     init: dict[str, Any] | None = None
     output: str | None = None  # Everything the run printed, for `tool_calls`.
+    pages: dict[str, list[Any]] | None = None  # What a web run was shown of each page (outlook.Shown).
 
 
 def mark_failed(conn, answer: str) -> None:
