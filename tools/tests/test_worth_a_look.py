@@ -132,6 +132,11 @@ class UnsupportedInOtherWords(Warned):
 
     CLAIMED = (
         ("Managed two firmware managers and owned the group's hiring.", PEOPLE),
+        ("Was the hiring manager for six roles.", PEOPLE),
+        ("Sat on the hiring panel for the controls group.", PEOPLE),
+        ("Interviewed new hires for the robot group.", PEOPLE),
+        ("Brought in 12 new hires for the robot group.", PEOPLE),
+        ("Spoke with your hiring manager about the staff hired under me.", PEOPLE),
         ("Led a team of firmware engineers.", PEOPLE),
         ("Recruited for the robot group.", PEOPLE),
         ("Never failed to manage people well.", PEOPLE),
@@ -148,6 +153,14 @@ class UnsupportedInOtherWords(Warned):
         ("Launched robots in a plant whose hiring someone else owned.", PEOPLE),
         ("Would like to manage people next.", PEOPLE),
         ("Wrote the Copilot rollout plan.", "Copilot rollout"),
+        # The reader's own hiring, and people someone else hired.
+        ("Dear Hiring Manager,", PEOPLE),
+        ("To the Hiring Committee:", PEOPLE),
+        ("Would welcome a call with your hiring manager.", PEOPLE),
+        ("Looking forward to speaking with the hiring team.", PEOPLE),
+        ("Glad to meet your hiring panel in person.", PEOPLE),
+        ("Trained new hires on the rig.", PEOPLE),
+        ("Wrote the bench guide that new hires read first.", PEOPLE),
         # A note about the line, one ordinary word, and a word that only starts the same.
         ("Contributed to planning the launches.", "Managing a budget (she contributed to planning; asked 2026-11-09)"),
         ("Tested the materials of the gripper.", "Materials"),

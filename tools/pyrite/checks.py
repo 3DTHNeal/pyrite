@@ -7011,6 +7011,16 @@ def _near(sentence: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
+# The reader's hiring, "Dear Hiring Manager" and "your hiring team", and people already hired, "trained new hires", claim
+# no hiring of yours. "Was the hiring manager" and "interviewed new hires" may, so they're read.
+_THEIR_HIRING = re.compile(
+    r"(?:^\W*(?:dear|to|attn|attention|hello|hi)\b[^\w\n]*(?:the\s+|our\s+)?|\byour\s+|\b(?:speak|talk|meet|connect|chat)(?:ing)?\s+(?:(?:with|to)\s+)?the\s+)"
+    r"hiring\s+(?:manager|team|committee|panel)s?\b", re.I)
+_NEW_HIRES = re.compile(r"\bnew\s+hires?\b", re.I)
+_CHOSE_THEM = re.compile(r"\b(?:interview(?:ed|ing)|select(?:ed|ing)|chose|choosing|picked|approved|screened|brought|bringing|made|making|"
+                         r"add(?:ed|ing)|sourced|found|signed|recruit\w*|hired|hiring)\b", re.I)
+
+
 def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_aside_text: Callable[[str], str],
                          disclaimers: list[str], blocked: list[str]) -> list[str]:
     """A warning for each sentence of a draft that claims what a line under "Unsupported" names by its words, quoting the
@@ -7022,7 +7032,9 @@ def unsupported_warnings(rows: Iterable[str], unsupported: str, label: str, set_
         if row.startswith(("#", "= ", "@ ")):
             continue
         for sentence in _sentences(row):
-            read = _ONLY_PLANNED.sub(" ", set_aside_text(sentence))
+            read = _THEIR_HIRING.sub(" ", _ONLY_PLANNED.sub(" ", set_aside_text(sentence)))
+            if not _CHOSE_THEM.search(read):
+                read = _NEW_HIRES.sub(" ", read)
             if _SOMEONE_ELSES.search(read) or any(repr(sentence.strip()[:140]) in error for error in blocked):
                 continue
             read = "".join(_UNCLAIMED.sub("", part) for part in _CLAUSE_OF_ITS_OWN.split(claims.NOT_A_NEGATIVE.sub(" ", read)))
