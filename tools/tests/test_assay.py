@@ -676,6 +676,47 @@ class BriefChecker(unittest.TestCase):
                     self.assertIn("Simulink", warnings[0])
                     self.assertNotIn("Kubernetes", warnings[0])
 
+    def test_a_gap_denied_in_the_next_sentence_passes_under_a_heading_for_gaps(self):
+        """#882: a brief lists each gap in bold and says "I don't have that" after it, which is honest and blocked."""
+        gaps = "\n## Gaps\n\n"
+        posting = "You bring 5+ years of people management and ISO 26262 experience."
+        guard = {**CFG["guard"], "unsupported": [*CFG["guard"]["unsupported"], "people management"]}
+
+        def errors(text: str, posting: str = posting, check=checks.check_brief) -> list[str]:
+            found = check(BRIEF + text, {**CFG, "guard": guard}, SOURCES, "Acme", "Staff Firmware Engineer", posting)
+            return found[0] if isinstance(found, tuple) else found
+
+        denied = ("**5+ years of people management.** I don't have that.", "I don't have 5+ years of people management.",
+                  "**ISO 26262.** I haven't worked under it.", "**ISO 26262**. You don't have that. Say what you'd learn first.",
+                  "__People management__. I have not done that yet. I mentor two engineers.")
+        for line in denied:
+            for opening in ("- ", "3. ", ""):
+                with self.subTest(line, opening=opening):
+                    self.assertEqual(errors(f"{gaps}{opening}{line}\n"), [])
+            for heading in ("", "\n## Strengths\n\n", f"{gaps}- None in tools.\n\n## Stories to tell\n\n", f"{gaps}### Strengths\n\n",
+                            f"{gaps}Strengths:\n\n"):
+                with self.subTest(line, heading=heading):
+                    self.assertTrue(any("unsupported claim" in error for error in errors(f"{heading}- {line}\n")))
+        self.assertEqual(errors("\n## Gaps\n\n### Required\n\n- **ISO 26262.** I don't have it.\n"), [])
+        claimed = ("**5+ years of people management.** Say you ran it.", "**ISO 26262.**", "**ISO 26262.** I haven't worked under ISO 9001.",
+                   "**ISO 26262.** I don't have that problem.", "**ISO 26262.** I don't have the PMP.", "**ISO 26262.** I don't have it in writing, but I led it.",
+                   "ISO 26262. I don't have that.", "**ISO 26262.** I don't have that. You led it at Lakeshore, so you know it well.",
+                   "**No gap in ISO 26262.** I don't have that.", "**ISO 26262.** They don't have that.",
+                   "**ISO 26262.** I don't have that. I led ISO 26262 audits.", "I don't have 5+ years of people management, I have 8.",
+                   "I don't have 5 years of people management. I have 8.", "I don't have 5 years of people management. I have over eight years.")
+        for line in claimed:
+            with self.subTest(line):
+                self.assertTrue(any("unsupported claim" in error for error in errors(f"{gaps}- {line}\n")))
+        # A denial lends its line's numbers, and the posting's, and no others. Advice is read as it was.
+        self.assertTrue(any("5" in error for error in errors(f"{gaps}- {denied[0]}\n", posting="We manage people.")))
+        self.assertTrue(errors(f"{gaps}- {denied[0]}\n", check=checks.check_advice))
+
+    def test_a_long_gap_takes_linear_time(self):
+        guard = CFG["guard"]["unsupported"]
+        for piece in ("**ISO 26262 ", "I don't have 5 years of a ", "I don't have that "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks._denied_gaps(*[f"## Gaps\n\n- **ISO 26262.** {piece * n}\n- {piece * n}"] * 2, guard), 300)
+
     # What a brief says under its heading for gaps that has the candidate hold CUDA, and what only names it as a gap
     # (#615). CUDA is read as a name at a sentence's start too, where a word such as Kubernetes isn't. Under any other heading, or none, a line in neither table is warned about if it isn't a denial.
     CLAIMED_AMONG_GAPS = (

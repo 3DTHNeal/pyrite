@@ -7020,17 +7020,68 @@ def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[s
     return re.sub(_TERM, back, masked)
 
 
-def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "") -> tuple[list[str], list[str]]:
+# A line under a brief's heading for gaps that opens with one in bold, or with the years of it you don't have, and says no more
+# in that sentence. The next sentence denies what's in bold when it's only that: "I don't have that."
+_BOLD_GAP = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?P<mark>\*\*|__)(?P<gap>[^*_\n]{1,200}?)[.!]?(?P=mark)[.!]?\s+")
+_ONLY_DENIES = re.compile(
+    r"(?:I|you)\s+(?:(?:still|currently)\s+)?(?:(?:do\s+not|don['’]t)\s+have|(?:have\s+not|haven['’]t|have\s+never|['’]ve\s+never)\s+"
+    r"(?:had|held|done|used|led|run|(?:worked|been)\s+(?:with|in|on|under|to)))\s+(?:that|this|it|either|one)"
+    r"(?:\s+(?:yet|before))?\s*(?:[.!]+(?=\s|$)|$)", re.I)
+_YEARS_LACKED = re.compile(r"\s*(?:(?:[-+*•]|\d+[.)])\s+)?(?:I|you)\s+(?:do\s+not|don['’]t)\s+have\s+(?:the\s+)?\d{1,2}\+?\s+years\s+(?:of|in|with)\s+"
+                           r"(?P<gap>(?:[\w/-]+\s+){0,6}?[\w/-]+)\s*(?:[.!]+(?=\s|$)|$)", re.I)
+# What takes either back in what the line goes on to say: "I have 8", "I have over 8 years".
+_HAS_YEARS = re.compile(rf"\b(?:I|you)(?:['’]ve|\s+have|\s+had)\s+(?:(?:got|over|about|nearly|almost|only|just|done|around)\s+){{0,2}}"
+                        rf"(?:more\b|(?:\d+|{'|'.join(sorted(NUMBER_WORDS))})\+?(?=\s*(?:[.,;!]|$)|\s+(?:years|of)\b))", re.I)
+
+
+def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[str]]:
+    """A brief's text with "it" for each unsupported claim that a line under its heading for gaps denies only in its next
+    sentence, "**ISO 26262.** I haven't done that.", or denies some years of, and the words of those claims (#882). `given`
+    is the text before its bold was taken out. A claim with no such denial after it, or anywhere else, is left."""
+    rows, plain = given.splitlines(), text.splitlines()
+    if len(rows) != len(plain):
+        return text, []
+    denied: list[str] = []
+    level = 0  # The level of the heading for gaps this row is under, or 0.
+    for i, row in enumerate(rows):
+        heading = re.match(r"(#{1,6})\s+(.*)", row)
+        lone = _lone_title(rows, i)
+        if heading or lone or level and TITLE_LINE.match(row) and plain[i].rstrip().endswith(":"):
+            title = heading.group(2) if heading else plain[i]
+            if GAPS_HEADING.match(title):
+                level = level or (len(heading.group(1)) if heading else 6)
+            elif lone or heading and len(heading.group(1)) <= level or not _heads_gaps(title):
+                level = 0
+            continue
+        bold = _BOLD_GAP.match(row) if level else None
+        denial = _ONLY_DENIES.match(row, bold.end()) if bold else None
+        found = bold if denial else _YEARS_LACKED.match(row) if level else None
+        if found is None or NEGATIVE_WORD.search(found["gap"]):
+            continue
+        rest = " ".join(part[:claims.DENIAL_WINDOW] for part in (row[(denial or found).end():], *_rows_under(rows, plain, i)))
+        if any(said.search(rest) for said in (NO_GAP_AFTER_ALL, USED_BEFORE, _HAS_YEARS)):
+            continue
+        gap = matchable(found["gap"])
+        spans = [match.group(0) for pattern in patterns for match in re.finditer(pattern, gap, re.I) if match.group(0)]
+        if spans and gap in plain[i]:
+            denied += spans
+            plain[i] = plain[i].replace(gap, "it", 1)
+    return "\n".join(plain) if denied else text, denied
+
+
+def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "",
+                gaps: bool = True) -> tuple[list[str], list[str]]:
     """Check an interview prep brief.
 
     It's private notes, so it has no name or contact line to match, and it may repeat what the posting
     says. What it has you say still has to be true: nothing confidential, no unsupported claim, and no
     number that neither the fact bank nor the posting holds. A link is blocked too, since a posting
-    could try to have one passed along to you.
+    could try to have one passed along to you. `gaps` is whether a gap may be denied in the sentence after it.
     """
     errors, warnings = [], []
     guard = cfg["guard"]
     errors += disguises(text, "Brief")
+    given = text
     text, sources, company, title, posting = (matchable(part) for part in (text, sources, company, title, posting))
     title_as_given = title  # As given: a placeholder is looked for past the whole of a long title too.
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
@@ -7040,10 +7091,12 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
         if match:
             errors.append(confidential("Brief", match, where))
 
-    unsupported, disclaimed = _unsupported(text, guard["unsupported"], disclaimer_patterns(guard), "Brief")
-    twice, disclaimed = denials(text, disclaimed, "Brief", disclaimer_patterns(guard), unsupported)
+    said, denied_next = _denied_gaps(given, text, guard["unsupported"]) if gaps else (text, [])
+    unsupported, disclaimed = _unsupported(said, guard["unsupported"], disclaimer_patterns(guard), "Brief")
+    twice, disclaimed = denials(said, disclaimed, "Brief", disclaimer_patterns(guard), unsupported)
     unsupported += twice
     errors += unsupported
+    disclaimed += denied_next
 
     body = set_aside(set_aside(text, company), title)
     for span in disclaimed:
@@ -7391,7 +7444,7 @@ def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = ""
     hold; and anything a line under "Unsupported" names, read as its words and their family rather than only by the
     patterns under [guard], unless the sentence denies it. A clause that only says what the posting asks for claims
     nothing, so the posting's terms and numbers may stand there."""
-    errors = list(check_brief(text, cfg, sources, company, title, posting)[0])
+    errors = list(check_brief(text, cfg, sources, company, title, posting, gaps=False)[0])
     guard = cfg["guard"]
     disclaimers = disclaimer_patterns(guard)
     plain_text, plain_sources, plain_company, plain_title, plain_posting = (
