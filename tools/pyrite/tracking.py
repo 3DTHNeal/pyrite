@@ -327,6 +327,50 @@ def remove(conn, job_id: int) -> None:
     conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (f"round_step:{job_id}", f"{interviews.REMOVED}{job_id}"))
 
 
+# ---- A posting that's gone ----
+
+# How a job closed because its posting is gone says so: by you, from the dashboard, or by a board check that found its
+# link dead. Neither is a pass: it says nothing about whether you want the job, so the job comes back if the posting does.
+SAID_GONE = "You found its posting gone."
+LINK_GONE = "Its link is dead: the site says the page is gone"
+# Jobs either can close: any you haven't sent. An employer often takes a posting down while it's still interviewing.
+NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
+
+
+def decisions(conn, job_id: int) -> list[str]:
+    """Every status logged for a job, the latest first, but for the closes that only said its posting was gone: those
+    decide nothing about the job, so it stood where it did before them."""
+    return [row["kind"] for row in conn.execute(
+        f"SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC", (job_id, *STATUSES))
+            if not (row["kind"] == "closed" and (row["detail"] or "").startswith(SAID_GONE))]
+
+
+def posting_gone(conn, job_id: int, note: str = "") -> None:
+    """Close a job you haven't sent because its posting is gone, without passing on it."""
+    job = get_job(conn, job_id)
+    said = conn.execute(f"SELECT detail FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1",
+                        (job_id, *STATUSES)).fetchone()
+    if job["status"] == "closed" and said and (said["detail"] or "").startswith(SAID_GONE):
+        return  # A second press, or a stale tab.
+    if job["applied_at"]:
+        raise ValueError("You sent this one, so it stays open: a posting often comes down while they're still interviewing. "
+                         "Use Ghosted or Withdraw if it's over.")
+    if job["status"] not in NOT_SENT:
+        raise ValueError("Only a prospect or a draft you haven't sent can be closed because its posting is gone.")
+    set_status(conn, job_id, "closed", f"{SAID_GONE} {note.strip()}".strip())
+    mark_gone(conn, job, store.BY_YOU)
+    conn.execute("UPDATE jobs SET posting_closed_at = COALESCE(posting_closed_at, ?) WHERE id = ?", (now(), job_id))
+
+
+def mark_gone(conn, job, by: str, at: str = "") -> None:
+    """Mark the listing a job follows as gone, on the word of `by`, as of `at` or now. One you added has none
+    until then, since no board lists it."""
+    ts, listing = at or now(), (job["source_key"], job["source_id"])
+    store.record_listing(conn, job["id"], *listing, job["location"] or "", job["posted_at"], job["first_seen"], job["url"], job["workplace"])
+    conn.execute("UPDATE listings SET gone_by = ?, closed_at = COALESCE(closed_at, ?) WHERE source_key = ? AND source_id = ? AND job_id = ?",
+                 (by, ts, *listing, job["id"]))
+
+
 # ---- Undo and back a stage (#158) ----
 
 # What a status button can change on the job itself, put back as it was by Undo.
@@ -344,9 +388,15 @@ def before_change(conn, job_id: int) -> dict[str, Any]:
     """The job as a status button found it, to keep for Undo once the button has changed it."""
     job = get_job(conn, job_id)
     last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-    kept = {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now()}
+    kept = {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now(), "down": _marks(conn, job)}
     # What's in sent/ already, such as a copy made by hand, which Undo of I applied must leave as it was.
     return kept if job["applied_at"] else {**kept, "sent": store.sent_before(job)}
+
+
+def _marks(conn, job) -> dict[str, Any]:
+    """Whether a job's posting is marked down, and each of its listings, as Undo puts them back."""
+    rows = conn.execute("SELECT source_key, source_id, closed_at, gone_by FROM listings WHERE job_id = ? ORDER BY source_key, source_id", (job["id"],))
+    return {"job": job["posting_closed_at"], "listings": [list(row) for row in rows]}
 
 
 def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
@@ -358,6 +408,10 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
         return
     after = {key: job[key] for key in UNDO_FIELDS}
     before = {**before}
+    # Kept only where the button changed them, as Posting is gone and Reopen do: a board check marks a posting down too,
+    # and Undo of anything else must leave that as it is.
+    if before.get("down") == _marks(conn, job):
+        before.pop("down", None)
     had = before.pop("sent", None)
     if had and job["sent_files"]:
         before["sent"] = store.sent_after(job, had)
@@ -445,6 +499,15 @@ def undo(conn, job_id: int) -> str:
         _drop_rounds(conn, job_id, kept)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
+    if "down" in kept:
+        conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (kept["down"]["job"], job_id))
+        conn.executemany("UPDATE listings SET closed_at = ?, gone_by = ? WHERE source_key = ? AND source_id = ? AND job_id = ?",
+                         [(closed_at, by, key, source_id, job_id) for key, source_id, closed_at, by in kept["down"]["listings"]])
+        # Posting is gone gives a job you added the one listing it has, so that goes with it.
+        had = [row[:2] for row in kept["down"]["listings"]]
+        conn.executemany("DELETE FROM listings WHERE source_key = ? AND source_id = ?",
+                         [(key, source_id) for key, source_id, _, by in _marks(conn, job)["listings"]
+                          if by in (store.BY_YOU, store.BY_LINK) and [key, source_id] not in had])
     marks = ",".join("?" * len(UNDONE_KINDS))
     conn.execute(f"DELETE FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (job_id, kept["event"], *UNDONE_KINDS))
     # The encouragement logged with a rejection goes with it. A sign logged by itself since stays.

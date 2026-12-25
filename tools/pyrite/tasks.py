@@ -658,6 +658,12 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         count = stats["read_untitled"]
         said += (f" {words.plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read "
                  f"again, so today's filters judged {'it' if count == 1 else 'them'}.")
+    if stats.get("links_gone"):
+        said += f" {words.plural(stats['links_gone'], 'job')} closed for a dead link."
+    if stats.get("drafts_closed"):
+        said += " " + words.drafts_closed(stats["drafts_closed"])
+    if stats.get("links_doubted"):
+        said += " " + words.links_doubted(stats["links_doubted"])
     if stats.get("near_unread"):
         said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):

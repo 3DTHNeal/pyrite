@@ -86,11 +86,16 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     if sum(out.values()) > sum(rejected.values()):
         lines.append(f"In all, your filters leave out {sum(out.values()):,} of the {stats['postings']:,} listed: {left_out(out)}.")
     moved = [f"{plural(stats[key], what)} {verb}" for key, what, verb in (
-        ("closed", "posting", "came down"), ("reposted", "posting", "reposted"), ("redated", "posting", "re-dated"),
+        ("closed", "posting", "came down"), ("links_gone", "job", "closed for a dead link"),
+        ("reposted", "posting", "reposted"), ("redated", "posting", "re-dated"),
         ("ghosted", "application", "marked ghosted"), ("expired", "prospect", "passed on after a deadline went by"),
     ) if stats.get(key)]
     if moved:
         lines.append(_sentence(", ".join(moved)))
+    if stats.get("drafts_closed"):
+        lines.append(drafts_closed(stats["drafts_closed"]))
+    if stats.get("links_doubted"):
+        lines.append(links_doubted(stats["links_doubted"]))
     if stats.get("read_again"):
         count = stats["read_again"]
         lines.append(f"{plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed.")
@@ -107,6 +112,20 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     if len(best) > NAMED:
         lines.append(f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first.")
     return "\n".join(lines)
+
+
+def links_doubted(companies: list[str]) -> str:
+    """The employers whose every link asked about was dead, for what looks like the site's own reasons."""
+    return (f"Every link asked about at {', '.join(plain(company) for company in companies)} says its page is gone, all at once, "
+            "so the site may have moved or be down. No job was closed for it.")
+
+
+def drafts_closed(jobs: list[dict[str, Any]]) -> str:
+    """The ready drafts a board check closed, by name, since each was waiting for you to send it."""
+    said = "; ".join(f"#{job['id']} {plain(job['company'])}, {plain(job['title'])}" for job in jobs[:NAMED])
+    more = f"; and {len(jobs) - NAMED:,} more" if len(jobs) > NAMED else ""
+    return (f"Closed with a draft ready, since the posting is gone: {said}{more}. "
+            f"{'It keeps its draft' if len(jobs) == 1 else 'They keep their drafts'}, and Reopen on Closed puts {'it' if len(jobs) == 1 else 'one'} back.")
 
 
 def rescore(result: dict[str, Any]) -> str:
