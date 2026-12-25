@@ -7,7 +7,7 @@ import unittest.mock as mock
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import profile, server, settings, steps, tomledit
+from pyrite import profile, server, settings, steps, tomledit, workspace
 from test_add_boxes import SAVE, OnProfile, box
 from test_job_panel import Panel
 from test_while_saving import Held
@@ -331,6 +331,55 @@ class OnProfileTyped(OnProfile):
         self.assertEqual(self.browse(look), "Senior Firmware Engineer")
         self.assertIn("Elsewhere", profile.read("facts"))
 
+    def test_a_file_saved_on_settings_is_said_in_the_footer_and_the_edit_stays(self):
+        miles = "input[aria-label='Miles around a city']"
+
+        def look(page, go):
+            go("where")
+            page.fill(miles, "40")
+            page.wait_for_selector(".profile-dirty:has-text('unsaved change')")
+            page.evaluate("() => { location.hash = '#settings/ranking'; }")
+            page.wait_for_function("() => document.getElementById('view-profile').hidden")
+            profile.write({"config": profile.read("config") + "\n# Changed on Settings\n"}, profile.versions(), "Settings")
+            page.evaluate("() => { location.hash = '#profile/where'; }")
+            page.wait_for_selector(".profile-foot .profile-conflict")
+            said = page.locator(".profile-foot").inner_text()
+            shown = page.locator(".profile-foot .profile-conflict").count()
+            page.click(".profile-foot .btn.primary")  # It can't be saved over the other, so nothing is.
+            support.settled(page)
+            refuse(page)
+            page.click(".profile-foot button:has-text('Reload')")
+            page.wait_for_function("() => window.asks.length === 1")
+            return said, shown, page.input_value(miles), page.evaluate(CLOSING)
+
+        said, shown, kept, closing = self.browse(look)
+        self.assertIn("search.toml changed after you opened it", said)
+        self.assertNotIn("No changes", said)
+        self.assertEqual((shown, kept, closing), (1, "40", True))
+        self.assertIn("# Changed on Settings", profile.read("config"))
+        self.assertNotIn("area_miles = 40", profile.read("config"))
+
+    def test_a_refused_value_is_said_in_the_footer_until_its_put_right(self):
+        why = ".profile-foot-why"
+
+        def look(page, go):
+            found = []
+            for guided in (True, False):
+                if not guided:
+                    (self.root / workspace.SETTING_UP).unlink()
+                go("where")
+                before = page.locator(why).is_visible()
+                page.fill("input[aria-label='Miles around a city']", "500")
+                page.wait_for_selector(f"{why}:has-text('from 0 to 100')")
+                page.fill("input[aria-label='Miles around a city']", "30")
+                page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+                found.append((before, page.locator(why).is_visible(), page.locator(".profile-foot .btn.primary").inner_text()))
+                page.click(".profile-foot button:text-is('Discard')")
+                support.settled(page)
+            return found
+
+        self.assertEqual(self.browse(look), [(False, False, "Save and continue"), (False, False, "Save changes")])
+
     def test_reload_asks_before_it_drops_what_you_typed(self):
         self.history()
 
@@ -495,7 +544,7 @@ class OnProfileTyped(OnProfile):
         self.assertEqual(self.browse(look), ("The disk is full", True))
 
     def test_a_code_asked_for_what_was_sent_loses_neither_change(self):
-        from pyrite import notify, workspace
+        from pyrite import notify
         asked = []
 
         def look(page, go):
@@ -606,7 +655,7 @@ class OnProfileTyped(OnProfile):
 
     def test_an_edit_made_while_a_code_is_asked_for_takes_the_code_away(self):
         # The code confirms what was sent. Saving that would drop what was typed since.
-        from pyrite import confirm, workspace
+        from pyrite import confirm
 
         def look(page, go):
             go("skills")

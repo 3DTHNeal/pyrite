@@ -8,9 +8,10 @@ from pathlib import Path
 
 import support  # First, since it points Pyrite at a throwaway workspace.
 
-from pyrite import claude_code, gapchat, gaps, server, store
+from pyrite import claude_code, gapchat, gaps, server, store, workspace
 from test_gap_chat import FACT, SAID, reply
 from test_gaps import Workspace
+from test_typed_text import CLOSING
 from test_while_saving import Held
 
 LINE = "Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"
@@ -139,6 +140,24 @@ class ByHand(Page):
         self.assertEqual({row["id"]: row["reason"] for row in gaps.answers()}, {"rust": "A preference", "team-size": "Not a skill"})
         self.assertEqual(recorded, [["rust"], ["team-size"]])
 
+    def test_a_complete_gap_that_shares_its_name_is_offered_by_its_plain_name(self):
+        for folder, rest in (("a", "Data center power infrastructure, which the posting asks for more than once."), ("b", "Consumer wearables.")):
+            path = self.root / "applications" / f"2026-12-{folder}"
+            path.mkdir()
+            (path / "notes.md").write_text(f"# Hooli: Lead\n\n## Gaps to prepare for\n\n1. **Domain.** {rest}\n", encoding="utf-8")
+
+        def act(page, dialogs):
+            page.click(".gap-once")
+            row = page.locator(".gap-row[aria-label^='Domain (']").first
+            row.locator("select").select_option("no")
+            offered = page.locator("[aria-label^=\"What you haven't done: Domain\"]").input_value()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            self.save_it(page)
+            return offered
+
+        self.assertEqual(self.look(act), "Domain")
+        self.assertIn("\n- Domain\n", self.facts())
+
     def test_many_at_once(self):
         def act(page, dialogs):
             page.click(".gap-once")
@@ -224,7 +243,8 @@ class ByHand(Page):
     def test_closed_with_no_fact_isnt_saved(self):
         def act(page, dialogs):
             self.row(page, self.label("rust")).locator("select").select_option("yes")
-            page.wait_for_timeout(600)
+            page.wait_for_selector(".profile-review:has-text('Nothing to save yet')")
+            support.settled(page)
             return page.inner_text(".profile-dirty"), page.inner_text(".gap-editor"), page.inner_text(".profile-review")
 
         dirty, editor, review = self.look(act)
@@ -446,6 +466,83 @@ class WithTheAgent(Page):
             return page.locator(".gap-said").count(), dialogs
 
         self.assertEqual(self.look(act), (3, []))
+
+    def guided(self):
+        """The workspace is still being set up, with its resume to write, so its sections lead on to one another."""
+        (self.root / "profile" / "resume.md").unlink()
+        workspace._start_setup(self.root)
+
+    def test_a_save_during_setup_stays_with_a_chat_that_isnt_finished(self):
+        self.guided()
+        self.answers = [reply(), reply(FACT, {"gap": "team-size", "size": "no", "quotes": ["It never shipped"]})]
+
+        def save(page):
+            with page.expect_response(lambda response: response.url.endswith("/api/profile") and response.request.method == "POST"):
+                page.click(".profile-foot button:text-is('Save and continue')")
+            page.wait_for_selector("#toast:has-text('Saved')")
+            support.settled(page)
+            return page.evaluate("() => profileAt"), page.locator("#toast").inner_text()
+
+        def act(page, dialogs):
+            self.start(page)
+            self.tell(page)
+            cards = page.locator(".gap-proposal")
+            cards.nth(0).get_by_role("button", name="Accept").click()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            seen = [save(page)]  # The other card is still waiting.
+            cards.nth(1).get_by_role("button", name="Accept").click()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            page.get_by_label("Your message").fill("One more thing")
+            seen += [save(page), page.get_by_label("Your message").input_value()]
+            page.get_by_label("Your message").fill("")
+            page.click(".chip[data-mode=hand]")
+            page.click(".gap-once")
+            self.row(page, "Travel").locator("select").select_option("no")
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            return [*seen, save(page)[0]]
+
+        first, second, typed, last = self.look(act)
+        for at, said in (first, second):
+            self.assertEqual(at, "gaps")
+            self.assertIn("your chat isn't finished", said)
+        self.assertEqual(typed, "One more thing")
+        self.assertNotEqual(last, "gaps")
+        self.assertEqual(set(self.saved()), {"rust", "team-size", "travel"})
+
+    def test_a_reload_asks_until_the_chat_is_finished(self):
+        self.answers = [reply(), reply(FACT, {"gap": "team-size", "size": "no", "quotes": ["It never shipped"]})]
+
+        def act(page, dialogs):
+            asks = lambda: page.evaluate(CLOSING)
+            page.click(".chip[data-mode=agent]")
+            boxes = page.locator(".gap-choose input")
+            page.evaluate("() => document.querySelectorAll('.gap-choose details').forEach((d) => { d.open = true; })")
+            for box in boxes.all():
+                if box.is_checked():
+                    box.uncheck()
+            for name in ("Rust", "Team size"):
+                page.locator(".gap-choice", has_text=name).locator("input").first.check()
+            seen = [asks()]
+            page.click("button:text-is('Start')")
+            page.wait_for_selector(".gap-said.agent")
+            seen.append(asks())
+            page.get_by_label("Your message").fill("Half a")
+            page.evaluate("() => profileGo('skills')")
+            page.wait_for_function("() => profileAt === 'skills' && !document.querySelector('.gap-chat')")
+            support.settled(page)
+            seen.append(asks())
+            page.evaluate("() => profileGo('gaps')")
+            page.wait_for_selector(".gap-chat textarea")
+            support.settled(page)
+            self.tell(page)
+            seen.append(asks())
+            for card in page.locator(".gap-proposal").all():
+                card.get_by_role("button", name="Accept").click()
+            page.wait_for_selector(".profile-dirty:has-text('2 unsaved changes')")
+            self.save_it(page)
+            return [*seen, asks()], dialogs
+
+        self.assertEqual(self.look(act), ([False, True, True, True, False], []))
 
     def test_after_discard_a_proposal_waits_again(self):
         self.answers = [reply(), reply(FACT)]

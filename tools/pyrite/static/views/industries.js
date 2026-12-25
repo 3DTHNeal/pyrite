@@ -141,7 +141,6 @@ function outlookPart(industry) {
     const href = source && safeHref(source.url);
     return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
   };
-  const dropped = report ? report.dropped.points : 0;
   return h("div", { class: "outlook" },
     h("h3", { class: "info-heading" }, "Outlook"),
     h("div", { class: "outlook-head" }, start, h("span", { class: "muted" }, line)),
@@ -158,7 +157,7 @@ function outlookPart(industry) {
           safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title,
           [s.publisher, s.date].filter(Boolean).length ? h("span", { class: "muted" }, ` · ${[s.publisher, s.date].filter(Boolean).join(", ")}`) : null)))),
       h("p", { class: "info-note" }, "Written by Claude from a web search. Pyrite kept only points whose sources came up in that search",
-        dropped ? `, and dropped ${plural(dropped, "point")} that didn't` : "",
+        droppedPoints(report.dropped),
         ". It can't tell whether a page says what a point claims, so open the source before relying on it."),
     ] : null);
 }

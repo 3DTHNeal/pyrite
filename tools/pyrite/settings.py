@@ -14,7 +14,7 @@ from typing import Any
 
 from assay.factbank import claimable
 
-from . import confirmed, score, store, util
+from . import confirmed, nearby, score, store, util
 
 MAX_NAME = 80
 MAX_PATTERN = 300
@@ -135,6 +135,21 @@ def _unique(names: list[str], what: str) -> None:
             raise ValueError(f"{what}: '{name}' is listed twice.")
 
 
+def _unique_cities(names: list[str]) -> None:
+    """The same for cities, which are one by town and state: "Chicago, IL" and "Chicago, Illinois" are, and "Portland, OR"
+    and "Portland, ME" aren't."""
+    _unique(names, "Cities")
+    first: dict[tuple[str, str], str] = {}
+    for name in names:
+        found = nearby.city(re.sub(r",\s*[a-z]{2}$", lambda state: state[0].upper(), name, flags=re.I))
+        # One with a word of its own first, as "Greater Chicago, IL", isn't the town alone.
+        if not found or not nearby.normalize(name).startswith(nearby.normalize(found[0])):
+            continue
+        other = first.setdefault((nearby.normalize(found[0]), found[1]), name)
+        if other != name:
+            raise ValueError(f"Cities: '{other}' and '{name}' are the same city. Keep one.")
+
+
 def _named_item(raw, what: str, with_points: bool = False) -> dict[str, Any]:
     """A city or a wanted skill: a name, with a pattern and points if they were given."""
     if not isinstance(raw, dict):
@@ -160,7 +175,7 @@ def validate(raw) -> dict[str, Any]:
     if promote["mentions_needed"] < 1:
         raise ValueError("Mentions needed must be at least 1.")
     promote["cities"] = [_named_item(c, "City", with_points=True) for c in _list(raw.get("cities"), "Cities")]
-    _unique([c["name"] for c in promote["cities"]], "Cities")
+    _unique_cities([c["name"] for c in promote["cities"]])
 
     promote["industry"] = []
     for entry in _list(raw.get("industry"), "Industries"):

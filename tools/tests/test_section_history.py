@@ -111,6 +111,23 @@ class History(support.ProfileSection):
                      *self.employers()]
         self.assertEqual(self.draft("history", {"employers": employers})["changes"], {})
 
+    def test_an_employer_with_dates_and_no_role_that_reads_can_be_given_one(self):
+        # Its own dates are left as they were typed, since there's no role to say they came from (#850).
+        facts = profile.read("facts").replace("\r\n", "\n").replace(
+            "## Timeline\n", "## Timeline\n- **Quillmesh, Jan 2009 – Jul 2012**\n  - Built probes, and later ran the bench\n", 1)
+        (self.root / "profile" / "facts.md").write_bytes(facts.encode())
+        resume = profile.read("resume").replace("\r\n", "\n").replace(
+            "## Experience\n", "## Experience\n### Quillmesh | Jan 2009 – Jul 2012\n- Built probes\n", 1)
+        (self.root / "profile" / "resume.md").write_bytes(resume.encode())
+        self.load()
+        employers = self.employers()
+        self.assertEqual((employers[0]["name"], employers[0]["roles"]), ("Quillmesh", []))
+        employers[0]["roles"].append({"line": None, "title": "Technician", "place": "Remote", "start": "Feb 2009", "end": "Jul 2012"})
+        result = self.draft("history", {"employers": employers})
+        self.assertIn("- **Quillmesh, Jan 2009 – Jul 2012**\n  - Built probes, and later ran the bench\n"
+                      "  - Technician, Remote, Feb 2009 – Jul 2012\n", lf(result, "facts"))
+        self.assertIn("### Quillmesh | Jan 2009 – Jul 2012\n- Built probes\n#### Technician | Remote | Feb 2009 – Jul 2012\n", lf(result, "resume"))
+
 
 class TwoStints(support.ProfileSection):
     """An employer worked at twice: a change to one stint changes that stint's block of the master resume alone (#761)."""
@@ -257,6 +274,22 @@ class TwoStints(support.ProfileSection):
                 result = self.draft("history", {"employers": employers})
                 self.assertEqual(self.experience(result), self.NEW + self.MIDDLE)
                 self.assertEqual(result["notes"], [])
+
+    def test_a_heading_with_another_title_is_never_the_one_left(self):
+        # An undated stint that only the resume has, whose block went with the job that was removed (#850).
+        intern = "### Lakeshore Instruments\n#### Intern\n- Sorted the parts\n"
+        self.write(intern, self.MIDDLE, timeline=self.TIMELINE.split("- **Lakeshore Instruments, Jun")[0])
+        for change in ("remove", "role"):
+            with self.subTest(change=change):
+                employers = self.employers()
+                if change == "remove":
+                    del employers[0]
+                else:
+                    employers[0]["roles"][0]["title"] = "Staff Engineer"
+                result = self.draft("history", {"employers": employers})
+                self.assertEqual(self.experience(result), intern + self.MIDDLE)
+                self.assertEqual(len(result["notes"]), 1, result["notes"])
+                self.assertIn("doesn't show which ### heading is Lakeshore Instruments, Jan 2020 – Present", result["notes"][0])
 
     def test_a_heading_from_other_years_is_never_the_one_left(self):
         third = "### Lakeshore Instruments | 2017 – 2018\n- Contracted\n"

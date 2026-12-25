@@ -248,6 +248,20 @@ NO_AT_THE_END = re.compile(r"(?:[:,(.…\"”]|\s[-–—]|\blol\b)\s*(?:lol\s+)
                            r"|\b(?:no|nope)\W*$|[❌✗✘👎]", re.I)
 MORE_THAN = re.compile(r"[^.;:]*?\b(?:more|fewer|less|bigger|larger|over|above|beyond)\b|[^.;:]*,\s*(?:only|just)\b", re.I)
 IT = re.compile(r"\s+(?:it|one|that|this|them|mine|both|two)\b", re.I)
+# People you were only near, and all that's said of them: "sat next to a firmware team of 12", "sat beside the people who ran it".
+# Not "next to no downtime", and not your own team.
+NEXT_TO = re.compile(
+    r"\b(?:(?P<by>next(?:\s+door)?\s+to|beside|alongside|(?:across|down)\s+the\s+\w+\s+from|opposite|adjacent\s+to"
+    r"|(?:sat|sit|sitting|seated|stood|desk(?:\s+(?:is|was))?)\s+(?:\w+\s+)?(?:near|by|with|behind|close\s+to|in\s+front\s+of)"
+    r"|shar(?:ed?|ing)\s+an?\s+\w+\s+with|in\s+the\s+same\s+\w+\s+as)"
+    r"\s+(?P<theirs>(?!(?:my|our)\s+(?:[\w-]+\s+){0,2}?(?:team|group|crew)\b)(?:[\w'’-]+\s+){0,4}?"
+    rf"(?:(?:{OTHER_PEOPLE}|team|group|crew|department|colleague|engineer|developer)s?|people|folks|guys|staff|(?-i:[A-Z][\w'’-]+)(?=,?\s+who\b))\b))", re.I)
+WHOSE = re.compile(r"\b(?:that|who|which|whose)\b", re.I)
+OURS_AFTER_ALL = re.compile(r"[^.;:]{0,40}?\b(?:that|who|whom|which)\s+(?:I|we)\b", re.I)
+# Where a sentence goes on from them to what you did: "... and ran it", "..., and I ran it", "... to cut costs".
+ON_FROM_THEM = re.compile(r"\bto\s+[a-z]|(?:,|\b(?:and|then|so))\s+(?:(?:and|then|so)\s+)?(?:\w+ly\s+)?(?P<verb>[a-z][\w-]*)", re.I)
+# What a line says you did with them, or near them.
+WITH_THEM = re.compile(r"\b(?:with|alongside|beside|near|for|from|to)\b(?P<them>.*)", re.I)
 DENIED = "Check this one: your words may say you didn't do it."
 WISHED = "Check this one: your words may say you hoped or planned to, not that you did."
 UNSAID_SO = "Check this one: your words may not say you did it."
@@ -358,6 +372,46 @@ def _someone_elses(sentence: str, start: int, end: int) -> bool:
     return any(not who["with"] and not OURSELVES.search(before, who.end()) for who in SOMEONE_ELSE.finditer(before))
 
 
+def _theirs(sentence: str) -> list[tuple[int, int]]:
+    """The stretches of a sentence said only of people you were next to, to where it goes on to what you did."""
+    found = []
+    for near in itertools.islice(NEXT_TO.finditer(sentence), MAX_MENTIONS):
+        if OURS_AFTER_ALL.match(sentence, near.end()):
+            continue
+        start = near.start("theirs")
+        turn = OF_ITS_OWN.search(sentence, near.end())
+        end = turn.start() if turn else len(sentence)
+        for on in ON_FROM_THEM.finditer(sentence, near.end(), end):
+            # "A team that designed and ran it" goes on about them.
+            if on["verb"] is None or (is_past(on["verb"]) and not WHOSE.search(sentence, start, on.start())):
+                end = on.start()
+                break
+        found.append((start, end))
+    return found
+
+
+def _only_near(text: str, sentence: str, best: re.Match[str], longer: set[str]) -> bool:
+    """Whether a sentence has the line's verb, or a word of what the line did it to, only where it speaks of people you were
+    next to. What a line by the sentence's own verb says you did with them is no claim to it."""
+    theirs = _theirs(sentence)
+    if not theirs:
+        return False
+
+    def near(m: re.Match[str]) -> bool:
+        return any(start <= m.start() < end for start, end in theirs)
+
+    by_verb = _root(best.group(0)) == _root(_telling(text)[0].group(0))
+    if by_verb and near(best):
+        return True
+    them = WITH_THEM.search(text) if by_verb else None
+    said_so = {_root(word) for word in WORD.findall(them["them"])} if them else set()
+    said: dict[str, list[bool]] = {}
+    for m in WORD.finditer(sentence):
+        if (root := _root(m.group(0))) in longer - said_so:
+            said.setdefault(root, []).append(near(m))
+    return any(all(places) for places in said.values())
+
+
 def _sentence(text: str, passage: str) -> str:
     """The sentence of a passage that says the most of what the line does."""
     ours = {_root(word) for word in WORD.findall(text)}
@@ -441,7 +495,7 @@ def _warning(text: str, passage: str) -> str:
     if at and _someone_elses(sentence, *best.span()) and not any(
             _someone_elses(text, *span) or DONE_BY.match(text, span[1]) for span in same):
         return NOT_YOURS
-    return ""
+    return NOT_YOURS if _only_near(text, sentence, best, longer) else ""
 
 
 def caution(text: str, quote: str, source: str) -> tuple[str, str]:

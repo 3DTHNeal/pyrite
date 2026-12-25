@@ -5,10 +5,10 @@ import sys
 import unittest.mock as mock
 from pathlib import Path
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, prompts, server
-from test_fact_suggest import DONE, UNDONE
+from pyrite import claude_code, cli, factsuggest, forms, gapchat, gaps, profile, prompts, reviewnotes, server, store
+from test_fact_suggest import BESIDE, DONE, UNDONE
 from test_gap_chat import FACT, SAID, Chat, reply
 from test_gap_sizes import SECTION, Sized
 
@@ -114,6 +114,58 @@ class Kept(Sized):
         self.assertEqual((self.sizes()["domain"], self.sizes()["domain-2"]), ("partial", "dismissed"))
         self.assertEqual(len(self.notes()), 2)
 
+    def test_a_complete_gap_goes_under_unsupported_by_its_plain_name(self):
+        rest = "Data center power infrastructure, which the posting asks for by name and more than once."
+        self.notes_file("2026-12-a", ("Domain", rest))
+        self.notes_file("2026-12-b", ("Domain", "Consumer wearables."))
+        label = self.group("domain")["label"]
+        self.assertIn("…", label)  # Told apart in the list by what follows it, which is cut there.
+        self.save({"id": "domain", "answer": "no"})
+        self.assertIn("Domain", self.unsupported())
+        self.assertNotIn("…", self.facts())
+        self.assertEqual((self.sizes()["domain"], self.sizes()["domain-2"]), ("no", "triage"))
+
+    def test_a_long_name_is_never_cut_inside_a_word(self):
+        name = "Certified experience with " + "programmable logic controllers " * 4 + "in regulated pharmaceutical plants"
+        self.notes_file("2026-12-a", (name, "Nothing on record."))
+        found = next(g for g in gaps.view()["groups"] if g["name"] == name)
+        self.assertLessEqual(len(found["label"]), 120)
+        self.assertTrue(name.startswith(found["label"].removesuffix("…") + " "), found["label"])
+        self.save({"id": found["id"], "answer": "no"})
+        self.assertIn(name, self.unsupported())
+
+    def test_a_name_too_long_to_type_is_still_kept_whole(self):
+        name = "Experience with " + "programmable logic controllers " * 12 + "in plants"
+        self.notes_file("2026-12-a", (name, "Nothing on record."))
+        gap_id = next(g["id"] for g in gaps.view()["groups"] if g["name"] == name)
+        for given in ({}, {"text": name}):  # As the terminal and the page send it.
+            with self.subTest(given=bool(given)):
+                self.assertIn(f"- {name}\n", support.lf(self.draft({"id": gap_id, "answer": "no", **given}), "facts"))
+
+    def test_an_answer_kept_under_a_name_that_was_cut_still_counts(self):
+        name = "Certified experience with programmable logic controllers and safety relays on lines that fill and pack regulated pharmaceutical goods"
+        self.notes_file("2026-12-a", (name, "Nothing on record."))
+        found = next(g for g in gaps.view()["groups"] if g["name"] == name)
+        cut = name[:120]  # As it was named before, "pharmac" and all.
+        self.assertNotEqual(name[120], " ")
+        gaps._save_answers([{"id": found["id"], "label": cut, "answer": "partial", "at": store.now(), "lines": [],
+                             "keys": [sorted(gaps.tokens(cut))], "reason": "One line of three"}])
+        path = self.root / "profile" / "facts.md"
+        path.write_text(reviewnotes.with_gap_note(self.facts(), cut, "Partial gap. One line of three"), encoding="utf-8")
+        self.assertEqual(self.sizes()[found["id"]], "partial")
+        # Under another id too, by the words it was kept under.
+        gaps._save_answers([{**gaps.answers()[0], "id": "another-name"}])
+        self.assertEqual(self.sizes()[found["id"]], "partial")
+        self.save({"id": found["id"], "answer": "talk_past", "note": "Two of three"})
+        self.assertEqual([said for _, said in self.notes()], ["Can talk past. Two of three"])
+        self.assertEqual(len(gaps.answers()), 1)
+
+    def test_a_name_with_a_comment_mark_is_refused_as_typed_words_are(self):
+        self.notes_file("2026-12-a", ("Forklifts <!-- and cranes", "x"))
+        gap_id = next(g["id"] for g in gaps.view()["groups"] if g["name"].startswith("Forklifts"))
+        with self.assertRaisesRegex(ValueError, "<!--"):
+            self.draft({"id": gap_id, "answer": "no"})
+
     def test_a_save_that_couldnt_keep_an_answer_is_refused_whole(self):
         answers = [{"id": "rust", "answer": "dismissed", "note": "Not needed"}, {"id": "team-size", "answer": "partial"}]
         result, versions, before = self.draft(*answers), profile.versions(), self.facts()
@@ -207,6 +259,11 @@ class Rails(Chat):
         for said in ((SAID, back), (back, SAID)):
             with self.subTest(first=said[0][:20]):
                 self.assertIn("Check this one", self.one(FACT, *said)["warning"])
+
+    def test_a_fact_about_people_you_were_only_next_to_is_marked(self):
+        for said, text in BESIDE:
+            with self.subTest(said=said):
+                self.assertEqual(self.judged([said], text), "marked")
 
     def test_a_wish_a_plan_or_a_denial_never_becomes_a_fact(self):
         for said, text in UNDONE:
