@@ -1658,6 +1658,16 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
     return False
 
 
+def meet_again(conn, company: str, title: str, location: str) -> None:
+    """Forget the postings your filters left out that are this one, which you've just added: the same company, title and
+    town. The next board check then meets its listing as a new one, and _attach_to_existing links the two, so Pyrite sees it
+    come down (#771). The same title in another town is another opening, and stays left out."""
+    same = [(row["source_key"], row["source_id"]) for row in conn.execute(
+        "SELECT source_key, source_id, title, location FROM rejected WHERE company = ? AND title IS NOT NULL", (company,)).fetchall()
+        if norm_title(row["title"]) == norm_title(title) and nearby.same_town(location, row["location"] or "")]
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", same)
+
+
 def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     """Link a job you added to a board's listing of it, keeping what you wrote and filling in what you left out.
 
@@ -1798,9 +1808,10 @@ def last_full_sweep(conn):
 
 def acted_on(conn, job) -> bool:
     """Whether you've done anything with a prospect beyond opening it: a note, a next step, a pick, a folder, a verdict,
-    or any status of your own, such as one put back by Undo pass. Only the sweep's and the inbox's own events don't count.
-    A prospect you've acted on is never dropped by a rescore, so its history stays."""
-    if job["notes"] or job["next_action"] or job["priority"] or job["app_folder"] or job["fit"]:
+    or any status of your own, such as one put back by Undo pass, or adding it yourself before its board's listing was
+    found. Only the sweep's and the inbox's own events don't count. A prospect you've acted on is never dropped by a
+    rescore, so its history stays."""
+    if job["notes"] or job["next_action"] or job["priority"] or job["app_folder"] or job["fit"] or _yours(conn, job):
         return True
     for event in conn.execute("SELECT kind, detail FROM events WHERE job_id = ?", (job["id"],)):
         if event["kind"] == "new" and event["detail"] == BACK_UP:
