@@ -153,6 +153,11 @@ class OnlyInADate(unittest.TestCase):
         ("- Built test rigs (asked 11/9/2026)", "- Built 9 test rigs.", "9 rigs"),
         ("- Built test rigs since 2026-07", "- Built test rigs for 7 months.", "7 months"),
         ("- Built test rigs (asked 2026-11-09)", "- Grew the rigs to 11.", "11"),
+        # A range's end, and a count of them in brackets (#915).
+        ("- Mentored junior engineers, 5 at first (confirmed 2026-11-06)", "- Mentored 5-11 engineers.", "11 engineers"),
+        ("- Mentored junior engineers, 5 at first (confirmed 2026-11-06)", "- Mentored 5–11 engineers.", "11 engineers"),
+        ("- Mentored junior engineers (confirmed 2026-11-06)", "- Mentored engineers (11 of them).", "11"),
+        ("- On March 11 staff moved to the new line", "- Hired 11 staff.", "11 staff"),
         # A timeline backs only as long as it is.
         ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-04)", "- Built controllers for 4 years.", "4 years"),
         # Each by itself: a degree's years aren't work, and months that are named aren't rounded past a year.
@@ -169,6 +174,12 @@ class OnlyInADate(unittest.TestCase):
         # In digits beside a date.
         ("- Mentored 11 engineers (confirmed 2026-11-06)", "- Mentored 11 engineers."),
         ("- In May 5 engineers joined the belt line", "- Hired 5 engineers."),
+        ("- In March 11 staff joined the belt line", "- Hired 11 staff."),
+        ("- In March 11 people joined the belt line", "- Hired 11 people."),
+        ("- Mentored 5-11 engineers (confirmed 2026-11-06)", "- Mentored 5-11 engineers."),
+        ("- Supported the belt line (confirmed 2026-11-07)", "- Gave the belt line 24-7 support."),
+        ("- Wrote the bus driver (confirmed 2026-11-06)", "- Wrote the RFC 5-11 driver."),
+        ("- Wrote the test plan (confirmed 2026-11-04)", "- Lists 2-4 carry the higher rate."),
         # A draft's own dates, and a year a timeline gives.
         ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on November 6, 2026."),
         ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on 2026-11-06."),
@@ -247,6 +258,13 @@ class OnlyInADate(unittest.TestCase):
         found = self.warned("- Mentored 7 engineers.", "- Ran a pilot for seven months (confirmed 2026-07-04)")
         self.assertEqual(len(found), 1, found)
         self.assertIn("'Ran a pilot for seven months (confirmed 2026-07-04)'", found[0])
+
+    def test_a_long_source_line_of_numbers_takes_linear_time(self):
+        """#915: whether each number is shared was read over the whole line again."""
+        for piece in ("11 rigs, ", "11 ", "cut 11 rigs by 12%, ", "Led 11 rigs, ", "11 rigs; ", "11 rigs in 42 ms, "):
+            with self.subTest(piece):
+                assert_linear(self, lambda size, piece=piece: checks.count_warnings(
+                    "- Built 11 rigs, 12% in 42 seconds.", "- " + piece * (size // len(piece)), "Resume"), 4_000)
 
     def test_a_long_line_of_dates_takes_linear_time(self):
         for piece in ("2026-11-06 ", "Nov 6 ", "May ", "6 of ", "Nov 6 a", "2017 – ", "Mar 2017 – ", "11 rigs, ", "twenty "):

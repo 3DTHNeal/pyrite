@@ -5828,6 +5828,9 @@ def _labelled(sentence: str, start: int, opening: int) -> bool:
     if before is None:
         return False
     word = before.group(1).strip("\"'“”‘’(")
+    if ((ranged := re.fullmatch(r"(\d{1,3})[-–]", word)) and (to := re.match(r"\d{1,3}\b", sentence[start:start + 4])) and int(ranged[1]) < int(to[0])
+            and re.fullmatch(rf"\w[\w'’-]*s|{_PEOPLE}", _count_noun(sentence, start + to.end()))):
+        return _labelled(sentence, before.start(1) + max(opening, start - 60), opening)  # "5-11 engineers" counts to 11 (#915).
     first = max(opening, start - 60) + before.start(1) <= opening
     return bool(re.fullmatch(r"[A-Z][A-Z0-9-]+|\S*\d\S*", word) or (not first and re.fullmatch(r"[A-Z][a-z]+", word)))
 
@@ -5835,10 +5838,12 @@ def _labelled(sentence: str, start: int, opening: int) -> bool:
 # #905: a date's day and month measure nothing, so "(confirmed 2026-11-06)" backs no 11 and no 6. A day with no year is one
 # unless what follows reads as things counted: "May 5 engineers joined" counts engineers.
 _NOT_COUNTED = r"(?![\w%]|[.,]\d)(?!\s+[a-z][\w'’-]*s\b)"
+# Nor is "In March 11 staff joined", whose plural doesn't end in s. "On March 11 staff joined" is a day (#915).
+_PEOPLE = r"(?:staff|people|men|women|children|personnel|faculty|crew)\b"
 _DAY_OF = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 IN_DATE = re.compile(
     rf"\b(?:19|20)\d\d-\d\d(?:-\d\d)?(?!\d)|\b\d{{1,2}}/(?:\d{{1,2}}/)?(?:19|20)\d\d\b"
-    rf"|\b{_MONTH}\s+{_DAY_OF}(?:\s?[-–]\s?{_DAY_OF})?(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})"
+    rf"|\b(?!(?<=\b[Ii]n\s){_MONTH}\s+\d{{1,2}}\s+{_PEOPLE}){_MONTH}\s+{_DAY_OF}(?:\s?[-–]\s?{_DAY_OF})?(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})"
     rf"|(?<![\w.,$€£]){_DAY_OF}\s+(?:of\s+)?{_MONTH}(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})")
 # A small number in words is the same number in digits: "seven months" backs "7 months".
 _ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -5926,11 +5931,14 @@ def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[s
                 continue
             bounds = [0, *(m.end() for m in re.finditer(r"[;:]", sentence)), len(sentence) + 1]
             shared = set()
+            told: dict[int, tuple[bool, int]] = {}  # Whether each clause shares, and where its first verb of credit ends: read once (#915).
             for q in numbers:
                 k = bisect.bisect_right(bounds, q.start) - 1
-                clause = sentence[bounds[k]:bounds[k + 1]]
-                before = sentence[bounds[k]:q.start]
-                if SHARED.search(clause) and not SOLE_CREDIT.search(before):
+                if k not in told:
+                    clause = sentence[bounds[k]:bounds[k + 1]]
+                    credit = SOLE_CREDIT.search(clause)
+                    told[k] = SHARED.search(clause) is not None, bounds[k] + credit.end() if credit else len(sentence) + 1
+                if told[k][0] and told[k][1] > q.start:
                     shared.add(q.value)
             found[key] = (said, frozenset(q.value for q in numbers),
                           frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence)), frozenset(shared), worded)
@@ -6252,7 +6260,7 @@ def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]],
     number's value, what the sources give). Those of one fact, "from 42 ms to 9 ms", are one thing to look at (#261)."""
     told: dict[tuple[str, ...], tuple[list[str], list[units.Amount]]] = {}
     for written, value, against in wrong:
-        quotes = tuple(_distinct_quotes([_quoted_at(said, value) for _amount, said in against])[:3])
+        quotes = tuple(_distinct_quotes([_quoted_at(said, value) for said in dict.fromkeys(said for _amount, said in against)])[:3])
         drafts, facts = told.setdefault(quotes, ([], []))
         drafts.append(written)
         for amount, _said in against:
@@ -6267,6 +6275,9 @@ def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]],
     return [f"{label} gives {listed(drafts)} in {line!r}, but your sources give {listed([amount.text for amount in facts])}: "
             f"{', '.join(map(repr, quotes))}. If the line is true, add it to your fact bank; if not, write it as your record does."
             for quotes, (drafts, facts) in told.items()]
+
+
+_OF_THEM = re.compile(r"\s+of\s+(?:them|those|these|whom|which)\b", re.I)  # "Mentored engineers (11 of them)" counts them (#915).
 
 
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
@@ -6328,7 +6339,7 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     if (length and (length[1].lower(), int(q.amount or 0)) in lengths or q.start < opening
                             or re.search(r"[\w/:#]$", sentence[max(0, q.start - 1):q.start])
                             or not noun and (sentence[end:end + 1] in tuple(")]/:-–x×") or not re.search(r"[A-Za-z]", sentence)
-                                             or re.search(r"[+–(\[-]$", sentence[max(0, q.start - 1):q.start])
+                                             or re.search(r"[+–(\[-]$", sentence[max(0, q.start - 1):q.start]) and not _OF_THEM.match(sentence, end)
                                              or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start))):
                         continue
                     counted = f"{written} {noun}" if noun else written

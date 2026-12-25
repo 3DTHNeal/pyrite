@@ -79,6 +79,29 @@ class Kept(unittest.TestCase):
         changed = self.count.replace("the wider", "a wider")
         self.assertEqual(allowed.sort_out(self.report(changed), 1)["warnings"], [changed])
 
+    def test_a_number_allowed_stays_so_when_only_the_source_line_it_quotes_changes(self):
+        """#915: the draft's line and what was found of it are what you allowed. Any change in either asks again."""
+        gives = "Resume gives '11 rigs' in 'Built 11 rigs for the belt line and tested each one.', but your sources give "
+        ends = " If 11 rigs is true, add it to your fact bank; if not, change the line."
+        was = f"{gives}11 only for something else: 'Ran 11 sprints', \"Wrote the team's 11 manuals\".{ends}"
+        for allows, now, held in (
+                (self.count, None, True), (was, f"{gives}11 only for something else: 'Ran 11 sprints a year'.{ends}", True),
+                (was, f"{gives}11 only in a date.{ends}", False), (was, f"{gives}12 only for something else: 'Ran 11 sprints'.{ends}", False),
+                (was, was.replace("11 rigs' in", "11 lines' in"), False), (was, was.replace("tested each", "tested every"), False),
+                (was, was.replace("Resume", "Cover letter"), False),
+                ("Resume may claim what you've ruled out in 'Ran the hiring for the drive group all year.', but your sources say 'Hiring' is unsupported.",
+                 "Resume may claim what you've ruled out in 'Ran the hiring for the drive group all year.', but your sources say 'Rigs' is unsupported.",
+                 False)):
+            if now is None:  # As the check writes it, with the line it quotes changed.
+                facts = SOURCES.replace("3 managers", "3 managers on Fridays")
+                [now] = [w for w in checks.check_text(resume(COUNT), "resume", CFG, facts + "\n- Wrote 3 test plans for the bench\n")[1] if "3 managers" in w]
+                self.assertNotEqual(now, allows)
+            with self.subTest(now, allows=allows):
+                allowed.allow(1, allows, REASON)
+                self.assertEqual(allowed.sort_out(self.report(now), 1)["warnings"], [] if held else [now])
+                self.assertEqual(allowed.stop(1, now), held)
+                self.path.unlink()
+
     def test_an_error_is_never_moved(self):
         allowed.allow(1, self.count, REASON)
         report = allowed.sort_out(self.report(errors=[self.count]), 1)
