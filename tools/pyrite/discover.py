@@ -1122,8 +1122,9 @@ def _without_text(conn, cfg: dict[str, Any], boards: set[str], started: str) -> 
     return by_board
 
 
-def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts: str) -> None:
-    """Give a job stored with no text the one its board has now, and judge a prospect with it."""
+def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts: str, put_off: bool = False) -> None:
+    """Give a job stored with no text the one its board has now, and judge a prospect with it, unless this check has `put_off`
+    scoring them for want of a copy: then the rescore that waits does it (rescore_if_outdated)."""
     conn.execute("UPDATE listings SET read_at = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     if not posting.description.strip():
         return
@@ -1133,7 +1134,7 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
         (posting.description, posting.comp, dedupe_key(posting.company, posting.title, posting.description), key, source_id,
          *NOT_SENT)).rowcount
     row = conn.execute(f"SELECT * FROM jobs WHERE source_key = ? AND source_id = ? AND {_JUDGED}", (key, source_id)).fetchone()
-    if changed and row:
+    if changed and row and not put_off:
         _apply(conn, row, *_judgement(row, cfg))
 
 
@@ -1448,7 +1449,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     lost: dict[str, tuple[str, Exception]] = {}
     for source_id, posting in result.get("texts", {}).items():
         with _by_itself(conn, posting, stats, lost):
-            _take_text(conn, key, source_id, posting, cfg, ts)
+            _take_text(conn, key, source_id, posting, cfg, ts, "rescore_put_off" in stats)
     # One left out before that was read again is judged as a new one.
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(key, posting.source_id) for posting in result["postings"]])
@@ -2263,7 +2264,9 @@ def _close_missing(conn, result, cfg: dict[str, Any], started: str) -> None:
 def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: dict[str, Any]) -> None:
     """Now that every board is read, work out each job from the listings it has left: close one with none still up,
     and have the rest follow their best, then judge the prospects whose posting is back up by today's settings
-    (score_returned). Done last, so the order the boards and listings came in changes nothing."""
+    (score_returned). Done last, so the order the boards and listings came in changes nothing. While a rescore is put off
+    for want of a copy, no score changes here either and nothing is left out: the next check does both."""
+    put_off = "rescore_put_off" in stats
     listed = _listings(conn, "SELECT job_id FROM listings WHERE closed_at IS NOT NULL UNION "
                        "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
     known = _as_known(conn, cfg, watched)
@@ -2271,7 +2274,7 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
         listings, came_down = known(rows), max(row["closed_at"] or "" for row in rows)
         try:
             if any(row["closed_at"] is None and row["source_key"] in watched for row in listings):
-                _follow(conn, get_job(conn, job_id), listings, cfg, watched, started)
+                _follow(conn, get_job(conn, job_id), listings, cfg, watched, started, put_off)
             # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last,
             # and not at all once that's too long ago (_as_known).
             elif (any(row["gone_by"] == store.KEPT and not row["closed_at"] for row in listings)
@@ -2284,8 +2287,8 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
             conn.rollback()
     # Once each has the listing it follows, and every time rather than only for this check's, so one that a check was
     # stopped before it scored is scored by the next.
-    for row in conn.execute("SELECT id FROM jobs WHERE status = 'new' AND id IN (SELECT job_id FROM events WHERE kind = 'new' "
-                            "AND detail = ?)", (BACK_UP,)).fetchall():
+    for row in [] if put_off else conn.execute("SELECT id FROM jobs WHERE status = 'new' AND id IN (SELECT job_id FROM events "
+                                               "WHERE kind = 'new' AND detail = ?)", (BACK_UP,)).fetchall():
         try:
             score_returned(conn, row["id"], cfg, yours=False)
             conn.commit()
@@ -2612,11 +2615,11 @@ def _yours(conn, job) -> bool:
     return bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'linked'", (job["id"],)).fetchone())
 
 
-def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started: str) -> None:
+def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started: str, put_off: bool = False) -> None:
     """Have a job you haven't sent follow its best listing, and score it there. One you added keeps the place and score
     you gave it, and moves only when its listing comes down. One you passed on stays as it was, unless it was far away
     and this pan saw it listed near you: then it's a prospect again, once, since where you passed on it isn't the only
-    place."""
+    place. With scoring `put_off`, it moves and keeps its score, and one you passed on waits."""
     passed = job["status"] == "passed" and not job["left_out"]
     if job["applied_at"] or job["status"] not in (*NOT_SENT, "passed"):
         return
@@ -2634,7 +2637,7 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
     if not _moves(job, best):
         return
     verdict, reason = judge(best, cfg)
-    if passed and (reason or job["location_kind"] != scoring.ELSEWHERE or verdict.location_kind != "local"
+    if passed and (put_off or reason or job["location_kind"] != scoring.ELSEWHERE or verdict.location_kind != "local"
                    or best["location"] == job["location"]):
         return
     _move(conn, job, best)
@@ -2644,8 +2647,9 @@ def _follow(conn, job, listings, cfg: dict[str, Any], watched: set[str], started
         _let_in(conn, job, f"You passed on it in {job['location']}, and it's listed near you too: {best['location']}")
     elif job["status"] == "new" or job["left_out"]:
         there = get_job(conn, job["id"])
-        _apply(conn, there, *_judgement(there, cfg))
-    elif not reason:
+        if not put_off:
+            _apply(conn, there, *_judgement(there, cfg))
+    elif not reason and not put_off:
         _score(conn, job["id"], verdict)
     else:
         conn.execute("UPDATE jobs SET location_kind = ? WHERE id = ?", (verdict.location_kind or scoring.ELSEWHERE, job["id"]))

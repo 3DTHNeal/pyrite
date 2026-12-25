@@ -331,6 +331,42 @@ class WhatARescoreSays(Boards):
         self.assertEqual((stats["rescored"]["dropped"], self.job()["left_out"]), (1, "location"))
 
 
+    def full_disk(self):
+        return mock.patch.object(discover, "copy_first", side_effect=OSError(28, "No space left on device", "pyrite.db"))
+
+    def test_while_it_is_put_off_nothing_that_came_back_is_scored_or_left_out(self):
+        self.check(self.posting())
+        had = self.job()["score"]
+        self.check()
+        self.assertEqual(self.job()["status"], "closed")
+        for settings in (MOVED, FEWER):
+            with self.full_disk():
+                stats = self.check(self.posting(), cfg=settings)
+            self.assertEqual((stats["rescore_put_off"], self.job()["status"], self.job()["score"]), (self.PUT_OFF, "new", had))
+        self.check(self.posting(), cfg=MOVED)
+        self.assertEqual(self.job()["left_out"], "location")
+
+    def test_nor_one_that_follows_another_listing_of_it(self):
+        cfg = lambda settings: {**settings, "watch": {"lever": {"acme": "Acme"}, "ashby": {"acme": "Acme"}}}
+        far = {"ashby": [self.posting("9", REMOTE, board="ashby")]}
+        self.check(self.posting(), cfg=cfg(SETTINGS), also=far)
+        had = self.job()["score"]
+        with self.full_disk():
+            self.check(cfg=cfg(MOVED), also=far)
+        self.assertEqual((self.job()["location"], self.job()["status"], self.job()["score"]), (REMOTE, "new", had))
+        self.check(cfg=cfg(MOVED), also=far)
+        self.assertEqual(self.job()["left_out"], "location")
+
+    def test_nor_one_whose_text_came_at_last(self):
+        light = {**MOVED, "watch": {"greenhouse": {"acme": "Acme"}}}
+        self.check(self.posting(board="greenhouse"), cfg={**SETTINGS, "watch": light["watch"]}, board="greenhouse")
+        self.conn.execute("UPDATE jobs SET description = ''")
+        self.conn.commit()
+        with self.full_disk(), mock.patch.object(sources, "greenhouse_detail", return_value=self.posting(board="greenhouse")):
+            self.check(self.posting(text="", board="greenhouse"), cfg=light, board="greenhouse")
+        self.assertEqual((self.job()["description"], self.job()["status"]), (TEXT, "new"))
+
+
 class ItsClosingDateMoved(Boards):
     """#764: a job its board still lists isn't passed on for a date the board has since moved."""
     LIGHT = {**SETTINGS, "watch": {"greenhouse": {"acme": "Acme"}}}
