@@ -81,7 +81,7 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 **What counts as a match:**
 
 - Mail from the company's own domain, including subdomains. If an employer uses a domain that doesn't match its name, add it under `[inbox.domains]` in `search.toml`.
-- Mail from an applicant tracking system such as Greenhouse or Workday, if the company is named as a whole word in the sender name or subject.
+- Mail from an applicant tracking system such as Greenhouse or Workday, if the company is named as a whole word in the sender name or subject. One Pyrite doesn't read boards from, such as Paylocity, may name no company: then the mail shows, with no label, on an application posted there when its subject names the title or is about your application.
 - Mail from an address under **People** on one of your applications there, such as an outside recruiter's or a personal address, whatever its domain ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). This holds for both IMAP and the Gmail connector.
 
 **What it can miss or get wrong:**

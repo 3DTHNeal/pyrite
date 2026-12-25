@@ -20,13 +20,18 @@ BOARDS = {
 }
 # Applicant tracking systems whose boards Pyrite doesn't read.
 OTHER_SYSTEMS = (
-    "adp.com", "applicantpro.com", "applicantstack.com", "applytojob.com", "avature.net", "bamboohr.com", "breezy.hr",
-    "clearcompany.com", "comeet.co", "csod.com", "dover.com", "eightfold.ai", "gem.com", "icims.com", "isolvedhire.com",
-    "jazz.co", "jazzhr.com", "jobscore.com", "jobvite.com", "paradox.ai", "paycomonline.net", "paylocity.com",
-    "pinpointhq.com", "recruitingbypaycor.com", "rippling.com", "successfactors.com", "successfactors.eu", "taleo.net",
-    "ultipro.com",
+    "bamboohr.com", "breezy.hr", "dover.com", "eightfold.ai", "gem.com", "icims.com", "jazz.co", "jazzhr.com", "jobvite.com",
+    "paradox.ai", "rippling.com", "successfactors.com", "successfactors.eu", "taleo.net",
 )
-SHARED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
+# More of them, and payroll services that also run job sites. One of these sending a mail says nothing against its being a
+# scam, so its wording is judged like anyone's.
+PAYROLL_AND_SMALLER = (
+    "adp.com", "applicantpro.com", "applicantstack.com", "applytojob.com", "avature.net", "clearcompany.com", "comeet.co",
+    "csod.com", "isolvedhire.com", "jobscore.com", "paycomonline.net", "paylocity.com", "pinpointhq.com",
+    "recruitingbypaycor.com", "ultipro.com",
+)
+TRUSTED = tuple(sorted({domain for domains in BOARDS.values() for domain in domains} | set(OTHER_SYSTEMS)))
+SHARED = tuple(sorted({*TRUSTED, *PAYROLL_AND_SMALLER}))
 
 
 def within(host: str, domains) -> bool:

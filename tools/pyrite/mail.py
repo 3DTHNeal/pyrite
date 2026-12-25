@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import claude_code, inbox, interviews, mailtext
+from . import claude_code, hosts, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
@@ -797,7 +797,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
         elif known not in named:
             named.append(known)
     site = registrable(item.domain)
-    trusted = inbox._within(item.domain, ATS_DOMAINS + JOB_BOARDS)
+    trusted = inbox._within(item.domain, hosts.TRUSTED + JOB_BOARDS)
     free = free_mail(item.domain)
     if free:
         site = item.domain  # yahoo.com.ar, not com.ar
@@ -830,7 +830,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
         elif padded := _padded_name(site, core):
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
     reply_site = registrable(item.reply_domain) if item.reply_domain else ""
-    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, ATS_DOMAINS):
+    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, hosts.TRUSTED):
         (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")

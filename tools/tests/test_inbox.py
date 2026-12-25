@@ -188,6 +188,25 @@ class ReplyMatching(InboxBase):
                 self.conn.execute("DELETE FROM events")
                 self.conn.execute("DELETE FROM jobs")
 
+    def test_mail_through_a_hiring_system_that_names_no_employer_is_shown_with_no_label(self):
+        for subject, listed in (("Interview invitation: Staff Engineer", True), ("An update on your application", True),
+                                ("Invitation to interview at Initech", False), ("Staff Engineer: finish your application", False)):
+            with self.subTest(subject=subject):
+                job = self.applied(title="Staff Engineer", url="https://recruiting.paylocity.com/recruiting/jobs/1")
+                elsewhere = self.applied("Fabrikam", title="Staff Engineer")
+                self.scan(mail("Talent Team <no-reply@paylocity.com>", subject, body="We would like to invite you to an interview."))
+                self.assertEqual((len(self.replies(job)), len(self.replies(elsewhere))), (int(listed), 0))
+                if listed:
+                    self.assertEqual(self.conn.execute("SELECT kind FROM reply_mail").fetchone()["kind"], "")
+                for table in ("events", "reply_mail", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+
+    def test_a_hiring_system_you_listed_as_an_employers_is_theirs(self):
+        job = self.applied("Contoso")
+        with mock.patch.dict(FAR_FUTURE_LOOKBACK["inbox"]["domains"], {"Contoso": ["paylocity.com"]}):
+            self.scan(mail("Talent Team <no-reply@paylocity.com>", "Are you free?"))
+        self.assertEqual(len(self.replies(job)), 1)
+
     def test_a_hiring_systems_address_names_the_employer_too(self):
         for company, sender in (("Contoso", "Jo Lee <jo@contoso.pinpointhq.com>"), ("Contoso Labs", "Jo Lee <jo@contosolabs.avature.net>"),
                                 ("ADP", "Jane Doe <jane.doe@adp.com>"), ("Paylocity", "Jane Doe <jane@paylocity.com>")):
@@ -476,6 +495,8 @@ SHORTER_ADDRESS = (
     ("Tessellate Robotics <r@tessellate.example>", "An interview with Tessellate Robotics", ""),
     ("Tessellate Robotics <r@tessellate.example>", "Your application for Firmware Engineer II and 2 other roles", ""),
     ("Tessellate Robotics <r@tessellate.example>", "Your application was unsuccessful, but we have other jobs for you", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Next steps for Firmware Engineer II and 2 other roles", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Interview invitation: Firmware Engineer II and 2 similar roles", ""),
     ("Tessellate Robotics <r@tessellate.example>", "Scheduling an interview with our founder", ""),
 )
 NOT_FROM_A_SHORTER_ADDRESS = (
@@ -2166,6 +2187,12 @@ class MailScan(MailBase):
         rejection = self.scan(exported("no-reply@us.greenhouse-mail.io", "Thank you for your interest in Contoso", id="m2",
                                        snippet="Unfortunately we have decided not to move forward."))
         self.assertEqual([hit["job_id"] for hit in rejection["found"]], [job])
+
+    def test_a_payroll_services_address_earns_a_scam_no_trust(self):
+        for entry in (exported("hr@paylocity.com", "Job offer", snippet="Contact us on WhatsApp to start your interview."),
+                      exported("hr@offers.example", "Job offer", snippet="Contact us on WhatsApp to start your interview.", reply_to="x@adp.com")):
+            with self.subTest(sender=entry["from_address"]):
+                self.assertTrue(mailcheck.assess(mailcheck.parse_export(json.dumps([entry]))[0], {}))
 
     def test_a_scams_words_count_after_a_quote_mark_in_its_preview(self):
         entry = exported("hr@offers.example", "Job offer", id="q1", snippet="On 2 Nov 2026 HR wrote: Download Telegram to start the interview.")

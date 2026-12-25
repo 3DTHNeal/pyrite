@@ -494,7 +494,7 @@ def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
         domain = email.rpartition("@")[2]
         # A shared sender, such as an applicant tracker's no-reply, would make every message from it look like a reply.
         # Not where the employer is the one that makes it.
-        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS) and not inbox.own_part(job["company"], inbox.registrable(domain)):
+        if inbox._within(domain, inbox.JOB_BOARDS) or inbox._within(domain, inbox.ATS_DOMAINS) and not inbox.own_part(job["company"], domain):
             raise ValueError(f"{email} is a job board's or an applicant tracker's address, which sends for many employers. "
                              "Give the person's own address, or leave it empty.")
     cursor = conn.execute("INSERT INTO people (job_id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)",

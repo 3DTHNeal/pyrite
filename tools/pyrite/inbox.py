@@ -131,8 +131,8 @@ NOT_YOUR_APPLICATION = re.compile(
     r"|\bnew (?:jobs?|roles?|positions?|openings?)\b"
     r"|\bnewsletter\b|\bwebinar\b|\b(?:credit card|loan|mortgage|insurance|membership|bank account"
     r"|warranty|lease|rental|permit|parking|grant|refund|discount)\b", re.I)
-# A list of openings, such as "Firmware Engineer II and 5 more jobs for you", unless it's also about your application.
-A_JOB_LIST = re.compile(r"\b\d+ (?:more|other|similar) (?:jobs?|roles?|positions?|openings?)\b|\bjobs for you\b", re.I)
+# A list of openings that names the title of one you applied to, such as "Firmware Engineer II and 5 more jobs for you".
+A_JOB_LIST = re.compile(r"\b(?:jobs?|roles?|positions?|openings?) for you\b", re.I)
 # Automatic mail that every application sets off: the receipt, and the candidate account's password and codes.
 # None of it is the company answering. "Thank you for your interest" isn't here, since rejections often say that.
 RECEIPT_SUBJECT = mailtext.RECEIPT_SUBJECT
@@ -431,7 +431,8 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     if _within(message.domain, ATS_DOMAINS):
         board = job["source_key"].partition(":")[2].lower()
         return (_names_company(message.name, core) or _names_company(message.subject, core)
-                or message.local in {compact, board} or own_part(job["company"], message.domain))
+                or message.local in {compact, board} or own_part(job["company"], message.domain)
+                or registrable(message.domain) in domains)  # One you listed in search.toml, since its postings never are.
     # Only the registered domain counts, so acme.evil.example isn't Acme.
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
@@ -469,7 +470,18 @@ def may_be_from(job, message: Message) -> bool:
         return False
     if YOUR_APPLICATION.search(rest):
         return True
-    return not message.bulk and not A_JOB_LIST.search(rest) and (titled or AN_APPLICATION.search(rest) is not None)
+    return not message.bulk and (AN_APPLICATION.search(rest) is not None or titled and not A_JOB_LIST.search(rest))
+
+
+def may_be_through(job, message: Message) -> bool:
+    """Whether mail from a hiring system Pyrite doesn't read, which names no employer, may be about this job: its posting
+    is on that system, and the subject names its title or an application of yours. Another employer there may have sent
+    it, so it too is only shown with no label (#849)."""
+    host = (urlparse(job["url"] or "").hostname or "").lower()
+    system = registrable(message.domain)
+    return (_within(system, hosts.OTHER_SYSTEMS + hosts.PAYROLL_AND_SMALLER) and _within(host, (system,))
+            and not NOT_YOUR_APPLICATION.search(message.subject)
+            and (_names_title(message.subject, job["title"] or "") or YOUR_APPLICATION.search(message.subject) is not None))
 
 
 def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[int, set[str]]) -> tuple[list[sqlite3.Row], bool]:
@@ -479,7 +491,7 @@ def senders_jobs(jobs: Iterable[sqlite3.Row], message: Message, domains: dict[in
     sure = [job for job in jobs if is_match(job, message, domains[job["id"]])]
     if sure:
         return sure, True
-    maybe = [job for job in jobs if may_be_from(job, message)]
+    maybe = [job for job in jobs if may_be_from(job, message) or may_be_through(job, message)]
     cores = {_core_name(job["company"]) for job in maybe}
     inside = {core for core in cores for other in cores if core.lower() != other.lower() and _names_company(other, core)}
     return [job for job in maybe if _core_name(job["company"]) not in inside], False
