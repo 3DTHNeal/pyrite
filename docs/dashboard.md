@@ -160,7 +160,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Draft closed** | A board check found the posting of a draft ready to send gone, so it moved the draft to Closed. It's named here for three days. It comes back by itself if the posting does, or use **Reopen** |
 | **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
 | **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
-| **New listing** | The three best postings from the last 7 days that were never reposted |
+| **New listing** | The three best postings from the last 7 days with no repost on record |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
 

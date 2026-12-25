@@ -304,6 +304,8 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .pill.warn { --tone: var(--warn); }
 .pill.bad { --tone: var(--bad); }
 .pill.info { --tone: var(--info); }
+/* A mark on the picked row stands on the page's surface, not the row's tint, which takes its words under 4.5 to 1 (#884). */
+.ready-pick.on .pill, .company-row[aria-current] .pill { background: color-mix(in srgb, var(--tone) 12%, var(--surface)); }
 .signals { display: flex; flex-wrap: wrap; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .radar-note { font-size: 12px; margin-bottom: 8px; }

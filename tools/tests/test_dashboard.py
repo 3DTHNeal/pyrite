@@ -341,8 +341,7 @@ class Inbox(Base):
         fresh = groups["New listing"]
         self.assertEqual([o["text"] for o in fresh["orders"]], ["Acme: First", "Acme: Second"])
         self.assertEqual(fresh["cause"], server.INBOX_CAUSES["New listing"])
-        # The group says "never reposted" once, so each line leaves it out. The full sentence is kept for a lone item.
-        self.assertTrue(all("never reposted" not in o["own"] and "never reposted" in o["detail"] for o in fresh["orders"]))
+        self.assertEqual([o["detail"] for o in fresh["orders"]], ["Posted yesterday. Score 80.", "Posted yesterday. Score 70."])
         self.assertEqual(len(groups["Send"]["orders"]), 1)
         # Every item is in exactly one group, in the list's own order of urgency.
         self.assertEqual([o for group in state["inbox"] for o in group["orders"]], sorted(state["orders"], key=lambda o: [

@@ -1234,7 +1234,7 @@ function freshnessPills(job, hints = true) {
   const pills = [];
   if (job.they_want && !job.applied_at) pills.push(pill("info", "Interested in you", `You logged that ${job.company} is interested in you. It raises priority, not the score.`));
   if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
-  if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)} and never reposted`));
+  if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)}`));
   if (!job.applied_at) for (const name of job.promoted) pills.push(pill("info", name, "A city or industry you asked to rank higher. It raises priority, not the score."));
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
@@ -6947,8 +6947,10 @@ function paletteEntries() {
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   (state.companies || []).forEach((c) => entries.push({ kind: "Company", label: c.name, where: `Companies, ${plural(c.jobs, "job")}`, go: () => companyGo(c.key) }));
-  // Jobs most worth your time first, so a short search lands on the one you mean.
-  [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
+  // The furthest along first, then prospects and the closed ones, each by Priority, so a short search lands on the one
+  // you mean (#884).
+  const along = (job) => (job.status === "new" ? -1 : ACTIVE.includes(job.status) ? COLUMNS.findIndex((c) => c.statuses.includes(job.status)) : -2);
+  [...state.jobs].sort((a, b) => along(b) - along(a) || (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
     kind: "Job", label: `${job.company}: ${job.title}`, where: jobStatus(job), also: `${job.status} ${job.location || ""}`,
     job: job.id, go: () => openJob(job.id) }));
   return entries;

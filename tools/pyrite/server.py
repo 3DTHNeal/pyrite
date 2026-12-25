@@ -761,8 +761,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
         orders.append({"rank": TODO_LATER, "kind": "New listing", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
-                       "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
-                       "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
+                       "detail": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job))})
     going = {job["id"] for job in ready}  # Its one item is above, or it's being rewritten now.
     for job in jobs:
         if job["rework"] and job["id"] not in going:
@@ -818,7 +817,7 @@ INBOX_CAUSES = {
                      "posting does, or use Reopen."),
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
-    "New listing": "Posted in the last few days and never reposted, best first.",
+    "New listing": "Posted in the last few days, best first.",
     "Runs back on": "A pause you set in Settings has run out.",
     "Judge": "Postings no Claude run has judged yet.",
     "Your call": "Postings Claude can't judge, so runs leave them to you. Read each, then use Tailor a resume next, or pass.",
