@@ -18,7 +18,8 @@ from pathlib import Path
 
 import support  # noqa: F401  Points the suite at its throwaway workspace before anything from pyrite loads.
 
-from pyrite import cli, dashkey, launch, server
+import test_announce
+from pyrite import cli, dashkey, launch, server, store
 
 
 class KeyFile(unittest.TestCase):
@@ -136,6 +137,99 @@ class Requests(unittest.TestCase):
         status, _, headers = self.call("/?key=guess")
         self.assertEqual(status, 200)
         self.assertIsNone(headers["Set-Cookie"])
+
+
+class Refused(test_announce.InTheBrowser):
+    """A browser that no longer has the key: nothing of the search stays on its page or in its storage (#825)."""
+    HELD = "() => Object.entries(localStorage).map(([name, text]) => `${name} ${text}`).join(' ')"
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.object(dashkey, "PATH", Path(self.tmp.name) / "dashboard-key"), mock.patch.object(server.Handler, "require_key", True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.job = self.add(source_id="1", company="Quillmesh", title="Controls Engineer", status="ready", description="A posting.")
+        self.add(source_id="2", company="Ternbase", title="Firmware Engineer", status="applied", applied_at=store.now())
+        self.conn.commit()
+
+    def opened(self, look):
+        def drawn(page):
+            page.wait_for_function("() => state && !keptAt")
+            return look(page)
+        return self.browse(drawn, f"?key={dashkey.get()}")
+
+    def assertNothingHeld(self, page):
+        for name in ("Quillmesh", "Ternbase", "Controls Engineer"):
+            self.assertNotIn(name, page.evaluate("() => document.title + document.documentElement.outerHTML"))
+            self.assertNotIn(name, page.evaluate(self.HELD))
+        self.assertIsNone(page.evaluate("state"))
+
+    def test_a_reload_without_the_key_leaves_no_job_on_the_page_or_in_storage(self):
+        def look(page):
+            self.assertIn("Quillmesh", page.evaluate(self.HELD))
+            page.context.clear_cookies()
+            page.reload()
+            page.wait_for_selector("#key-needed")
+            support.settled(page)
+            self.assertNothingHeld(page)
+        self.opened(look)
+
+    def test_words_not_sent_stay_on_the_page_and_out_of_storage(self):
+        broke = []
+
+        def look(page):
+            page.on("pageerror", lambda err: broke.append(str(err)))
+            page.evaluate("(id) => openJob(id)", self.job)
+            self.open_panel(page, "Overview")
+            page.fill("#drawer textarea[data-draft$='/notes']", "Ask Dana about the travel.\nTwo weeks a month?")
+            page.evaluate("$('add-dialog').showModal()")
+            page.fill("#add-description", "A posting half pasted.")
+            page.context.clear_cookies()
+            # The press that meets it is refused, and its message names the job.
+            page.evaluate("(id) => { triage(state.jobs.find((job) => job.id === id), 'pass', false); }", self.job)
+            page.wait_for_selector("#key-needed")
+            support.settled(page)
+            self.assertNothingHeld(page)
+            typed = page.locator("#key-needed textarea")
+            self.assertTrue(typed.first.is_visible())
+            self.assertEqual(typed.evaluate_all("(boxes) => boxes.map((box) => box.value)"),
+                             ["Ask Dana about the travel.\nTwo weeks a month?", "A posting half pasted."])
+            self.assertNotIn("Dana", page.evaluate(self.HELD))
+            self.assertTrue(page.evaluate("unsavedWork()"))  # So closing the tab asks.
+            # Its look at the server each minute goes on, and changes nothing.
+            page.evaluate("look()")
+            support.settled(page)
+            self.assertNothingHeld(page)
+        self.opened(look)
+        self.assertEqual(broke, [])
+
+    def test_an_answer_on_its_way_when_the_key_was_refused_isnt_drawn(self):
+        def look(page):
+            held = support.Held(page, "**/api/state")
+            page.evaluate("() => { refresh(); }")
+            held.out()
+            page.evaluate("showKeyNeeded(false)")
+            held.go()
+            support.settled(page)
+            self.assertNothingHeld(page)
+        self.opened(look)
+
+    def test_another_workspaces_copy_is_never_drawn(self):
+        def look(page):
+            name = page.evaluate("lastState()")
+            other = page.evaluate(self.HELD)
+            with mock.patch.object(server, "ROOT", Path(self.tmp.name) / "another"):
+                held = support.Held(page, "**/api/state")
+                page.reload()
+                held.out()
+                drawn, now = page.evaluate("state"), page.evaluate("lastState()")
+                # Nor one an older version kept, which said nothing of whose it was.
+                page.evaluate("localStorage.setItem('pyrite.last-state', JSON.stringify({ at: '2026-10-01', state: { jobs: [] } }))")
+                held.go()
+                page.wait_for_function("() => state && !keptAt")
+                kept = page.evaluate("Object.keys(localStorage).filter((name) => name.startsWith('pyrite.last-state'))")
+            return name in other, drawn, now != name, kept == [now], str(Path(self.tmp.name)) in page.content()
+        self.assertEqual(self.opened(look), (True, None, True, True, False))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

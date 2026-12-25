@@ -14,7 +14,7 @@ To stop it, `pyrite stop`, or **Stop the dashboard** on the Profile tab. [Lookin
 
 ### The dashboard's key
 
-Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
+Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. A browser that had the key and lost it keeps nothing either: the page drops what it had drawn and the copy in its storage as soon as the key is refused, and only what you typed and hadn't saved stays, in the notice, for you to copy. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
 
 The launchers and `pyrite open` hand your browser the key the first time they open the page, and the browser keeps it for about a year, so a bookmark to <http://127.0.0.1:8787> works after that. `pyrite serve` prints the link with the key in it. `pyrite demo` prints its link too, and opens it in your browser unless you add `--no-browser`; the locked page reminds you to open that link if you started the demo.
 
@@ -37,7 +37,7 @@ On a phone's width each posting is a block instead: its title, then company, pla
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed.
 
-When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
+When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, for one workspace at a time, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
 
 Click the status line for the whole story and the two run buttons. It names each failing source, up to three, with what went wrong, and **Open Sources** goes to the rest.
 

@@ -201,6 +201,7 @@ SECTIONS_MARK = "<!-- profile sections -->"
 STAGES_MARK = "<!-- stage pages -->"
 STAGE_STYLES_MARK = "<!-- stage styles -->"
 VIEWS_MARK = "<!-- views -->"
+WORKSPACE_MARK = 'data-workspace=""'
 
 
 def _tags(folder: str, suffix: str, tag: str) -> str:
@@ -210,8 +211,12 @@ def _tags(folder: str, suffix: str, tag: str) -> str:
 def page() -> bytes:
     """index.html with a script tag for every file in static/profile/, static/stages/ and static/views/, and a link for
     every stage's stylesheet, each in place of its mark. No section's, stage's or view's file uses another's as it loads,
-    so their order doesn't matter, and adding one adds no line to a list here."""
-    text = STATIC_READ["/"].decode("utf-8")
+    so their order doesn't matter, and adding one adds no line to a list here.
+
+    It also names the workspace, for the copy of the state the browser keeps, so one workspace's is never drawn for
+    another (#825). The page is served to a browser without the key, so the name says nothing of where the workspace is."""
+    named = hashlib.sha256(f"{dashkey.get()}\n{ROOT.resolve()}".encode()).hexdigest()[:16]
+    text = STATIC_READ["/"].decode("utf-8").replace(WORKSPACE_MARK, f'data-workspace="{named}"', 1)
     script = '<script src="{}"></script>'
     for mark, folder in ((SECTIONS_MARK, "profile"), (STAGES_MARK, "stages"), (VIEWS_MARK, "views")):
         text = text.replace(mark, _tags(folder, ".js", script), 1)

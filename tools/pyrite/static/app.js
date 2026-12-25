@@ -330,8 +330,14 @@ let stateDrawn = 0;
 // A browser that hasn't been given Pyrite's key gets nothing from the server, so the page says, once and over
 // everything, how to get it: the launcher or `pyrite open` on this computer, or the link `pyrite key` prints. The demo,
 // which the server says it is, printed its own link when it started, and that's the one to open.
+//
+// Nothing of the search stays behind it, on the page or in the browser's storage (#825). Only what you typed and hadn't
+// saved is still there, in the notice, to copy.
 function showKeyNeeded(demo) {
   if ($("key-needed")) return;
+  const words = wordsUnsaved();
+  emptyPage();
+  if (words.length) drafts.set("key-needed", words);  // So closing the tab still asks.
   document.body.append(h("div", { id: "key-needed", class: "key-needed", role: "alertdialog", "aria-labelledby": "key-needed-title" },
     h("div", { class: "panel" },
       h("h2", { id: "key-needed-title" }, "This browser needs Pyrite's key"),
@@ -339,7 +345,50 @@ function showKeyNeeded(demo) {
         h("code", {}, "?key="), " in it. It carries the key, and this page then opens.") : null,
       h("p", {}, "Nothing can be shown or changed until it has it. On this computer, open Pyrite from its launcher or run ",
         h("code", {}, "pyrite open"), ". For a phone or another computer, run ", h("code", {}, "pyrite key"),
-        " on this computer and open the link it prints there, once."))));
+        " on this computer and open the link it prints there, once."),
+      words.length ? [h("p", {}, "What you typed here isn't saved. Copy it before you close or reload this page."),
+        words.map((text) => {
+          const box = h("textarea", { readonly: true, rows: "4", "aria-label": "What you typed, not saved" });
+          box.value = text;
+          return box;
+        })] : null)));
+}
+
+// The boxes you've typed in, for those that keep no draft, such as Profile's and Add a posting's.
+const typedIn = new WeakSet();
+document.addEventListener("input", (e) => typedIn.add(e.target), true);
+
+// Every text typed and not saved, wherever it is. Not a day, a time or a pick from a list, nor a search or a filter.
+function wordsUnsaved() {
+  const profile = profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld();
+  const saved = (box) => (box.closest("#view-settings") && !dirtyParts.size) || (box.closest("#view-profile") && !profile);
+  const boxes = [...document.querySelectorAll("textarea, input:is(:not([type]), [type=text], [type=url])")]
+    .filter((box) => typedIn.has(box) && !box.dataset.draft && !box.closest("#view-radar, #palette") && !saved(box));
+  const kept = [...drafts.values()].flatMap((fields) => Object.entries(fields)).filter(([field]) => !/(?:kind|role|per)$/i.test(field));
+  return [...kept.map(([, text]) => text), ...boxes.map((box) => box.value)]
+    .filter((text) => text.trim() && !/^\d{4}-\d{2}-\d{2}(?:T[\d:]+)?$|^\d{2}:\d{2}$/.test(text));
+}
+
+// The page as the server sends it, before anything of the search is drawn.
+const EMPTY_PAGE = [...document.body.children].filter((el) => el.tagName !== "SCRIPT").map((el) => el.cloneNode(true));
+
+function emptyPage() {
+  dropKept();
+  state = null;
+  keptAt = null;
+  openJobId = null;
+  // What was asked for before this, and answered after it, isn't drawn.
+  stateDrawn = stateAsked += 1;
+  panelAsked += 1;
+  clearTimeout(sayTimer);
+  saying = [];
+  // The empty one first, since what listens for focus leaving looks for its own part of the page.
+  const drawn = [...document.body.children].filter((el) => el.tagName !== "SCRIPT");
+  document.body.prepend(...EMPTY_PAGE.map((el) => el.cloneNode(true)));
+  drawn.forEach((el) => el.remove());
+  // Its buttons do nothing, so a keyboard goes to the notice over them.
+  [...document.body.children].forEach((el) => { el.inert = true; });
+  document.title = APP_NAME;
 }
 
 async function api(path, body) {
@@ -3601,7 +3650,18 @@ function renderTitle() {
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
 // latest, which takes several seconds after a restart. Without storage the page waits for the server, as it always did.
+// It's kept under the workspace's name, since every workspace is served on one address (#825).
 const LAST_STATE = "pyrite.last-state";
+const lastState = () => `${LAST_STATE}.${document.documentElement.dataset.workspace}`;
+
+// Takes the copies out of the browser, but for the one named `but`. There's room for one, so another workspace's goes,
+// and so does one from before they had names.
+function dropKept(but = "") {
+  try {
+    Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at)).filter((name) => name.startsWith(LAST_STATE) && name !== but)
+      .forEach((name) => localStorage.removeItem(name));
+  } catch (err) { /* A browser that keeps nothing has none. */ }
+}
 
 // The jobs with each field's name written once and not again in every row, which is over half of what they take. A few
 // thousand fit in the 5 million characters a browser keeps for a page (#801). Rows are packed with those of the same fields.
@@ -3619,16 +3679,17 @@ function packJobs(jobs) {
 const unpackJobs = ({ shapes, rows }) => rows.map(([at, ...values]) => Object.fromEntries(shapes[at].map((key, i) => [key, values[i]])));
 
 function keepState() {
+  dropKept(lastState());
   try {
-    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
+    localStorage.setItem(lastState(), JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
   } catch (err) {
     // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
-    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+    dropKept();
   }
 }
 
 function keptState() {
-  const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+  const kept = JSON.parse(localStorage.getItem(lastState()) || "null");
   // One an older Pyrite kept has its jobs as they came.
   if (kept && kept.state && kept.state.jobs && kept.state.jobs.rows) kept.state.jobs = unpackJobs(kept.state.jobs);
   return kept;
@@ -3645,7 +3706,7 @@ function showKept() {
     // A copy an older Pyrite kept may not draw. Then the page waits for the server, as with none.
     state = null;
     keptAt = null;
-    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+    dropKept();
   }
 }
 
@@ -4653,6 +4714,7 @@ function toastClear() {
 // `undo` never draws the panel itself: a second drawing a moment later shut a menu you'd opened by then.
 // `heard` is false for one that announce() says too, so a screen reader hears it once.
 function toast(text, undo, heard = true) {
+  if ($("key-needed")) return;  // It would name a job, and Undo could do nothing.
   const box = $("toast");
   box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
@@ -4711,7 +4773,7 @@ let saying = [];
 let sayTimer = null;
 
 function announce(text) {
-  if (!text) return;
+  if (!text || $("key-needed")) return;
   // Results that land together, such as a run's end and the panel drawn again, are said together, in order.
   saying.push(text);
   $("said").textContent = "";
@@ -7746,7 +7808,7 @@ async function setUp(body) {
   }
   const said = done.used ? `Using your workspace at ${done.folder}.` : `Made your workspace at ${done.folder}.`;
   // The copy kept from the old workspace isn't this one's, so the new one's first load waits for its own.
-  try { localStorage.removeItem(LAST_STATE); } catch (err) { /* Then it shows until the new state comes. */ }
+  dropKept();
   if (!done.restarting) {
     $("setup-note").textContent = `${said} Restart the dashboard to open it.`;
     return;
