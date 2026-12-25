@@ -1706,10 +1706,13 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
-def _next_pick(conn) -> int:
+def _next_pick(conn, job_id: int = 0) -> int:
     """The priority a job gets when you pick it: over every earlier pick's, so the latest goes first (#741). Those from
-    before picks had an order are all 1. Zero is no pick."""
-    return int(conn.execute("SELECT COALESCE(MAX(priority), 0) + 1 FROM jobs").fetchone()[0])
+    before picks had an order are all 1. Zero is no pick. One that's first already keeps its number, so a second press
+    changes nothing and leaves the first its Undo."""
+    most = int(conn.execute("SELECT COALESCE(MAX(priority), 0) FROM jobs").fetchone()[0])
+    first = [row[0] for row in conn.execute("SELECT id FROM jobs WHERE priority = ?", (most,))] if most else []
+    return most if first == [job_id] else most + 1
 
 
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any]:
@@ -1901,7 +1904,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
-        conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn), job_id))
+        conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
         if job["status"] in ("new", "passed", "closed"):
