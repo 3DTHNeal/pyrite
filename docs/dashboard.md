@@ -370,7 +370,7 @@ On a draft the assay blocked, it's what fixes the draft now, as its verdict read
 
 A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Rejected, but encouraged**, **Ghosted** or **Withdraw**, are under **More**.
 
-**Posting is gone**, beside **Open posting** on a job you haven't sent, closes it when its link is dead or says the job is closed. It isn't a pass: the job goes to Closed as **Posting closed**, keeps its draft, and comes back where it was if the posting does. No board lists a job you added yourself, so press **Reopen** on one of those. A note typed first is kept with it. A board check does the same by itself for a link the site says is gone ([Dead links](prospects.md#dead-links)).
+**Posting is gone**, beside **Open posting** on a job you haven't sent, closes it when its link is dead or says the job is closed. It isn't a pass: the job goes to Closed as **Posting closed**, keeps its draft, and comes back where it was if the posting does. One you added yourself may have no board to say so, so press **Reopen** on it. A note typed first is kept with it. A board check does the same by itself for a link the site says is gone ([Dead links](prospects.md#dead-links)).
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 

@@ -799,12 +799,10 @@ async function recheckAll(ids) {
   recheckProgress = "Checking…";
   renderOrders();
   renderStage();
-  if (ids.length > 1) runStarting("check");
   try {
-    if (ids.length > 1) await api("/api/run", { kind: "check", ids });
+    if (ids.length > 1) runsStarted.check = (await api("/api/run", { kind: "check", ids })).id;
     else await api(`/api/job/${ids[0]}/action`, { action: "recheck" });
   } catch (err) {
-    delete runsStarted.check;
     toast(ids.length > 1 ? err.message : `Couldn't check that draft again: ${err.message}`);
   }
   recheckProgress = "";
@@ -3295,11 +3293,9 @@ async function startRun(kind) {
   if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";
-  runStarting(kind);
   try {
-    await api("/api/run", { kind });
+    runsStarted[kind] = (await api("/api/run", { kind })).id;
   } catch (err) {
-    delete runsStarted[kind];
     runError = err.message;
     if (kind === "claude") claudeRefused = err.message;
   }
@@ -3343,10 +3339,10 @@ function renderLetterKeys() {
 // gone from it since has ended, and that's said once, by the look that first sees it. A kept copy of an older page says
 // nothing, since what it shows going may have ended long ago, and the first look only notes what's going.
 let goingSeen = null;
-// The runs started here that no look has seen yet, each with the id of the last one of its kind. A short one, such as a check
-// of two drafts, can be over by the first look, and how it went is said all the same.
+// The runs started here that no look has seen since, each by its id. A short one, such as a check of two drafts, can be over
+// by the first look, and how it went is said all the same. And the last of each kind whose end was said, so it's said once.
 const runsStarted = {};
-const runStarting = (kind) => { runsStarted[kind] = (((state && state.tasks) || {})[kind] || {}).id; };
+const runsSaid = {};
 // Where focus goes in the panel when it's next drawn for this job, such as the brief that was just written.
 let focusOnOpen = null;
 
@@ -3371,11 +3367,15 @@ function sayWhatEnded(focusWas) {
   };
   const seen = goingSeen;
   goingSeen = going;
-  const begun = Object.keys(runsStarted).filter((kind) => tasks[kind] && tasks[kind].id !== runsStarted[kind]);
-  begun.forEach((kind) => { delete runsStarted[kind]; });
+  Object.keys(RUNS).filter((kind) => tasks[kind]).forEach((kind) => {
+    const { id } = tasks[kind];
+    const started = runsStarted[kind] === id;
+    if (id >= runsStarted[kind]) delete runsStarted[kind];
+    if (going.runs[kind] || runsSaid[kind] === id || !(started || (seen && seen.runs[kind]))) return;
+    runsSaid[kind] = id;
+    runEnded(kind, tasks[kind], focusWas);
+  });
   if (!seen) return;
-  Object.keys(RUNS).filter((kind) => (seen.runs[kind] || begun.includes(kind)) && !going.runs[kind] && tasks[kind])
-    .forEach((kind) => runEnded(kind, tasks[kind], focusWas));
   [...seen.preps].filter((id) => !going.preps.has(id)).forEach((id) => {
     const job = state.jobs.find((j) => j.id === id);
     if (job) prepEnded(job);
@@ -5717,7 +5717,7 @@ async function startRefresh(job, which, askEl) {
   try {
     // As soon as the panel shows it, not once the page's own list has been read too.
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"],
-      { shown: () => { if (!typingIn($("drawer"))) goToFix(job, "#drawer .refresh-going"); } });
+      { shown: () => { if (focusLost() || ($("drawer").contains(document.activeElement) && !typingIn($("drawer")))) goToFix(job, "#drawer .refresh-going"); } });
   } catch (err) {
     rewriteRefused(kind, err.message);
   }

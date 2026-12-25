@@ -153,7 +153,7 @@ class ReadItThenSendIt(Documents):
 
         def look(page, _dialogs):
             page.click("#drawer summary:has-text('Rewrite or prepare')")
-            page.route("**/api/state", lambda route: None)  # Never answered.
+            support.Held(page, "**/api/state")  # Never answered.
             page.click("#drawer button:text-is('Refresh resume')")
             page.wait_for_function("() => document.activeElement.classList.contains('refresh-going')", timeout=5000)
             return True

@@ -378,6 +378,24 @@ class OfferSaves(InTheBrowser):
             return found
         self.assertEqual(self.browse(look, "#pipeline/offer"), [["terms", str(job)], ["notes", str(job)]])
 
+    def test_a_button_off_the_page_you_went_on_to_keeps_the_keyboard(self):
+        job = self.job("offer")
+
+        def look(page):
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            support.settled(page)
+            card.locator("input[aria-label^='Base pay from']").fill("158,000")
+            held = support.Held(page, "**/api/state")
+            card.get_by_role("button", name="Save terms").focus()
+            page.keyboard.press("Enter")
+            held.out()
+            page.focus(".rail-nav button[data-tab='pipeline']")
+            held.go()
+            page.wait_for_function("() => document.getElementById('said').textContent === 'Terms saved.'")
+            return page.evaluate("() => document.activeElement.dataset.tab")
+        self.assertEqual(self.browse(look, "#pipeline/offer"), "pipeline")
+
     def test_a_box_you_went_on_to_while_it_saved_keeps_the_keyboard(self):
         job = self.job("offer")
 

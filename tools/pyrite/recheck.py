@@ -38,12 +38,12 @@ SETTLED_SECONDS = 60
 TRIES = 3
 
 
-def start(conn, ids: Any) -> None:
-    """Check all, for the drafts the page lists. Raises ValueError, with why, when it can't start."""
+def start(conn, ids: Any) -> int:
+    """Check all, for the drafts the page lists. Answers the run's id. Raises ValueError, with why, when it can't start."""
     if (not isinstance(ids, list) or not 0 < len(ids) <= MOST
             or not all(isinstance(job_id, int) and not isinstance(job_id, bool) and job_id > 0 for job_id in ids)):
         raise ValueError("Say which drafts to check, by their job numbers.")
-    tasks.start(conn, tasks.CHECK, json.dumps({"ids": list(dict.fromkeys(ids))}))
+    return tasks.start(conn, tasks.CHECK, json.dumps({"ids": list(dict.fromkeys(ids))}))
 
 
 class Sources(NamedTuple):

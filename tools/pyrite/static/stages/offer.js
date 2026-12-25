@@ -94,7 +94,8 @@ async function offerSaved(job, part, save, said) {
   const here = focusLost() || at === save || again;
   await refresh();
   announce(said);
-  const button = here && $("stage-page").querySelector(`.offer-card[data-offer="${job.id}"] [data-open="${part}"]`);
+  // Gone from the page while it was read again, such as to another tab's button, you stay where you went.
+  const button = here && (focusLost() || $("stage-page").contains(document.activeElement)) && $("stage-page").querySelector(`.offer-card[data-offer="${job.id}"] [data-open="${part}"]`);
   if (button) focusPut(button);
 }
 
