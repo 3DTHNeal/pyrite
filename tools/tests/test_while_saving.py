@@ -278,6 +278,53 @@ class TypedAfterThePress(Saving):
             return first, (self.folder / "cover-letter.md").read_text(encoding="utf-8").rstrip().endswith("First. And more. Still.")
         self.assertEqual(self.browse(look, f"#job-{job}"), ((True, True), True))
 
+    def test_a_draft_rewritten_after_the_save_isnt_written_over(self):
+        # You went on to another job while it saved, so its panel wasn't there to be drawn with what the save left.
+        job = self.drafted()
+        [other] = self.jobs("interviewing", 1, applied_at=store.now())
+        box = "#drawer textarea.draft-edit >> nth=1"
+
+        def look(page):
+            self.open_panel(page, "Documents")
+            page.click("#job-panel-documents button:text-is('Edit')")
+            page.fill(box, page.input_value(box) + "\nFirst.")
+            held = Held(page)
+            page.click("#drawer button:text-is('Save and check')")
+            held.out()
+            page.fill(box, page.input_value(box) + " And more.")
+            page.evaluate("(id) => openJob(id)", other)
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {other}')")
+            held.go()
+            (self.folder / "cover-letter.md").write_text("Rewritten by a run.\n", encoding="utf-8")
+            page.evaluate("(id) => openJob(id)", job)
+            page.wait_for_selector(box)
+            page.click("#drawer button:text-is('Save and check')")
+            page.wait_for_selector("#refresh-error .callout, #toast:visible")
+            support.settled(page)
+            return page.inner_text("#refresh-error"), page.input_value(box).endswith("First. And more.")
+        said, kept = self.browse(look, f"#job-{job}")
+        self.assertIn("changed since you opened the editor", said)
+        self.assertTrue(kept)
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), "Rewritten by a run.\n")
+
+    def test_a_box_whose_text_has_another_systems_line_endings(self):
+        # What a script or another program put there. The box holds plain newlines, so typing and undoing it is no edit.
+        job = self.one(notes="One\r\nTwo")
+        _, _, _, box, save, _ = BOXES["a job's notes"]
+
+        def look(page):
+            self.ready(page)
+            page.focus(box)
+            page.keyboard.press("Control+End")
+            page.keyboard.type("x")
+            page.keyboard.press("Backspace")
+            undone = page.evaluate("unsavedWork()"), page.inner_text(f"{save} + span")
+            page.keyboard.type(" more")
+            page.click(save)
+            support.settled(page)
+            return undone, self.told(NOTES, job), page.evaluate("unsavedWork()")
+        self.assertEqual(self.browse(look, f"#job-{job}"), ((False, ""), ["One\nTwo more"], False))
+
 
 class TwoAtOnce(Saving):
     def both(self, page, job):
@@ -323,6 +370,63 @@ class TwoAtOnce(Saving):
                     held.go()
                     return page.input_value(box), page.evaluate("unsavedWork()"), page.locator("#toast:visible, #refresh-error .callout").count(), self.told(NOTES, job)
                 self.assertEqual(self.browse(look, "#pipeline/offer", width=1800), (f"First second{third}", bool(third), 0, ["First second"]))
+
+    def test_typed_back_to_the_first_of_two_saves_out_stays_unsaved(self):
+        # The second save is still to land, so the first one's text isn't what will be on file.
+        job = self.one("offer")
+
+        def look(page):
+            page_box, page_save, box, save = self.both(page, job)
+            page.fill(box, "First")
+            held = Held(page)
+            page.click(save)
+            held.out()
+            page.fill(page_box, "Second")
+            page.click(page_save)
+            page.fill(page_box, "First")
+            held.go()
+            page.wait_for_function("() => !savesOut.size")
+            support.settled(page)
+            return page.input_value(box), page.evaluate("unsavedWork()"), self.told(NOTES, job)
+        self.assertEqual(self.browse(look, "#pipeline/offer", width=1800), ("First", True, ["Second"]))
+
+    def test_a_round_added_while_you_went_on_to_another_job(self):
+        # What's said and where focus goes are for the job it was added to, not the one on show.
+        first, second = self.jobs("interviewing", 2, applied_at=store.now())
+        self.round(second)
+
+        def look(page):
+            self.ready(page)
+            page.evaluate("() => { window.said = []; const was = announce; announce = (text) => { said.push(text); was(text); }; }")
+            page.click("#drawer .add-round > summary")
+            page.fill("#drawer .add-round input[aria-label=\"Round's day\"]", (date.today() + timedelta(days=3)).isoformat())
+            held = Held(page)
+            page.click("#drawer button:text-is('Add round')")
+            held.out()
+            page.evaluate("(id) => openJob(id)", second)
+            page.wait_for_selector(f"#drawer .job-number:text-is('Job {second}')")
+            page.focus("#drawer button:text-is('Save notes'):visible")
+            held.go()
+            return page.evaluate("document.activeElement.textContent"), page.evaluate("said.filter((text) => text.startsWith('Round added'))")
+        self.assertEqual(self.browse(look, f"#job-{first}"), ("Save notes", []))
+        self.assertEqual(len(self.told("SELECT id FROM rounds WHERE job_id = ?", first)), 1)
+
+    def test_a_refusal_for_a_form_thats_been_drawn_again_is_still_said(self):
+        first, second = self.jobs("interviewing", 2, applied_at=store.now())
+
+        def look(page):
+            self.ready(page)
+            page.click("#drawer .add-person > summary")
+            page.fill("#drawer input[aria-label='Their name']", "Ann Ode")
+            held = Held(page)
+            page.click("#drawer button:text-is('Add person')")
+            held.out()
+            for job in (second, first):  # Away and back, so the form that sent it is gone.
+                page.evaluate("(id) => openJob(id)", job)
+                page.wait_for_selector(f"#drawer .job-number:text-is('Job {job}')")
+            held.refuse()
+            return page.locator("#toast:visible:has-text('The disk is full')").count(), page.input_value("#drawer input[aria-label='Their name']")
+        self.assertEqual(self.browse(look, f"#job-{first}"), (1, "Ann Ode"))
 
     def test_a_save_out_for_one_job_leaves_the_next_ones_panel_alone(self):
         for refused in (False, True):
@@ -461,6 +565,54 @@ class OnePress(Saving):
             button.wait_for(state="detached")
             return off
         self.assertTrue(self.browse(look, "#pipeline/waiting"))
+
+    def test_it_stays_off_while_what_youre_typing_holds_the_page(self):
+        # The page isn't drawn under a box you're typing in, so it can't yet show what the press did.
+        job, other = self.jobs("applied", 2, next_action="Follow up", next_action_date=date.today().isoformat(), applied_at=self.lately())
+        self.conn.execute("UPDATE jobs SET next_action = 'Send the portfolio' WHERE id = ?", (other,))
+        self.conn.commit()
+        row = "#stage-page li.waiting-row:has(.stage-open[data-job='{}'])"
+        step = f"{row.format(other)} input[aria-label^='Next step for']"
+
+        def look(page):
+            self.ready(page)
+            button = page.locator(f"{row.format(job)} button:text-is('I followed up')")
+            page.click(f"{row.format(other)} button:text-is('Change next step')")
+            held = Held(page)
+            button.click()
+            held.out()
+            page.fill(step, "Ask about it")
+            held.go()
+            typing = button.is_disabled(), page.input_value(step)
+            page.evaluate("document.activeElement.blur()")
+            self.again(page)
+            support.settled(page)
+            return typing, button.count(), page.input_value(step)
+        self.assertEqual(self.browse(look, "#pipeline/waiting"), ((True, "Ask about it"), 0, "Ask about it"))
+        self.assertEqual(len(self.told(REACHED, job)), 1)
+
+    def test_a_note_logged_while_you_type_elsewhere_on_the_page(self):
+        # Its boxes are empty again and still on show, so Reached out is off until there's something new in them.
+        job, other = self.jobs("responded", 2, applied_at=store.now())
+        card = "#stage-page [data-replied='{}']"
+        box, press = (f"{card.format(job)} {part}" for part in (".replied-outreach input[aria-label^='What you sent']", ".replied-outreach button:text-is('Reached out')"))
+
+        def look(page):
+            self.ready(page)
+            page.click(f"{card.format(job)} .replied-write")
+            page.fill(box, "Sent the plans.")
+            held = Held(page)
+            page.click(press)
+            held.out()
+            page.locator(f"{card.format(other)} input:visible").first.focus()
+            held.go()
+            off = page.locator(press).is_disabled(), page.input_value(box)
+            page.fill(box, "And the drawings.")
+            page.click(press)
+            support.settled(page)
+            return off
+        self.assertEqual(self.browse(look, "#pipeline/replied"), (True, ""))
+        self.assertEqual([detail.split(". ", 1)[1] for detail in self.told(REACHED, job)], ["Sent the plans.", "And the drawings."])
 
     def test_a_refusal_turns_it_on_again_and_says_why(self):
         job = self.waiting()

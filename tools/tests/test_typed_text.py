@@ -252,6 +252,85 @@ class OnProfileTyped(OnProfile):
             settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\nMore\n")
             steps.draft("history", edits, was, saved)
 
+    def test_the_rest_of_a_form_leaves_the_settings_another_tab_saved(self):
+        # Work history only reads the settings, so a save on Settings while it's open doesn't stop it. What's left of the
+        # form after its own save goes on from the files that save wrote, and no others.
+        self.history()
+
+        def look(page, go):
+            go("history")
+            before = profile.read("config")
+            profile.write({"config": before + "\n# Changed on Settings\n"}, profile.versions(), "Settings")
+            held = self.on_history(page, lambda _section: None)
+            page.fill("input[aria-label='Place']", "Boston, MA")
+            held.go()
+            self.left(page)
+            changes = page.evaluate("Object.keys(profilePending.changes)")
+            page.click(SAVE)
+            page.wait_for_function("() => !unsavedWork()")
+            return changes
+        self.assertEqual(self.browse(look), ["facts"])
+        self.assertIn("Senior Firmware Engineer, Boston, MA", profile.read("facts"))
+        self.assertIn("# Changed on Settings", profile.read("config"))
+
+    def test_a_file_changed_as_the_save_is_answered_isnt_taken_for_its_own(self):
+        # The answer is made after the files are written, so another save can come between the two.
+        self.history()
+        page_of = server._profile_page
+
+        def late():
+            if "Senior" in profile.read("facts") and "Elsewhere" not in profile.read("facts"):
+                settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\n<!-- Elsewhere -->\n")
+            return page_of()
+
+        def look(page, go):
+            held = self.on_history(page, go)
+            page.fill("input[aria-label='Place']", "Boston, MA")
+            held.go()
+            page.wait_for_selector(".profile-review button:has-text('Reload')")
+            return page.input_value("input[aria-label='Place']")
+        with mock.patch.object(server, "_profile_page", late):
+            self.assertEqual(self.browse(look), "Boston, MA")
+        self.assertIn("Elsewhere", profile.read("facts"))
+
+    def test_an_import_read_before_the_section_saved_isnt_put_over_it(self):
+        self.history()
+        area = "textarea[aria-label='Text under Summary']"
+
+        def look(page, go):
+            go("masters")
+            page.set_input_files(".profile-import input[type=file]", files=[{"name": "cv.txt", "mimeType": "text/plain", "buffer": b"Sam Rivera\nEngineer\n\nSummary\nBuilds rigs.\n"}])
+            page.wait_for_selector(".profile-import-read")
+            page.fill(area, "Mine.")
+            held = Held(page, "**/api/profile")
+            page.click(SAVE)
+            held.out()
+            page.fill(area, "Mine, and more.")
+            held.go()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            support.settled(page)
+            page.evaluate("document.querySelectorAll('.profile-import-name input').forEach((el) => el.dispatchEvent(new Event('change')))")
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-import .error:has-text('changed after you opened it')")
+            return page.input_value(area)
+        self.assertEqual(self.browse(look), "Mine, and more.")
+        self.assertIn("Mine.", profile.read("resume"))
+
+    def test_a_form_made_before_a_change_the_page_has_since_read_is_refused(self):
+        self.history()
+
+        def look(page, go):
+            go("history")
+            page.fill("input[aria-label='Title']", "Senior Firmware Engineer")
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            settings._write(self.root / "profile" / "facts.md", profile.read("facts") + "\n<!-- Elsewhere -->\n")
+            page.evaluate("profileReread()")
+            page.click(SAVE)
+            page.wait_for_selector(".profile-conflict")
+            return page.input_value("input[aria-label='Title']")
+        self.assertEqual(self.browse(look), "Senior Firmware Engineer")
+        self.assertIn("Elsewhere", profile.read("facts"))
+
     def test_reload_asks_before_it_drops_what_you_typed(self):
         self.history()
 
@@ -593,6 +672,32 @@ class OnProfileTyped(OnProfile):
             page.wait_for_selector("#worksearch-view strong:has-text('5 activities a week')")
             return kept, page.evaluate(CLOSING)
         self.assertEqual(self.browse(look), (("5", True), False))
+
+    def test_a_rule_changed_elsewhere_before_the_page_reads_it_again(self):
+        # What's typed since goes over the rule as this save left it, not as another tab did a moment later.
+        self.claim()
+        week = "#work-rule-panel input[aria-label='Activities a week']"
+
+        def look(page, go):
+            self.work(page, go)
+            page.fill(week, "4")
+            held = Held(page, "**/api/work-search/rule")
+            page.click("button:text-is('Save the rule')")
+            held.out()
+            page.fill(week, "5")
+
+            def first(route):
+                config = profile.read("config")
+                if "per_week = 4" in config:
+                    settings._write(self.root / "profile" / "search.toml", config.replace("per_week = 4", "per_week = 9"))
+                route.continue_()
+            page.route("**/api/work-search", first)
+            held.go()
+            page.click("button:text-is('Save the rule')")
+            page.wait_for_selector("#worksearch-error:has-text('changed somewhere else')")
+            return page.input_value(week)
+        self.assertEqual(self.browse(look), "5")
+        self.assertIn("per_week = 9", profile.read("config"))
 
     def test_another_activitys_change_asks_first(self):
         self.claim()

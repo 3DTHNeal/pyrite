@@ -1250,8 +1250,11 @@ async function profileSave(step, foot, button, error, then) {
   error.textContent = "";
   foot.querySelectorAll(".code-prompt, .profile-conflict").forEach((el) => el.remove());
   const { extra, changes, count } = profilePending;
+  // The files the form was made from, and each it has saved since as that save left it. profileData can have been read
+  // again after another tab changed one, which these changes don't have in them.
+  const made = profileMemo.saved || { data: profileFormData, versions: {}, count: 0 };
   const body = {
-    ...extra, changes, based_on: profileData.versions, step: step.id,
+    ...extra, changes, based_on: { ...made.data.versions, ...made.versions }, step: step.id,
     reason: `${step.label}: ${profileCount(count, "change")}`,
   };
   const from = profileFrom(step);
@@ -1260,7 +1263,6 @@ async function profileSave(step, foot, button, error, then) {
   const memo = profileMemo;
   const saved = (data) => {
     const rest = profileHeldSince(sent);
-    const made = memo.saved || { data: profileFormData, count: 0 };
     profileSaved(data);
     profilePending = null;
     // Gone to another view meanwhile, you stay there.
@@ -1269,7 +1271,7 @@ async function profileSave(step, foot, button, error, then) {
     // nothing more to save, it stays only while you're typing in it.
     const work = $("profile-view").querySelector(".profile-work");
     if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !then))) {
-      memo.saved = { data: made.data, versions: data.versions, count: made.count + count };
+      memo.saved = { data: made.data, versions: { ...made.versions, ...data.written }, count: made.count + count };
       Object.assign(step, profileSection(step.id));
       profileLanded(extra);
       profileRailAgain();
@@ -1422,14 +1424,16 @@ function profileImporter() {
       failed(`${file.name} is too big to be a resume: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
       return;
     }
+    // What it would write is worked out from the files as they are now, and saved over those and no others.
+    const { versions } = profileData;
     fill(box, h("p", { class: "muted" }, `Reading ${file.name}…`));
     const reader = new FileReader();
     reader.onerror = () => failed(`${file.name} couldn't be read from this computer.`);
     reader.onload = async () => {
       const data = String(reader.result).replace(/^data:[^,]*,/, "");
       try {
-        const found = await api("/api/profile/import-resume", { name: file.name, data, based_on: profileData.versions });
-        show(found);
+        const found = await api("/api/profile/import-resume", { name: file.name, data, based_on: versions });
+        show({ ...found, versions });
       } catch (err) {
         failed(err.message);
       }
@@ -1463,13 +1467,13 @@ function profileImporter() {
         h("small", { class: "muted" }, choice.whose === "resume" ? "as on the resume" : "as Pyrite has it")));
     })));
   // `read` is the server's answer, and `found` what a save would write: with the name picked, where there's a choice.
-  const draw = ({ read, names }, found) => {
+  const draw = ({ read, names, versions }, found) => {
     const error = h("p", { class: "error", role: "alert" });
     const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
     const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: again }, "Not now"));
     // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529). The server keeps
     // the offer, with the text read, once the save goes through, so it lasts until you answer it (#550).
-    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
+    const body = { changes: found.changes, based_on: versions, step: "masters", reason: `Imported from ${read.file}`,
       imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
     let sent = "";
     const saved = (data) => {
@@ -1509,7 +1513,7 @@ function profileImporter() {
     });
     fill(box,
       h("h3", { tabindex: "-1" }, `What Pyrite read from ${read.file}`),
-      askName({ read, names }, found),
+      askName({ read, names, versions }, found),
       h("div", { class: "prose markdown profile-import-read" }, resumeDrawn(found.text, { below: 2 })),
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,

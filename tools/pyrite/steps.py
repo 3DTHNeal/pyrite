@@ -223,7 +223,7 @@ def _begun_from(key: str, found: str) -> str | None:
 
 def _before_own_save(texts: dict[str, str], keys, based_on: dict[str, Any], saved: Any) -> dict[str, str]:
     """The files as a form that has saved once already began from them, for each its save changed. `saved` has the
-    versions that save left: a file at any other has changed since, and isn't in the answer."""
+    versions that save wrote, of those files alone: one at any other has changed since, and isn't in the answer."""
     versions = saved.get("versions") if isinstance(saved, dict) else None
     if not isinstance(versions, dict):
         return {}
@@ -240,7 +240,7 @@ def draft(step: str, edits, based_on, saved=None) -> dict[str, Any]:
 
     A form edited while its own save was on its way goes on from the files as they were before that save, line numbers
     and all, so its edits, the saved ones among them, are made to those, and what's left to write is what differs from
-    the files now. `saved` is what that save left: each file's version, and the count of changes it made."""
+    the files now. `saved` is what that save wrote: the version of each file it changed, and how many changes it made."""
     if step not in DRAFTERS:
         raise ValueError("That section can't be edited here yet.")
     if not isinstance(edits, dict):

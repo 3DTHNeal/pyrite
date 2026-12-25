@@ -1617,7 +1617,9 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
-def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Do what a button asks, and answer what the page needs to know of it: for an edit to a draft, its documents'
+    digests as the save left them, so what's typed after it goes over that and nothing written since."""
     action = body.get("action")
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
@@ -1627,8 +1629,11 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)
+    elif action == "edit_draft":
+        return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
     else:
         _apply_action(conn, job_id, body, cfg)
+    return {}
 
 
 def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1822,8 +1827,6 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         workday.start(conn, job_id, cfg)
     elif action == "answers":
         answers.start(conn, job_id, body.get("questions") or "")
-    elif action == "edit_draft":
-        drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:
         refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
     elif action == "note_facts":
@@ -2421,9 +2424,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(drafts.preview(conn, cfg, int(match.group(1)), body))
             match = re.fullmatch(rf"/api/job/{JOB_ID}/action", path)
             if match:
-                apply_action(conn, int(match.group(1)), body, cfg)
+                answer = apply_action(conn, int(match.group(1)), body, cfg)
                 conn.commit()
-                return self._json({"ok": True})
+                return self._json({"ok": True, **answer})
             match = re.fullmatch(rf"/api/alert/{JOB_ID}/dismiss", path)
             if match:
                 mail.dismiss_alert(conn, int(match.group(1)))
@@ -2740,17 +2743,17 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
         # Save these on an imported resume: once it's saved, the offer to draft fact lines from it is kept until you
         # answer it (#550). A save that's refused offers nothing.
         imported = body["imported"]
-        _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "masters")
+        saved = _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "masters")
         file, text = imported.get("file"), imported.get("text")
         if isinstance(file, str) and file.strip() and isinstance(text, str) and text.strip():
             resumeimport.keep_offer(file, text)
-        return _profile_page()
+        return {**_profile_page(), "written": saved["written"]}
     if body.get("step") == "where" and body.get("remote_only") is True:
         # The answer "No, remote only" to setup's question may change no file, so it's kept on its own (#680).
-        if body.get("changes"):
-            _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "where")
+        saved = (_write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "where")
+                 if body.get("changes") else {"written": {}})
         workspace.say_remote_only()
-        return _profile_page()
+        return {**_profile_page(), "written": saved["written"]}
     if body.get("step") != "gaps":
         return _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), body.get("step"))
     # Answers to gaps also keep which questions were answered and flag the drafts that raised them. What's kept follows
@@ -2760,9 +2763,9 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
         changes = body.get("changes")
         text = changes.get("facts") if isinstance(changes, dict) else None
         gaps.refuse_unkept(found, body.get("answers"), profile._clean("facts", text) if isinstance(text, str) else profile.read("facts"))
-        _write_profile(changes, body.get("based_on"), body, str(body.get("reason") or ""), "gaps")
+        saved = _write_profile(changes, body.get("based_on"), body, str(body.get("reason") or ""), "gaps")
         gaps.record(conn, found, body.get("answers"), profile.read("facts"))
-    return _profile_page()
+    return {**_profile_page(), "written": saved["written"]}
 
 
 def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
@@ -2883,6 +2886,8 @@ def _put_back(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -> dict[str, Any]:
+    """Save the files and answer the Profile page as they leave it, with `written`: the version of each file as this save
+    wrote it, for a form that goes on from it. The page is read after, so another save may be in that already."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     if not isinstance(changes, dict) or not changes or not isinstance(based_on, dict):
@@ -2894,7 +2899,7 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
     profile.refuse_stale(current, based_on)
     confirm.require(changes, current, based_on, body.get("request_id"), body.get("code"))
     profile.write(changes, based_on, reason, step if isinstance(step, str) else None)
-    return _profile_page()
+    return {**_profile_page(), "written": {key: profile.version(text) for key, text in changes.items()}}
 
 
 def _profile_page() -> dict[str, Any]:

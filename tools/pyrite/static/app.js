@@ -3755,20 +3755,23 @@ const nextStepBase = (id, text, day) => ({ text: boxBase(id, "nextText", text), 
 
 const drafted = (id, ...fields) => fields.some((field) => field in (drafts.get(id) || {}));
 
+// Text as a box holds it: another system's line endings are plain newlines there.
+const boxText = (text) => text.replace(/\r\n?/g, "\n");
+
 // Keeps what's typed in `el` as the unsaved text of `field`, and shows it, or `saved`, what's on file, with none. One
 // job's box can be on the page twice, in its panel and on a stage's page: they show one text. `status` says it's unsaved.
 function keepDraft(id, field, el, saved, status) {
   const key = draftKey(id, field);
   // Saved as typed since, such as in another tab, it isn't unsaved any more. While a save of it is out, what's on file is
   // about to change, so typing back to that is an edit like any other.
-  if ((drafts.get(id) || {})[field] === saved && !savesOut.has(key)) forgetDraft(id, [field]);
+  if ((drafts.get(id) || {})[field] === boxText(saved) && !savesOut.has(key)) forgetDraft(id, [field]);
   const draft = drafts.get(id) || {};
   el.value = field in draft ? draft[field] : saved;
   el.filed = saved;
   el.dataset.draft = key;
   el.addEventListener("input", () => {
     const now = drafts.get(id) || {};
-    if (el.value === el.filed && !savesOut.has(key)) delete now[field];
+    if (el.value === boxText(el.filed) && !savesOut.has(key)) delete now[field];
     else now[field] = el.value;
     holdBase(id, field, el.filed, field in now);
     if (Object.keys(now).length) drafts.set(id, now);
@@ -3820,7 +3823,7 @@ async function saveDrafts(id, fields, send) {
   const typed = { ...drafts.get(id) };
   const keys = fields.map((field) => draftKey(id, field));
   const sending = Promise.all(keys.map((key) => savesOut.get(key))).then(send).then((answer) => {
-    draftsLanded(id, fields.filter((field) => field in typed), typed);
+    draftsLanded(id, fields.filter((field) => field in typed), typed, (field) => savesOut.get(draftKey(id, field)) !== over);
     return answer;
   });
   const over = sending.then(() => {}, () => {});
@@ -3832,19 +3835,21 @@ async function saveDrafts(id, fields, send) {
     // Typed back to where it began while that was out, and it's still what's on file.
     fields.forEach((field) => {
       const now = drafts.get(id) || {};
-      if (field in now && !savesOut.has(draftKey(id, field)) && now[field] === draftBase(id, field, null)) forgetDraft(id, [field]);
+      const base = draftBase(id, field, null);
+      if (field in now && !savesOut.has(draftKey(id, field)) && base !== null && now[field] === boxText(base)) forgetDraft(id, [field]);
       draftBoxes(id, field).forEach((box) => box.dispatchEvent(new Event(DRAFT_MOVED)));
     });
   }
 }
 
-function draftsLanded(id, fields, typed) {
+// `later` says whether another save of a field is still to land, whose text will be what's on file then.
+function draftsLanded(id, fields, typed, later) {
   savesLanded.set(id, (savesLanded.get(id) || 0) + 1);
   fields.forEach((field) => {
     const sent = SENT_BOXES.test(field) || SENT_FORMS.test(id);
     const boxes = [...draftBoxes(id, field)];
     const now = drafts.get(id) || {};
-    if (now[field] === typed[field]) {
+    if (now[field] === typed[field] && (sent || !later(field))) {
       forgetDraft(id, [field]);
       if (sent) boxes.forEach((box) => { box.value = box.filed; });
     }
@@ -3859,6 +3864,7 @@ function draftsLanded(id, fields, typed) {
 // is sent once. `what` tells one press on a job from another.
 const pressesOut = new Set();
 const pressKey = (id, what) => `${id} ${JSON.stringify(what)}`;
+const pressButtons = (id, what) => [...document.querySelectorAll("button")].filter((button) => button.press === pressKey(id, what));
 
 // Marks a button as the one for a press: it's off while that press is out, wherever and however often it's drawn, or while
 // `off` says it can't be pressed anyway.
@@ -3872,7 +3878,7 @@ function pressButton(button, id, what, off = false) {
 async function pressOnce(id, what, work) {
   const key = pressKey(id, what);
   if (pressesOut.has(key)) return false;
-  const buttons = (held) => document.querySelectorAll("button").forEach((button) => { if (button.press === key) button.disabled = held || button.off; });
+  const buttons = (held) => pressButtons(id, what).forEach((button) => { button.disabled = held || button.off; });
   pressesOut.add(key);
   buttons(true);
   try {
@@ -3885,12 +3891,12 @@ async function pressOnce(id, what, work) {
 
 // `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
 // as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
-// `landed` is called before that, once it's on file. The panel stays closed if you closed it, or at the job you went on to.
-// Answers false for one that's on its way already.
+// `landed` is called before that, once it's on file, with the server's answer. The panel stays closed if you closed it,
+// or at the job you went on to. Answers false for one that's on its way already.
 async function act(id, body, saves = [], { shown = null, landed = null } = {}) {
   return thenRefresh(() => holdButtons($("drawer"), () => pressOnce(id, body, async () => {
-    await saveDrafts(id, saves, () => jobAction(id, body));
-    if (landed) landed();
+    const answer = await saveDrafts(id, saves, () => jobAction(id, body));
+    if (landed) landed(answer);
     if (openJobId === id && (await openJob(id)) && shown) shown();
     return true;
   })));
@@ -3939,9 +3945,10 @@ async function dismissAlert(id) {
   }
 }
 
-// Says why something for a job was refused, when its panel isn't the one open any more, and answers whether that's so.
-function refusedElsewhere(id, why) {
-  if (openJobId === id) return false;
+// Says why something for a job was refused, when its panel isn't the one open any more, or has been drawn again without
+// `el`, where it would be said, and answers whether that's so.
+function refusedElsewhere(id, why, el = null) {
+  if (openJobId === id && (!el || el.isConnected)) return false;
   toast(`${(state.jobs.find((j) => j.id === id) || {}).company || `Job ${id}`}: ${why}`);
   return true;
 }
@@ -4448,7 +4455,7 @@ function showEditForm(job, again = false) {
     try {
       if (!(await act(job.id, { action: "edit", fields: changed, was, ...(early ? { anyway: true } : {}) }, editDrafts))) return;
     } catch (err) {
-      if (!refusedElsewhere(job.id, err.message)) error.textContent = err.message;
+      if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
     if (changed.applied_on) toast(`${job.company}: applied on ${shortDate(changed.applied_on)}.`, () => undoMove(job.id));
@@ -4478,7 +4485,7 @@ function showAppliedForm(job, noteEl) {
     try {
       await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
     } catch (err) {
-      if (!refusedElsewhere(job.id, err.message)) error.textContent = err.message;
+      if (!refusedElsewhere(job.id, err.message, error)) error.textContent = err.message;
       return;
     }
     toast(`${job.company}: ${job.title} is recorded as sent.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
@@ -5793,10 +5800,7 @@ const DRAFT_FILES = { resume: "resume.md", letter: "cover-letter.md" };
 function draftBlock(job) {
   const text = job.draft_text || {};
   if (!text.resume && !text.letter) return null;
-  if (editingDrafts.has(job.id) && job.can_edit) {
-    if (!editingDrafts.get(job.id)) editingDrafts.set(job.id, job.draft_hash || {});  // Saved, and typed in since.
-    return draftEditor(job);
-  }
+  if (editingDrafts.has(job.id) && job.can_edit) return draftEditor(job);
   // The resume is open, to read, or the letter where it's the one that's blocked, or all there is.
   const first = text.resume && !(job.status === "needs_fix" && job.blocked_fix === "letter") ? "resume" : "letter";
   // One that passed or was sent is drawn as it reads (#711). One with something to fix keeps its lines as they are, since
@@ -5929,8 +5933,8 @@ function draftEditor(job) {
   const save = async () => {
     clearTimeout(draftCheckTimer);
     const base = editingDrafts.get(job.id) || {};
-    // It stays open on what you've typed since.
-    const landed = () => { if (drafted(job.id, ...saves)) editingDrafts.set(job.id, null); else editingDrafts.delete(job.id); };
+    // It stays open on what you've typed since, which goes over what this save left and nothing written after it.
+    const landed = (answer) => { if (drafted(job.id, ...saves)) editingDrafts.set(job.id, answer.draft_hash || base); else editingDrafts.delete(job.id); };
     try {
       if (!(await act(job.id, { action: "edit_draft", base, ...edits() }, saves, { landed }))) return;
     } catch (err) {
@@ -5938,7 +5942,7 @@ function draftEditor(job) {
       return;
     }
     // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
-    const verdict = $("drawer").querySelector(".verdict");
+    const verdict = openJobId === job.id && $("drawer").querySelector(".verdict");
     if (verdict && !typingIn($("drawer"))) {
       verdict.scrollIntoView({ block: "nearest" });
       verdict.focus();
@@ -5963,6 +5967,7 @@ async function startPrep(job) {
     // QA, bug 8).
     briefsOpen.add(job.id);
     await act(job.id, { action: "interview_prep" });
+    if (openJobId !== job.id) return;
     const block = $("drawer").querySelector("#prep-brief");
     if (block) block.scrollIntoView({ block: "start" });
     // Said, with focus on the note that it's being written, and said again when it's done (#577).
@@ -6099,7 +6104,7 @@ function localToday(plus = 0) {
 // first note Claude can pick up to two lines of your fact bank, which are copied in as you wrote them.
 async function startNote(job, error) {
   if (!window.confirm(`Have Claude pick facts for this note?${spendLead("note")}\n\nUp to two lines of your fact bank go in word for word. Claude writes nothing.${spendSaid("note")}${sendsSaid("note")}`)) return;
-  if (!await actHere(job, { action: "note_facts" }, error)) return;
+  if (!await actHere(job, { action: "note_facts" }, error) || openJobId !== job.id) return;
   const going = $("drawer").querySelector("#reaching-out .note-going");
   if (going) going.focus();
   announce("Picking facts for the note. This says when it's done.");
@@ -6361,7 +6366,7 @@ async function actHere(job, body, errorEl, saves = []) {
   try {
     return await act(job.id, body, saves);
   } catch (err) {
-    if (!refusedElsewhere(job.id, err.message)) errorEl.textContent = err.message;
+    if (!refusedElsewhere(job.id, err.message, errorEl)) errorEl.textContent = err.message;
     return false;
   }
 }
@@ -6484,6 +6489,7 @@ function roundsBlock(job) {
     roundAsked = null;
     const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
       roundError, Object.keys(boxes));
+    if (openJobId !== job.id) return;  // On to another job, whose rounds aren't this one's.
     if (!added) {
       if (asked) roundAsked = job.id;
       $("drawer").querySelector(".add-round input[type=date]")?.focus();

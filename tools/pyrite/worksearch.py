@@ -750,7 +750,8 @@ def _rule_values(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def save_rule(body: dict[str, Any]) -> dict[str, Any]:
-    """Set the keys under [work_search] that the page sent, and leave every other line of search.toml as it was."""
+    """Set the keys under [work_search] that the page sent, and leave every other line of search.toml as it was. Answers
+    with the rule's version as this left it, which is where an edit made since the press begins."""
     from . import confirm, profile, settings  # Here, since they load much of Pyrite and only a save needs them.
 
     if store.IS_EXAMPLE:
@@ -784,7 +785,7 @@ def save_rule(body: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"{found[0]} Nothing was saved.")
             profile.keep({"config": text}, "Changed the work search rule")
             settings._write(store.CONFIG_PATH, updated)
-    return {"ok": True}
+    return {"ok": True, "version": _version(tomllib.loads(updated))}
 
 
 # ---------- Looking the rule up with Claude ----------

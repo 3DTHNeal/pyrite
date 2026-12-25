@@ -200,8 +200,8 @@ function workRulePanel(data) {
       const rule = { state: state.value, per_week: whole(perWeek), employer_contacts: whole(contacts), other_activities: whole(others),
         week_starts: starts.value, claim_start: claim.value };
       await pressOnce("work-rule", rule, async () => {
-        await saveDrafts("work-rule", Object.keys(boxes), () => api("/api/work-search/rule", { version: workRuleFrom, ...rule }));
-        workRuleFrom = null;  // What's typed since began from the rule as it is now.
+        // What's typed since began from the rule as this save left it.
+        workRuleFrom = (await saveDrafts("work-rule", Object.keys(boxes), () => api("/api/work-search/rule", { version: workRuleFrom, ...rule }))).version;
         workRuleOpen = false;
         await workSearchChanged();
       });

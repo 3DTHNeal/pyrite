@@ -141,6 +141,8 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
         refused = err;
         return;
       }
+      // Those on show stay off: the page isn't drawn while you type on it, and until it is it can't show what this did.
+      pressButtons(job.id, body).forEach((button) => { button.off = true; });
       if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
       if (left) left();
       if (asksRoundDay(body)) {
@@ -168,6 +170,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
 async function stageSave(job, button, fields, body, then = refresh) {
   if (button.disabled) return;
   button.disabled = true;
+  let saved = false;
   await pressOnce(job.id, body, async () => {
     try {
       await saveDrafts(job.id, fields, () => jobAction(job.id, body));
@@ -175,9 +178,13 @@ async function stageSave(job, button, fields, body, then = refresh) {
       toast(`${job.company}: ${err.message}`);
       return;
     }
+    saved = true;
     await then();
   });
-  button.disabled = false;  // Still the one on show, where the page isn't drawn under what you're typing.
+  // Still the one on show, where the page isn't drawn under what you're typing. One that logged something waits for
+  // something new in its boxes, which are empty again.
+  button.disabled = saved && fields.every((field) => SENT_BOXES.test(field)) && !drafted(job.id, ...fields);
+  if (button.disabled) fields.forEach((field) => draftBoxes(job.id, field).forEach((box) => box.addEventListener("input", () => { button.disabled = false; }, { once: true })));
 }
 
 // An application as a message names it: its employer, and its title too where you've sent more than one there (#877).
