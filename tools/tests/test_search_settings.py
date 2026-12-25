@@ -26,6 +26,7 @@ from pyrite import (
     signals,
     store,
     tomledit,
+    workspace,
 )
 from test_confirm_line import Dashboard
 
@@ -137,8 +138,9 @@ class EveryField(Settings):
                     with self.subTest(id, value=value):
                         self.write(written(field, value))
                         self.assertEqual(self.opens()[field["table"]][field["key"]], value)
+                        meanwhile = "it counts as 0" if value < 0 and id in options.NEVER_UNDER_0 else "Pyrite uses it as written"
                         self.assertIn(f"{field['key']} under [{field['table']}] is {value}, which needs to be a whole number "
-                                      f"from {field['min']} to {field['max']}", self.named())
+                                      f"from {field['min']} to {field['max']}, written without quotes. Until then {meanwhile}.", self.named())
 
     def test_the_file_as_it_comes_has_nothing_to_say(self):
         self.write(GOOD)
@@ -147,7 +149,7 @@ class EveryField(Settings):
 
 class ARunTableThatIsnt(Settings):
     def test_a_heading_thats_gone_or_misspelled_is_the_numbers_a_new_workspace_has(self):
-        run = tomllib.loads(GOOD)["run"]
+        run = tomllib.loads(workspace.blank_config(GOOD, "Alex Rivera"))["run"]
         for name, text in (("misspelled", GOOD.replace("\n[run]\n", "\n[runs]\n", 1)),
                            ("gone", re.sub(r"(?ms)^\[run\]\n.*?(?=^\[)", "", GOOD, count=1))):
             with self.subTest(name):
@@ -300,7 +302,7 @@ class CitiesAndIndustries(Settings):
 
     def test_a_city_that_cant_be_used_as_written_counts_by_its_name(self):
         for value, says in (("[{name = 'Sunnydale', match = 3}]", r'match for the city "Sunnydale" under \[promote\] is 3, .* counts by its name'),
-                            ("[{name = 'Sunnydale', match = '('}]", r"cities under \[promote\] in profile/search.toml has '\(', which isn't a valid pattern"),
+                            ("[{name = 'Sunnydale', match = '('}]", r'match for the city "Sunnydale" under \[promote\] is "\(", .* counts by its name'),
                             ("[{name = 'Sunnydale', points = 'a'}]", r'points for the city "Sunnydale" under \[promote\] is "a", .* uses city_points'),
                             ("[{name = 'Sunnydale', points = '5'}]", r'points for the city "Sunnydale" under \[promote\] is "5", .* uses city_points'),
                             ("[{name = 'Sunnydale', points = 2.5}]", r'points for the city "Sunnydale" under \[promote\] is 2.5, .* uses city_points')):
@@ -314,10 +316,25 @@ class CitiesAndIndustries(Settings):
             with self.subTest(value):
                 self.cities(value)
                 self.assertEqual(self.named_under(self.opens())[1], [])
-                self.assertRegex(self.named(), r"cities under \[promote\] .*(doesn't count|none counts\.|isn't a valid pattern)")
+                self.assertRegex(self.named(), r"(cities|the city .*) under \[promote\] .*(doesn't count|none counts\.)")
+
+    def test_a_pattern_that_cant_be_read_is_left_out_and_stops_no_board_check(self):
+        for write, whole in ((self.cities, "[{name = 'Sunnydale', match = '('}, {match = '('}, {name = 'Hill Valley', match = 'hill'}]"),
+                             (self.industry, "name = 'Widgets'\nterms = ['(', 'widget']")):
+            with self.subTest(whole):
+                write(whole)
+                cfg = store.load_config()
+                discover.check_patterns(cfg)
+                self.assertNotIn("a board check stops", " ".join(todo["fix"] for todo in support.WORKSPACE_TODOS(WORKSPACE, cfg)))
+                said = [todo for todo in support.WORKSPACE_TODOS(WORKSPACE, cfg) if "pattern" in todo["what"]]
+                self.assertTrue(said)
+                for todo in said:  # It's mended where it's shown, and Settings shows it as it's written.
+                    self.assertEqual(todo["tab"], "settings/ranking")
+                    self.assertIn("Settings › Cities and industries", todo["detail"])
+                self.assertIn("'('", str(settings.view()["promote"]))
 
     def test_an_industry_that_cant_be_used_as_written_counts_by_the_rest(self):
-        for line, says in (("terms = ['(', 'widget']", r"terms of the \[\[promote.industry\]\] named Widgets in profile/search.toml has '\(', which isn't a valid"),
+        for line, says in (("terms = ['(', 'widget']", r'terms for the industry "Widgets" has "\(", which isn.t a valid pattern'),
                            ("terms = 'widget'\ncompanies = ['Ternbase']", r'terms for the industry "Widgets" is "widget", which needs to be a list'),
                            ("companies = 3\nterms = ['widget']", r'companies for the industry "Widgets" is 3, which needs to be a list'),
                            ("companies = {}\nterms = ['widget']", r'companies for the industry "Widgets" is \{\}, which needs to be a list'),

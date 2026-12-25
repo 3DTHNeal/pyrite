@@ -561,7 +561,6 @@ class Hub(Profile):
         broken = {
             "where": tomledit.set_value(config, "location", "local", ["(unclosed"]),
             "roles": tomledit.set_value(config, "scoring", "exclude_titles", ["(unclosed"]),
-            "priorities": config.replace("match = 'hill valley", "match = '(hill valley", 1),
         }
         for step, text in broken.items():
             with self.subTest(step=step):
@@ -572,6 +571,17 @@ class Hub(Profile):
                 found = [item for item in view["needs"] if "isn't a valid pattern" in item["title"]]
                 self.assertEqual([(item["step"], item["severity"]) for item in found], [(step, "bad")], view["needs"])
                 self.assertEqual(next(s for s in view["steps"] if s["id"] == step)["status"], "attention")
+
+    def test_one_under_promote_stops_nothing_and_names_the_section_of_settings_that_edits_it(self):
+        config = profile.read("config")
+        text = config.replace("match = 'hill valley", "match = '(hill valley", 1)
+        self.assertNotEqual(text, config)
+        (self.root / "profile" / "search.toml").write_bytes(text.encode())
+        with mock.patch.object(profile.doctor, "workspace_todos", support.WORKSPACE_TODOS):
+            view = profile.view()
+        found = [item for item in view["needs"] if "isn't a valid pattern" in item["title"]]
+        self.assertEqual([(item["tab"], item.get("step"), item.get("severity")) for item in found], [("settings/ranking", None, "warn")])
+        self.assertIn("Settings › Cities and industries", found[0]["detail"])
 
     def test_the_demo_has_nothing_to_set_up(self):
         with mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(profile.doctor, "workspace_todos", support.WORKSPACE_TODOS):

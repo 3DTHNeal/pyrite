@@ -85,6 +85,7 @@ PLURAL_TITLES = {"your run notes", "your approved terms", "your search settings"
 # The Profile section that edits the patterns in each table of search.toml. [promote] is set on the Settings tab, which
 # What comes first opens.
 PATTERN_STEPS = {"location": "where", "track": "roles", "scoring": "roles", "promote": "priorities"}
+PROMOTE_SECTION = {"id": "ranking", "label": "Cities and industries"}  # Of Settings.
 # A line that holds nothing yet: a bullet that's only its bold label, such as "- **Who:**", or a bare = or @ marker.
 EMPTY_LINE = re.compile(r"[-*][ \t]+\*\*[^*]+\*\*:?|[=@]")
 
@@ -285,7 +286,7 @@ def _setting_todos(root: Path) -> list[dict[str, Any]]:
     sections = {field["id"]: section for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]}
     todos = []
     for id, said in found:
-        section = sections.get(id)
+        section = PROMOTE_SECTION if id == store.PROMOTE_PATTERNS else sections.get(id)
         place = f"under Settings › {section['label']}, or " if section else ""
         fix = f"Set it {place}in profile/search.toml with a text editor."
         todos.append({"what": said, "title": said, "fix": fix, "detail": fix,

@@ -459,7 +459,7 @@ WHOLE = {"run": ("triage_per_day", "tailor_per_day"), "promote": ("city_points",
 COUNTED = ("near_points", "interest_points", "elsewhere_penalty", "rare_points", "rare_max", "turned_down_penalty", "turned_down_days")
 # What stands in for a line that's missing under [run], or for all of [run] when its heading is gone or misspelled: the
 # numbers a new workspace starts with.
-RUN_DEFAULTS = {"triage_per_day": 20, "tailor_per_day": 5, "min_score": 40, "tailor_min_score": 55, "follow_up_days": 7, "quiet_days": 30}
+RUN_DEFAULTS = {"triage_per_day": 20, "tailor_per_day": 5, "min_score": 25, "tailor_min_score": 25, "follow_up_days": 7, "quiet_days": 30}
 # The same for [freshness], as the example has them.
 FRESHNESS_DEFAULTS = {"new_days": 7, "age_points": [[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]], "older_points": -20, "repost_penalty": 15,
                       "redate_penalty": 10, "max_penalty": 45, "redate_tolerance_days": 2, "came_back_after_days": 2, "ghost_age_days": 90,
@@ -581,7 +581,7 @@ def _table(cfg: dict[str, Any], name: str) -> dict[str, Any]:
 def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
     """[promote] as Pyrite reads it, without what it can't use, and what it left out, as config_warnings() says it. A save
     from the page is refused over any of it but points, which the page would otherwise take out of the file unseen. A
-    pattern that doesn't compile stays, since score.bad_patterns() names it and stops a board check by it."""
+    pattern that doesn't compile stays, so the page can show it to be mended, and promote_compiles() leaves it out."""
     promote, found = {**_table(cfg, "promote")}, []
     for key in WHOLE["promote"]:
         if key in promote and _unusable("promote", key, promote[key]):
@@ -646,6 +646,37 @@ def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, s
     return promote, found
 
 
+PROMOTE_PATTERNS = "promote.patterns"  # What promote_compiles() found, which Settings › Cities and industries can mend.
+
+
+def promote_compiles(promote: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """[promote], as promote_read() gives it, without the patterns that don't compile, and what it left out: such a city goes
+    by its name, if it has one, and such an industry by its other terms. It only orders what you see and widens what's kept,
+    so no board check stops for one."""
+    promote, found, cities = {**promote}, [], []
+    for city in promote.get("cities", []):
+        match, name = city.get("match"), city.get("name")
+        if match and not _reads(match):
+            meanwhile = "it counts by its name" if name else "it doesn't count"
+            found.append((PROMOTE_PATTERNS, f"match for the city {_as_text(name or match)} under [promote] is {_as_text(match)}, which isn't a valid "
+                          f"pattern. Until then {meanwhile}."))
+            if not name:
+                continue
+            city = {key: value for key, value in city.items() if key != "match"}
+        cities.append(city)
+    if "cities" in promote:
+        promote["cities"] = cities
+    industries = []
+    for item in promote.get("industry", []):
+        bad = [term for term in item.get("terms", []) if not _reads(term)]
+        found += [(PROMOTE_PATTERNS, f"terms for the industry {_as_text(item['name'])} has {_as_text(term)}, which isn't a valid pattern. "
+                   "Until then that one is left out.") for term in bad]
+        industries.append({**item, "terms": [term for term in item["terms"] if term not in bad]} if bad else item)
+    if "industry" in promote:
+        promote["industry"] = industries
+    return promote, found
+
+
 def scoring_missing(cfg: dict[str, Any]) -> list[str]:
     """What [scoring] lacks, each as a sentence. A board check stops by it (discover.check_patterns), since with no points or
     titles to go by it would leave out most of what it kept, and take what it left out."""
@@ -689,7 +720,8 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
         if f"freshness.{key}" not in options.FIELDS and _unusable("freshness", key, value) and not any(problem.startswith(said) for problem in stops):
             found.append((f"freshness.{key}", f"{said}{_as_text(value)}, which needs to be a whole number, written without quotes. "
                           "Until then Pyrite uses its own."))
-    return found + promote_read(cfg)[1]
+    promote, unread = promote_read(cfg)
+    return found + unread + promote_compiles(promote)[1]
 
 
 def settled(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -703,7 +735,7 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
     for table, defaults in STAND_INS.items():
         cfg[table] = {**defaults, **_table(cfg, table)}
     if "promote" in cfg:
-        cfg["promote"] = promote_read(cfg)[0]
+        cfg["promote"] = promote_compiles(promote_read(cfg)[0])[0]
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
