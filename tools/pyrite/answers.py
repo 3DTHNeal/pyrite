@@ -461,7 +461,7 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
 
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
         return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
-                                 location=places)
+                                 location=places, today=date.today())
     errors, warnings = check(answer)
     lines: list[str] = []
     if errors:

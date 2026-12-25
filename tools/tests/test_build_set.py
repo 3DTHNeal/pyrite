@@ -81,7 +81,7 @@ class Built(ClaudeRun):
         self.assertEqual(job["status"], "ready", (job["check_result"], self.said()))
         if text is not None:
             self.assertEqual(self.resume.read_text(encoding="utf-8"), text)
-        self.assertEqual(checks.not_covered(self.folder, CFG, job["check_result"]), "")
+        self.assertEqual(checks.not_covered(self.folder, CFG, job["check_result"], job), "")
         for path in self.folder.glob("*_Resume_*.pdf"):
             self.assertTrue(path.read_text(encoding="utf-8").endswith(self.resume.read_text(encoding="utf-8")))
 
@@ -197,7 +197,7 @@ class EditedDuringItsBuild(Built):
                 self.assertTrue(checks.unfixable(report))  # Nothing for Claude to rewrite.
                 self.assertEqual(pipeline.build_trouble(store.job_dict(self.row())), "document")
                 self.assertEqual(drafts.blocked_fix(store.job_dict(self.row())), "recheck")
-                self.assertTrue(checks.not_covered(self.folder, CFG, report))
+                self.assertTrue(checks.not_covered(self.folder, CFG, report, None))
                 self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
                 self.assertEqual(self.row()["status"], "ready")
 

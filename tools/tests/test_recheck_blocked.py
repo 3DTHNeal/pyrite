@@ -317,7 +317,7 @@ class WithNoUpdate(Blocked):
         verdict = self.verdict()
         self.assertNotIn("checked", verdict)
         self.assertNotIn("checked_sources", verdict)
-        self.assertTrue(checks.not_covered(self.folder(self.job), CFG, verdict))
+        self.assertTrue(checks.not_covered(self.folder(self.job), CFG, verdict, None))
         self.assertEqual(set(verdict[pipeline.JUDGED_ON]), {"files", "sources", "posting"})
         self.assertFalse(str(WORKSPACE) in json.dumps(verdict[pipeline.JUDGED_ON]))
 

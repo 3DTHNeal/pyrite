@@ -312,6 +312,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # And a contact line from before a change, which Check again can't pass for the same reason (#429).
     job["stale_contact"] = checks.stale_contacts(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # And the company or title the job had when it was checked, which only a change to the draft takes out (#782).
+    job["stale_job"] = checks.renamed(ROOT / job["app_folder"], cfg, job["check_result"], job) if job["changed_since_check"] else []
     # The lines you confirmed as honest that a ready draft holds, which I applied's question names, here and on the
     # Ready desk (#596).
     job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
@@ -711,12 +713,14 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             first = joined(outside, first)
             # Not ready to send: the pass no longer covers what's on file.
             named, reached = bool(job.get("stale_name") or job.get("stale_sign_off")), bool(job.get("stale_contact"))
-            if named or reached:
+            renamed = job.get("stale_job") or []
+            if named or reached or renamed:
                 # Checking again can't pass a draft that keeps your old name or contact line, and a failed check uses a
                 # try (#383, #409, #429).
                 what = " and ".join(part for part, kept in (("name", named), ("contact line", reached)) if kept)
-                old = (f"It still has your {what} from before you changed it, which Check again doesn't change, "
-                       "so change it with Edit on the job, or Draft again.")
+                what = " and ".join(part for part in (f"your {what} from before you changed it" if what else "",
+                                                      " and ".join(f"“{words}”, which the job isn't called any more" for words in renamed)) if part)
+                old = f"It still has {what}, which Check again doesn't change, so change it with Edit on the job, or Draft again."
                 orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
@@ -1690,7 +1694,7 @@ def _reopen_target(conn, job, cfg: dict[str, Any]) -> str:
         return "shortlisted"
     if not job["check_result"]:
         return "shortlisted"
-    return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]) else "ready"
+    return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job) else "ready"
 
 
 # The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
@@ -1922,7 +1926,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         try:
             report = fill.make_sheet(ROOT / job["app_folder"], job["company"], job["title"], job["url"],
                                      source=fill.posting_source(job["source_key"], job["url"]),
-                                     unchecked=checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]))
+                                     unchecked=checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job))
         except FileNotFoundError as err:
             raise ValueError(str(err)) from err
         log_event(conn, job_id, "fill_sheet", fill.summary(report))

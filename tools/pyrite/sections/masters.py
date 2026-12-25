@@ -1,4 +1,5 @@
 """Master resume: the master resume and letter, a block at a time, with the fact check run on the draft."""
+from datetime import date
 from typing import Any
 
 from .. import checks, doctor, factsdoc, profile
@@ -70,6 +71,8 @@ def _assay(texts: dict[str, Any], cfg: dict[str, Any], key: str, kind: str) -> d
     if kind == "resume" and guard.get("heading_source") == own:
         more, also = checks.check_resume_structure(texts[key], checked)
         errors, warnings = errors + more, warnings + also
+    # First, since every draft copies it from here (#880).
+    warnings = checks.overdue_warnings(checks.matchable(checks.printed(texts[key])), "Resume" if kind == "resume" else "Cover letter", date.today()) + warnings
     # What the assay reads from a master before it checks a word of a draft, such as its contact line. Without it every
     # draft fails, so the master doesn't pass here either.
     contact = next((row for row in texts["resume"].splitlines() if row.startswith("@ ")), None) if texts["resume"] else None

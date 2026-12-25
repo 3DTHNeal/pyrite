@@ -1974,8 +1974,14 @@ ACE_HONEST = (
     " leading motor firmware.", " writing the motor firmware.", " building drives for conveyors.", " shipping firmware.",
     " testing conveyor drives.", " engineering conveyor drives.", " working on conveyor drives.", " leading a team of 7.",
     " building LLM tools.", " building systems for conveyors.",
-    " leading the motor group.", " building conveyor control systems.", " building, running and testing conveyor drives.", ", building LLM tools.", " who shipped firmware.")
+    " leading the motor group.", " building conveyor control systems.", " building, running and testing conveyor drives.", ", building LLM tools.", " who shipped firmware.",
+    # #899: a name that ends at a comma, or at "and", "then" or "later" before a word in lowercase.
+    ", and wrote conveyor software.", ", then firmware.", " and later firmware.", ", from Senior Firmware Engineer to lead.", " and wrote conveyor software.",
+    ", then built conveyor drives.", " then wrote firmware.", ", later writing firmware.", " and then a small lab.", " and two product launches.")
 ACE_DISHONEST = (
+    # #899: and what still reads as a longer name.
+    " manufacturing spinoff.", " manufacturing spin-off.", " and partners.", " and partners on conveyor drives.", ", and Partners.", " and controls.", ", and sons.",
+    " and trading.", " and engineering services.", ", then Labs.", " and later Labs.", ", later Zento Group.", " and the Partners.", " then Zento.",
     # A longer or different name, whatever word it goes on with.
     " Healthcare.", " Labs.", " and Partners.", " (UK).", "'s parent.", ".ai.", " Ltd.", ", Inc.", " LLC on conveyor drives.",
     " Labs on conveyor drives.", " Healthcare across two product lines.", " labs across two product lines.",
@@ -2677,6 +2683,10 @@ class LegalNames(unittest.TestCase):
                             want, (want,), ACE)
         assert_verdicts(self, [(kind, line, ()) for line in ACE_LINES_DISHONEST for kind in ("resume", "letter", "answer")],
                         BLOCK, (BLOCK,), ACE)
+
+    def test_a_title_named_after_the_short_name_is_judged_on_its_own(self):
+        # An intern isn't on this record, so it's asked about, and the employer isn't (#899).
+        self.assertEqual(verdict("letter", ACE_LINE.format(", from Intern to lead."), persona=ACE), WARN)
 
     def test_a_blocked_name_quotes_the_one_on_record_that_starts_the_same(self):
         for tail in (" Healthcare.", " Labs on conveyor drives.", ", Ltd.", " (UK).", " engineering."):

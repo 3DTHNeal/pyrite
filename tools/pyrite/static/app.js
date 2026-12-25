@@ -4264,7 +4264,7 @@ function changedBlock(job) {
   if (!changed.length) return null;
   return h("div", { class: "callout bad" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${job.changed_said} Check it again before you send it.`),
+    h("p", {}, `${job.changed_said} ${(job.stale_job || []).length ? "Check again doesn't change your drafts, so change it with Edit, or Draft again." : "Check it again before you send it."}`),
     recheckButton(job));
 }
 

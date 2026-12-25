@@ -1316,21 +1316,21 @@ class Source495(Sealed495):
 
     def test_a_pass_that_used_the_lines_stops_vouching_when_one_is_hidden(self):
         report = self.check(AI_POSTING)
-        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report, None), "")
         target = self.line(STATED)["id"]
         aiusage.hide(target)
-        said = checks.not_covered(self.folder, self.settings, report)
+        said = checks.not_covered(self.folder, self.settings, report, None)
         self.assertIn("AI usage review", said)
         self.assertIn("hidden or shown", said)
         self.assertNotIn(f"{checks.AI_REVIEW_KEY} changed", said)  # Nothing changed review.md: a line was hidden.
         aiusage.show(target)
-        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report, None), "")
 
     def test_a_pass_that_didnt_use_them_isnt_touched_by_them(self):
         self.write(self.plain)
         report = self.check(PLAIN_POSTING)
         aiusage.hide(self.line(STATED)["id"])
-        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report, None), "")
         self.assertEqual(checks.sources_changed(self.settings, report["checked_sources"]), [])
 
     def test_once_the_fact_bank_cites_by_id_a_line_is_cited_by_its_own(self):

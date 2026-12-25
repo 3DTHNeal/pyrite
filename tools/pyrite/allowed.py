@@ -5,8 +5,9 @@ out of Worth a look and lists it under Allowed by you, with your reason. It chan
 draft can't be allowed here, only cleared, by a line you confirm as honest, a fact, or a term you approve.
 
 They're kept in data/allowed-findings.json. A finding is matched word for word, so a line that's changed is asked about
-again. One that quotes the line it's about holds for that line in every draft. Any other, such as a letter that runs
-long, says nothing about which words it was, so it holds for the one draft.
+again. Only the source lines quoted beside a number may change, since what you allowed is the draft's line (#915). One
+that quotes the line it's about holds for that line in every draft. Any other, such as a letter that runs long, says
+nothing about which words it was, so it holds for the one draft.
 """
 import json
 import re
@@ -24,6 +25,9 @@ LINE_WORDS = 8
 # Where a finding quotes the draft, as repr() writes it: "in 'the line'" or ": 'the line'". The title or count it's about
 # comes before, after a comma, and what your sources say after.
 _QUOTE = re.compile(r"""(?:\bin|:) (?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")(?!\w)""")
+# What a finding about a number says before the source lines it quotes: which number, in which line, and what's wrong with it.
+_QUOTED = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_OF_A_NUMBER = re.compile(rf"""[A-Z][a-z]+(?: letter)? (?:gives|counts) .{{1,300}}? in {_QUOTED}, but your sources give [^:'"]{{1,300}}: (?={_QUOTED})""")
 _lock = threading.Lock()
 
 
@@ -83,9 +87,15 @@ def quotes_line(finding: str) -> bool:
     return len(line.split()) >= LINE_WORDS and len(line) < CUT
 
 
+def _matter(finding: str) -> str:
+    """A finding as it's matched: whole, or, for one about a number, up to the source lines it quotes."""
+    found = _OF_A_NUMBER.match(finding)
+    return found.group(0) if found else finding
+
+
 def _holds(row: dict[str, Any], job_id: int | None, finding: str, when: str | None = None) -> bool:
     """Whether a row allows a finding for a job, now or at the time given."""
-    if row["finding"] != finding or not (row["everywhere"] or row["job"] == job_id):
+    if _matter(row["finding"]) != _matter(finding) or not (row["everywhere"] or row["job"] == job_id):
         return False
     stopped = row.get("stopped")
     return not stopped if when is None else row["at"] <= when and (not stopped or stopped > when)

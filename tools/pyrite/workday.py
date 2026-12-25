@@ -285,7 +285,7 @@ def states(conn) -> dict[int, dict[str, Any]]:
 
 def unchecked(job, cfg: dict[str, Any] | None = None) -> str:
     """Why the assay doesn't vouch for the role text a fill would type into an employer's form, or "" when it does."""
-    gap = checks.not_covered(store.ROOT / job["app_folder"], cfg or store.load_config(), job["check_result"])
+    gap = checks.not_covered(store.ROOT / job["app_folder"], cfg or store.load_config(), job["check_result"], job)
     return f"{gap} Autofill types only role text that passed the assay, so check the job again first." if gap else ""
 
 
