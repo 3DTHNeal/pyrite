@@ -32,7 +32,7 @@ from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, Quantity, number_errors, number_findings
 from assay.numbers import evidence as number_evidence
 from assay.numbers import quantities as number_quantities
-from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
+from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
 from . import aiusage, employer_forms, nearby, score, units
@@ -131,11 +131,11 @@ DRAFTER_VERSION = "3"
 # more than its own fact (#870), claims what your facts rule out (#869) or stands under the wrong employer (#751) is worth
 # a look; and an answer and a letter may name the job's own town and state and the United States (#871, #872).
 # 20: a number your sources give only in a date is worth a look, and a number they give in words is theirs (#905).
-# 21: an answer is read with its question: a yes to one about a tool your sources don't name claims the tool, and the
-# name the question gives blocks in lowercase too (#925).
+# 21: an answer is read with its question: a yes that names nothing of yours, to a plain question about a tool your sources
+# don't name, claims the tool, and so does the tool's name in lowercase (#925).
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "21"  # 21: an answer is held to the names in its question
+CHECKS_VERSION = "21"  # 21: an answer is read with its question
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -735,41 +735,62 @@ def _borrowed_terms(text: str, posting: str, vocab: set[str], allowed: set[str],
     return [term for term in borrowed_terms(text, posting, known, already) if not _on_record(term, known)]
 
 
-_COUNTRY = r"United\s+States(?:\s+of\s+America)?|USA"
 # Words a form's question may capitalize that name nothing: its choices, how it opens, and what it stresses.
 _FORM_WORDS = employer_forms.ORDINARY | {
-    "yes", "no", "y", "n", "a", "na", "have", "has", "do", "does", "did", "are", "is", "was", "were", "can", "could", "will", "would",
+    "yes", "no", "y", "n", "na", "have", "has", "do", "does", "did", "are", "is", "was", "were", "can", "could", "will", "would",
     "should", "tell", "describe", "explain", "please", "select", "ever", "never", "not", "or", "must", "only", "least", "required",
     "minimum", "optional", "english"}
 # Capitalized past the start of a sentence, these say the question is in capitals or title case, so its capitals name nothing.
 _IN_TITLE_CASE = {"you", "your", "with", "of", "used", "experience"}
 
 
-def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str) -> tuple[list[str], list[str]]:
-    """What part of an application's question names that no source has, by the reading a draft's own terms get: the names
-    for certain, side by side words as one, and those only the posting shows to be names, where the question is in lowercase
-    or in capitals throughout. The employer's name and the job's whole title are never among them (#744)."""
+class Asked(NamedTuple):
+    """What an application's question names, by the reading a draft's own terms get."""
+    names: list[str]  # Every name no source has, those side by side as one.
+    tools: list[str]  # Those of them the posting names too.
+    ruled_out: list[str]  # What it asks about that your facts rule out.
+    known: bool  # Whether it also names something your sources have.
+
+
+def names_asked(question: str, cfg: dict[str, Any], sources: str, company: str, title: str, posting: str, places: str) -> Asked:
+    """The names in an application's question. The employer's, the job's whole title and its own towns are never among
+    them (#744, #872). In a question all in one case or in title case, a name is only what the posting shows to be one."""
     question, company, title, posting = (matchable(part) for part in (question, company, title, posting))
-    text = _set_aside_title(set_aside(question, company), title, "answer")
+    text = _place_pattern(matchable(places)).sub(" ", _set_aside_title(set_aside(question, company), title, "answer"))
+    patterns = [*(pattern for pattern, _ in blocked_patterns(cfg)), *cfg["guard"].get("unsupported", [])]
+    ruled_out = list(dict.fromkeys(match.group(0) for pattern in patterns if (match := re.search(pattern, text, re.I)) and match.group(0).strip()))
+    for said in ruled_out:  # check_text() reads these in any case, and lets a plain denial of one by.
+        text = text.replace(said, " ")
     text = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", text)).strip()).replace("/", " / ")  # Each of "Python/C++" is asked about.
     vocab = _words_on_record(cfg, _sources_text(sources), unsupported_text(cfg))
     allowed = {word.lower() for word in cfg["guard"].get("ordinary_words", [])} | _FORM_WORDS | vocabulary(company)
     found = [*_novel_terms(text, vocab, allowed), *_borrowed_terms(text, posting, vocab, allowed, [])]
-    if any(word[0].isupper() and word.lower() in _IN_TITLE_CASE for sentence in _sentences(text) for word in WORD.findall(sentence)[1:]):
-        found = [] if text.isupper() else [word for word in found if not word.istitle()]
-    runs: list[str] = []
+    if text[1:].islower() or any(word[0].isupper() and word.lower() in _IN_TITLE_CASE
+                                 for sentence in _sentences(text) for word in WORD.findall(sentence)[1:]):
+        capitals = WORD.sub(lambda match: match.group(0)[0].upper() + match.group(0)[1:], text)
+        shown = {word.lower() for word in _borrowed_terms(capitals, posting, vocab, allowed, [])}
+        return Asked(list(dict.fromkeys(word for word in WORD.findall(text) if word.lower() in shown)), [], ruled_out, False)
+    names: list[str] = []
     end = -1
     for match in WORD.finditer(text):
         if match.group(0) in found:
             beside = end >= 0 and text[end:match.start()] == " "
-            runs[-1:] = [f"{runs[-1]} {match.group(0)}"] if beside else [*runs[-1:], match.group(0)]
+            names[-1:] = [f"{names[-1]} {match.group(0)}"] if beside else [*names[-1:], match.group(0)]
             end = match.end()
-    capitals = WORD.sub(lambda match: match.group(0)[0].upper() + match.group(0)[1:], text)
-    written = {word.lower(): word for word in WORD.findall(text)}
-    maybe = [written[word.lower()] for word in _borrowed_terms(capitals, posting, vocab, allowed, found)]
-    return list(dict.fromkeys(runs)), list(dict.fromkeys(maybe))
+    in_posting = named_terms(posting)
+    tools = [name for name in dict.fromkeys(names) if any(word.lower().strip("+") in in_posting for word in WORD.findall(name))]
+    return Asked(list(dict.fromkeys(names)), tools, ruled_out, names_yours(text, cfg, sources))
 
 
+def names_yours(text: str, cfg: dict[str, Any], sources: str) -> bool:
+    """Whether a text names something your sources have: a capitalized word of theirs past the start of a sentence, or
+    "LLMs" where they have "LLM"."""
+    vocab = _words_on_record(cfg, _sources_text(sources), unsupported_text(cfg))
+    return any(known_term(word.lower().strip("+"), vocab) or _on_record(word, vocab) or _in_another_number(word).lower() in vocab
+               for word in novel_terms(text, {*_FORM_WORDS, *ORDINARY_CAPS}))
+
+
+_COUNTRY = r"United\s+States(?:\s+of\s+America)?|USA"
 PLACES_READ = 40  # As many towns as are read of one location, a board's own text.
 # The only clauses a place is let by in: ones that say you live there or near it, are moving or travelling there, or can be
 # there. Each is read whole, from where it opens to where it ends, and anything else, "I ran a plant in Duluth", "I am
@@ -2008,7 +2029,7 @@ def check_text(
     # An answer is never told to approve a word the posting alone uses: that would let every draft claim it (#872).
     asked_for = vocabulary(posting) if kind == "answer" and posting else set[str]()
     theirs = [term for term in novel if known_term(term.lower().strip("+"), asked_for)]
-    not_yours = ". Take them out: only the posting or the question uses them, which makes them no part of your record."
+    not_yours = ". Take them out: only the posting uses them, which makes them no part of your record."
     denied_terms: list[str] = []
     if kind == "letter":
         # A gap plainly denied is what a letter is asked for, so its name is for you to read, not for another call (#871).

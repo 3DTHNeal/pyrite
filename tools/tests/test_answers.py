@@ -320,11 +320,14 @@ class DraftAnswers(ClaudeRun):
 
     def test_a_yes_that_claims_a_name_goes_back_with_what_to_do_and_is_never_shown(self):
         # The question is what names it, so the answer alone gave nothing to check (#925).
+        self.conn.execute("UPDATE jobs SET description = 'Our data team runs Quillmesh.' WHERE id = ?", (self.job,))
+        self.conn.commit()
         answers.save_questions(self.conn, self.job, "Have you used Quillmesh?\nAre you willing to travel to Springfield?")
         self.fake(answered("Yes, for years.", "Yes, I am."), answered(answers.LEAVE))
         self.assertTrue(self.run_answers())
         self.assertIn("says yes to a question about Quillmesh", self.prompts[1])
         self.assertIn("Blocked sentence: 'Yes, for years.'", self.prompts[1])
+        self.assertIn(f"or leave one by writing only {answers.LEAVE}", self.prompts[1])
         shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
         self.assertEqual((shown[0]["answer"], shown[0]["left"]), ("", answers.LEFT_TO_YOU))
         self.assertEqual(shown[1]["answer"], "Yes, I am.")

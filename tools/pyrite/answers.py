@@ -3,9 +3,9 @@
 You paste each question on the job's panel, with its word or character limit in brackets if it has one. Claude drafts
 an answer to each from the same sources as the letter, with no tools at all, and each answer is checked as an "answer"
 by the assay before it's shown: an invented number, title, claim or term blocks it, and one over its limit is sent back
-to be cut, never shown over. It's read with its question, so a yes to "Have you used Quillmesh?" claims Quillmesh (#925).
-A question whose honest answer is that you haven't used something your sources don't name
-is left to you, since the assay blocks the name even in a no (#744). So is every question whose answer is a legal
+to be cut, never shown over. It's read with its question, so a bare yes to "Have you used Quillmesh?" claims Quillmesh
+(#925). A question whose honest answer is that you haven't used something your sources don't name is left to you, since the
+assay blocks the name even in a no (#744). So is every question whose answer is a legal
 statement about you, such as work authorization or a conviction, which is never drafted at all (#863). Only answers that pass are kept and shown, in
 `answers.json` in the job's folder, and `answers.md` beside it is what you copy from. That file is frozen with the
 documents when you click **I applied**.
@@ -152,31 +152,14 @@ _FOLLOWS = re.compile(r"\W*if\s+(?:yes|no|so|not|applicable|you\s+(?:answered|se
 # An answer that opens by saying yes. A closed list: the ones that also open an ordinary sentence count only alone.
 _YES = re.compile(r"[\W_]*(?:(?:yes|yep|yeah|yup)\b|(?:absolutely|certainly|definitely|of\s+course|sure|correct|both|all\s+of\s+them"
                   r"|I\s+(?:have|do|did|am|can))(?=\s*(?:[.,;:!–—]|-\s|$)))", re.I)
-# What a question asks when its yes says what you've done or know (#925). A question in none of these wordings only warns, so
-# the table needn't be whole: a yes to "Are you willing to travel to Springfield?" may well be true.
-_DONE = re.compile(
-    r"\bhave\s+you\s+(?:(?:ever|also|already|\w+ly)\s+){0,2}(?!(?:ever|also|already|\w+ly|heard|read|applied|visited|lived|moved|travel\w*|been\s+to"
-    r"|seen|watched|met|spoken|talked|interviewed|attended|followed|received|considered|submitted|had|got)\b)\w"
-    r"|\b(?:do|did)\s+you\s+(?:\w+ly\s+)?(?:use|know(?!\s+(?:any|some|who|that|about|of)\w*\b)|work\s+(?:with|on)|write|code|program|run|build|speak)\b"
-    r"|\b(?:experienced?|expertise|expert|proficien(?:t|cy)|familiar(?:ity)?|skill(?:s|ed)|knowledge(?:able)?|certif(?:ied|ications?)|trained|versed|fluent|hands[\s-]on)\b"
-    r"|\byou(?:['’]ve|\s+have)\s+(?:(?:ever|also|already|\w+ly)\s+){0,2}(?:used|worked|built|run|written|deployed)\b"
-    r"|\bcomfortable\s+(?:using|coding|programming|writing|with\s+(?-i:[A-Z]))|\bcan\s+you\s+(?:use|write|code|program|operate)\b"
-    r"|^\W*(?:ever\s+)?(?:used|worked\s+with)\b", re.I)
-# Said before it, the question asks what you'd be glad to do instead: "willing to gain experience with".
-_WOULD = re.compile(r"\b(?:willing|open\s+to|interested|eager|excited|(?:happy|want|like|hope)\s+to|would\s+you\s+(?:be|like)|will\s+you)\b", re.I)
-# A question no yes answers, whose names are what it wants to hear about.
-_OPEN = re.compile(r"\W*(?:tell|describe|explain|list|name|share|give|walk|rate|which|how|please\s+(?:tell|describe|explain|list|share|give))\b", re.I)
-_ITS_PARTS = re.compile(r",?\s+(?:and|or|but)\s+(?=(?:are|is|do|does|did|have|has|would|will|can|could|were)\s+you\b)", re.I)
-_SAME_THING = re.compile(r"\b(?:it|this|that|these|those|them)\b", re.I)
-# A degree is asked about in capitals and written a dozen ways, "B.S." and "Bachelor's", so a yes to one only warns.
-_DEGREES = {"bachelor", "bachelors", "master", "masters", "associate", "associates", "phd", "ph.d", "doctorate", "ged", "bs", "ba", "ms",
-            "high", "school", "diploma", "degree"}
-# Tools named with an everyday word. In lowercase one is taken for the word, so it only warns, as does any the posting or the
-# question also writes in lowercase. A tool missing here blocks a line that only uses the word, and the error names it.
-_EVERYDAY = {"access", "beam", "buck", "chef", "click", "confluence", "excel", "express", "fabric", "flask", "flow", "flux", "fusion", "go", "helm",
-             "hive", "ignition", "lean", "linear", "make", "mesh", "motion", "node", "notion", "outlook", "pages", "pig", "puppet",
-             "ray", "react", "ruby", "rust", "salt", "sheets", "slack", "snowflake", "spark", "spring", "storm", "swift", "teams",
-             "unity", "word"}
+# The plainest ways a form asks whether you've used a tool, up to its name (#925). A closed list that doesn't grow: a yes to
+# a question in any other words has a warning, since "Are you comfortable with Saturday shifts?" may well be true.
+_USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+you\s+(?:\w+\s+)?(?:use|know)"
+                   r"|do\s+you\s+have\s+(?:(?!interest)[\w+'’-]+\s+){0,6}?experience\s+(?:with|using)"
+                   r"|\byour\s+(?:\w+\s+)?experience\s+(?:with|using)|are\s+you\s+(?:\w+\s+)?proficient\s+(?:in|with))\s+(?=[A-Z])(?!.*\b(?:willing|interest))")
+# A number that's yours: not a year, or how many years, which only say for how long.
+_AMOUNT = re.compile(r"(?<![\w.,])(?!(?:19|20)\d\d\b)\d[\d.,]*+(?!\+?\s*(?:years?|yrs?|months?)\b)")
+LONG_NAME = 7  # A shorter tool's name in lowercase is as likely the everyday word: go, rust, access, rest.
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -420,7 +403,7 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
     blocked = {number: errors for number, errors in feedback.items() if errors}
     if blocked:
         said = "\n".join(f"- Answer {number}: {error}" for number, errors in blocked.items() for error in errors)
-        text += f"\nThe fact checker blocked your last answers to these. Fix them:\n{claude_code.quoted(said)}\n"
+        text += f"\nThe fact checker blocked your last answers to these. Fix them, or leave one by writing only {LEAVE}:\n{claude_code.quoted(said)}\n"
     first = items[0][0]
     return text + (
         "\n## Hand them back\n\nYou have no tools. Your closing message carries each answer, numbered as above, in a "
@@ -434,86 +417,61 @@ def _words(text: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", checks.printed(text)).lower().split())
 
 
-def _asked(question: str, cfg: dict[str, Any], sources: str, job, posting: str, places: str) -> tuple[list[str], list[str], list[str]]:
-    """The names in a question that no source has: those that block in the answer in any case, those a yes would claim, and
-    those only worth a look, where a yes or the name in lowercase may well be true. Each part of the question is read for
-    what it asks, and one that asks about "it" asks about what the part before it named."""
-    names: list[str] = []
-    claimed: list[str] = []
-    look: list[str] = []
-    before: list[str] = []
-    parts = [part for row in checks.matchable(question).splitlines() for sentence in checks._sentences(row) for part in _ITS_PARTS.split(sentence)]
-    for part in parts:
-        asks, would = _DONE.search(part), _WOULD.search(part)
-        done = asks and not (would and would.start() < asks.start())
-        # Naming the country claims nothing, nor the job's own town where the question is whether you'd go.
-        part = checks._place_pattern("" if done else checks.matchable(places)).sub(" ", part)
-        found, maybe = checks.names_asked(part, cfg, sources, job["company"], job["title"], posting)
-        if done:
-            about = before if not (found or maybe) and _SAME_THING.search(part) else found
-            claimed += [name for name in about if not _degree(name)]
-            look += [*maybe, *filter(_degree, about)]
-        elif (len(parts) == 1 or re.search(r"\byou(?:rs?)?\b|\?\W*$", part, re.I)) and not _OPEN.match(part):
-            look += found
+def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources: str, job, posting: str,
+                       places: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """What an answer claims by the question it answers, which it needn't name (#925): what blocks it, each with the
+    sentence it's in, and what's worth a look. Only a yes with nothing of yours beside it blocks, to a plain question about
+    a tool the posting names or your facts rule out, and so does such a tool's name in lowercase. Anything else may be true."""
+    asked = checks.names_asked(question, cfg, sources, job["company"], job["title"], posting, places)
+    if not asked.names and not asked.ruled_out:
+        return [], []
+    said = checks.matchable(checks.printed(answer)).strip()
+    sentences = [sentence.strip() for row in said.splitlines() for sentence in checks._sentences(row)]
+    used = _USED.search(checks.matchable(question))
+    claimed = [*asked.ruled_out, *asked.tools]
+    errors: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    if _YES.match(said):
+        if used and claimed and not asked.known and not _AMOUNT.search(said) and not checks.names_yours(said, cfg, sources):
+            errors.append((f"Answer says yes to a question about {', '.join(claimed)}, which your sources don't show, so it claims "
+                           f"{'them' if len(claimed) > 1 else 'it'}. Say what your sources do show, without the yes.", sentences[0]))
         else:
-            names += found
-        before = found
-    return (list(dict.fromkeys([*claimed, *names])), list(dict.fromkeys(claimed)),
-            [name for name in dict.fromkeys(look) if name not in claimed])
-
-
-def _degree(name: str) -> bool:
-    return all(word.lower() in _DEGREES for word in name.split())
-
-
-def _lowercase(name: str) -> re.Pattern[str]:
-    """A pattern for a name written in lowercase, as words of their own."""
-    words = r"\s+".join(map(re.escape, name.lower().split()))
-    return re.compile(rf"(?<![\w'’./]){words}(?![\w+#]|\.\w)")
+            warnings.append(f"Answer says yes to a question that names {', '.join([*asked.ruled_out, *asked.names])}, which your sources don't. "
+                            "Make sure the yes is true.")
+    for name in asked.names:
+        words = r"\s+".join(map(re.escape, name.lower().split()))
+        lowercase = re.compile(rf"(?<![\w'’./]){words}(?![\w+#]|\.\w)")
+        line = next(filter(lowercase.search, sentences), None) if not name.islower() else None
+        if line is None:
+            continue
+        if used and name in asked.tools and len(name) >= LONG_NAME and " " not in name:
+            errors.append((f"Answer names {name.lower()}, which only the question and the posting name, so it's no part of your record. "
+                           "Take it out.", line))
+        elif (used or name in asked.tools) and name.lower() not in checks._FORM_WORDS:
+            warnings.append(f"Answer uses {name.lower()}, and the question asks about {name}, which your sources don't name. Make sure the "
+                            "line claims nothing you haven't done.")
+    return errors, warnings
 
 
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
            called: bool = False, places: str = "") -> tuple[list[str], list[str]]:
     places = places or job["location"] or ""
-    names, claimed, look = _asked(item.get("question") or "", cfg, sources, job, posting, places)
-    lowercase = {word for word in checks.WORD.findall(f"{posting}\n{item.get('question') or ''}") if word.islower()}
-    everyday = [name for name in names if all(word in lowercase | _EVERYDAY or len(word) == 1 for word in name.lower().split())]
-    names = [name for name in names if name not in everyday]
-    if names:
-        posting += f"\nThe {', '.join(names)}"  # Asked for by the form, as what the posting names is.
-
-    def as_asked(text: str) -> str:
-        # A name the question gives is that name in lowercase too, and judged as if it were written as asked (#925).
-        for name in names:
-            text = _lowercase(name).sub(name, text)
-        return text
 
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
         return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
                                  location=places)
-    errors, warnings = check(as_asked(answer))
-    said = checks.matchable(checks.printed(answer)).strip()
+    errors, warnings = check(answer)
     lines: list[str] = []
     if errors:
         # A blocked answer isn't kept, so what blocked it is shown with the sentence it's in. Checked again a sentence to
         # a line, so each finding's lines are its sentences.
         where: dict[str, Any] = {}
-        sentences = [sentence for row in checks.printed(answer).splitlines() for sentence in checks._sentences(row)]
-        again, _ = check("\n".join(map(as_asked, sentences)), where)
-        lines = [sentences[line["line"] - 1].strip() for error in again for found in where.get(error, {}).values() for line in found or ()]
-    if _YES.match(said):
-        if claimed:
-            errors.insert(0, f"Answer says yes to a question about {', '.join(claimed)}, which your sources don't name, so it claims "
-                             f"{'them' if len(claimed) > 1 else 'it'}. Take out the yes and say only what your sources show, or leave "
-                             f"the question by writing only {LEAVE}.")
-            lines.insert(0, checks._sentences(said.splitlines()[0])[0].strip())
-        if look:
-            warnings.append(f"Answer says yes to a question that names {', '.join(look)}, which your sources don't. Make sure the yes is true.")
-    errors += [f"Blocked sentence: {line[:300]!r}" for line in dict.fromkeys(lines)]
-    used = [name for name in dict.fromkeys([*everyday, *look]) if len(name) > 1 and not _degree(name) and not name.islower() and _lowercase(name).search(said)]
-    if used:
-        warnings.append(f"Answer uses {', '.join(name.lower() for name in used)}, and the question asks about {', '.join(used)}, which your sources "
-                        "don't name. Make sure the line claims nothing you haven't done.")
+        again, _ = check("\n".join(sentence for row in checks.printed(answer).splitlines() for sentence in checks._sentences(row)), where)
+        lines = [line["text"] for error in again for found in where.get(error, {}).values() for line in found or ()]
+    claimed, look = _question_findings(answer, item.get("question") or "", cfg, sources, job, posting, places)
+    errors = [*(error for error, _ in claimed), *errors]
+    warnings += look
+    errors += [f"Blocked sentence: {line[:300]!r}" for line in dict.fromkeys([*(line for _, line in claimed), *lines])]
     if LEAVES_IT.search(_words(answer)):
         errors.append(f"Answer says the question is left to the candidate, which would go on the form. Write only {LEAVE} to "
                       "leave it, or an answer that doesn't say so.")
