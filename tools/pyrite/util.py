@@ -42,21 +42,41 @@ def plural(count: int, one: str, many: str = "") -> str:
 
 
 LEGAL_SUFFIXES = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "co", "company"}
+# The ones that are words too, as in "Co-Star Group" and "The Company Store".
+_WORDS_TOO = {"co", "company"}
+# A run of these that leads a word or joins two, and so isn't part of a name, as it is in "C++".
+_LOOSE_SIGNS = re.compile(r"(?<!\S)[+#]+|(?<![+#])[+#]++(?=\S)")
 
 
 @lru_cache(maxsize=20000)
 def company_key(name: str | None) -> str:
     """An employer's name without its legal suffix, case, accents or punctuation, so "Acme, Inc." and "ACME" are one
     employer, and so are "Nestlé" and "Nestle". Letters of every script count, or "北京科技 Group" and "上海集团 Group"
-    would both be "group". Empty only for a name with no letters or digits.
+    would both be "group", and so do the signs of "C++" and "C#". "Co" and "Company" are a suffix only at the end of the
+    name, or of what a comma or bracket sets apart, and the others anywhere but first, as in "Acme Inc. USA". Empty only
+    for a name with no letters or digits.
 
     What you say about a company is stored under this (companies.py), so changing it needs a migration."""
     # The accents of European scripts come off. Other scripts' marks, such as the one that makes カ into ガ, are letters'
     # own, so they're put back together and kept.
     bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", (name or "").casefold()))
-    letters = (c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in unicodedata.normalize("NFKC", bare))
-    words = "".join(letters).split()
-    return " ".join([word for word in words if word not in LEGAL_SUFFIXES] or words)
+    letters = "".join(c if c.isalnum() or c in "+#" or unicodedata.category(c).startswith("M") else "\n" if c in ",;:|/()[]" else " "
+                      for c in unicodedata.normalize("NFKC", bare))
+    parts = [part.split() for part in _LOOSE_SIGNS.sub(" ", letters).split("\n")]
+    words = [word for part in parts for word in part]
+    if LEGAL_SUFFIXES.issuperset(words):
+        return " ".join(words)
+    kept: list[str] = []
+    for part in parts:
+        end = len(part)
+        while end and part[end - 1] in LEGAL_SUFFIXES:
+            end -= 1
+        for at, word in enumerate(part):
+            if not kept or word not in LEGAL_SUFFIXES:
+                kept.append(word)
+            elif at < end and word in _WORDS_TOO:
+                kept.append("company")
+    return " ".join(kept)
 
 
 # What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.

@@ -1231,11 +1231,23 @@ def _keep_weeks_counted(conn) -> None:
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ONE_NAME_FROM, date.today().isoformat()))
 
 
+def _rekey_companies(conn) -> None:
+    """Move what you said of a company to the key its name has now that a suffix counts only as one and "C++" isn't "C"
+    (util.company_key). The old key had neither, so no two rows meet. A row whose key isn't its name's is left as it is."""
+    for row in conn.execute("SELECT key, name FROM companies").fetchall():
+        key = util.company_key(row["name"])
+        words = [word for word in re.sub("[+#]", " ", key).split() if word not in util.LEGAL_SUFFIXES]
+        if key != row["key"] == " ".join(words):
+            conn.execute("UPDATE OR IGNORE companies SET key = ? WHERE key = ?", (key, row["key"]))
+            conn.execute("UPDATE company_signs SET key = ? WHERE key = ?", (key, row["key"]))
+
+
 def _add_board_record(conn) -> None:
     """What came of reading a board, past whether it answered: when it last listed a posting, the first check since then to
     find it listing none, and the postings that fit it couldn't read (discover._missed). A board read before these were
     kept listed something last at its last good read, or, where that found none, when one of its postings was last seen.
-    The closing date a job's own board gives, for a board that has one. And the day the step ran (_keep_weeks_counted)."""
+    The closing date a job's own board gives, for a board that has one. The day the step ran (_keep_weeks_counted). And
+    each company's key as it's worked out now (_rekey_companies)."""
     for table, column in (("source_status", "listed_at"), ("source_status", "empty_since"), ("source_status", "missed"),
                           ("jobs", "board_closes_on")):
         if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
@@ -1245,6 +1257,7 @@ def _add_board_record(conn) -> None:
                  "(SELECT MAX(COALESCE(listed, ts)) FROM rejected WHERE source_key = source_status.source_key)) "
                  "WHERE listed_at IS NULL AND source_key NOT LIKE 'inbox:%'")
     _keep_weeks_counted(conn)
+    _rekey_companies(conn)
 
 
 # The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
