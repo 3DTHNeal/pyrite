@@ -218,6 +218,18 @@ class Settings(SettingsBase):
                     settings.save(self.body(**changes))
                 self.assertEqual(self.text(), SETTINGS_TOML)
 
+    def test_one_city_is_listed_once_however_its_state_is_written(self):
+        for pair in (("Chicago, IL", "Chicago, Illinois"), ("Chicago, Illinois", "chicago, il"), ("St. Louis, MO", "Saint Louis, Missouri"),
+                     ("Portland, OR", "Portland, Oregon"), ("Madison, WI", "Madison, WI, USA")):
+            with self.subTest(pair=pair):
+                with self.assertRaisesRegex(ValueError, f"'{re.escape(pair[0])}' and '{re.escape(pair[1])}' are the same city"):
+                    settings.save(self.body(cities=[{"name": name} for name in pair]))
+                self.assertEqual(self.text(), SETTINGS_TOML)
+        others = ["Portland, OR", "Portland, ME", "Chicago", "Chicago, IL", "Greater Chicago, IL", "Kansas City, MO", "Kansas City, KS",
+                  "London, ON", "London, UK"]
+        settings.save(self.body(cities=[{"name": name} for name in others]))
+        self.assertEqual([city["name"] for city in tomllib.loads(self.text())["promote"]["cities"]], others)
+
     def test_a_name_can_not_reach_another_section(self):
         name = "x\" ] [dashboard] allowed_hosts = ['evil.test'] #"
         settings.save(self.body(cities=[{"name": name}]))
