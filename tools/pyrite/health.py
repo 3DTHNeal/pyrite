@@ -250,8 +250,8 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
             return _found(check_id, label, FAIL, f"The last {name} failed {_when(ended, now)}.", cause, latest["detail"] or "")
     planned = own.get(check_id) if own is not None else None
     if planned is not None and planned.get("disabled"):
-        return _found(check_id, label, WARN, f"Its scheduled task is turned off, so it won't run by itself. Last ran "
-                                             f"{_when(last, now)}.", "disabled")
+        ran = f"Last ran {_when(last, now)}." if last else "It hasn't run yet."
+        return _found(check_id, label, WARN, f"Its scheduled task is turned off, so it won't run by itself. {ran}", "disabled")
     # A run the pause held back counts as if it had started when the pause ended.
     resumed = _pause_ended(conn)
     counted = max((at for at in (last, resumed if resumed and resumed <= now else None) if at), default=None)

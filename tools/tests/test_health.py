@@ -303,6 +303,12 @@ class ScheduledRuns(Health):
         self.assertIn("turned off", run["detail"])
         self.assertEqual(self.sent, [])
 
+    def test_one_turned_off_that_never_ran_says_so(self):
+        with mock.patch.object(health.schedule, "own_tasks", return_value={**SCHEDULED, "run": {"time": "07:00", "disabled": True}}):
+            run = self.check("run")
+        self.assertEqual((run["state"], run["cause"]), (health.WARN, "disabled"))
+        self.assertEqual(run["detail"], "Its scheduled task is turned off, so it won't run by itself. It hasn't run yet.")
+
     def test_scheduled_but_never_run_is_not_a_failure_until_a_time_it_was_set_for_has_passed(self):
         for since in (None, NOON - timedelta(hours=1)):
             self.set_since(since)
