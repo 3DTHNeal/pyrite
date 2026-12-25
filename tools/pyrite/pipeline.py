@@ -15,7 +15,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, util
+from . import aiusage, blocked, checks, dealbreakers, discover, drafthold, handedit, nearby, places, score, signals, store, stretch, util
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status, shorten
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -594,9 +594,9 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
     kept = json.dumps(advice) if advice and fit == "stretch" else ""
     conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
     if fit == "skip":
-        set_status(conn, job_id, "passed", f"Triage: {reason}")
+        set_status(conn, job_id, "passed", stretch.verdict_line(fit, reason))
     elif job["status"] == "new":
-        set_status(conn, job_id, "shortlisted", f"Triage {fit}: {reason}")
+        set_status(conn, job_id, "shortlisted", stretch.verdict_line(fit, reason))
 
 
 def write_posting(folder: Path, job, overwrite: bool = True) -> None:

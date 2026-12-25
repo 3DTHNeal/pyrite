@@ -16,7 +16,25 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, allowed, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
+from . import (
+    __version__,
+    allowed,
+    checks,
+    claude_code,
+    demo,
+    discover,
+    drafthold,
+    fill,
+    outcomes,
+    pipeline,
+    score,
+    store,
+    stretch,
+    util,
+    words,
+    worksearch,
+    workspace,
+)
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -199,9 +217,12 @@ def cmd_queue(args, conn):
 @_with_db
 def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
-    job = job_dict(get_job(conn, args.id), include_description=True)
+    row, cfg = get_job(conn, args.id), load_config()
+    job = job_dict(row, include_description=True)
     description = job.pop("description", "")
-    job["flags"] = score.flags_now(job["flags"], job["title"], description, load_config())
+    job["flags"] = score.flags_now(job["flags"], job["title"], description, cfg)
+    said = stretch.Reasons(cfg)
+    job["fit_reason"] = said.of(row)
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.
@@ -211,7 +232,7 @@ def cmd_job(args, conn):
         _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
         return
     # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
-    events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(
+    events = [{"day": _local_day(at), "kind": kind, "detail": said.line(row, detail)} for at, kind, detail in conn.execute(
         "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != 'seen' ORDER BY ts, id", (args.id,))]
     print(words.job({**job, **board}, description, events))
 
