@@ -38,6 +38,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 from . import aiusage, employer_forms, nearby, score, units
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
+from .util import company_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -9396,6 +9397,93 @@ def placed_elsewhere(folder: Path, result: dict[str, Any], was: str, now: str) -
     return {**result, "checked_sources": {**result["checked_sources"], PLACE_KEY: was}}
 
 
+# Under this, a verdict keeps the company and title it was given for, as [[company, title], ...], the last the ones it was
+# checked with, and any before them whose words the draft still had then (#782). One from before this has none.
+NAMED = "named"
+
+
+def _short_or_whole(word: str) -> str:
+    """A pattern for one word of a job's title, spelled out or in any of its short forms, "Senior", "Sr." or "Snr"."""
+    same = _title_word(word)
+    forms = {word.strip("."), *(short for short, long in TITLE_ABBREVIATIONS.items() if long == same)}
+    forms |= {same} & set(TITLE_ABBREVIATIONS.values())
+    return rf"(?:{'|'.join(_written_word(form) for form in sorted(forms, key=len, reverse=True))})\.?"
+
+
+def _title_named(title: str) -> list[re.Pattern[str]]:
+    """The job's title as a draft may write it: whole, and where it's in parts, its first part alone. One that names no
+    job, such as "Kubernetes", is only its skill, so it counts only before "role"."""
+    parts = [title, _IN_PARTS.split(title, maxsplit=1)[0]] if _in_parts(title) else [title]
+    ends = r"(?!\w)" if _names_a_job(title) else r"(?=\s+role\b)"
+    return [re.compile(rf"(?<!\w){_PARTS_BETWEEN.join(_short_or_whole(word) for word in words)}{ends}", re.I)
+            for part in parts if (words := [word for word in re.split(_PARTS_BETWEEN, part) if word.strip(".")])]
+
+
+def _still_there(text: str, old: list[re.Pattern[str]], new: list[re.Pattern[str]]) -> list[re.Match[str]]:
+    """Where the text has the old words, but for where they're part of the new."""
+    kept = [found.span() for pattern in new for found in pattern.finditer(text)]
+    return [found for pattern in old for found in pattern.finditer(text)
+            if not any(start <= found.start() and found.end() <= end for start, end in kept)]
+
+
+def old_words(drafts: dict[str, str], named: list[Any], company: str, title: str, record: str) -> list[str]:
+    """The companies and titles in `named`, those a draft was checked for, that aren't the job's any more and that its
+    documents still have. "Sr." and "Senior" are one title, and a legal suffix makes no other company. `record` is what your
+    facts and master resume say: a company they name, or a title you held, counts only where the draft says it's applying
+    there, since the rest of the draft may name it for what you did."""
+    told = [[matchable(str(part)) for part in pair] for pair in named if isinstance(pair, (list, tuple)) and len(pair) == 2]
+    company, title = matchable(company), matchable(title)
+    texts = {name: matchable(printed(text)) for name, text in drafts.items()}
+    found: list[str] = []
+    for was, was_title in told:
+        old, new = _title_named(was_title), _title_named(title)
+        if was.strip() and company_key(was) != company_key(company):
+            core = _legal_core(was)
+            yours = bool(_phrase_pattern(core).search(record))
+            now = [_phrase_pattern(_legal_core(company))] if company.strip() else []
+            for text in texts.values():
+                for pattern in old if yours else []:
+                    text = pattern.sub(" ", text)
+                if any(not match[0].islower() or core.islower() for match in _still_there(text, [_phrase_pattern(core)], now)) and (
+                        not yours or employer_forms.clear(text, core) != text):
+                    found.append(was.strip())
+                    break
+        if was_title.strip() and _title_key(_title_line(was_title).split()) != _title_key(_title_line(title).split()):
+            held = _held(_title_key(_title_line(was_title).split()), {key for keys in _record_roles(record).values() for key in keys})
+            for name, text in texts.items():
+                if name == "resume.md":  # Only its headline may name what you're applying for.
+                    text = "" if held else "\n".join(row for row in text.split("\n") if row.strip().startswith("= "))
+                clauses = _Clauses(text) if held else None
+                if any(clauses is None or clauses.applying(*match.span()) for match in _still_there(text, old, new)):
+                    found.append(was_title.strip())
+                    break
+    return list(dict.fromkeys(found))
+
+
+def renamed(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | None, job: Any) -> list[str]:
+    """The old words a job's draft still has, once its company or title was changed after the check that gave `result`: see
+    old_words. None where nothing was changed, or the check was made before a verdict kept them. `job` is its row."""
+    named = (result or {}).get(NAMED)
+    if not job or not isinstance(named, list) or named in ([], [[job["company"], job["title"]]]):
+        return []
+    drafts = {}
+    for name in DRAFT_LABELS:
+        try:
+            drafts[name] = _decode((folder / name).read_bytes())
+        except (OSError, UnicodeDecodeError):
+            continue  # Not there, or a finding of its own.
+    try:
+        record = "\n".join(source_body(rel, _source_text(rel)) for rel in (cfg["guard"]["heading_source"], FACTS_FILE))
+    except UnreadableFile:
+        record = ""  # Which holds the draft off Ready by itself.
+    return old_words(drafts, named, job["company"] or "", job["title"] or "", record)
+
+
+def renamed_said(old: list[str]) -> list[str]:
+    """What renamed() found, among what changed after a pass."""
+    return [f"The job's company or title (the draft still says {' and '.join(repr(words) for words in old)})"] if old else []
+
+
 def changed_since(folder: Path, checked: dict[str, Any]) -> list[str]:
     """Which of the files that passed have changed or gone since, plus a cover letter or a built document added
     afterwards. A pass recorded before the paste-box .txt files were covered says nothing about them."""
@@ -9407,8 +9495,9 @@ def changed_since(folder: Path, checked: dict[str, Any]) -> list[str]:
     return sorted(name for name in names if checked.get(name) != now[name])
 
 
-def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str | None) -> str:
-    """Why a job's last assay verdict doesn't vouch for its folder as it is now, or "" when it does.
+def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str | None, job: Any) -> str:
+    """Why a job's last assay verdict doesn't vouch for its folder as it is now, or "" when it does. `job` is the job's row,
+    whose company and title may have changed since, or None for a folder with no job.
 
     Anything that carries the draft's text to an employer asks this first. A pass covers the files it hashed,
     judged against the fact bank and [guard] rules it hashed, and nothing else.
@@ -9438,6 +9527,8 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
                        "vouches for it.")
     if sources:
         reasons.append(f"{', '.join(sources)} changed after the assay passed the draft, so the pass no longer vouches for it.")
+    reasons += [f"{said} changed after the assay passed the draft. Checking again doesn't change that, so change the draft."
+                for said in renamed_said(renamed(folder, cfg, result, job))]
     return " ".join(reasons)
 
 
@@ -10043,6 +10134,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
               "documents": documents,
               # Where each number and term a finding lists stood when checked, for flagged_where (#531).
               "where": {finding: at for finding, at in placed.items() if finding in errors or finding in warnings}}
+    if company.strip() or title.strip():
+        report[NAMED] = [[company, title]]
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
     if title_role:

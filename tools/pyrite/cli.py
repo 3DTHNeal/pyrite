@@ -1013,7 +1013,7 @@ def cmd_fill(args):
             folder = ROOT / job["app_folder"]
             report = _fill_sheet(folder, job["company"], job["title"], job["url"],
                                  source=fill.posting_source(job["source_key"], job["url"]),
-                                 unchecked=checks.not_covered(folder, load_config(), job["check_result"]))
+                                 unchecked=checks.not_covered(folder, load_config(), job["check_result"], job))
             log_event(conn, int(args.job), "fill_sheet", fill.summary(report))
             conn.commit()
     if _as_json(args):
@@ -1130,7 +1130,7 @@ def cmd_status(args, conn):
             if held:
                 sys.exit(f"Job {job_id}: {held}")
             if job["app_folder"]:
-                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"])
+                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job)
     if args.status == ACCEPTED:
         # One offer taken at a time, as Accept this offer has it, so the one you took stays on the Offer page.
         taking = [job_id for job_id in dict.fromkeys(args.id) if before[job_id]["status"] != ACCEPTED]

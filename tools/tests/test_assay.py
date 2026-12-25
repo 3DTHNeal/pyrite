@@ -1294,7 +1294,7 @@ class PassRecord(unittest.TestCase):
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(checks.changed_since(folder, report["checked"]), ["resume.md"])
             self.assertEqual(checks.sources_changed(CFG, report["checked_sources"]), ["profile/facts.md"])
-            self.assertIn("changed after the assay passed", checks.not_covered(folder, CFG, report))
+            self.assertIn("changed after the assay passed", checks.not_covered(folder, CFG, report, None))
 
     def test_text_read_for_a_check_matches_read_text(self):
         self.assertEqual(checks._decode("a\r\nb\rc\n é".encode()), "a\nb\nc\n é")
@@ -1321,16 +1321,16 @@ class PassRecord(unittest.TestCase):
             report = checks.check_application(folder, CFG, "Acme Robotics", "Principal Robotics Software Engineer")
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(report["checked_sources"][checks.CHECKER_KEY], checks.CHECKER_VERSION)
-            self.assertEqual(checks.not_covered(folder, CFG, report), "")
+            self.assertEqual(checks.not_covered(folder, CFG, report, None), "")
             older = {**report, "checked_sources": {**report["checked_sources"], checks.CHECKER_KEY: "1.2.0 + pyrite 0"}}
             self.assertEqual(checks.sources_changed(CFG, older["checked_sources"]), [checks.CHECKER_KEY])
-            reason = checks.not_covered(folder, CFG, older)
+            reason = checks.not_covered(folder, CFG, older, None)
             self.assertIn("assay was updated", reason)
             self.assertNotIn(checks.CHECKER_KEY, reason)
             # A pass recorded before the checker was kept was given by an older one.
             before = {k: v for k, v in report["checked_sources"].items() if k != checks.CHECKER_KEY}
             self.assertEqual(checks.sources_changed(CFG, before), [checks.CHECKER_KEY])
-            self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}))
+            self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}, None))
 
 
 class LeftoverDocuments(ClaudeRun):

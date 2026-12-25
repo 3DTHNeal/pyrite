@@ -507,6 +507,8 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
     if job["status"] != "ready" or not job["app_folder"]:
         return []
     changed = checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources")) if checked else []
+    if checked:
+        changed += checks.renamed_said(checks.renamed(root / job["app_folder"], cfg, result, job))
     # A pass from before its sources were recorded can't show that one changed, and no draft is ready while one can't be read (#767).
     return changed + [rel for rel in store.unread_sources(cfg) if rel not in changed]
 
@@ -777,7 +779,7 @@ def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any
     folder = store.ROOT / job["app_folder"]
     report = json.loads(was["check_result"] or "{}")
     if (not job["applied_at"] and report.get("checked_sources") and all(job[key] == was[key] for key in JUDGED_BY)
-            and not checks.not_covered(folder, cfg, report) and not checks.old_names(folder, cfg, job["company"])):
+            and not checks.not_covered(folder, cfg, report, job) and not checks.old_names(folder, cfg, job["company"])):
         return report if _keep_verdict(conn, job_id, folder, report) else _frozen(get_job(conn, job_id))
     return finish_job(conn, cfg, job_id, count_try=False)
 
@@ -855,7 +857,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                                                                    job["source_key"], job["source_id"], sent=False, location=store.places_listed(conn, job)))
         # The build may have written the documents again, and those are its own, not an edit of yours.
         judged["files"] = {name: found for name, found in judged["files"].items() if name in checks.DRAFT_LABELS} | _files_now(folder, drafts=False)
-    if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed):
+    if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed, cfg=cfg):
         return _frozen(get_job(conn, job_id))
     return report
 
@@ -879,14 +881,15 @@ def _frozen(job) -> dict[str, Any]:
 
 def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count_try: bool = True,
                   still: Callable[[Any], bool] = lambda job: True, judged: dict[str, Any] | None = None,
-                  passed: str = TAILORED) -> bool:
+                  passed: str = TAILORED, cfg: dict[str, Any] | None = None) -> bool:
     """Record a check's verdict, with when it was made, and move the job to match: a pass makes a draft ready, and a
     draft that was ready and no longer passes isn't. A blocked draft that fails again logs one more failed try
     (store.fix_attempts), unless `count_try` is False. A block keeps what it was given on, `judged`, so an update to the
     fact check can tell which blocked drafts are as they were (recheck.py), and `passed` is what the timeline says of a pass.
 
     The job is read again first, since a build takes most of a minute with Word: one recorded as sent meanwhile isn't
-    moved and keeps the verdict it was sent with (#645), and nor is one `still` says no to. Returns whether it was kept."""
+    moved and keeps the verdict it was sent with (#645), and nor is one `still` says no to. `cfg` is given for a check just
+    made, not for a verdict put back. Returns whether it was kept."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -897,6 +900,14 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
     report["checked_at"] = report.get("checked_at") or store.now()
+    if cfg is not None:
+        # And with the company and title it was checked for, any before them that the draft still says, so that checking
+        # again after the job was renamed doesn't settle a letter to the old name (#782).
+        named = report.get(checks.NAMED) or []
+        before = (json.loads(job["check_result"] or "null") or {}).get(checks.NAMED) or []
+        still_said = [pair for pair in before if pair not in named and checks.renamed(folder, cfg, {checks.NAMED: [pair]}, job)]
+        if still_said:
+            report[checks.NAMED] = [*still_said, *named]
     kept = {**report, JUDGED_ON: judged} if judged and not report["ok"] else report
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
@@ -990,7 +1001,7 @@ def check_ready_again(conn, cfg: dict[str, Any], row) -> dict[str, Any] | None:
 
     def as_read(now) -> bool:
         return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])
-    return report if _keep_verdict(conn, row["id"], folder, report, still=as_read, judged=judged) else None
+    return report if _keep_verdict(conn, row["id"], folder, report, still=as_read, judged=judged, cfg=cfg) else None
 
 
 def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None, source: str = checks.FACTS_FILE,
