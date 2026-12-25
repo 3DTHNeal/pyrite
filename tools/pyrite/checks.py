@@ -5760,16 +5760,20 @@ def _labelled(sentence: str, start: int, opening: int) -> bool:
 # #905: a date's day and month measure nothing, so "(confirmed 2026-11-06)" backs no 11 and no 6. A day with no year is one
 # unless what follows reads as things counted: "May 5 engineers joined" counts engineers.
 _NOT_COUNTED = r"(?![\w%]|[.,]\d)(?!\s+[a-z][\w'’-]*s\b)"
+_DAY_OF = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 IN_DATE = re.compile(
     rf"\b(?:19|20)\d\d-\d\d(?:-\d\d)?(?!\d)|\b\d{{1,2}}/(?:\d{{1,2}}/)?(?:19|20)\d\d\b"
-    rf"|\b{_MONTH}\s+{_DAY}(?:\s?[-–]\s?{_DAY})?(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})"
-    rf"|(?<![\w.,$€£]){_DAY}\s+(?:of\s+)?{_MONTH}(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})")
+    rf"|\b{_MONTH}\s+{_DAY_OF}(?:\s?[-–]\s?{_DAY_OF})?(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})"
+    rf"|(?<![\w.,$€£]){_DAY_OF}\s+(?:of\s+)?{_MONTH}(?:,?\s+(?:19|20)\d\d\b|{_NOT_COUNTED})")
 # A small number in words is the same number in digits: "seven months" backs "7 months".
 _ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _WORD_VALUES = {word: at for at, word in enumerate(
     (*_ONES, "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"), 1)
     } | {"dozen": 12, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
-IN_WORDS = re.compile(rf"\b(?:(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]({'|'.join(_ONES)})|({'|'.join(_WORD_VALUES)}))\b", re.I)
+# "One" counts nothing where it stands for a person or a thing: "no one", "one of the", "one-on-one".
+IN_WORDS = re.compile(
+    rf"(?<!\bno )(?<!\bany )(?<!\bevery )(?<!\beach )(?<!-)\b(?!one(?:\s+of\b|-on-|\s+(?:who|another)\b))"
+    rf"(?:(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]({'|'.join(_ONES)})|({'|'.join(_WORD_VALUES)}))\b", re.I)
 
 
 # A stretch of time as a timeline gives it, "Mar 2017 – Nov 2026": its months, where it names them, and its years.
@@ -5806,12 +5810,12 @@ def _source_dates(sources: str) -> tuple[frozenset[str], frozenset[tuple[str, in
         spans += [(int(m[2]), _month_number(m[1], 1) if m[1] else None, int(m[4]), _month_number(m[3], 1) if m[3] else None)
                   for m in TIMELINE.finditer(row)]
     lengths: set[tuple[str, int]] = set()
-    last = max((end for _start, _month, end, _to in spans), default=0)
     for start, month, end, to in spans:
-        lengths |= {("year", years + more) for years in (end - start, last - start) for more in (-1, 0, 1)}
         if month and to:
             months = (end - start) * 12 + to - month
-            lengths |= {("month", months), ("month", months + 1)}
+            lengths |= {("month", months), ("month", months + 1), ("year", months // 12), ("year", -(-(months + 1) // 12))}
+        else:
+            lengths |= {("year", end - start + more) for more in (-1, 0, 1)}
     return frozenset(dated), frozenset(lengths)
 
 

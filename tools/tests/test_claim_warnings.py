@@ -154,6 +154,10 @@ class OnlyInADate(unittest.TestCase):
         ("- Built test rigs (asked 2026-11-09)", "- Grew the rigs to 11.", "11"),
         # A timeline backs only as long as it is.
         ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-04)", "- Built controllers for 4 years.", "4 years"),
+        # Each by itself: a degree's years aren't work, and months that are named aren't rounded past a year.
+        ("- BS, Lakeshore, 2005 – 2009\n- Brightwater Motion, 2021 – 2026 (confirmed 2026-11-20)", "- 20 years of robotics.", "20 years"),
+        ("- Brightwater Motion, Dec 2017 – Jan 2026 (confirmed 2026-11-10)", "- 10 years at Brightwater.", "10 years"),
+        ("- Brightwater Motion, Nov 2025 – Jan 2026 (confirmed 2026-11-02)", "- Built controllers for 2 years.", "2 years"),
     )
     PASSES = (
         # In words, whole or in part of a bigger one.
@@ -174,6 +178,7 @@ class OnlyInADate(unittest.TestCase):
         ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-09)", "- Built controllers for 9 years."),
         ("- Brightwater Motion, Mar 2017 – Nov 2026 (confirmed 2026-11-09)", "- 9+ years of controllers."),
         ("- Brightwater Motion, Mar 2026 – Nov 2026 (confirmed 2026-11-08)", "- Built controllers for 8 months."),
+        ("- Brightwater Motion, Dec 2017 – Jan 2026 (confirmed 2026-11-08)", "- 8 years at Brightwater."),
         # A number that's a name's, a list's or a label's.
         ("- Shipped the belt line (confirmed 2026-11-06)", "11. Shipped the belt line."),
         ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped phase 6."),
@@ -195,6 +200,17 @@ class OnlyInADate(unittest.TestCase):
         for facts, line in self.PASSES:
             with self.subTest(facts=facts, line=line):
                 self.assertEqual(self.warned(line, facts), [])
+
+    def test_a_date_has_a_day_a_month_can_have(self):
+        for says, date in (("May 31 opening", True), ("May 9th opening", True), ("May 40 opening", False), ("40 May opening", False)):
+            with self.subTest(says):
+                self.assertEqual(checks.IN_DATE.search(says) is not None, date)
+
+    def test_one_as_a_pronoun_is_no_count(self):
+        for says, counts in (("No one filed a patent", False), ("Known as one of the engineers people ask", False),
+                             ("One-on-one coaching", False), ("The one who filed it", False), ("Filed one patent", True)):
+            with self.subTest(says):
+                self.assertEqual("1" in checks._worded(says), counts)
 
     def test_a_number_the_sources_never_give_is_still_the_blocks(self):
         facts = ("- Mentored junior engineers on the belt line (confirmed 2026-11-06)",)

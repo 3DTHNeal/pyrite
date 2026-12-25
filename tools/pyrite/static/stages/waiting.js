@@ -257,7 +257,7 @@ function waitingReply(ctx, job) {
     h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null;
   if (text) text.addEventListener("toggle", () => (text.open ? shut.delete(job.id) : shut.add(job.id)));
   return [h("p", { class: "waiting-says" }, h("strong", {}, looks ? `${capitalized(looks)}.` : "A possible reply."),
-    ` An automatic match on the sender and company, which changes nothing by itself.${more}`),
+    ` An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
   h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), text];
 }
 

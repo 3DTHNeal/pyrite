@@ -436,6 +436,8 @@ SHORTER_ADDRESS = (
     ("Tessellate Robotics <r@tessellate.example>", "An update on your application", LIST),
     ("Tessellate Robotics <r@tessellate.example>", "The position you applied for", LIST),
     ("Tessellate Robotics <r@tessellate.example>", "Your interview on Thursday", ""),
+    ("Tessellate Robotics <r@tessellate.example>", "Your Firmware Engineer II application", LIST),
+    ("Tessellate Robotics <r@tessellate.example>", "Your recent job application", LIST),
     ("Sam Lee <sam@tessellate.example>", "Tessellate Robotics | Video Interview Confirmation", ""),
     ("Sam Lee <sam@tessellate.example>", "Scheduling an introductory conversation at Tessellate Robotics", ""),
 )
@@ -444,6 +446,8 @@ NOT_FROM_A_SHORTER_ADDRESS = (
     ("Tessellate Robotics <news@tessellate.example>", "Tessellate Robotics news for November", LIST),
     ("Tessellate Robotics <news@tessellate.example>", "An interview with the founder of Tessellate Robotics", LIST),
     ("Tessellate Robotics <news@tessellate.example>", "Five applications of Tessellate Robotics arms", ""),
+    ("Tessellate Robotics <news@tessellate.example>", "Speed up your robotics applications", LIST),
+    ("Tessellate Robotics <news@tessellate.example>", "Get your AI application to production", LIST),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "New jobs at Tessellate Robotics", LIST),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Job alert: Firmware Engineer II at Tessellate Robotics", ""),
     ("Tessellate Robotics Careers <jobs@tessellate.example>", "Tessellate Robotics is hiring a Firmware Engineer II", ""),

@@ -114,7 +114,8 @@ HIRING_SUBJECT = re.compile(
 )
 # For mail from the first part of an employer's name, which may be someone else's address (#912): a subject about an
 # application you've made, and one that's enough only outside a mailing list.
-YOUR_APPLICATION = re.compile(r"\byour (?:[\w.,&'’-]+ ){0,4}(?:applications?|candidacy|interviews?)\b|\byou(?:'ve| have)? applied\b", re.I)
+YOUR_APPLICATION = re.compile(
+    r"\byour (?:(?:recent|job|online|employment|submitted|candidate) ){0,2}(?:application|candidacy|interview)\b|\byou(?:'ve| have)? applied\b", re.I)
 AN_APPLICATION = re.compile(
     r"\bapplication (?:to|for|with|at|status|update)\b|\binterview (?:with|at|for|invitation|request|confirmation)\b|\bnext steps?\b"
     r"|\bcandidacy\b|\b(?:phone|video|recruiter|introductory) (?:call|screen|interview|conversation)\b|\b(?:thanks|thank you) for (?:applying"
