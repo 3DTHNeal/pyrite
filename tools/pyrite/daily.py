@@ -285,7 +285,8 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes | None], file
     said += unread
     said += " If you made this change, say so. If you didn't, look it over before tailoring again."
     log_event(conn, job_id, claude_code.PROFILE_CHANGED,
-              f"{files_said} changed while Claude was writing this draft, so the run stopped and the draft went back as it was.")
+              f"{files_said} changed while Claude was writing this draft, so the run stopped "
+              + (f"and the draft isn't back as it was.{not_put_back(refused)}" if refused else "and the draft went back as it was."))
     conn.commit()
     facts = "profile/facts.md"
     added = confirm.added_lines(_text(profile.get(facts)), _text(now_there.get(facts))) if facts in changed else []
@@ -412,17 +413,19 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
         failure = err
-    keep.put_back()
+    refused = keep.put_back()
     if isinstance(failure, ProfileChanged):
         raise failure
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):
         say("putting the passing draft back")
         back = judge_put_back(conn, cfg, job_id, was)
         why = "added a title to check" if added else "failed it instead"
-        log_event(conn, job_id, "polished", polish_undone(why, "draft", back))
+        log_event(conn, job_id, "polished", polish_undone(why, "draft", back, refused))
     else:
         # A sent job's folder is a record of what went, which is the draft that passed, so nothing is rebuilt.
-        log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, so the draft that passed is back as it was.")
+        log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, "
+                  + (f"and the draft that passed isn't back as it was.{not_put_back(refused)}" if refused
+                     else "so the draft that passed is back as it was."))
     conn.commit()
     if failure is not None and (isinstance(failure, CantGoOn) or not isinstance(failure, ClaudeFailed)):
         raise failure

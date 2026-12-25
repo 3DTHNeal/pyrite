@@ -18,7 +18,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, util, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
@@ -93,7 +93,7 @@ def _died(row) -> bool:
     started: gone, or another process at its id, means dead, even moments after its last word, and still there means
     still going, even after a laptop slept through an hour of it. A worker that couldn't record when it started, as
     under an older Pyrite, is dead once gone, or once it's been silent too long, since its id may be another's by then."""
-    if _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60) and not row["pid_started"]:
+    if not row["pid_started"] and util.time_is_up(row["updated_at"], STALE_MINUTES.get(row["kind"], 60)):
         return True
     if not row["pid"]:
         return False  # Not started yet.
@@ -184,7 +184,7 @@ def _scheduled_sweep_running(conn) -> bool:
     pan in `tasks` went is that pan's, so once that pan has ended, stopped or died, its row counts for nothing, even if
     it was left open."""
     row = conn.execute("SELECT started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-    if not row or row["finished_at"] or _minutes_since(row["started_at"]) >= STALE_MINUTES[SWEEP]:
+    if not row or row["finished_at"] or util.time_is_up(row["started_at"], STALE_MINUTES[SWEEP]):
         return False
     pan = latest(conn).get(SWEEP)
     return not (pan and pan["state"] != "running"

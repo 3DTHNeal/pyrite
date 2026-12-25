@@ -21,7 +21,7 @@ from typing import Any
 
 from assay.text import matchable
 
-from . import checks, confirm, doctor, factsdoc, forms, profile, store, tomledit, workspace
+from . import checks, confirm, doctor, factsdoc, forms, profile, store, tomledit
 
 # Parts of a contact line: "Madison, WI · (555) 010-0142 · alex@example.com".
 CONTACT_SEP = re.compile(r"(\s+[·|•]\s+)")
@@ -271,7 +271,7 @@ def draft(step: str, edits, based_on, saved=None) -> dict[str, Any]:
         "count": max(count, 1) if changes else 0,
         "notes": result.notes,
         # A new workspace needs no code until it's set up, as confirm.require says.
-        "code": [] if workspace.setting_up() else
+        "code": [] if not confirm.asks() else
                 confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
         "preview": result.preview,
@@ -417,7 +417,7 @@ def import_review(resume: str, based_on, name: str = "") -> dict[str, Any]:
         "changes": changes,
         "count": len(changes),
         "notes": notes,
-        "code": [] if workspace.setting_up() else
+        "code": [] if not confirm.asks() else
                 confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
     }

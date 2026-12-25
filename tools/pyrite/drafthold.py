@@ -15,10 +15,10 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
-from . import launch
+from . import launch, util
 from .store import get_meta, now
 
 RUN, REWRITE, CHECK = "run", "rewrite", "check"
@@ -40,7 +40,7 @@ class Held(ValueError):
 def _going(note: dict[str, Any]) -> bool:
     pid, started = int(note["pid"]), note.get("pid_started")
     if not started:
-        return datetime.now(UTC) - datetime.fromisoformat(note["since"]) < UNSURE
+        return not util.time_is_up(note["since"], UNSURE.total_seconds() / 60)
     if (pid, started) not in _gone and launch.process_started(pid) != started:
         _gone.add((pid, started))
     return (pid, started) not in _gone

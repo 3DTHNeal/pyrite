@@ -49,6 +49,7 @@ from . import (
     doctor,
     drafthold,
     drafts,
+    errorlog,
     export,
     facts,
     factsuggest,
@@ -1513,9 +1514,9 @@ def _state_now() -> dict[str, Any]:
         for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
             try:
                 settles()
-            except Exception:
+            except Exception as err:
                 conn.rollback()
-                traceback.print_exc()
+                _kept(err)
         return build_state(conn, cfg)
 
 
@@ -1594,8 +1595,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
     # The titles your record holds, which confirming a line that gives another names beside it (#580).
     job["record_titles"] = list(profile.known_titles(cfg)) if job["confirmable"] else []
-    # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
-    job["confirm_needs_code"] = not workspace.setting_up()
+    # A new workspace being set up asks for no code (confirm.asks), so the panel says which it is.
+    job["confirm_needs_code"] = confirm.asks()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
     job["resume_blocks"] = refresh.resume_blocks(job)
@@ -2063,6 +2064,14 @@ def resolve_file(rel: str) -> Path | None:
     return None
 
 
+def _kept(err: BaseException) -> str:
+    """Keep what went wrong, in full in the window the dashboard runs in if it has one, and in the log, which holds nothing
+    private. Returns where to look, as a sentence."""
+    traceback.print_exc()
+    log = errorlog.note(err, "The dashboard")
+    return f"The details are in {log}." if log else "The details are in the window the dashboard is running in."
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Pyrite"
     sys_version = ""
@@ -2137,10 +2146,8 @@ class Handler(BaseHTTPRequestHandler):
             if "locked" in str(err) or "busy" in str(err):
                 self._json({"error": "The database is busy, probably with a sweep. Try again in a moment."}, 503)
             else:
-                # The details go to the window, as below: an error's text can quote the query that failed.
-                traceback.print_exc()
-                self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
-                                     "running in."}, 500)
+                # The details are kept, as below, and not answered: an error's text can quote the query that failed.
+                self._json({"error": f"The database couldn't do that. {_kept(err)}"}, 500)
         except store.Unusable as err:
             # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
             # `put_back` has it open where a copy is put back, when that's the way out (#797).
@@ -2150,10 +2157,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as err:
             if store.damaged(err):  # Its header was whole, so it opened.
                 return self._json({"error": store.damaged_said(err), "put_back": True}, 500)
-            # The details go to the window the dashboard runs in, not to whatever sent the request.
-            traceback.print_exc()
-            self._json({"error": "Something went wrong on the server, so that didn't work. The details are in the window "
-                                 "the dashboard is running in."}, 500)
+            # The details go to the log, not to whatever sent the request.
+            self._json({"error": f"Something went wrong on the server, so that didn't work. {_kept(err)}"}, 500)
 
     def _send(self, status: int, body: bytes, content_type: str, extra: dict[str, Any] | None = None) -> None:
         self.send_response(status)
@@ -2230,7 +2235,14 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 return self._json(guide.page(match.group(1)))
             if path == "/api/alive":
-                return self._json({"server": SERVER_ID})
+                # Which workspace this has open, for `pyrite open` to compare with its own (#823), and what's going there.
+                said: dict[str, Any] = {"server": SERVER_ID, "workspace": dashkey.mark(store.ROOT)}
+                if parse_qs(urlparse(self.path).query).get("going") == ["1"]:
+                    try:
+                        said["going"] = _going()
+                    except ValueError as err:
+                        said["going"] = str(err)
+                return self._json(said)
             if path == "/api/industries":
                 conn = connect()
                 try:
@@ -2559,9 +2571,17 @@ class Handler(BaseHTTPRequestHandler):
             restart()
 
 
+def _nothing_named() -> bool:
+    """Whether this dashboard opened with no workspace named, and none has been since, as by `pyrite init` in a terminal."""
+    try:
+        return store.NEEDS_SETUP and store.nothing_named()
+    except (OSError, SystemExit):
+        return False  # A .pyrite-home that can't be read may name one.
+
+
 def setup_info() -> dict[str, Any] | None:
     """What the page's Make your workspace form starts from, or None once a workspace is named."""
-    if not store.NEEDS_SETUP:
+    if not _nothing_named():
         return None
     return {"suggested": str(store.CODE_ROOT.parent / SETUP_FOLDER), "code_folder": str(store.CODE_ROOT),
             "git": shutil.which("git") is not None}
@@ -2572,6 +2592,9 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     nothing names a workspace, so a page can never make a second one or move Pyrite off the one in use. A relative
     folder is read from the code folder, as docs/setup.md writes them, such as ../my-job-search. With `use`, the
     folder is a workspace already, such as one copied from another computer, and is pointed at as it is (#306)."""
+    if store.NEEDS_SETUP and not _nothing_named():
+        raise ValueError("A workspace has been named since this page opened, so no other was made. Run `pyrite open`, or start "
+                         "Pyrite from its launcher, to open that one.")
     if not store.NEEDS_SETUP:
         raise ValueError("Pyrite already has a workspace, so setup can't make another. `pyrite init` in a terminal can.")
     folder_text, name = body.get("folder"), body.get("name")
@@ -2734,9 +2757,8 @@ def _auto_updates(httpd: Any, stop: threading.Event) -> None:
         try:
             if auto_update(httpd, cfg):
                 return
-        except Exception:
-            # The next look tries again, and the details go to the window the dashboard runs in.
-            traceback.print_exc()
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 # How often the dashboard checks Pyrite's health while it runs, and how long after it starts it first does (#511).
@@ -2753,8 +2775,8 @@ def _health_watch(stop: threading.Event) -> None:
             cfg = load_config()
             with closing(connect()) as conn:
                 health.watch(conn, cfg)
-        except Exception:
-            traceback.print_exc()  # The next look tries again.
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 def _settings_page() -> dict[str, Any]:
@@ -3360,8 +3382,8 @@ def recheck_ready(before: bytes | None) -> dict[str, Any] | None:
             if found and found.get("left"):
                 recheck.hand_over(conn, cfg)
             return found
-    except Exception:  # Anything here only leaves the drafts marked "Changed since checked", as before.
-        traceback.print_exc()
+    except Exception as err:  # Anything here only leaves the drafts marked "Changed since checked", as before.
+        _kept(err)
         return None
 
 

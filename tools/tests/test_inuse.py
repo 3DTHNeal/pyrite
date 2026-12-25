@@ -10,6 +10,7 @@ import unittest.mock as mock
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
@@ -117,6 +118,52 @@ class InUse(ClaudeRun):
                 self.refused(name)
                 self.conn.execute("DELETE FROM events")
                 self.conn.commit()
+
+    def test_autofill_is_waited_for_and_never_named_as_one_to_end(self):
+        # #915: it notes no process, and ending one would close a form that's being filled.
+        ahead = store.now()
+        self.started(workday.STARTED)
+        claude_code.note_process(self.conn, self.job, workday.STARTED)
+        late = datetime.fromisoformat(ahead) + timedelta(days=3)
+        self.assertEqual(inuse.silent(self.conn, late), [])
+        self.assertIn("Autofill is going", inuse.going(self.conn))
+
+    def test_a_start_dated_ahead_is_over_unless_its_process_is_there(self):
+        # #906: noted while the clock was wrong, each counted as going until that day came.
+        def at(minutes):
+            return (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        record = culture._record("Acme")
+        self.addCleanup(record.path.unlink, missing_ok=True)
+
+        def one_job(started):
+            self.conn.execute("INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, '')", (self.job, started, prep.STARTED))
+
+        def discover(started):
+            self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,))
+
+        def hold(started):
+            store.set_meta(self.conn, f"{drafthold.KEY}{self.job}", json.dumps({"by": drafthold.REWRITE, "pid": 1, "pid_started": None, "since": started}))
+            return drafthold.holder(self.conn, self.job)
+
+        def task(started):
+            self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, detail) VALUES ('tailor', ?, ?, '')", (started, started))
+
+        def research_run(started):
+            record.save({**record.identity, "state": "running", "started_at": started})
+        for begins, look in ((one_job, lambda: inuse.going(self.conn)), (discover, lambda: inuse.going(self.conn)),
+                             (hold, lambda: drafthold.holder(self.conn, self.job)), (task, lambda: inuse.going(self.conn)),
+                             (research_run, lambda: inuse.going(self.conn))):
+            for minutes, going in ((60 * 24 * 40, False), (6, False), (4, True), (-1, True)):
+                with self.subTest(begins.__name__, minutes=minutes):
+                    begins(at(minutes))
+                    self.assertEqual(bool(look()), going)
+                    for table in ("events", "runs", "tasks", "meta"):
+                        self.conn.execute(f"DELETE FROM {table}")
+                    record.path.unlink(missing_ok=True)
+        # Its process says otherwise, as of a run that goes on while the clock is put right.
+        one_job(at(60 * 24 * 40))
+        claude_code.note_process(self.conn, self.job, prep.STARTED)
+        self.assertIn("Interview prep is going", inuse.going(self.conn) or "")
 
     def test_research_is_named(self):
         for record, name in ((culture._record("Acme"), "Research on an employer"), (server.outlook._record("Robotics"), "An industry's outlook"),

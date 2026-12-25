@@ -674,6 +674,35 @@ class DraftAnswers(ClaudeRun):
         self.assertRegex(shown, r"I cut test time by 40%\.\n\nWorth a look: ")
         self.assertRegex(drafted, r"Why do you want to work at Acme\?.*\n\nWorth a look: ")
 
+    def test_the_command_shows_what_blocked_each_and_where_claude_gave_no_answer(self):
+        # #850: it promised what blocked each and said only that none passed, or that one wasn't drafted yet.
+        answers.save_questions(self.conn, self.job, f"{WHY}\n{TEAM}\nWhat would you build here?")
+        self.fake(*['<answer n="1">\nI ran Quillmesh.\n</answer>\nTwo left out.'] * answers.ATTEMPTS)
+        blocks = mock.patch.object(checks, "check_text", side_effect=lambda text, *a, **kw: (["Unapproved term: Quillmesh"], []))
+        with blocks:
+            self.assertFalse(self.run_answers())
+        self.assertIn("what blocked each is shown under it", answers.states(self.conn)[self.job]["detail"])
+        self.conn.commit()
+        out = io.StringIO()
+        with mock.patch.object(cli, "_open_db", side_effect=lambda: store.connect(Path(self.tmp.name) / "t.db")), contextlib.redirect_stdout(out):
+            cli.main(["answers", str(self.job)])
+        first, second, third = out.getvalue().split("## ")[1:]
+        self.assertIn("(no answer passed the assay)\n- Unapproved term: Quillmesh", first)
+        for said in (second, third):
+            self.assertIn("Claude gave no answer", said)
+            self.assertNotIn("Not drafted yet", said)
+        shown = answers.panel(store.get_job(self.conn, self.job), CFG)["questions"]
+        self.assertEqual([item["errors"] for item in shown[1:]], [[answers.NO_ANSWER]] * 2)
+        # Saved again, it's one to draft.
+        self.assertEqual([item["errors"] for item in answers.save_questions(self.conn, self.job, TEAM)], [[]])
+
+    def test_a_blocked_answer_keeps_what_blocked_it_when_the_next_try_gives_none(self):
+        answers.save_questions(self.conn, self.job, WHY)
+        self.fake('<answer n="1">\nI ran Quillmesh.\n</answer>', *["Nothing."] * (answers.ATTEMPTS - 1))
+        with mock.patch.object(checks, "check_text", side_effect=lambda text, *a, **kw: (["Unapproved term: Quillmesh"], [])):
+            self.assertFalse(self.run_answers())
+        self.assertIn("Unapproved term: Quillmesh", answers.load(self.folder)["questions"][0]["errors"])
+
     def test_the_fill_sheet_and_autofill_offer_a_passing_answer_for_the_same_question(self):
         self.fake(answered("I like robots.", "A team of 7."))
         self.assertTrue(self.run_answers())

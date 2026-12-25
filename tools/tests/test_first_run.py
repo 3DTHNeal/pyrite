@@ -675,6 +675,7 @@ class FirstRun(unittest.TestCase):
 
         with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
                 mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
+                mock.patch.object(store, "nothing_named", return_value=True), \
                 mock.patch.object(update, "moved", return_value=None), \
                 mock.patch.object(update, "check", side_effect=lambda *a, **k: asked.append(k) or {"available": True, "behind": 3, "why_not": "x"}):
             offered, said = self.browse(look)
@@ -710,7 +711,8 @@ class FirstRun(unittest.TestCase):
             return before, focused, other, page.inner_text("#setup-error")
 
         with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
-                mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True):
+                mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
+                mock.patch.object(store, "nothing_named", return_value=True):
             self.assertEqual(self.browse(look), (False, "setup-use", False, ""))
         self.assertEqual(sent[-1], {"folder": "/work/mine", "use": True})
 

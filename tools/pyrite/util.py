@@ -7,7 +7,7 @@ import stat
 import tempfile
 import time
 import unicodedata
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,16 @@ def version(value: Any) -> str:
     fingerprinted as it is; anything else as JSON with its keys in order, so the same content always matches."""
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# A start noted more than this many minutes ahead was noted while the clock was wrong. Less is two clocks a little apart.
+AHEAD_MINUTES = 5
+
+
+def time_is_up(started: str, minutes: float) -> bool:
+    """Whether a run that started then is over, for one that no process says is still there: longer ago than `minutes`, or so
+    far ahead that it would otherwise count as going until that day came (#906)."""
+    return not -AHEAD_MINUTES <= (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60 <= minutes
 
 
 def plural(count: int, one: str, many: str = "") -> str:

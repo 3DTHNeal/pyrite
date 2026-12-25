@@ -94,15 +94,14 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
     if store.get_meta(conn, CLOSING_META) == today.isoformat():
         return
     marks = ", ".join("?" * len(WORKING_ON))
-    rows = conn.execute(f"SELECT description, app_folder, location, closes_on, url FROM jobs WHERE status IN ({marks})"
+    rows = conn.execute(f"SELECT description, app_folder, location, closes_on, board_closes_on, url FROM jobs WHERE status IN ({marks})"
                         " AND posting_closed_at IS NULL", WORKING_ON).fetchall()
     soon = 0
     for row in rows:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        # A closing date set on the job's panel wins, as it does on the dashboard. A floor, "at least until", isn't when
+        # The day the dashboard shows, by a date you set or one its board has moved. A floor, "at least until", isn't when
         # the job closes, so it isn't counted (#460).
-        info = deadline.for_job(row["description"] or "", folder, today, row["closes_on"], row["location"] or "",
-                                deadline.your_places(cfg), row["url"] or "")
+        info = deadline.for_stored(dict(row), folder, today, deadline.your_places(cfg))
         days = info["days_to_deadline"]
         soon += days is not None and 0 <= days <= CLOSING_DAYS and bool(info["deadline_firm"])
     if not soon:

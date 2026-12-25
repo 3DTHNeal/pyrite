@@ -130,6 +130,14 @@ class ClosingSoon(Sent):
         notices.closing(self.conn, ON)
         self.assertIn("1 job closes within two days", self.said())
 
+    def test_a_day_the_board_has_moved_counts_as_the_dashboard_shows_it(self):
+        self.posting(1, board_closes_on=(date.today() + timedelta(days=10)).isoformat())
+        notices.closing(self.conn, ON)
+        self.assertEqual(self.sent, [])
+        self.posting(20, board_closes_on=(date.today() + timedelta(days=1)).isoformat())
+        notices.closing(self.conn, ON)
+        self.assertIn("1 job closes within two days", self.said())
+
     def test_a_closing_date_set_on_the_panel_wins_over_the_postings(self):
         self.posting(1, closes_on=(date.today() + timedelta(days=10)).isoformat())
         notices.closing(self.conn, ON)

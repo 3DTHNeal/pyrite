@@ -5,6 +5,7 @@ so only a page that's Pyrite's own counts as the dashboard, and only a process t
 stopped: closing any other program could lose someone's work.
 """
 import contextlib
+import json
 import os
 import re
 import signal
@@ -57,6 +58,19 @@ def answering(port: int, timeout: float = 3) -> bool:
             return TITLE in resp.read(65536)
     except (OSError, ValueError):
         return False
+
+
+def says(port: int, going: bool = False) -> dict[str, Any]:
+    """What the dashboard on this port says of itself to this user's key: its `workspace`, as dashkey.mark has it, and with
+    `going`, what's `going` there, or None. Nothing from one that doesn't say, such as one on older code."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # As answering() asks.
+    opener.addheaders = [("Cookie", f"{dashkey.COOKIE}={dashkey.get()}")]
+    try:
+        with opener.open(f"{url(port)}api/alive{'?going=1' if going else ''}", timeout=10) as resp:
+            found = json.loads(resp.read(65536))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def _output(command: list[str]) -> str:
@@ -236,11 +250,34 @@ def restart(port: int, home: Path | None = None) -> bool:
     return answering(port)
 
 
+def _stop_the_others(port: int) -> None:
+    """Stop the dashboard on this port, which has another workspace open. Raises SystemExit, with nothing stopped, while
+    something is going there, or when it isn't one that Pyrite may stop."""
+    there = f"The dashboard on port {port} has another workspace open"
+    pid = listener(port)
+    if pid is None or not is_dashboard(pid):
+        raise SystemExit(f"{there}, or is the demo, and wasn't started in a way Pyrite can stop. Stop it where it was started, "
+                         "then try again.")
+    found = says(port, going=True)
+    if "going" not in found or found["going"]:
+        why = str(found.get("going") or "Pyrite couldn't tell whether a run is going there").rstrip(".")
+        raise SystemExit(f"{there}, and it wasn't stopped: {why}. Try again once nothing is going there.")
+    print(f"{there}, so it's being started again on this one, {ROOT}.", flush=True)
+    _stop(pid, port)
+    if listener(port) == pid:
+        raise SystemExit(f"It didn't stop within {STOP_SECONDS} seconds. Try again, or restart the computer.")
+
+
 def open_dashboard(port: int, browse: Callable[[str], object] = webbrowser.open) -> None:
     """Open the dashboard on this port in the browser, starting it if nothing answers there. A dashboard that holds the
-    port but has stopped answering is replaced. Any other program on the port is left alone."""
+    port but has stopped answering is replaced, and so is one that has another workspace open, unless something is going
+    there. Any other program on the port is left alone."""
     address = url(port)
-    if not answering(port):
+    up = answering(port)
+    if up and says(port).get("workspace") not in (None, dashkey.mark(ROOT)):
+        _stop_the_others(port)
+        up = False
+    if not up:
         pid = listener(port)
         if pid is not None:
             if not is_dashboard(pid):

@@ -782,9 +782,13 @@ def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any
     return finish_job(conn, cfg, job_id, count_try=False)
 
 
-def polish_undone(why: str, what: str, back: dict[str, Any]) -> str:
+def polish_undone(why: str, what: str, back: dict[str, Any], refused: list[str]) -> str:
     """What the timeline says of a pass to clear warnings that wasn't kept, for `why`, with `back`, the verdict on the
-    draft or rewrite that passed before it, now it's been put back."""
+    draft or rewrite that passed before it, now it's been put back, all but the files put_back() `refused`."""
+    if refused:
+        blocked = "" if back["ok"] else f" What's there is blocked: {'; '.join(back['errors'])}"
+        return (f"A pass to clear the assay's warnings {why}, and the {what} that passed isn't back as it was."
+                f"{not_put_back(refused)}{blocked}")[:store.FINDINGS_KEPT]
     said = (f"so the {what} {store.PUT_BACK}." if back["ok"]
             else f"and the {what} that passed can't be made ready again yet: {'; '.join(back['errors'])}")
     return f"A pass to clear the assay's warnings {why}, {said}"[:store.FINDINGS_KEPT]
