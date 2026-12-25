@@ -43,6 +43,8 @@ LEAVE = "LEAVE TO THE CANDIDATE"
 LEAVES_IT = re.compile(r"\b(?:leav(?:e|es|ing)|left)(?: \w+){0,3} to the candidate\b")
 LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
                "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
+# What's shown under a question Claude handed nothing back for on any try, where what blocked an answer goes.
+NO_ANSWER = "Claude gave no answer to this question."
 LEGAL_LEFT = "This is a legal statement that only you can make, so Pyrite never drafts it. Answer it on the form yourself."
 # What a question asks when its answer is such a statement, or a protected detail (#863). A closed table, read from the
 # question alone: no fact on record and nothing Claude hands back gets one drafted. Each row needs words that ask it of
@@ -522,6 +524,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 answer = given.get(number, "")
                 if not answer:
                     feedback[number] = ["There was no block for this answer. Hand it back numbered as asked."]
+                    item["errors"] = item.get("errors") or [NO_ANSWER]  # Or what blocked the one it gave before.
                     continue
                 if _words(answer) == _words(LEAVE):
                     feedback.pop(number, None)

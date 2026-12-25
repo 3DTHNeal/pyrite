@@ -335,8 +335,10 @@ def cmd_answers(args, conn):
         if not items:
             sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
         for item, left in zip(items, answers.why_left(items), strict=True):
+            errors = item.get("errors") or []
             said = item["answer"] if item.get("ok") else f"(left for you to write) {left}" if left \
-                else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
+                else "(not drafted yet)" if not errors else f"({answers.NO_ANSWER})" if errors == [answers.NO_ANSWER] \
+                else "\n".join(["(no answer passed the assay)", *(f"- {words.plain(error)}" for error in errors)])
             print(f"## {item['question']}\n\n{said}\n")
             _worth_a_look(item)
         return
