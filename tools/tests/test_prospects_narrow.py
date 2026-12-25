@@ -245,3 +245,33 @@ class TitleRoom(Seeded):
         for title in ("Engineer", "Firmware Engineer"):  # Two words are two lines at most, whatever the fonts.
             self.assertEqual(self.columns(1366, title)["folds"], [], title)
         self.assertEqual(self.columns(1920)["folds"], [])
+
+
+class NothingUnderTheButtons(Seeded):
+    """Past its last fold the table scrolled sideways with Tailor and Pass over it, so Pay read "$1" until it was (#889)."""
+    # The words of each cell the first row's buttons lie over, and whether the list has to be scrolled sideways.
+    UNDER = """() => [...document.querySelectorAll("#radar tbody tr[data-id]")].flatMap((row) => {
+      const over = row.querySelector(".row-actions").getBoundingClientRect();
+      return [...row.querySelectorAll("td:not(.row-actions) *, td.pay, td.nowrap")].filter((el) => [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim()))
+        .filter((el) => [...el.getClientRects()].some((box) => box.right > over.left + 1 && box.left < over.right - 1 && box.bottom > over.top + 1 && box.top < over.bottom - 1))
+        .map((el) => el.textContent.trim());
+    })"""
+
+    def test_a_laptop_at_twice_its_size_shows_every_column(self):
+        def look(page):
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            found = {}
+            for width, height in ((683, 384), (660, 384), (820, 600), (1366, 768)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.evaluate("""() => { state.jobs.forEach((job, at) => { job.comp = "$140,000 - $175,000"; job.track = "Embedded, controls and simulation";
+                  job.company = "Brightwater Motion Technologies"; }); renderRadar(); }""")
+                sideways = page.evaluate("() => { const frame = document.querySelector('#radar').parentElement; return frame.scrollWidth > frame.clientWidth; }")
+                found[width] = [page.evaluate(self.UNDER), sideways, page.evaluate(PARTS)["pay"][4]]
+            # Wider again, it's the table it was.
+            return found, page.evaluate(COLUMNS)["folds"], page.evaluate(PARTS)["score"] is not None
+        found, _folds, table = self.browse(look, "#radar", width=1366, height=768)
+        for width, (under, sideways, pay) in found.items():
+            with self.subTest(width=width):
+                self.assertEqual((under, sideways), ([], False))
+                self.assertIn("175k", pay)
+        self.assertTrue(table)

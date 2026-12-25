@@ -117,7 +117,7 @@ const tailoringCanGoFirst = (job) => !job.priority && !firstInLine(job);
 // The line as the daily run would work through it if nothing new came: which run writes each job, and what it leaves.
 // runs: [{ jobs }], one for each run from the next, or a single { jobs, whole } without the day's limit. left: jobs the
 // run won't write by itself, with why. stuck: drafts it has stopped retrying. place: each job in line by id, as
-// { position, run }.
+// { position, run }. alike: the jobs whose row would read the same as another's.
 function tailoringLine(jobs, settings) {
   const stuck = new Set(jobs.filter((j) => j.queue_skip === "stuck").map((j) => j.id));
   // The run's own order, by each job's place in it, as the server sends it. Every place is one a run writes.
@@ -134,8 +134,14 @@ function tailoringLine(jobs, settings) {
   runs.forEach((run, index) => run.jobs.forEach((job) => place.set(job.id, { position: job.queue_place, run: run.whole ? null : index + 1 })));
   const left = jobs.filter((j) => !stuck.has(j.id) && !place.has(j.id)).sort(tailoringBefore)
     .map((job) => ({ job, why: tailoringLeftWhy(job) }));
-  return { runs, left, stuck, place, perDay };
+  const reads = (job) => JSON.stringify([job.company, job.title, tailoringWhere(job)]);
+  const times = new Map();
+  jobs.forEach((job) => times.set(reads(job), (times.get(reads(job)) || 0) + 1));
+  return { runs, left, stuck, place, perDay, alike: new Set(jobs.filter((job) => times.get(reads(job)) > 1).map((job) => job.id)) };
 }
+
+// The place a row gives.
+const tailoringWhere = (job) => (job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "");
 
 // A date the posting took applications at least until, now past: it's still up, but may close any day.
 const tailoringFloorPassed = (job) => job.days_to_deadline < 0 && job.deadline_firm === false;
@@ -204,12 +210,16 @@ function tailoringPills(job, risk) {
   return [...pills, ...historyPills(job)].filter(Boolean);
 }
 
+// Its row and its card are marked with the job, so focus stays with it when the line moves (#741).
+//
 // One job in the list: its place in line if it has one, what it is, why it's there, and Tailor this one first and Pass.
 // The first in line has nothing to go ahead of, so it has Pass alone. A blocked draft's buttons are on its card under
 // Failed the fact check, once (#661).
-function tailoringRow(job, { at = null, risk = null, why = null } = {}) {
-  const where = job.location_kind === "remote" ? "Remote" : job.location ? shortPlace(job.location) : "";
-  return h("li", { class: `tailoring-item${at ? "" : " loose"}` },
+// One whose words are another's too says when it was posted, which tells two openings apart (#884).
+function tailoringRow(job, { at = null, risk = null, why = null, alike = false } = {}) {
+  const posted = alike && (job.first_posted_at || job.posted_at);
+  const where = [tailoringWhere(job), posted ? `posted ${shortDate(posted)}` : ""].filter(Boolean).join(" · ");
+  return h("li", { class: `tailoring-item${at ? "" : " loose"}`, "data-job": String(job.id) },
     at ? h("span", { class: "tailoring-place", title: `${tailoringOrdinal(at.position)} in line` }, String(at.position)) : null,
     stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title)),
     h("div", { class: "tailoring-meta" }, tailoringPills(job, risk), where ? h("span", {}, where) : null,
@@ -243,7 +253,7 @@ function tailoringHeldGroup(line, risky, next) {
   if (!left.length) return null;
   return h("div", { class: "tailoring-run" },
     h("h4", {}, "Held back", h("span", { class: "muted" }, plural(left.length, "job"))),
-    h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, {
+    h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, { alike: line.alike.has(job.id),
       risk: risky.has(job.id) ? tailoringRiskPill(job, null, next, "it's written") : null, why: why || null }))),
     left.some(({ job }) => job.queue_skip === "dealbreaker")
       ? h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " sets what holds a job back.") : null);
@@ -255,7 +265,7 @@ function tailoringLineSection(line, settings, next, risky) {
   const hint = `The daily run's order: your picks, then postings you added, then any closing ${decide}, then strong fits before good, then by priority. Stretch fits and low scores go after all of those.${pace}`;
   const row = (job) => {
     const at = line.place.get(job.id);
-    return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null,
+    return tailoringRow(job, { at, alike: line.alike.has(job.id), risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null,
       why: tailoringLastWhy(job, settings) || null });
   };
   const groups = line.runs.map((run, index) => {
@@ -368,7 +378,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
       : `${plural(toConfirm, "line")} ${toConfirm === 1 ? "is" : "are"} blocked for ${blockedFor(toConfirmLines(detail))}. `,
     h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => BLOCKED_FIX.confirm.run(job)) },
       toConfirm > 1 ? "See the lines to confirm" : "See the line to confirm")) : null;
-  return h("article", { class: `panel tailoring-fix${yours ? " yours" : ""}` },
+  return h("article", { class: `panel tailoring-fix${yours ? " yours" : ""}`, "data-job": String(job.id) },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
     h("div", { class: "tailoring-meta" },
       tailoringRefreshing(job) ? null : pill(stuck ? "bad" : yours ? "warn" : "muted", tailorNext(job)),
@@ -408,6 +418,8 @@ function tailoringRefresh(job, detail) {
   const busy = tailoringRefreshing(job);
   const waits = rewriteWaits(job);
   const kind = busy ? rewriteOf(job) : REWRITES[(detail && detail.rewrite_fix) || "resume"];
+  // It leaves the letter as it is, so while that's blocked too, no new resume could pass (#734).
+  if (!busy && kind === REWRITES.resume && detail && detail.letter_blocks) return null;
   const button = stageAct(job, busy ? kind.running : kind.label, { action: kind.action }, {
     cls: "btn small", done: `Claude is rewriting the ${kind.noun} for ${job.company}. It replaces the draft only if it passes.`,
     ask: `${kind.question}${spendLead(kind.spend)}${editsLost(detail || job)}\n\n${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`,

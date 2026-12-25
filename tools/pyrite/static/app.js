@@ -330,8 +330,14 @@ let stateDrawn = 0;
 // A browser that hasn't been given Pyrite's key gets nothing from the server, so the page says, once and over
 // everything, how to get it: the launcher or `pyrite open` on this computer, or the link `pyrite key` prints. The demo,
 // which the server says it is, printed its own link when it started, and that's the one to open.
+//
+// Nothing of the search stays behind it, on the page or in the browser's storage (#825). Only what you typed and hadn't
+// saved is still there, in the notice, to copy.
 function showKeyNeeded(demo) {
   if ($("key-needed")) return;
+  const words = wordsUnsaved();
+  emptyPage();
+  if (words.length) drafts.set("key-needed", words);  // So closing the tab still asks.
   document.body.append(h("div", { id: "key-needed", class: "key-needed", role: "alertdialog", "aria-labelledby": "key-needed-title" },
     h("div", { class: "panel" },
       h("h2", { id: "key-needed-title" }, "This browser needs Pyrite's key"),
@@ -339,7 +345,50 @@ function showKeyNeeded(demo) {
         h("code", {}, "?key="), " in it. It carries the key, and this page then opens.") : null,
       h("p", {}, "Nothing can be shown or changed until it has it. On this computer, open Pyrite from its launcher or run ",
         h("code", {}, "pyrite open"), ". For a phone or another computer, run ", h("code", {}, "pyrite key"),
-        " on this computer and open the link it prints there, once."))));
+        " on this computer and open the link it prints there, once."),
+      words.length ? [h("p", {}, "What you typed here isn't saved. Copy it before you close or reload this page."),
+        words.map((text) => {
+          const box = h("textarea", { readonly: true, rows: "4", "aria-label": "What you typed, not saved" });
+          box.value = text;
+          return box;
+        })] : null)));
+}
+
+// The boxes you've typed in, for those that keep no draft, such as Profile's and Add a posting's.
+const typedIn = new WeakSet();
+document.addEventListener("input", (e) => typedIn.add(e.target), true);
+
+// Every text typed and not saved, wherever it is. Not a day, a time or a pick from a list, nor a search or a filter.
+function wordsUnsaved() {
+  const profile = profileTextOpen() || profilePending || profileTyping() || profileAnswersHeld();
+  const saved = (box) => (box.closest("#view-settings") && !dirtyParts.size) || (box.closest("#view-profile") && !profile);
+  const boxes = [...document.querySelectorAll("textarea, input:is(:not([type]), [type=text], [type=url])")]
+    .filter((box) => typedIn.has(box) && !box.dataset.draft && !box.closest("#view-radar, #palette") && !saved(box));
+  const kept = [...drafts.values()].flatMap((fields) => Object.entries(fields)).filter(([field]) => !/(?:kind|role|per)$/i.test(field));
+  return [...kept.map(([, text]) => text), ...boxes.map((box) => box.value)]
+    .filter((text) => text.trim() && !/^\d{4}-\d{2}-\d{2}(?:T[\d:]+)?$|^\d{2}:\d{2}$/.test(text));
+}
+
+// The page as the server sends it, before anything of the search is drawn.
+const EMPTY_PAGE = [...document.body.children].filter((el) => el.tagName !== "SCRIPT").map((el) => el.cloneNode(true));
+
+function emptyPage() {
+  dropKept();
+  state = null;
+  keptAt = null;
+  openJobId = null;
+  // What was asked for before this, and answered after it, isn't drawn.
+  stateDrawn = stateAsked += 1;
+  panelAsked += 1;
+  clearTimeout(sayTimer);
+  saying = [];
+  // The empty one first, since what listens for focus leaving looks for its own part of the page.
+  const drawn = [...document.body.children].filter((el) => el.tagName !== "SCRIPT");
+  document.body.prepend(...EMPTY_PAGE.map((el) => el.cloneNode(true)));
+  drawn.forEach((el) => el.remove());
+  // Its buttons do nothing, so a keyboard goes to the notice over them.
+  [...document.body.children].forEach((el) => { el.inert = true; });
+  document.title = APP_NAME;
 }
 
 async function api(path, body) {
@@ -439,6 +488,17 @@ function offTodo(gone) {
 // I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
 // sent again with the answer (#673, #694). Not answered, nothing is recorded.
 async function sendAction(id, body) {
+  const applied = body.action === "applied_without_draft" || (body.action === "status" && body.status === "applied");
+  try {
+    return await sendAsked(id, body);
+  } catch (err) {
+    // No answer, or half of one, leaves it unknown whether the server had recorded it by then (#734).
+    if (!applied || err.status || err.cancelled) throw err;
+    throw Object.assign(new Error("Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."), { unsure: true });
+  }
+}
+
+async function sendAsked(id, body) {
   const path = `/api/job/${id}/action`;
   // Where the edit began, worked out as it's sent: a save that waited for the one before it began from that one's text.
   if (typeof body.was === "function") body = { ...body, was: body.was() };
@@ -447,7 +507,7 @@ async function sendAction(id, body) {
   } catch (err) {
     if (!err.data || !err.data.which_sent) throw err;
     const keep = await askWhichSent(id, err.data.which_sent, err.data.kept_on);
-    if (!keep) throw new Error("Nothing was recorded.");
+    if (!keep) throw Object.assign(new Error("Nothing was recorded."), { cancelled: true });
     return api(path, { ...body, keep });
   }
 }
@@ -1234,12 +1294,12 @@ function freshnessPills(job, hints = true) {
   const pills = [];
   if (job.they_want && !job.applied_at) pills.push(pill("info", "Interested in you", `You logged that ${job.company} is interested in you. It raises priority, not the score.`));
   if ((job.scam_signs || []).length && !job.applied_at) pills.push(pill("bad", "Possible scam", `The posting itself: ${job.scam_signs.join("; ").toLowerCase()}. Real employers don't.`));
-  if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)} and never reposted`));
+  if (job.is_new && !job.applied_at) pills.push(pill("good", "New", `Posted ${daysAgo(job.age_days)}`));
   if (!job.applied_at) for (const name of job.promoted) pills.push(pill("info", name, "A city or industry you asked to rank higher. It raises priority, not the score."));
   if (job.reposts) pills.push(pill(job.reposts > 1 ? "bad" : "warn", `Reposted ${job.reposts}×`, "The same job came back under a new listing, or after being taken down"));
   if (job.redates) pills.push(pill("warn", `Re-dated ${job.redates}×`, "The board moved this listing's posted date forward"));
   if (job.ghost_risk) pills.push(pill("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof.`));
-  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
+  if (job.unconfirmed && !job.applied_at) pills.push(pill("warn", "Listing not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. It may be down."));
   if (job.may_be_repost && hints) pills.push(pill("muted", "May be a repost", "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. A hint only."));
   return [...pills, ...judgedPills(job, hints)];
 }
@@ -1929,23 +1989,30 @@ function passEmployerButton(job) {
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
 // under them. Instead it folds columns in under each title, Track first, then Signals, then Posted, until it fits. Track
 // folds as well when a title is squeezed to three lines. It measures rather than going by the window's width, since the fonts on hand and the postings decide what fits. Past
-// the last fold, as on a phone, the table scrolls sideways under the buttons.
+// the last fold, and always on a phone, each row is a block instead, with nothing beside it to scroll to (#633, #889).
 const RADAR_FOLDS = ["track-folded", "signals-folded", "posted-folded"];
 const RADAR_TITLE = 220;  // Pixels. Any narrower and a title of three lines, where it may be cut off, is worth folding Track for.
+const RADAR_BLOCKS = "blocks";
+const radarPhone = matchMedia("(max-width: 640px)");
 function fitRadar() {
   const table = $("radar");
   const frame = table.parentElement;
+  table.classList.toggle(RADAR_BLOCKS, radarPhone.matches);
+  if (radarPhone.matches) return void table.classList.remove(...RADAR_FOLDS);
   if (!frame.clientWidth) return;  // Hidden, so fitted once it's shown.
   table.classList.remove(...RADAR_FOLDS);
   // The table fits by squeezing the title first, the one column a posting is picked by. Only Track gives way to that:
   // the marks and the date under a title would make its row taller than the wrapping did.
   const titles = [...table.querySelectorAll("td:nth-child(5) .linkish")];
-  const room = titles.length ? titles[0].parentElement.clientWidth : 0;  // None on a phone, where a row is a block.
+  const room = titles.length ? titles[0].parentElement.clientWidth : 0;
   if (room > 0 && room < RADAR_TITLE && titles.some((title) => title.clientHeight > 50)) table.classList.add(RADAR_FOLDS[0]);
   for (const fold of RADAR_FOLDS) {
-    if (frame.scrollWidth <= frame.clientWidth) break;
+    if (frame.scrollWidth <= frame.clientWidth) return;
     table.classList.add(fold);
   }
+  if (frame.scrollWidth <= frame.clientWidth) return;
+  table.classList.remove(...RADAR_FOLDS);
+  table.classList.add(RADAR_BLOCKS);
 }
 
 // Compact where it can be read, and as the posting wrote it in the tooltip either way.
@@ -1984,8 +2051,9 @@ function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
   const query = searchText($("archive-search").value.trim());
-  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815).
-  const rows = all.filter((j) => (!outcome || (j.left_out ? "left_out" : j.status) === outcome)
+  // What your filters left out isn't something you passed on, so each is an outcome of its own (#815). One that came with
+  // encouragement is a rejection too, so it's under both.
+  const rows = all.filter((j) => (!outcome || (outcome === "encouraged" ? j.encouraged && j.status === "rejected" : (j.left_out ? "left_out" : j.status) === outcome))
     && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)} ${jobOutcome(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
@@ -3555,12 +3623,16 @@ function drawIfOwed() {
   if (drawOwed && !viewInHand()) render();
 }
 document.addEventListener("selectionchange", drawIfOwed);
-document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerdown", (event) => { pressing = event.button === 0; }, true);
 // Once its click has been, which comes right after.
-["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(() => {
+const letGo = () => {
   pressing = false;
   drawIfOwed();
-}), true));
+};
+["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(letGo), true));
+// The page never hears of a press let go over a menu or in another window (#908).
+window.addEventListener("contextmenu", letGo, true);
+window.addEventListener("blur", letGo);
 
 // `byItself` is for a refresh nobody pressed for, which waits for the view in your hands. The rest of the page is drawn.
 function render(byItself = false) {
@@ -3602,7 +3674,18 @@ function renderTitle() {
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
 // latest, which takes several seconds after a restart. Without storage the page waits for the server, as it always did.
+// It's kept under the workspace's name, since every workspace is served on one address (#825).
 const LAST_STATE = "pyrite.last-state";
+const lastState = () => `${LAST_STATE}.${document.documentElement.dataset.workspace}`;
+
+// Takes the copies out of the browser, but for the one named `but`. There's room for one, so another workspace's goes,
+// and so does one from before they had names.
+function dropKept(but = "") {
+  try {
+    Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at)).filter((name) => name.startsWith(LAST_STATE) && name !== but)
+      .forEach((name) => localStorage.removeItem(name));
+  } catch (err) { /* A browser that keeps nothing has none. */ }
+}
 
 // The jobs with each field's name written once and not again in every row, which is over half of what they take. A few
 // thousand fit in the 5 million characters a browser keeps for a page (#801). Rows are packed with those of the same fields.
@@ -3620,16 +3703,17 @@ function packJobs(jobs) {
 const unpackJobs = ({ shapes, rows }) => rows.map(([at, ...values]) => Object.fromEntries(shapes[at].map((key, i) => [key, values[i]])));
 
 function keepState() {
+  dropKept(lastState());
   try {
-    localStorage.setItem(LAST_STATE, JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
+    localStorage.setItem(lastState(), JSON.stringify({ at: new Date().toISOString(), state: { ...state, jobs: packJobs(state.jobs) } }));
   } catch (err) {
     // Full or turned off: the next load waits for the server instead, rather than draw an older copy (#818).
-    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+    dropKept();
   }
 }
 
 function keptState() {
-  const kept = JSON.parse(localStorage.getItem(LAST_STATE) || "null");
+  const kept = JSON.parse(localStorage.getItem(lastState()) || "null");
   // One an older Pyrite kept has its jobs as they came.
   if (kept && kept.state && kept.state.jobs && kept.state.jobs.rows) kept.state.jobs = unpackJobs(kept.state.jobs);
   return kept;
@@ -3646,7 +3730,7 @@ function showKept() {
     // A copy an older Pyrite kept may not draw. Then the page waits for the server, as with none.
     state = null;
     keptAt = null;
-    try { localStorage.removeItem(LAST_STATE); } catch (e) { /* Nothing more to do. */ }
+    dropKept();
   }
 }
 
@@ -4400,7 +4484,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
-    panelRefused("That didn't go through", err.message, job.id);
+    panelRefused(err.unsure ? "No answer" : "That didn't go through", err.message, job.id);
     return;
   }
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
@@ -4654,6 +4738,7 @@ function toastClear() {
 // `undo` never draws the panel itself: a second drawing a moment later shut a menu you'd opened by then.
 // `heard` is false for one that announce() says too, so a screen reader hears it once.
 function toast(text, undo, heard = true) {
+  if ($("key-needed")) return;  // It would name a job, and Undo could do nothing.
   const box = $("toast");
   box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
@@ -4712,7 +4797,7 @@ let saying = [];
 let sayTimer = null;
 
 function announce(text) {
-  if (!text) return;
+  if (!text || $("key-needed")) return;
   // Results that land together, such as a run's end and the panel drawn again, are said together, in order.
   saying.push(text);
   $("said").textContent = "";
@@ -5920,7 +6005,7 @@ function refreshButtons(job) {
   keepDraft(job.id, "rewriteAsk", askEl, "");
   const button = (which) => h("button", { class: "btn", type: "button", disabled: refreshing(job) || inDemo(), title: demoTitle(),
     onclick: () => startRefresh(job, which, askEl) }, refreshing(job) && rewriteOf(job) === REWRITES[which] ? REWRITES[which].running : REWRITES[which].label);
-  return [askEl, button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
+  return [askEl, job.letter_blocks ? null : button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
 }
 
 function refreshBlock(job) {
@@ -6954,8 +7039,10 @@ function paletteEntries() {
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   (state.companies || []).forEach((c) => entries.push({ kind: "Company", label: c.name, where: `Companies, ${plural(c.jobs, "job")}`, go: () => companyGo(c.key) }));
-  // Jobs most worth your time first, so a short search lands on the one you mean.
-  [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
+  // The furthest along first, then prospects and the closed ones, each by Priority, so a short search lands on the one
+  // you mean (#884).
+  const along = (job) => (job.status === "new" ? -1 : ACTIVE.includes(job.status) ? COLUMNS.findIndex((c) => c.statuses.includes(job.status)) : -2);
+  [...state.jobs].sort((a, b) => along(b) - along(a) || (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
     kind: "Job", label: `${job.company}: ${job.title}`, where: jobStatus(job), also: `${job.status} ${job.location || ""}`,
     job: job.id, go: () => openJob(job.id) }));
   return entries;
@@ -7751,7 +7838,7 @@ async function setUp(body) {
   }
   const said = done.used ? `Using your workspace at ${done.folder}.` : `Made your workspace at ${done.folder}.`;
   // The copy kept from the old workspace isn't this one's, so the new one's first load waits for its own.
-  try { localStorage.removeItem(LAST_STATE); } catch (err) { /* Then it shows until the new state comes. */ }
+  dropKept();
   if (!done.restarting) {
     $("setup-note").textContent = `${said} Restart the dashboard to open it.`;
     return;

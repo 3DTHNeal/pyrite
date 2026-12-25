@@ -122,14 +122,15 @@ class KeptCopy(support.Base):
                 for n in range(count)]
         state["jobs"] = many
         self.assertGreater(len(json.dumps(state)), ROOM)  # As it comes, it's too large to keep.
-        size, same = node(["LAST_STATE", "packJobs", "unpackJobs", "keepState", "keptState"], f"""(() => {{
+        size, same = node(["LAST_STATE", "lastState", "dropKept", "packJobs", "unpackJobs", "keepState", "keptState"], f"""(() => {{
+          globalThis.document = {{ documentElement: {{ dataset: {{ workspace: "ours" }} }} }};
           const held = {{}};
           globalThis.state = JSON.parse(require("fs").readFileSync({self.written(state)!r}, "utf8"));
-          globalThis.localStorage = {{ getItem: (key) => held[key] ?? null, removeItem(key) {{ delete held[key]; }},
+          globalThis.localStorage = {{ length: 0, getItem: (key) => held[key] ?? null, removeItem(key) {{ delete held[key]; }},
             setItem(key, text) {{ if (text.length > {ROOM}) throw new Error("QuotaExceededError"); held[key] = text; }} }};
           keepState();
           const back = keptState();
-          return [(held[LAST_STATE] || "").length, Boolean(back) && require("util").isDeepStrictEqual(back.state, state)];
+          return [(held[lastState()] || "").length, Boolean(back) && require("util").isDeepStrictEqual(back.state, state)];
         }})()""")
         self.assertTrue(same)
         self.assertTrue(0 < size < ROOM * 0.8, size)
@@ -140,7 +141,8 @@ class KeptCopy(support.Base):
         return str(path)
 
     def test_a_copy_an_older_pyrite_kept_still_reads(self):
-        self.assertEqual(node(["LAST_STATE", "packJobs", "unpackJobs", "keptState"], """(() => {
+        self.assertEqual(node(["LAST_STATE", "lastState", "packJobs", "unpackJobs", "keptState"], """(() => {
+          globalThis.document = { documentElement: { dataset: { workspace: "ours" } } };
           globalThis.localStorage = { getItem: () => JSON.stringify({ at: "2026-10-01", state: { jobs: [{ id: 1 }] } }) };
           return keptState().state.jobs;
         })()"""), [{"id": 1}])

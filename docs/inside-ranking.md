@@ -68,7 +68,7 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 | Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
 | `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, in your area, pay, rarity, outside your area, turned down before | Move the priority |
-| Possible ghost, not rechecked, may be a repost, asks the impossible | Marked only |
+| Possible ghost, listing not rechecked, may be a repost, asks the impossible | Marked only |
 | Dealbreakers | Held back from runs, never dropped |
 
 What drops a posting is either your own filter or the posting saying in its own words that it isn't an opening. Everything else is an inference from dates, other postings or a comparison, and inferences can be wrong, so they move or mark a posting and leave it on your list.
@@ -89,7 +89,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
 
-**Not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
+**Listing not rechecked** (the latest full board check didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
 
 ## Pay: reading it and comparing it
 
@@ -139,7 +139,7 @@ Everything above is plain code: the same posting and settings give the same answ
 
 It's also given Pyrite's markings, worded by the code rather than the board ([`daily.py`](../tools/pyrite/daily.py) `markings()`): the ghost mark, scam signs, pay, rarity, distance, skill ages, and the gaps named by recent applications that were turned down. Weighing a posting against those gaps is left to Claude because, as `outcomes.py` says, it "is a judgment of what it means": with a handful of rejections, the words they share most are boilerplate.
 
-The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, then postings you added, then deadlines within `decide_days` (a far job's only past others outside your area), then strong before good, then by priority, with stretch fits and anything under `tailor_min_score` after all of those (`written_last()`). The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
+The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, the latest ahead, then postings you added, then deadlines within `decide_days` (a far job's only past others outside your area), then strong before good, then by priority, with stretch fits and anything under `tailor_min_score` after all of those (`written_last()`). The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
 
 ## When scores are worked out again
 

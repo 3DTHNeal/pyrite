@@ -21,6 +21,8 @@ A match's text is read too, the newest 40 at each check with any others left for
 - **No mark**: its words don't settle it, so read it. That includes mail in a language other than English, a receipt that comes more than two days from when you applied, mail that only thanks you for applying, as most rejections do first, mail with a rejection's words that also asks you to talk, and mail from a shorter web address than the employer's name, such as `tessellate.example` for Tessellate Robotics. Another company may have that address, so it's listed only when it names the employer in full and its subject is about an application you made. Check the address it came from, and list it under `[inbox.domains]` if it's theirs.
 - **Receipts** from around the day you applied never reach the list: "we've received your application", "your application is under review", "we will respond only to those whose qualifications best match". Nor do password resets and sign-in codes, whenever they come. A receipt that promises an interview "if your experience matches" is still a receipt. Words of a rejection or a response win over a receipt's, so mail that's both is shown rather than left out.
 
+Whichever button you log it with, the reply, interview, offer or rejection is dated when that email was sent, not when you pressed, and never ahead of now. With no email waiting, or only one that says the opposite, it's dated now.
+
 The mark comes from plain rules on the subject and text, not from a model, so read the text before you log anything. It leaves the mark off when it can't tell, since a rejection left out or called a response is worse than a receipt you have to dismiss.
 
 Whoever sent an email wrote every word of it, so its text is treated as hostile:

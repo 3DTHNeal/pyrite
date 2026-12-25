@@ -18,7 +18,7 @@ Your workspace (the folder `PYRITE_HOME` points to) holds:
 
 Your pay now, filing status and housing, which **Moving for it** uses, are settings under `[relocation]` in your workspace's `search.toml`, and go nowhere.
 
-Your browser also keeps a copy of what the dashboard last showed, in its storage for the dashboard's address, so the next load can show it at once while Pyrite works out the latest. Clearing that site's data in the browser removes it.
+Your browser also keeps a copy of what the dashboard last showed, in its storage for the dashboard's address, so the next load can show it at once while Pyrite works out the latest. Clearing that site's data in the browser removes it. So does opening the dashboard once the browser no longer has the key.
 
 The dashboard listens on localhost only. Nothing on it is reachable from another machine unless you set that up yourself.
 

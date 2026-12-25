@@ -269,13 +269,19 @@ def _one(key: str, jobs: list[dict[str, Any]], word: dict[str, Any] | None, touc
     }
 
 
+def listed_as(name: str | None) -> str:
+    """What a job's company is listed under on Companies: its key, or a name of symbols alone, such as "...", as it's
+    written, since that has no key (#742). Nothing can be logged about one of those."""
+    return company_key(name) or " ".join((name or "").split())
+
+
 def view(conn, jobs: Iterable[dict[str, Any]], sources: Iterable[dict[str, Any]], by_hand: Iterable[Any]) -> list[dict[str, Any]]:
     """Every company with a job here, or that either of you is interested in, those you've applied to most first. Each
     says whether a board of its is watched, since without one nothing new shows, or the page you check by hand.
     `jobs` are the page's own, with what you've looked at in `seen`."""
     grouped: dict[str, list[dict[str, Any]]] = {}
     for job in jobs:
-        grouped.setdefault(company_key(job["company"]), []).append(job)
+        grouped.setdefault(listed_as(job["company"]), []).append(job)
     words, touched = said(conn), _touched(conn)
     watched = {company_key(row["company"]) for row in sources if row["company"] and not row["source_key"].startswith("inbox:")}
     pages = {company_key(entry["name"]): entry.get("url") for entry in by_hand if isinstance(entry, dict) and isinstance(entry.get("name"), str)}

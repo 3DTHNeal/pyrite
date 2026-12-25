@@ -234,6 +234,13 @@ class GroupOrder(Base):
         self.assertTrue(item["detail"].startswith("Apply by tomorrow"), item["detail"])
         self.assertNotIn("own", item)  # A group of them says the same of each (#636).
 
+    def test_a_blocked_draft_outside_your_area_says_so_as_its_card_does(self):
+        for source, place in (("far", "Remote - TX"), ("near", "Remote - US")):
+            self.add(source_id=source, company=source.title(), status="needs_fix", location=place, location_kind="remote")
+        found = {o["text"].split(":")[0]: o["detail"] for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Blocked"}
+        self.assertTrue(found["Far"].startswith("Outside your area: Remote - TX. "), found)
+        self.assertNotIn("Outside your area", found["Near"])
+
     def test_with_nothing_ready_setup_still_comes_first(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE status = 'ready'")
         self.assertEqual(self.kinds()[0], "Finish setup")

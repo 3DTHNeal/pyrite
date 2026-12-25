@@ -1934,18 +1934,20 @@ def mail_was_read_back(conn, to: date | None) -> None:
 
 
 def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7, keep: str | None = None,
-               on: date | None = None) -> None:
+               on: date | None = None, at: str | None = None) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
-    dated `on`, the day you say it happened (#770), or else today; for applied, or else the day Pyrite kept the copy in
-    sent/ when that copy is what's recorded (#721)."""
+    dated `on`, the day you say it happened (#770), or `at`, when the mail that says so was sent (#909), or else today; for
+    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
     # A copy that isn't the draft is asked about below, before anything is saved, so without `keep` it's the draft.
     kept = _kept_at(job) if status == "applied" and keep != KEEP_DRAFT else None
     ts, today = now(), local_day(now())
-    day = on or (kept.date() if kept else today)
-    if kept and day == kept.date():
+    day = local_day(at) if at else on or (kept.date() if kept else today)
+    if at:
+        ts = at
+    elif kept and day == kept.date():
         ts = kept.astimezone(UTC).isoformat(timespec="seconds")
     elif day != today:
         ts = noon(day)
@@ -1987,7 +1989,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     log_event(conn, job_id, status, note)
     if job["status"] not in ACTIVE and status in ACTIVE:
         _keep_gone(conn, job_id)
-    if day != today:
+    if at or day != today:
         conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (ts, job_id))
         if status == "applied":
             read_mail_back(conn, day)
@@ -2076,6 +2078,24 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
         # By the date its line ends with, since a mail check may read an older message after a newer one.
         messages.sort(key=lambda message: (bool(message["kind"]), reply_date(message["detail"])), reverse=True)
     return found
+
+
+def reply_sent(conn, job, rejected: bool) -> str | None:
+    """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the one shown first of those waiting
+    on the job, passing over any that reads as the other. None if there's none, or it gives no time. It's never ahead of
+    now, whatever the mail says, nor before what the job had reached, which it answers."""
+    other = "response" if rejected else "rejection"
+    mail = next((message for message in open_replies(conn).get(job["id"], []) if message["kind"] != other), None)
+    try:
+        sent = datetime.fromisoformat(reply_date(mail["detail"]).replace(" UTC", "+00:00")) if mail else None
+    except ValueError:
+        return None
+    if sent is None or sent.tzinfo is None:
+        return None
+    # A second after, since a reply with the application's own stamp is one whose day isn't known (interviews.reply_known).
+    reached = [datetime.fromisoformat(job[at]).astimezone() + timedelta(seconds=1)
+               for at in ("applied_at", "response_at", "interview_at", "offer_at") if job[at]]
+    return min(max([sent, *reached]), datetime.fromisoformat(now())).astimezone(UTC).isoformat(timespec="seconds")
 
 
 def reply_date(detail: str) -> str:

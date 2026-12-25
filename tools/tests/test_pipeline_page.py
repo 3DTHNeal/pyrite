@@ -184,6 +184,30 @@ class BlockedCards(Pipeline):
                 self.assertIn("Have Claude rewrite this cover letter", asked)
                 self.assertEqual(sent, "refresh_letter")
 
+    def test_refresh_resume_isnt_offered_while_the_letter_is_blocked_too(self):
+        """It leaves the letter as it is, so each of its tries would fail, here and in the job's panel (#734)."""
+        self.job("Both Labs", BLOCKED, LETTER + "\nI coached 7000 interns.\n")
+        self.job("Resume Labs", BLOCKED, LETTER)
+
+        def look(page, dialogs):
+            found = {}
+            for name in ("Both Labs", "Resume Labs"):
+                card = self.card(page, name)
+                found[name] = card.locator(".row button").all_inner_texts()
+                card.locator("button.tailoring-open").click()
+                page.wait_for_selector("#drawer .job-actions .btn.primary")
+                main = page.locator("#drawer .job-actions .btn.primary").inner_text()
+                page.evaluate("pickDrawerTab('documents')")
+                rewrites = page.locator("#drawer .rewrite-row button").evaluate_all("(all) => all.map((el) => el.textContent)")
+                found[name] = found[name], main, [label for label in rewrites if label.startswith("Refresh")]
+            return found
+        found = self.page(look)
+        cards, main, rewrites = found["Both Labs"]
+        self.assertEqual((cards[0], main, rewrites), ("Edit the draft", "Edit the draft", ["Refresh cover letter"]))
+        self.assertNotIn("Refresh resume", cards)
+        cards, main, rewrites = found["Resume Labs"]
+        self.assertEqual((cards[0], main, rewrites), ("Refresh resume", "Refresh resume", ["Refresh resume", "Refresh cover letter"]))
+
     def test_a_letter_being_rewritten_is_said_as_that(self):
         job = self.job("Letter Labs", RESUME, LETTER + "\nI coached 7000 interns.\n")
         store.log_event(self.conn, job, refresh.KINDS[refresh.LETTER_KIND].started, "")

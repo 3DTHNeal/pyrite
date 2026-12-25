@@ -365,7 +365,7 @@ class OnThePage(Base):
             "Quill Robotics": ("remote", []), "Halcyon": ("remote", []), "Fenwick": (scoring.ELSEWHERE, [scoring.ELSEWHERE_FLAG])})
 
     def test_a_board_that_couldnt_be_read_says_nothing_about_its_postings(self):
-        # One check made offline marks every board posting Not rechecked. A draft added by hand has no board to miss.
+        # One check made offline marks every board posting Listing not rechecked. A draft added by hand has no board to miss.
         today = date.today()
         read, swept = "2026-01-02T06:00:00+00:00", "2026-01-03T06:00:00+00:00"
         self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",

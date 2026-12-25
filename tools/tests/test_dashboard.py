@@ -341,8 +341,7 @@ class Inbox(Base):
         fresh = groups["New listing"]
         self.assertEqual([o["text"] for o in fresh["orders"]], ["Acme: First", "Acme: Second"])
         self.assertEqual(fresh["cause"], server.INBOX_CAUSES["New listing"])
-        # The group says "never reposted" once, so each line leaves it out. The full sentence is kept for a lone item.
-        self.assertTrue(all("never reposted" not in o["own"] and "never reposted" in o["detail"] for o in fresh["orders"]))
+        self.assertEqual([o["detail"] for o in fresh["orders"]], ["Posted yesterday. Score 80.", "Posted yesterday. Score 70."])
         self.assertEqual(len(groups["Send"]["orders"]), 1)
         # Every item is in exactly one group, in the list's own order of urgency.
         self.assertEqual([o for group in state["inbox"] for o in group["orders"]], sorted(state["orders"], key=lambda o: [
@@ -955,6 +954,36 @@ class TailoringLine(Base):
     def test_the_only_job_waiting_is_first_in_line_whatever_its_score(self):
         only = self.add(source_id="1", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 14, fit="strong")
         self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]], [only])
+
+    def in_line(self):
+        return [job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]]
+
+    def test_the_latest_pick_goes_first_and_undo_puts_the_one_before_it_back(self):
+        """Picks sorted among themselves by fit and priority, so Tailor this one first could put a job second (#741)."""
+        old = self.add(source_id="1", status="shortlisted", score=95, fit="strong", priority=1)  # One from before picks had an order.
+        strong = self.add(source_id="2", status="shortlisted", score=90, fit="strong")
+        good = self.add(source_id="3", status="shortlisted", score=60, fit="good")
+        stretch = self.add(source_id="4", status="new", score=50, fit="stretch")
+        server.apply_action(self.conn, strong, {"action": "tailor_next"}, CFG)
+        server.apply_action(self.conn, good, {"action": "tailor_next"}, CFG)
+        self.assertEqual(self.in_line(), [good, strong, old])
+        server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
+        self.assertEqual(self.in_line(), [stretch, good, strong, old])
+        # Asked for again, an earlier one goes first again.
+        server.apply_action(self.conn, strong, {"action": "tailor_next"}, CFG)
+        self.assertEqual(self.in_line(), [strong, stretch, good, old])
+        server.apply_action(self.conn, strong, {"action": "undo"}, CFG)
+        self.assertEqual(self.in_line(), [stretch, good, strong, old])
+
+    def test_jobs_picked_together_go_ahead_of_an_earlier_pick_in_their_own_order(self):
+        earlier = self.add(source_id="1", status="shortlisted", score=95, fit="strong", priority=1)
+        good = self.add(source_id="2", status="new", score=60, fit="good")
+        strong = self.add(source_id="3", status="new", score=90, fit="strong")
+        stretch = self.add(source_id="4", status="new", score=90, fit="stretch")
+        server.bulk_action(self.conn, {"action": "tailor", "ids": [strong, good, stretch]}, CFG)
+        self.assertEqual(self.in_line(), [strong, good, stretch, earlier])
+        server.bulk_action(self.conn, {"action": "undo", "ids": [strong, good, stretch]}, CFG)
+        self.assertEqual({store.get_job(self.conn, job)["priority"] for job in (good, strong, stretch)}, {0})
 
 
 class AddedByYou(Base):

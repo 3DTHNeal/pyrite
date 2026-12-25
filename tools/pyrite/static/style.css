@@ -304,6 +304,8 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .pill.warn { --tone: var(--warn); }
 .pill.bad { --tone: var(--bad); }
 .pill.info { --tone: var(--info); }
+/* A mark on the picked row stands on the page's surface, not the row's tint, which takes its words under 4.5 to 1 (#884). */
+.ready-pick.on .pill, .company-row[aria-current] .pill { background: color-mix(in srgb, var(--tone) 12%, var(--surface)); }
 .signals { display: flex; flex-wrap: wrap; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .radar-note { font-size: 12px; margin-bottom: 8px; }
@@ -397,32 +399,31 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.posted-folded td.pay { white-space: normal; }
 /* On a phone's width a row is a block (#633): the title, then company, place and pay, the marks, and last the Priority
    beside Tailor and Pass, so nothing is off to the side and Pass is never offered before the title. The Score, Track and
-   Posted are in the job's panel. */
-@media (max-width: 640px) {
-  #radar, #radar thead, #radar tbody { display: block; }
-  #radar tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; position: relative; padding: 10px 12px 10px 40px; border-bottom: 1px solid var(--line); }
-  #radar tr:last-child { border-bottom: 0; }
-  #radar thead tr { min-height: 34px; padding-top: 0; padding-bottom: 0; background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); border-bottom: 1px solid var(--line); }
-  #radar th, #radar td { display: block; padding: 0; border: 0; background: none; }
-  #radar thead th:not(.tick), #radar td:nth-child(3), #radar .col-track, #radar .col-posted, #radar .col-signals, #radar .fold-track, #radar .fold-posted { display: none; }
-  #radar .tick { position: absolute; left: 12px; top: 10px; }
-  #radar thead .tick { width: auto; top: 7px; }
-  #radar thead .tick label { display: flex; align-items: center; gap: 12px; }
-  #radar thead .tick span { display: inline; }
-  /* The title and the marks take a line each, so they're placed as if they were the row's own. */
-  #radar td:nth-child(5) { display: contents; }
-  #radar td:nth-child(5) .linkish { order: 1; flex: 0 0 100%; font-weight: 600; font-size: 14px; color: var(--ink); }
-  #radar td:nth-child(4), #radar td:nth-child(6), #radar td.pay { order: 2; max-width: 100%; color: var(--ink-2); }
-  #radar td:nth-child(4) .clamp { display: inline; }
-  #radar td:nth-child(4)::after, #radar td:nth-child(6):not(:has(~ .pay:empty))::after { content: "·"; margin: 0 5px; }
-  #radar td.pay { white-space: normal; }
-  #radar .fold-signals { order: 3; display: flex; flex: 0 0 100%; margin: 0; }
-  #radar td:nth-child(2) { order: 4; color: var(--ink-2); }
-  #radar td:nth-child(2)::before { content: "Priority "; font-family: var(--sans); }
-  #radar .row-actions { order: 4; position: static; margin-left: auto; box-shadow: none; background: none; }
-  #radar tbody tr[data-id]:hover .row-actions { background: none; }
-  #radar td.empty-state { flex: 1; }
-}
+   Posted are in the job's panel. So is it on any window too narrow for the table with every fold in, as a laptop's at 200%
+   zoom is, where the buttons lay over Pay (#889): fitRadar in app.js says when. */
+#radar.blocks, #radar.blocks thead, #radar.blocks tbody { display: block; }
+#radar.blocks tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; position: relative; padding: 10px 12px 10px 40px; border-bottom: 1px solid var(--line); }
+#radar.blocks tr:last-child { border-bottom: 0; }
+#radar.blocks thead tr { min-height: 34px; padding-top: 0; padding-bottom: 0; background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); border-bottom: 1px solid var(--line); }
+#radar.blocks th, #radar.blocks td { display: block; padding: 0; border: 0; background: none; }
+#radar.blocks thead th:not(.tick), #radar.blocks td:nth-child(3), #radar.blocks .col-track, #radar.blocks .col-posted, #radar.blocks .col-signals, #radar.blocks .fold-track, #radar.blocks .fold-posted { display: none; }
+#radar.blocks .tick { position: absolute; left: 12px; top: 10px; }
+#radar.blocks thead .tick { width: auto; top: 7px; }
+#radar.blocks thead .tick label { display: flex; align-items: center; gap: 12px; }
+#radar.blocks thead .tick span { display: inline; }
+/* The title and the marks take a line each, so they're placed as if they were the row's own. */
+#radar.blocks td:nth-child(5) { display: contents; }
+#radar.blocks td:nth-child(5) .linkish { order: 1; flex: 0 0 100%; font-weight: 600; font-size: 14px; color: var(--ink); }
+#radar.blocks td:nth-child(4), #radar.blocks td:nth-child(6), #radar.blocks td.pay { order: 2; max-width: 100%; color: var(--ink-2); }
+#radar.blocks td:nth-child(4) .clamp { display: inline; }
+#radar.blocks td:nth-child(4)::after, #radar.blocks td:nth-child(6):not(:has(~ .pay:empty))::after { content: "·"; margin: 0 5px; }
+#radar.blocks td.pay { white-space: normal; }
+#radar.blocks .fold-signals { order: 3; display: flex; flex: 0 0 100%; margin: 0; }
+#radar.blocks td:nth-child(2) { order: 4; color: var(--ink-2); }
+#radar.blocks td:nth-child(2)::before { content: "Priority "; font-family: var(--sans); }
+#radar.blocks .row-actions { order: 4; position: static; margin-left: auto; box-shadow: none; background: none; }
+#radar.blocks tbody tr[data-id]:hover .row-actions { background: none; }
+#radar.blocks td.empty-state { flex: 1; }
 /* On a phone each source is a block: how it's doing, whose it is and what it said, then its figures by name. */
 @media (max-width: 640px) {
   #sources, #sources tbody { display: block; }
@@ -1215,6 +1216,8 @@ a.term { color: inherit; text-decoration: underline dotted; text-underline-offse
 .key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .key-needed .panel { max-width: 34rem; }
 .key-needed .panel p + p { margin-top: 10px; }
+.key-needed { align-items: safe center; overflow-y: auto; }  /* What you'd typed can be longer than the window. */
+.key-needed textarea { width: 100%; margin-top: 8px; }
 /* A blocked line you can confirm as honest (#417): quoted as it would go into facts.md, so it's read before it's confirmed. */
 .confirm-list { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);

@@ -306,7 +306,8 @@ function renderCompany(c) {
     c.last ? `last contact ${shortDate(c.last)}` : ""].filter(Boolean).join(", ");
   fill(root, h("article", { class: "company-detail panel", "data-key": c.key },
     h("header", {}, h("h3", { tabindex: "-1" }, c.name), h("p", { class: "muted" }, `${said}.`)),
-    companyInterest(c),
+    // One of symbols alone has nothing kept about it (companies.listed_as).
+    /[\p{L}\p{N}]/u.test(c.name) ? companyInterest(c) : null,
     companyPart(c, "fresh", "What's new", parts.fresh, (job) => [job.seen ? null : pill("good", "Not looked at"), job.fit ? fitPill(job) : null, deadlinePill(job),
       shortPlace(job.location), job.age_days === null || job.age_days === undefined ? "" : `posted ${daysAgo(job.age_days)}`], "Nothing open that you haven't acted on."),
     companyWatched(c),

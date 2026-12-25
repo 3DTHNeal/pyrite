@@ -202,6 +202,7 @@ SECTIONS_MARK = "<!-- profile sections -->"
 STAGES_MARK = "<!-- stage pages -->"
 STAGE_STYLES_MARK = "<!-- stage styles -->"
 VIEWS_MARK = "<!-- views -->"
+WORKSPACE_MARK = 'data-workspace=""'
 
 
 def _tags(folder: str, suffix: str, tag: str) -> str:
@@ -211,8 +212,12 @@ def _tags(folder: str, suffix: str, tag: str) -> str:
 def page() -> bytes:
     """index.html with a script tag for every file in static/profile/, static/stages/ and static/views/, and a link for
     every stage's stylesheet, each in place of its mark. No section's, stage's or view's file uses another's as it loads,
-    so their order doesn't matter, and adding one adds no line to a list here."""
-    text = STATIC_READ["/"].decode("utf-8")
+    so their order doesn't matter, and adding one adds no line to a list here.
+
+    It also names the workspace, for the copy of the state the browser keeps, so one workspace's is never drawn for
+    another (#825). The page is served to a browser without the key, so the name says nothing of where the workspace is."""
+    named = hashlib.sha256(f"{dashkey.get()}\n{ROOT.resolve()}".encode()).hexdigest()[:16]
+    text = STATIC_READ["/"].decode("utf-8").replace(WORKSPACE_MARK, f'data-workspace="{named}"', 1)
     script = '<script src="{}"></script>'
     for mark, folder in ((SECTIONS_MARK, "profile"), (STAGES_MARK, "stages"), (VIEWS_MARK, "views")):
         text = text.replace(mark, _tags(folder, ".js", script), 1)
@@ -488,6 +493,11 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
     return job["blocked_step"]
 
 
+def _outside(job: dict[str, Any]) -> str:
+    """To do's words for a draft whose posting is outside your area, with the place, or nothing."""
+    return f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+
+
 def _joined(*parts: str) -> str:
     return " ".join(part for part in parts if part)
 
@@ -680,9 +690,10 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
             closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            # As its card says, and as a draft to send does (#908).
             orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
-                           "detail": joined(closes, _blocked_words(job, fix_limit))})
+                           "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -695,7 +706,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
-        outside = f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+        outside = _outside(job)
         if job["changed_since_check"]:
             first = joined(outside, first)
             # Not ready to send: the pass no longer covers what's on file.
@@ -761,8 +772,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
         orders.append({"rank": TODO_LATER, "kind": "New listing", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
-                       "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
-                       "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
+                       "detail": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job))})
     going = {job["id"] for job in ready}  # Its one item is above, or it's being rewritten now.
     for job in jobs:
         if job["rework"] and job["id"] not in going:
@@ -818,7 +828,7 @@ INBOX_CAUSES = {
                      "posting does, or use Reopen."),
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
-    "New listing": "Posted in the last few days and never reposted, best first.",
+    "New listing": "Posted in the last few days, best first.",
     "Runs back on": "A pause you set in Settings has run out.",
     "Judge": "Postings no Claude run has judged yet.",
     "Your call": "Postings Claude can't judge, so runs leave them to you. Read each, then use Tailor a resume next, or pass.",
@@ -1355,7 +1365,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
     for job in jobs:
         # The company it's listed under on Companies, and whether that has lately shown it's interested.
-        job["company_key"] = outcomes.company_key(job["company"])
+        job["company_key"] = companies.listed_as(job["company"])
         job["they_want"] = job["company_key"] in context.keen
     return {
         "jobs": jobs,
@@ -1600,6 +1610,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
     job["resume_blocks"] = refresh.resume_blocks(job)
+    # Nor can one blocked for its letter by a new resume, which isn't offered until that's fixed (#734).
+    job["letter_blocks"] = job["status"] == "needs_fix" and bool(drafts.letter_errors(job["check_result"]))
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
@@ -1666,10 +1678,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     return job
 
 
-def _reopen_target(job, cfg: dict[str, Any]) -> str:
+def _reopen_target(conn, job, cfg: dict[str, Any]) -> str:
     """Where a reopened job goes back to. Ready only if the assay's last verdict was a pass and nothing has changed since:
-    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer."""
-    if job["status"] == offers.ACCEPTED:
+    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer, and
+    so does one that was still an offer when it closed, declined or withdrawn (#908)."""
+    if job["status"] == offers.ACCEPTED or next((kind for kind in tracking.decisions(conn, job["id"]) if kind in ACTIVE), "") == "offer":
         return "offer"
     if job["applied_at"]:
         return "applied"
@@ -1684,9 +1697,19 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
-def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _next_pick(conn, job_id: int = 0) -> int:
+    """The priority a job gets when you pick it: over every earlier pick's, so the latest goes first (#741). Those from
+    before picks had an order are all 1. Zero is no pick. One that's first already keeps its number, so a second press
+    changes nothing and leaves the first its Undo."""
+    most = int(conn.execute("SELECT COALESCE(MAX(priority), 0) FROM jobs").fetchone()[0])
+    first = [row[0] for row in conn.execute("SELECT id FROM jobs WHERE priority = ?", (most,))] if most else []
+    return most if first == [job_id] else most + 1
+
+
+def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any]:
     """Do what a button asks, and answer what the page needs to know of it: for an edit to a draft, its documents'
-    digests as the save left them, so what's typed after it goes over that and nothing written since."""
+    digests as the save left them, so what's typed after it goes over that and nothing written since. `pick` is the
+    priority of jobs picked together, which are in their own order among themselves."""
     action = body.get("action")
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
@@ -1694,7 +1717,7 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         _record_sent(conn, job_id, body, cfg)
     elif action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
-        _apply_action(conn, job_id, body, cfg)
+        _apply_action(conn, job_id, body, cfg, pick)
         tracking.keep_undo(conn, job_id, before)
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
@@ -1756,7 +1779,7 @@ def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> 
                                 "recorded. Look the draft over, then press I applied again.")
 
 
-def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] | None:
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any] | None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -1784,12 +1807,14 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
+        sent = store.reply_sent(conn, job, kind == "rejected")
         if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
             # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
             if store.open_replies(conn).get(job_id):
                 log_event(conn, job_id, "responded", note)
+                conn.execute("UPDATE events SET ts = COALESCE(?, ts) WHERE id = last_insert_rowid()", (sent,))
         elif job["status"] != HEARD_BACK[kind]:
-            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up, at=sent)
         if encouraged:
             # Tied to the rejection, whichever tab logged it, so Undo takes both.
             said_no = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'rejected'", (job_id,)).fetchone()[0]
@@ -1872,7 +1897,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
-        conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (job_id,))
+        conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
         if job["status"] in ("new", "passed", "closed"):
@@ -1912,7 +1937,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
-        set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
+        set_status(conn, job_id, _reopen_target(conn, job, cfg), store.REOPENED, follow_up)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":
@@ -2016,6 +2041,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
         raise ValueError(f"That's more than {tracking.MOST_AT_ONCE} at once. Narrow the list with its filters first.")
     note = _text(body, "note", "The note", MAX_NOTE)
     done, skipped = [], []
+    pick = _next_pick(conn) if action == "tailor" else None
     for job_id in dict.fromkeys(ids):
         try:
             job = store.get_job(conn, job_id)
@@ -2030,7 +2056,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
             if action == "pass":
                 apply_action(conn, job_id, {"action": "status", "status": "passed", "note": note}, cfg)
             elif action == "tailor":
-                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg)
+                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg, pick)
             else:
                 tracking.undo(conn, job_id)
         except ValueError as err:

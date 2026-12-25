@@ -263,6 +263,14 @@ class WhatsThere(Companies):
                 self.assertNotEqual(outcomes.company_key(one), outcomes.company_key(other))
         self.assertEqual(outcomes.company_key(" ., "), "")
 
+    def test_a_name_of_symbols_alone_is_a_company_too(self):
+        """It has no key to match on, so its jobs were under no company, not even All (#742)."""
+        dots, dashes = self.sent("...", "1"), self.add(company="- -", source_id="2")
+        found = self.view()
+        self.assertEqual({name: (c["jobs"], c["sent"]) for name, c in found.items()}, {"...": (1, 1), "- -": (1, 0)})
+        self.assertEqual([self.job(dots)["company_key"], self.job(dashes)["company_key"]], [found["..."]["key"], found["- -"]["key"]])
+        self.assertEqual((self.job(dots)["they_want"], self.job(dots)["over_limit"]), (False, False))
+
     def test_every_way_its_postings_write_a_name_is_kept_for_the_search(self):
         for n, name in enumerate(("Nimbus", "Nimbus", "Nimbus, Inc.")):
             self.add(company=name, source_id=str(n))
@@ -611,6 +619,35 @@ class OnThePage(Browser):
         rows = self.page(look)
         self.assertEqual(len(rows), 1)
         self.assertIn("Orbital", rows[0])
+
+    def test_closed_filters_by_an_encouraging_rejection(self):
+        """Its search found them, and its filter didn't have them (#742). One is still among the rejected."""
+        encouraging, _plain = (self.add(company=company, source_id=company, status="rejected", applied_at=store.now(), closed_out_at=store.now())
+                               for company in ("Pemberton Rail", "Alder Robotics"))
+        companies.act(self.conn, {"action": "sign", "company": "Pemberton Rail", "kind": "encouraged", "job": encouraging})
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#archive'")
+            found = {}
+            for label in ("Rejected", "Rejected, but encouraged", "Withdrew"):
+                page.select_option("#archive-outcome", label=label, timeout=2000)
+                found[label] = sorted(page.locator("#archive tbody tr[data-id] td:nth-child(2)").all_inner_texts())
+            return found
+        self.assertEqual(self.page(look), {"Rejected": ["Abc", "Abc", "Abc", "Alder Robotics", "Pemberton Rail"],
+                                           "Rejected, but encouraged": ["Pemberton Rail"], "Withdrew": []})
+
+    def test_a_company_of_symbols_opens_and_offers_nothing_it_cant_keep(self):
+        self.add(company="...", source_id="dots", status="applied", applied_at=store.now())
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.click("#company-lens button[data-lens=all]")
+            page.click("#company-list .company-row:has-text('...')")
+            page.wait_for_selector("#company-page h3:text-is('...')")
+            return page.locator("#company-page .company-job").count(), page.locator("#company-page .company-interest").count()
+        self.assertEqual(self.page(look), (1, 0))
 
     def test_the_stage_pages_offer_it_too(self):
         sent = self.add(company="Orbital", source_id="o", status="applied", applied_at=local_noon(date.today() - timedelta(days=2)))

@@ -43,7 +43,7 @@ Nearly every move goes through `store.set_status()`; the exception is a board ch
 | A board check | `closed` for any job not yet sent whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
-The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
+The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). One logged over a waiting email takes the email's own time (`store.reply_sent()`, #909). [How reply detection works](inside-mail.md) has the matching.
 
 ### Moving back
 
@@ -51,7 +51,7 @@ Three things move a job backwards, each narrower than the last:
 
 - **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. A round added right after **Interview** goes with it, and the message with Undo names both, unless you've changed the round since or added another (`add_round()`, `undo_takes_round()`, #867). Undo of **I applied** leaves `sent/` as it was before the press. It commits first and deletes the copies after (#701), since until then they may be the only copy of what you sent; one a stop leaves behind has nothing on record, as [below](#when-sent-and-the-database-disagree). It's refused once the job has rounds or people.
 - **Back a stage** (`back_a_stage()`) works only from Replied, Interviewing or Offer, and goes to the stage the timeline says came before.
-- **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, an accepted offer to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
+- **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, one that was an offer when it closed, taken or not, to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
 
 Going back to an earlier open stage clears the stamps it undoes (`store.undone_milestones()`): if Interviewing was a misclick, there was no interview to count. Reopening a closed job keeps what it reached, since that did happen.
 

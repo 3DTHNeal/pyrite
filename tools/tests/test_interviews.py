@@ -155,6 +155,39 @@ class TakenOffAndPutBack(Interviewing):
         self.assertEqual(self.as_it_is()[1], ("Call Dana", SOON), "a step you wrote since stays")
         self.assertEqual(self.as_it_is()[0], before[0])
 
+    def step(self):
+        row = store.get_job(self.conn, self.job)
+        return row["next_action"], row["next_action_date"]
+
+    def test_the_follow_up_reminder_a_round_stood_in_for_is_back_without_it(self):
+        """A round booked on a job still waiting to hear took the reminder's place, and left none when it went (#908)."""
+        store.set_status(self.conn, self.job, "applied")
+        reminder = self.step()
+        self.assertEqual(reminder[0], "Follow up")
+        first, second = self.round(), self.round(at=f"{LATER}T09:00")
+        self.act(action="delete_round", id=first)
+        self.assertEqual(self.step()[1], LATER)
+        self.act(action="delete_round", id=second)
+        self.assertEqual(self.step(), reminder)
+        self.act(action="undo_round", id=second)
+        self.assertEqual(self.step()[1], LATER)
+        self.act(action="delete_round", id=second)
+        self.assertEqual(self.step(), reminder)
+
+    def test_no_reminder_comes_back_that_wasnt_there(self):
+        store.set_status(self.conn, self.job, "applied")
+        self.act(action="delete_round", id=self.round())
+        self.assertEqual(self.step()[0], "Follow up")
+        self.act(action="next_action", text="", date="")
+        self.act(action="delete_round", id=self.round())
+        self.assertEqual(self.step(), ("", None), "cleared by you before the round")
+        # Once they've answered, there's nothing to follow up: To do asks for a day instead.
+        store.set_status(self.conn, self.job, "applied")
+        rid = self.round()
+        store.set_status(self.conn, self.job, "interviewing")
+        self.act(action="delete_round", id=rid)
+        self.assertEqual(self.step(), ("", None))
+
     def test_a_round_added_since_keeps_its_own_number(self):
         rid = self.round(notes="Mine.")
         self.act(action="delete_round", id=rid)
