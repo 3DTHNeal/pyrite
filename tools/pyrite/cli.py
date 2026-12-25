@@ -724,6 +724,21 @@ def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     return True
 
 
+@contextmanager
+def _tells(run: str) -> Iterator[None]:
+    """A scheduled run whose database can't be opened has nowhere to say so but a notification: nobody reads a timer's
+    output, and `cli.main` prints it there."""
+    try:
+        yield
+    except sqlite3.DatabaseError as err:
+        if (isinstance(err, store.Unusable) or store.damaged(err)) and not _on_terminal():
+            from . import health
+
+            health.cant_open(run)
+        raise
+
+
+@_tells("board check")
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
     if not _held(args, pan=True):
@@ -742,8 +757,9 @@ def cmd_run(args):
         with closing(_open_db()) as conn:
             print(spend.daily_said(conn, load_config()))
         return
-    if not _held(args, limits=True):
-        _run_task("claude", wait=True, scheduled=True)
+    with _tells("daily run"):
+        if not _held(args, limits=True):
+            _run_task("claude", wait=True, scheduled=True)
 
 
 def cmd_generic(args):

@@ -457,6 +457,20 @@ def alerts_on(cfg: dict[str, Any]) -> bool:
     return not store.IS_EXAMPLE and (cfg.get("dashboard") or {}).get(SWITCH) is not False
 
 
+def cant_open(run: str) -> None:
+    """Tell of a scheduled run that couldn't use the database, which can keep neither the failure nor that it was told, so
+    each one tells (#797). Never raises."""
+    try:
+        cfg = store.read_config(store.ROOT / "profile" / "search.toml")
+    except (OSError, store.ConfigError):
+        cfg = {}
+    try:
+        if alerts_on(cfg):
+            notify.send("Pyrite needs a look", f"The {run} couldn't use Pyrite's database. {OPEN}")
+    except Exception:
+        pass
+
+
 def _mark(conn, checks: list[dict[str, Any]], ts: str) -> None:
     for check in checks:
         conn.execute("UPDATE health_incidents SET notified_at = ? WHERE check_id = ? AND resolved_at IS NULL", (ts, check["id"]))

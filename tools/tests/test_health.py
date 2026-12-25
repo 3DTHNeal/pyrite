@@ -765,6 +765,17 @@ class ScheduledCommands(Health):
         found = tasks.latest(self.conn)[tasks.SWEEP]
         self.assertEqual((found["state"], found["detail"]), ("failed", "A rescore is already going."))
 
+    def test_a_scheduled_run_that_cant_open_the_database_tells_you(self):
+        for command, name in (("sweep", "board check"), ("run", "daily run")):
+            with self.subTest(command):
+                self.sent.clear()
+                self.assertIn("damaged", self.run_it(command, opens=store.Unusable("The database is damaged.")))
+                self.assertEqual(self.sent, [("Pyrite needs a look", f"The {name} couldn't use Pyrite's database. Open Pyrite to see why.")])
+        self.sent.clear()
+        with mock.patch.object(store, "read_config", return_value={"dashboard": {health.SWITCH: False}}):
+            self.run_it("sweep", opens=store.Unusable("The database is damaged."))
+        self.assertEqual(self.sent, [])
+
 
 class WhereTheFixIs(unittest.TestCase):
     """A finding that names where its fix is names a place the dashboard has: backups are under Profile › Workspace,

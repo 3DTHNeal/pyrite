@@ -851,8 +851,9 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     waits = 0  # Drafts after what halted the batch.
     errors: list[str] = []
     halted: CantGoOn | None = None
+    stopped: ProfileChanged | UnreadableFile | None = None  # What drafts are judged by changed, or can't be read.
     for index, job in enumerate(drafts, start=1):
-        if halted:
+        if halted or stopped:
             waits += 1
             continue
         if not budget.allows():
@@ -866,8 +867,13 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         report(doing)
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
-        except ProfileChanged:
-            raise
+        except (ProfileChanged, UnreadableFile) as err:
+            stopped = err
+            if get_job(conn, job["id"])["status"] == "ready":  # Else changed after it passed, while its warnings were cleared.
+                ready.append(name)
+            else:
+                waits += 1
+            continue
         except OutOfTime:
             left += 1
             continue
@@ -911,6 +917,10 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     said = ((f"{lost['line']} {lost['next']} " if lost else "") + stop + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
             + (": " + ", ".join(parts) if parts else "") + "." + (f" {errors_said}" if errors_said else "") + skipped
             + f" {spend.run_said(conn, began, ('tailor',))}")
+    if stopped:
+        # Still the change's own error, which the dashboard offers a way past, with what was done before it.
+        stopped.args = (f"{stopped} {said}",)
+        raise stopped
     if failing_all:
         # Claude failed on every draft it was asked for, or no more could work, so the batch failed too.
         raise _failed(str(halted or errors[0]), said, bool(tailored), BATCH_NAME)

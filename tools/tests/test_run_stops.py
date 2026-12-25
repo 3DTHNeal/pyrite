@@ -180,6 +180,24 @@ class WhatStopsARun(Runs):
         self.assertEqual(named["jobs"], {str(self.postings[0]): "ready"})
         self.assertIn("1 draft ready", named["said"])
 
+    def test_a_batch_stopped_by_a_changed_fact_says_what_it_did_too(self):
+        for job in self.postings:
+            store.set_status(self.conn, job, "shortlisted")
+        self.conn.commit()
+
+        def second(kind, n):
+            if (kind, n) == ("tailor", 2):
+                self.edit("facts.md", lambda text: text + "\n- Shipped a fleet dashboard.\n")
+        self.claude_says(second)
+        task = tasks.begin(self.conn, tasks.TAILOR)
+        with mock.patch.object(daily, "find_claude", return_value="claude"), mock.patch.object(notices, "after_task"):
+            self.assertFalse(tasks.run(self.conn, self.cfg, task))
+        found = tasks.latest(self.conn)[tasks.TAILOR]
+        self.assertEqual(found["problem"]["kind"], claude_code.PROFILE_CHANGED)
+        self.assertTrue(found["detail"].startswith("profile/facts.md changed while Claude was writing"), found["detail"])
+        self.assertIn("If you made this change, say so.", found["detail"])
+        self.assertIn("Tailored 1 of 3 waiting drafts: 1 ready, 2 wait for the next run.", found["detail"])
+
     def test_a_draft_that_had_passed_when_a_fact_changed_is_reported_ready(self):
         # The change comes while Claude clears the passing draft's warnings, so that draft goes back and stands.
         dashed = self.draft + "\n- Cut the build \u2014 and the wait.\n"
