@@ -145,13 +145,31 @@ def watched_status(conn, cfg: dict[str, Any], demo: bool | None = None) -> list[
 
 def board_verdict(row) -> dict[str, str]:
     """What came of reading a board, from its row of source_status, for everything that says so to go by: its `state`,
-    "failing" or "working", that in words, and what there is to say `about` it. Nothing for mail, which says its own."""
-    if row["source_key"].partition(":")[0] not in BOARD_KINDS:
+    that in words, and what there is to say `about` it. Nothing for mail, which says its own. "failing", or "working"; or
+    "quiet", one that listed postings and has listed none since an earlier day, and "empty", one never seen with any, which
+    answer as they should: a small company often has nothing open, so neither is ever an alert (#772)."""
+    kind = row["source_key"].partition(":")[0]
+    if kind not in BOARD_KINDS:
         return {}
     missed = json.loads(row["missed"] or "{}")
     if row["last_error"]:
         return {"state": "failing", "state_said": "Failing", "about": " ".join(filter(None, (words.missed_names(missed), words.unsaved(missed))))}
+    searched = kind == "workday"  # Which gives only what its searches and the places near you find.
+    if row["empty_since"] and not row["listed_at"]:
+        return {"state": "empty", "state_said": "Nothing found yet" if searched else "Nothing listed yet",
+                "about": ("Your Workday searches have found nothing here yet. Check the site's address against the company's careers "
+                          "page, and the searches under Companies to watch.") if searched else f"It has never listed a posting here. {CHECK_ADDRESS}"}
+    if row["empty_since"] and local_day(row["last_ok"]) > local_day(row["empty_since"]):
+        day = local_day(row["empty_since"])
+        since = f"{day:%B} {day.day}" + (f", {day.year}" if day.year != local_day(now()).year else "")
+        return {"state": "quiet", "state_said": f"{'Finding' if searched else 'Listing'} nothing since {since}",
+                "about": f"{'Your Workday searches found postings here' if searched else 'It listed postings'} before that. The company "
+                         "may have moved its jobs to another board, so check its careers page. No job is closed for this."}
     return {"state": "working", "state_said": "Working", "about": f"{words.missed(missed)} {words.TRIED_AGAIN}" if missed else ""}
+
+
+# For a board that answers and lists nothing.
+CHECK_ADDRESS = "A small company may have nothing open, but check the board's address against its careers page."
 
 
 def unread_boards(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -541,7 +559,7 @@ def check_source(kind: str, ident: str, spec) -> dict[str, Any]:
             count = page.get("total", 0)
         else:
             count = len(_read_feed(kind, ident, spec, name))
-        return {"source": f"{kind}:{ident}", "company": name, "ok": True, "count": count}
+        return {"source": f"{kind}:{ident}", "company": name, "ok": True, "count": count, **({} if count else {"hint": CHECK_ADDRESS})}
     except Exception as err:
         return {"source": f"{kind}:{ident}", "company": name, "ok": False, "error": str(err)[:120]}
 
@@ -615,7 +633,8 @@ def _unread(item: tuple[str, str, Any], error: str) -> dict[str, Any]:
     """What comes of a board that wasn't read."""
     kind, ident, spec = item
     return {"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "postings": [], "seen": [], "dates": {},
-            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}, "missed": {}}
+            "error": error, "complete": True, "closed": [], "live": [], "near_whole": True, "texts": {}, "links": {}, "missed": {},
+            "nothing": False}
 
 
 def _came_down(err: Exception) -> bool:
@@ -685,7 +704,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             searches = cfg.get("workday") or {}
             hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
             # The searches read only their first pages, so the jobs near you are read by place too, whatever their titles.
-            if scoring.has_area(cfg):
+            near_you = scoring.has_area(cfg)
+            if near_you:
                 near, result["near_whole"] = sources.workday_near(spec, lambda place: _near(place, cfg), deadline=deadline)
                 hits = {**near, **hits}
             hits = {sources.savable(path): hit for path, hit in hits.items()}
@@ -704,6 +724,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                     take(sources.plain_text(title), partial(sources.workday_detail, spec, company, path))
             result["missed"] = _missed(unread, fits)
             result["closed"], result["live"] = _probe_workday(spec, open_ids or [], hits, deadline)
+            result["nothing"] = bool((near_you or searches.get("queries")) and result["near_whole"] and not hits and not result["live"])
             site = sources.workday_base(spec)[1]
             result["links"] = {path: (f"{site}{path}", sources.plain_text(str((hits.get(path) or {}).get("remoteType") or "")).lower())
                                for path in (*hits, *result["live"])}
@@ -714,6 +735,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         # A board read short may still list what it didn't send, so only what it confirms counts as closed.
         result["complete"] = getattr(postings, "complete", True)
         result["seen"] = [p.source_id for p in postings]
+        result["nothing"] = result["complete"] and not postings
         result["links"] = {p.source_id: (p.url, p.workplace) for p in postings}
         if kind in REDATED_BOARDS:
             result["dates"] = {p.source_id: p.posted_at for p in postings}
@@ -1333,6 +1355,11 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
         in_all[reason] = in_all.get(reason, 0) + count
     conn.execute("UPDATE source_status SET tracked_since = COALESCE(tracked_since, ?), left_out = ?, missed = ? WHERE source_key = ?",
                  (ts, json.dumps(out, sort_keys=True), json.dumps(missed) if missed else None, key))
+    # A list cut short with nothing in it says neither.
+    if result["seen"] or result.get("live"):
+        conn.execute("UPDATE source_status SET listed_at = ?, empty_since = NULL WHERE source_key = ?", (ts, key))
+    elif result.get("nothing"):
+        conn.execute("UPDATE source_status SET empty_since = COALESCE(empty_since, ?) WHERE source_key = ?", (ts, key))
     conn.commit()
 
 

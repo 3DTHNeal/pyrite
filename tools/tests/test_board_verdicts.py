@@ -6,12 +6,13 @@ import sqlite3
 import unittest
 import unittest.mock as mock
 import urllib.error
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from support import CFG, Base, Clock
 
 import test_announce
-from pyrite import discover, net, postings, sources, store, tasks, words
+from pyrite import discover, net, pipeline, postings, score, server, signals, sources, store, tasks, words
 from pyrite.sections import companies
 
 DESC = "firmware embedded c++ python robot hardware"
@@ -312,6 +313,114 @@ class Pasted(Base):
         self.assertEqual([job[name] for name in ("company", "title", "location", "description")], ["Acme", "Lead", "Madison, WI", "Build robots."])
 
 
+class Nothing(Boards):
+    def setUp(self):
+        super().setUp()
+        now = datetime.now().astimezone()
+        self.start = now.replace(hour=12)  # So a test begun near midnight has its days where it means them.
+        self.clock.offset = self.start - now
+
+    def said(self, day):
+        """The day this many after the first, as a board's verdict says it now."""
+        at = (self.start + timedelta(days=day)).date()
+        return f"{at:%B} {at.day}" + (f", {at.year}" if at.year != store.local_day(store.now()).year else "")
+
+    def test_a_board_that_listed_postings_and_lists_none_says_since_when_from_the_second_day(self):
+        self.listed = [self.post(n, desc=f"{DESC} {n}") for n in range(5)]
+        self.check()
+        self.listed = []
+        self.check()  # Day 2, the first with nothing: it may be an outage.
+        self.assertEqual((self.row()["state"], self.row()["about"]), ("working", ""))
+        self.check(days=0.0001)
+        self.assertEqual(self.row()["state"], "working")
+        for _ in range(3):
+            stats = self.check()
+        row = self.row()
+        self.assertEqual((row["state"], row["state_said"]), ("quiet", f"Listing nothing since {self.said(2)}"))
+        self.assertIn("may have moved its jobs", row["about"])
+        # It answered, so nothing is failing, and nothing closes.
+        self.assertEqual((row["last_error"], stats["failed"], stats["closed"]), ("", 0, 0))
+        self.assertEqual({tuple(job) for job in self.conn.execute("SELECT status, posting_closed_at FROM jobs")}, {("new", None)})
+        with mock.patch.object(store, "IS_EXAMPLE", False):
+            self.assertEqual(pipeline.queue(self.conn, self.cfg)["failing"], [])
+        # A failure in between isn't nothing listed, and doesn't start the count again.
+        self.listed = failure(503)
+        self.check()
+        self.assertEqual(self.row()["state"], "failing")
+        self.listed = []
+        self.check()
+        self.assertEqual(self.row()["state_said"], f"Listing nothing since {self.said(2)}")
+        self.listed = [self.post(9, desc=DESC)]
+        self.check()
+        self.assertEqual((self.row()["state"], self.row()["about"]), ("working", ""))
+        # And the next time it lists nothing, that day is the one it says.
+        self.listed = []
+        self.check()
+        self.check()
+        self.assertEqual(self.row()["state_said"], f"Listing nothing since {self.said(9)}")
+
+    def test_a_board_never_seen_with_a_posting_says_to_check_its_address(self):
+        self.check()
+        row = self.row()
+        self.assertEqual((row["state"], row["state_said"], row["last_error"]), ("empty", "Nothing listed yet", ""))
+        self.assertIn("check the board's address", row["about"])
+        self.listed = [self.post(1, title="Head Gardener")]
+        self.check()
+        self.assertEqual((self.row()["state"], self.row()["about"]), ("working", ""))
+
+    def test_a_board_read_short_isnt_listing_nothing(self):
+        with mock.patch.dict(sources.FEEDS, {"greenhouse": lambda board, company: sources.Listing([], complete=False)}):
+            self.check()
+            self.check()
+        self.assertEqual((self.row()["state"], self.row()["about"]), ("working", ""))
+
+    def test_a_job_the_board_dropped_before_it_went_quiet_is_still_off_it(self):
+        self.listed = [self.post(1, desc=DESC)]
+        self.check()
+        self.assertEqual(self.row()["listed_at"], self.conn.execute("SELECT last_seen FROM jobs").fetchone()[0])
+        self.conn.execute("UPDATE jobs SET last_seen = '2026-01-01T06:00:00+00:00'")
+        job = dict(self.conn.execute("SELECT * FROM jobs").fetchone())
+        self.listed = []
+        # Two checks that find nothing say nothing of a job, so what the last one that listed something says stands.
+        for _ in range(3):
+            boards = signals.context(self.conn, self.cfg, store.local_day(store.now())).boards
+            self.assertGreater(boards[KEY], job["last_seen"])
+            self.assertEqual(boards[KEY], self.row()["listed_at"])
+            self.check()
+
+    def test_a_workday_site_says_what_its_searches_found(self):
+        self.cfg = {**self.cfg, "workday": {"queries": ["firmware"]}, "watch": {"workday": {"contoso": {"name": "Contoso", "wd": "wd1", "site": "Ext"}}}}
+        hits, live = {}, []
+        with mock.patch.object(sources, "workday_search", side_effect=lambda *_: dict(hits)), \
+                mock.patch.object(sources, "workday_near", return_value=({}, True)), \
+                mock.patch.object(discover, "_probe_workday", side_effect=lambda *_: ([], list(live))):
+            self.check()
+            self.assertEqual(self.row("workday:contoso")["state_said"], "Nothing found yet")
+            hits["/job/a"] = {"title": "Head Gardener"}
+            self.check()
+            self.assertEqual(self.row("workday:contoso")["state"], "working")
+            hits.clear()
+            live.append("/job/b")  # No search finds it, and the site says it's up.
+            self.check()
+            self.check()
+            self.assertEqual(self.row("workday:contoso")["state"], "working")
+            live.clear()
+            self.check()
+            self.check()
+            self.assertEqual(self.row("workday:contoso")["state_said"], f"Finding nothing since {self.said(5)}")
+            # With nothing to search for, nothing found says nothing of the site.
+            self.conn.execute("DELETE FROM source_status")
+            self.cfg = {**self.cfg, "workday": {}, "location": {**self.cfg["location"], "places": [], "home": ""}}
+            with mock.patch.object(score, "has_area", return_value=False):
+                self.check()
+            self.assertEqual(self.row("workday:contoso")["state"], "working")
+
+    def test_testing_a_board_that_lists_nothing_says_to_check_its_address(self):
+        self.assertIn("check the board's address", discover.check_source("greenhouse", "acme", "Acme")["hint"])
+        self.listed = [self.post(1)]
+        self.assertNotIn("hint", discover.check_source("greenhouse", "acme", "Acme"))
+
+
 class OnSources(test_announce.InTheBrowser):
     def rows(self, **boards):
         """The Sources tab's rows, by company, with source_status holding each of `boards`."""
@@ -324,6 +433,8 @@ class OnSources(test_announce.InTheBrowser):
 
         def look(page):
             page.wait_for_selector("#sources tbody tr")
+            self.summary = page.locator("#source-summary").inner_text()
+            self.todo = page.evaluate("() => JSON.stringify(state.orders)")
             return page.evaluate("() => [...document.querySelectorAll('#sources tbody tr')].map((tr) => [...tr.children].map((c) => c.innerText.trim()))")
         return {row[1]: row for row in self.browse(look, "#sources")}
 
@@ -338,6 +449,31 @@ class OnSources(test_announce.InTheBrowser):
         self.assertIn("Not read: Controls Lead <b>", rows["Stark"][2])
         # Its name under Companies to watch isn't at fault, as it may be for a board that refuses its list.
         self.assertEqual({name: "Companies to watch" in row[2] for name, row in rows.items()}, {"Acme": False, "Stark": False, "Initech": True})
+
+    def test_a_board_listing_nothing_says_so_and_counts_as_answering(self):
+        old = "2026-01-03T12:00:00+00:00"
+        rows = self.rows(acme={"last_count": 0, "listed_at": old, "empty_since": old}, stark={"last_count": 0, "empty_since": old}, initech={"last_count": 3})
+        self.assertEqual({name: row[0] for name, row in rows.items()},
+                         {"Acme": f"Listing nothing since January 3{'' if datetime.now().astimezone().year == 2026 else ', 2026'}",
+                          "Stark": "Nothing listed yet", "Initech": "Working"})
+        self.assertIn("moved its jobs", rows["Acme"][2])
+        self.assertIn("3 of 3 sources working, 1 of them listing nothing", self.summary)
+        self.assertNotIn("sources", self.todo.lower())
+
+    def test_companies_to_watch_says_the_same(self):
+        self.rows(acme={"last_count": 0, "listed_at": "2026-01-03T12:00:00+00:00", "empty_since": "2026-01-03T12:00:00+00:00"})
+
+        def look(page):
+            page.wait_for_selector(".profile-board-note small")
+            said = page.locator(".profile-board-note").first.inner_text()
+            with mock.patch.object(server, "_test_board", return_value={"ok": True, "count": 0, "hint": "Check it."}):
+                page.locator(".profile-board").first.get_by_role("button", name="Test").click()
+                page.wait_for_function("() => document.querySelector('.profile-board-note').innerText.includes('listed right now')")
+                return said, page.locator(".profile-board-note").first.inner_text()
+        with mock.patch.object(companies.demo, "watching", side_effect=lambda cfg: {**cfg, "watch": self.cfg["watch"]}):
+            said, tested = self.browse(look, "#profile/companies")
+        self.assertIn("Listing nothing since January 3", said)
+        self.assertIn("0 postings listed right now. Check it.", tested)
 
 
 if __name__ == "__main__":

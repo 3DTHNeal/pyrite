@@ -358,6 +358,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 }
 .muted { color: var(--ink-3); }
 .left-out { font-size: 12px; margin-top: 2px; }
+#sources .pill { white-space: normal; border-radius: 10px; }  /* "Listing nothing since December 27" would take the width a narrow window needs. */
 .source-help { font-size: 13px; margin-top: 6px; max-width: 70ch; }
 .source-help p { margin: 0; }
 .source-help .part-actions { margin-top: 6px; }

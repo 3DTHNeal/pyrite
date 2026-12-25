@@ -2006,8 +2006,9 @@ function renderSources() {
   const failing = rows.filter((r) => r.last_error).length;
   const unread = rows.filter((r) => r.unread).length;
   const read = rows.length - unread;
+  const quiet = rows.filter((r) => r.state === "quiet").length;
   $("source-summary").textContent = read
-    ? `${read - failing} of ${read} sources working${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
+    ? `${read - failing} of ${read} sources working${quiet ? `, ${quiet} of them listing nothing` : ""}${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
     : rows.length ? `${plural(unread, "board")} not read yet. The next board check reads ${unread === 1 ? "it" : "them"}.`
     : "The boards haven't been checked yet.";
   // How many of a board's postings your filters leave out, and why. A board that's all left out is said in plain
@@ -2022,7 +2023,7 @@ function renderSources() {
     h("thead", {}, h("tr", {}, ["State", "Company", "Source", "Postings", "Last good read"].map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, r.unread ? h("span", { class: "pill" }, "Not read yet")
-        : h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.state_said || (r.last_error ? "Failing" : "Working"))),
+        : h("span", { class: `pill ${r.last_error ? "bad" : r.state === "quiet" ? "warn" : r.state === "empty" ? "" : "good"}` }, r.state_said || (r.last_error ? "Failing" : "Working"))),
       h("td", {}, r.company),
       h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
         // Said in the same words as the status line and Companies to watch, which for a connection that failed already

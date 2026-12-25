@@ -57,7 +57,7 @@ profileStep("companies", {
       if (test.busy) return h("small", { class: "muted" }, "Testing…");
       if (test.error) return h("small", { class: "error" }, test.error);
       return test.ok
-        ? h("small", {}, pill("good", "Answers"), ` ${profileCount(test.count, "posting")} listed right now.`)
+        ? h("small", {}, pill("good", "Answers"), ` ${profileCount(test.count, "posting")} listed right now.${test.hint ? ` ${test.hint}` : ""}`)
         : h("small", {}, pill("bad", "Didn't answer"), ` ${test.hint || test.reason}`);
     };
     const testButton = (b, redraw) => h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -145,7 +145,8 @@ profileStep("companies", {
         const status = same && was.status
           ? (was.status.error ? [h("small", { class: "error" }, `Failing at the last run: ${was.status.said || was.status.error}`),
             was.status.gone ? h("small", {}, `${was.status.gone} Change the board, or stop watching it with ✕.`) : null]
-            : h("small", { class: "muted" }, `${profileCount(was.status.count || 0, "posting")} at the last run.${was.status.about ? ` ${was.status.about}` : ""}`))
+            : h("small", { class: "muted" }, `${profileCount(was.status.count || 0, "posting")} at the last run.`,
+              was.status.state === "quiet" ? ` ${was.status.state_said}.` : "", was.status.about ? ` ${was.status.about}` : ""))
           : null;
         const keyInputs = b.kind === "workday"
           ? [input(b.key, "Workday tenant", (v) => { b.key = v; }, { placeholder: "tenant", disabled: off || b.going }),
