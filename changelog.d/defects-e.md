@@ -1,0 +1,13 @@
+### Changed
+
+- **Ask GitHub for a newer Pyrite**, **Install updates automatically** and the research of skills count as off when `search.toml` has something other than `true` or `false` for them. `check_updates = "false"`, in quotes, went on asking GitHub.
+- A setting in `search.toml` that isn't what it should be, such as `quiet_days = 0` or `cover_letters = "no"`, is named by `pyrite doctor`, on Profile and under **Finish setup** on To do, with what Pyrite does meanwhile. Nothing stops for one.
+
+### Fixed
+
+- With `facts.md` or another profile file saved in an encoding other than UTF-8, or damaged, the dashboard and your job pages still open. To do names the file, `pyrite doctor` says where its earlier copies are, no draft is one to send, and **Put back** under Workspace still works. Until the file reads, every Claude run that rests on your facts is refused.
+- **Refresh resume** with `facts.md` unreadable stops before it asks Claude, so it no longer uses your plan for a draft that can't be checked.
+- A line missing from `[run]` in `search.toml`, or the whole heading, no longer stops the dashboard: Pyrite uses the number a new workspace starts with, and says so. A value it can't use, such as `tailor_per_day = 2.5` or a city whose `match` isn't a pattern, is refused by name.
+- A job that can't be opened says why, wherever you opened it from. Clicking one on the board or on To do did nothing.
+- A job whose `notes.md` isn't UTF-8 opens, with its notes marked and shown as far as they read, and no rewrite saves over them.
+- A fault in drawing the page is no longer called a server that can't be reached.
