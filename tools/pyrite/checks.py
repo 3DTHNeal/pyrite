@@ -6107,6 +6107,12 @@ def _source_measures(sources: str) -> dict[tuple[str, str], tuple[tuple[str, fro
     return {key: tuple(held.values()) for key, held in found.items()}
 
 
+# How long a record was kept, which facts call its retention: "Kept logs for 30 days" (#734).
+_KEPT_FOR = re.compile(r"\b(?:kept|keep(?:s|ing)?|retain(?:s|ed|ing)?|stor(?:e|es|ed|ing)|archiv(?:e|es|ed|ing))\s+(?:[\w'’-]+\s+){0,3}?"
+                       r"(?:data|logs?|records?|backups?|files?|recordings?|footage|telemetry|messages|history)\s+for\s+"
+                       r"(?:(?:up\s+to|at\s+least|about)\s+)?\Z", re.I)
+
+
 class _Elsewhere:
     """Judges what the numbers of one sentence of a draft measure (#595). What the whole sentence names is read once, and
     held to each value's source lines once, so a long line of numbers costs no more per number."""
@@ -6133,6 +6139,8 @@ class _Elsewhere:
         the draft says it measures, or with the whole sentence where it doesn't plainly say."""
         stems, words, _before = _measured(self.sentence, start, end)
         if _shares(stems, held) if stems else self._shared(kind, value, held):
+            return None
+        if any("retention" in others for _said, others in held) and _KEPT_FOR.search(self.sentence[max(0, start - MEASURE_REACH):start]):
             return None
         told = (words if stems else "", tuple(quote for quote, _stems in held))
         if told in self.said:
@@ -6433,6 +6441,19 @@ LOWER_PLACE = re.compile(
     rf"(?:[^.;]{{0,80}}?\s(?:and|plus|&|as\s+well\s+as)\s+(?:(?:the\s+)?(?:first|1st|gold|top\s+(?:spot|honou?rs))\s+(?:at|in)\s+)?(?P<both>(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}))?|"
     rf"{_LOWER_PRIZE}|\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
 _CAME_LOWER = re.compile(r"placed|came|finished|ranked", re.I)
+# "First at the 2022 hackathon", with no verb of its own, is a win where a placing or a win stands before it: "a silver
+# medal in 2021, first at the 2022 hackathon". "First at Automate and then at ICRA" is an order (#734).
+FIRST_AT = re.compile(rf"(?<=[,;])(\s+(?:and\s+|then\s+)?(?:first|1st))(?=\s+(?:at|in)\s+(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}"
+                      r"(?![^.;]{0,80}\b(?:then|later|again|next)\b))", re.I)
+_PLACED = re.compile(rf"{WIN.pattern}|{LOWER_PLACE.pattern}|\b(?:gold|silver|bronze)\b", re.I)
+# A win by people you taught, which isn't said to be yours: "Mentored the team that won the 2022 hackathon". "My team" is
+# one you may have been on, and "mentored and led" says you were.
+THEIR_WIN = re.compile(r"(?<!was )(?<!were )\b((?:mentor|coach|advis|tutor|teach|train|supervis)(?:ed|ing|s|es)?|taught)(\s+(?!my\b|our\b)"
+                       r"(?:(?!and\b|or\b|as\b|I\b|we\b|on\b|with\b)[\w'’-]+\s+){1,5}?(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)"
+                       r"(?:won|win|took|take)\b", re.I)
+# Nor are the awards at an evening you hosted.
+HOSTED_AWARDS = re.compile(r"\b(host(?:ed|ing)\s+(?:the|an?)\s+(?:(?!(?:and|or|that|who|which|won|took|for|with)\b)[\w'’-]+\s+){0,7}?)"
+                           r"(?:awards|prizes)\b", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -6589,7 +6610,11 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                 continue  # It says the lesser honour, as the record does, or names both.
             # A contest that "came second" keeps a verb of its own, so no "won" before it is said of it: "Won Best Paper; the
             # hackathon came second".
-            whole, sentence = sentence, LOWER_PLACE.sub(
+            whole, sentence = sentence, HOSTED_AWARDS.sub(r"\1evening", THEIR_WIN.sub(r"\1\2competed for", sentence))
+            placed = _PLACED.search(sentence)
+            if placed:
+                sentence = sentence[:placed.end()] + FIRST_AT.sub(r"\1 place", sentence[placed.end():])
+            sentence = LOWER_PLACE.sub(
                 lambda m: f" took {m['both']} " if m["both"] else " placed " if _CAME_LOWER.match(m[0]) else " ", sentence)
             wins_said = list(WIN.finditer(sentence))
             undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]

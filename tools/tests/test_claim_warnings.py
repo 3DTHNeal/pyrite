@@ -453,6 +453,51 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("your sources say runner-up: 'Runner-up in the 2022 Robotics Hackathon'", found[0])
 
+    def test_a_first_after_a_lower_placing_is_a_win(self):
+        """#734: "first at" with no verb of its own is a win where a placing stands before it."""
+        for line in ("Won a silver medal in 2021, first at the 2022 Robotics Hackathon.",
+                     "Took silver in 2021, first in the 2022 Robotics Hackathon.",
+                     "Placed second in 2021; first at the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022, first at the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                found = self.found(f"- {line}", self.BOTH)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("your sources say runner-up: 'Runner-up in the 2022 Robotics Hackathon'", found[0])
+        for line in ("Won a silver medal in 2021, second at the 2022 Robotics Hackathon.",
+                     "Won a silver medal in 2021, first attended the 2022 Robotics Hackathon.",
+                     "Won a silver medal for a robot shown twice, first at the 2022 Robotics Hackathon and then at Automate.",
+                     "Showed the robot in 2 cities, first at the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                self.assertEqual(self.found(f"- {line}", self.BOTH), [])
+
+    def test_a_win_that_isnt_said_to_be_yours_is_left_alone(self):
+        """#734: the people you taught won it, or you ran its awards."""
+        for line in ("Mentored the team that won the 2022 Robotics Hackathon.",
+                     "Coached a student team which won the 2022 Robotics Hackathon.",
+                     "Mentored two students who later won the 2022 Robotics Hackathon.",
+                     "Mentoring the team that took the 2022 Robotics Hackathon was a joy.",
+                     "Hosted the 2022 Robotics Hackathon awards.",
+                     "Hosting the 2022 Robotics Hackathon awards was a joy."):
+            with self.subTest(line):
+                self.assertEqual(self.found(f"- {line}", self.BOTH), [])
+        for line in ("Led the team that won the 2022 Robotics Hackathon.",
+                     "Mentored and led the team that won the 2022 Robotics Hackathon.",
+                     "Mentored my team that won the 2022 Robotics Hackathon.",
+                     "Mentored juniors and won the 2022 Robotics Hackathon.",
+                     "Mentored the team that won the 2022 Robotics Hackathon, and won the 2022 Robotics Hackathon myself.",
+                     "Was mentored on the team that won the 2022 Robotics Hackathon.",
+                     "Hosted the team that won the 2022 Robotics Hackathon awards.",
+                     "Hosted and won the 2022 Robotics Hackathon awards.",
+                     "Hosted the 2022 Robotics Hackathon awards and took first place."):
+            with self.subTest(line):
+                self.assertEqual(len(self.found(f"- {line}", self.BOTH)), 1)
+
+    def test_those_readings_take_linear_time(self):
+        for piece in ("Mentored the team that won the 2022 Robotics Hackathon, ", "Won silver, first at the 2022 Robotics Hackathon, ",
+                      "mentored the team the team "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: self.found("- " + piece * n, self.BOTH), 200)
+
     def test_a_long_list_of_wins_is_read_once_over(self):
         read = []
         words = checks._event_words
