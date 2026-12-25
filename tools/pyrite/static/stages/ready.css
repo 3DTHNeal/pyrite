@@ -45,7 +45,7 @@
 .ready-desk-ti { font-size: 15px; font-weight: 500; color: var(--ink-2); overflow-wrap: anywhere; }
 .ready-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--ink-2); }
 .ready-fit { font-size: 13px; color: var(--ink-2); max-width: 75ch; }
-.ready-holds { margin-bottom: 14px; }
+.ready-holds, .ready-gone { margin-bottom: 14px; }
 .ready-holds ul { list-style: none; padding: 0; margin-top: 6px; display: grid; gap: 4px; }
 .ready-holds .btn { vertical-align: baseline; }
 .ready-holds p { margin-top: 6px; }

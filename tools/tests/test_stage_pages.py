@@ -1,6 +1,6 @@
 """What a stage page does once you've said what happened to a job: a slip can be undone there as it can in the panel, and
 the message says which application it was (#877). On Ready to send, the next draft is shown from its name, never at the
-last one's I applied (#876)."""
+last one's I applied (#876), and a draft stays on the desk until you or its own status takes it off."""
 import support
 
 import test_announce
@@ -108,7 +108,15 @@ class EveryStatusButton(test_announce.InTheBrowser):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
-class NextOnTheDesk(test_announce.InTheBrowser):
+class ReadyDrafts(test_announce.InTheBrowser):
+    def drafts(self, names):
+        for n, name in enumerate(names):
+            self.add(source_id=name, company=name, title="Controls Engineer", status="ready", fit="strong", score=90 - n, location="Madison, WI",
+                     comp="$140,000 - $175,000", fit_reason="Motion control and embedded C, as the last two roles were.")
+        self.conn.commit()
+
+
+class NextOnTheDesk(ReadyDrafts):
     """After I applied or Pass on the desk, the next draft's name is in view and has focus, before the server has even
     answered with the new state, so a second press can't reach its I applied."""
     AT = """() => {
@@ -116,12 +124,6 @@ class NextOnTheDesk(test_announce.InTheBrowser):
       const top = document.elementFromPoint(box.left + 5, box.top + 5);
       return { text: el.textContent, seen: box.top >= 0 && box.bottom <= innerHeight && (el === top || el.contains(top)), stops: document.querySelectorAll(".ready-holds").length };
     }"""
-
-    def drafts(self, names):
-        for n, name in enumerate(names):
-            self.add(source_id=name, company=name, title="Controls Engineer", status="ready", fit="strong", score=90 - n, location="Madison, WI",
-                     comp="$140,000 - $175,000", fit_reason="Motion control and embedded C, as the last two roles were.")
-        self.conn.commit()
 
     def after(self, button, width, height):
         def look(page):
@@ -171,3 +173,160 @@ class NextOnTheDesk(test_announce.InTheBrowser):
         self.browse(look, "#pipeline/ready")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'ready'").fetchone()[0], 2)
         self.assertTrue(server.build_state(self.conn, self.cfg)["stats"]["to_send"])
+
+
+class StaysOnTheDesk(ReadyDrafts):
+    """The page looks at the server by itself each minute. The draft you're sending stays on the desk through it, whatever
+    has become of the order, and one that can't stay is named with where it went."""
+    DESK = """() => {
+      const text = (at) => (document.querySelector(at)?.textContent || "").trim();
+      const top = document.querySelector(".ready-desk-title h4")?.getBoundingClientRect();
+      return { desk: text(".ready-desk-co"), gone: text(".ready-gone"), why: text(".ready-main .stage-hint"), empty: text("#stage-page .empty-state"),
+               line: [...document.querySelectorAll(".ready-pick-co")].map((el) => el.textContent), on: text(".ready-pick.on .ready-pick-co"),
+               ticks: [...document.querySelectorAll(".ready-checklist input")].map((el) => el.checked), scroll: scrollY,
+               seen: Boolean(top) && top.top >= 0 && top.bottom <= innerHeight, focus: document.activeElement.textContent.slice(0, 200) };
+    }"""
+    NAMES = ("Halcyon", "Kestrel", "Quill")
+
+    def elsewhere(self, sql, *args):
+        """A change this page didn't make: a board check's, a run's or another window's."""
+        self.conn.execute(sql, args)
+        self.conn.commit()
+
+    def seen(self, act, width=1366, height=768, names=NAMES):
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("DELETE FROM jobs")
+        self.drafts(names)
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt")
+            page.wait_for_selector("#stage-page .ready-desk")
+            return act(page)
+        return self.browse(look, "#pipeline/ready", width=width, height=height)
+
+    def test_a_refresh_changes_the_line_and_never_the_desk(self):
+        def act(page):
+            page.locator(".ready-checklist input").nth(1).check()
+            before = page.evaluate(self.DESK)
+            self.elsewhere("UPDATE jobs SET score = 99 WHERE company = 'Quill'")
+            page.evaluate("look()")
+            moved = page.evaluate(self.DESK)
+            page.evaluate("look()")
+            again = page.evaluate(self.DESK)
+            page.click(".ready-back")
+            picked = page.evaluate(self.DESK)
+            page.click(".ready-pick:has-text('Halcyon')")
+            return before, moved, again, picked, page.evaluate(self.DESK)
+        for width, height in ((1366, 768), (390, 844)):
+            with self.subTest(width=width):
+                before, moved, again, picked, back = self.seen(act, width, height)
+                self.assertEqual((before["desk"], before["line"]), ("Halcyon", ["Halcyon", "Kestrel", "Quill"]))
+                for now in (moved, again):
+                    self.assertEqual((now["desk"], now["on"], now["line"]), ("Halcyon", "Halcyon", ["Quill", "Halcyon", "Kestrel"]))
+                    self.assertEqual((now["ticks"], now["scroll"], now["gone"]), (before["ticks"], before["scroll"], ""))
+                    self.assertIn("Number 2 in line, which puts Quill first.", now["why"])
+                self.assertEqual((picked["desk"], any(picked["ticks"])), ("Quill", False))
+                self.assertEqual((back["desk"], back["ticks"]), ("Halcyon", before["ticks"]))
+
+    def test_one_that_changed_or_came_down_stays_and_says_so(self):
+        def act(page):
+            self.elsewhere("UPDATE jobs SET posting_closed_at = ? WHERE company = 'Halcyon'", store.now())
+            page.evaluate("look()")
+            return page.evaluate(self.DESK), page.text_content(".ready-held strong")
+        now, said = self.seen(act)
+        self.assertEqual((now["desk"], now["gone"], said), ("Halcyon", "", "The posting came down"))
+
+    def test_one_that_left_is_named_with_where_it_went_and_the_next_is_shown_from_its_name(self):
+        closed = "UPDATE jobs SET status = 'passed' WHERE company = 'Halcyon'"
+        for name, sql, said in (
+                ("sent in another window", "UPDATE jobs SET status = 'applied', applied_at = '2026-12-01T09:00:00+00:00' WHERE company = 'Halcyon'",
+                 "Halcyon: Controls Engineer left the desk. It's now Waiting to hear."),
+                ("blocked", "UPDATE jobs SET status = 'needs_fix' WHERE company = 'Halcyon'",
+                 "Halcyon: Controls Engineer left the desk. It's now Being tailored, blocked by the assay."),
+                ("to be written again", "UPDATE jobs SET status = 'shortlisted' WHERE company = 'Halcyon'",
+                 "Halcyon: Controls Engineer left the desk. It's now Being tailored."),
+                ("passed", closed, "Halcyon: Controls Engineer left the desk. It's now Passed: Its deadline passed."),
+                ("passed with no reason given", "UPDATE jobs SET status = 'passed' WHERE company = 'Halcyon'", "Halcyon: Controls Engineer left the desk. It's now Passed."),
+                ("removed", "DELETE FROM jobs WHERE company = 'Halcyon'", "Halcyon: Controls Engineer left the desk. It's no longer in Pyrite.")):
+            for width, height in ((1366, 768), (390, 844)):
+                with self.subTest(name, width=width):
+                    def act(page, sql=sql):
+                        page.locator(".ready-checklist input").nth(1).check()
+                        page.locator(".ready-desk button:text-is('Pass')").focus()
+                        if sql == closed:
+                            self.elsewhere("INSERT INTO events (job_id, ts, kind, detail) SELECT id, ?, 'passed', 'Its deadline passed.' FROM jobs WHERE company = 'Halcyon'", store.now())
+                        self.elsewhere(sql)
+                        page.evaluate("look()")
+                        now = page.evaluate(self.DESK)
+                        page.evaluate("look()")
+                        still = page.evaluate(self.DESK)
+                        page.click(".ready-pick:has-text('Quill')")
+                        return now, still, page.evaluate(self.DESK)
+                    now, still, picked = self.seen(act, width, height)
+                    self.assertEqual((now["desk"], now["gone"], any(now["ticks"])), ("Kestrel", said, False))
+                    self.assertTrue(now["seen"], now)
+                    self.assertTrue(now["focus"].startswith("Kestrel"), now)
+                    self.assertEqual((still["desk"], still["gone"]), ("Kestrel", said))
+                    self.assertEqual((picked["desk"], picked["gone"]), ("Quill", ""))
+
+    def test_the_last_one_to_leave_is_named_too(self):
+        def act(page):
+            self.elsewhere("UPDATE jobs SET status = 'needs_fix'")
+            page.evaluate("look()")
+            return page.evaluate(self.DESK)["empty"]
+        self.assertEqual(self.seen(act, names=("Halcyon",)), "Halcyon: Controls Engineer left the desk. It's now Being tailored, blocked by the "
+                         "assay. Nothing to send. A draft comes here once it passes the assay.")
+
+    def test_what_you_sent_yourself_isnt_said_again_and_comes_back_only_by_your_undo(self):
+        def act(page):
+            support.i_applied(page, "#stage-page .ready-desk button:text-is('I applied')")
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Kestrel']")
+            page.wait_for_function("() => stateDrawn === stateAsked")
+            page.evaluate("look()")
+            sent = page.evaluate(self.DESK)
+            # Another window reopens it, while Kestrel's form is being filled in.
+            self.elsewhere("UPDATE jobs SET status = 'ready', applied_at = NULL WHERE company = 'Halcyon'")
+            page.evaluate("look()")
+            return sent, page.evaluate(self.DESK)
+        sent, back = self.seen(act)
+        self.assertEqual((sent["desk"], sent["gone"]), ("Kestrel", ""))
+        self.assertEqual((back["desk"], back["line"], back["gone"]), ("Kestrel", ["Halcyon", "Kestrel", "Quill"], ""))
+
+    def test_with_its_panel_open_the_next_is_at_its_name_when_the_panel_closes(self):
+        def act(page):
+            page.click(".ready-desk button:text-is('Open job panel')")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.evaluate("scrollTo(0, 900)")
+            page.locator("#drawer .job-actions button:text-is('Pass')").click()
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Kestrel']", state="attached")
+            page.wait_for_function("() => stateDrawn === stateAsked")
+            page.keyboard.press("Escape")
+            return page.evaluate(self.DESK)
+        for width, height in ((1366, 600), (390, 844)):
+            with self.subTest(width=width):
+                now = self.seen(act, width, height)
+                self.assertEqual((now["desk"], now["gone"], now["seen"]), ("Kestrel", "", True), now)
+
+    def test_undo_puts_a_pass_back_on_the_desk_too(self):
+        def act(page):
+            # As a real draft has it, which is how the server knows where a pass came from.
+            self.elsewhere("INSERT INTO events (job_id, ts, kind) SELECT id, ?, 'ready' FROM jobs", store.now())
+            page.click("#stage-page .ready-desk button:text-is('Pass')")
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Kestrel']")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_selector("#stage-page .ready-desk[aria-label^='Halcyon']")
+            page.evaluate("look()")
+            return page.evaluate(self.DESK)
+        now = self.seen(act)
+        self.assertEqual((now["desk"], now["gone"]), ("Halcyon", ""))
+
+    def test_the_copy_kept_from_last_time_doesnt_pick_for_you(self):
+        # A page drawn from yesterday's state, until today's comes, starts with today's first in line.
+        def act(page):
+            self.elsewhere("UPDATE jobs SET score = 99 WHERE company = 'Quill'")
+            page.reload()
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt")
+            page.wait_for_selector("#stage-page .ready-desk")
+            return page.evaluate(self.DESK)
+        now = self.seen(act)
+        self.assertEqual((now["desk"], now["gone"]), ("Quill", ""))

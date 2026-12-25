@@ -266,7 +266,7 @@ A draft whose resume is being refreshed waits at the end until its new verdict i
 
 Drafts whose files or fact bank changed after the assay passed them are listed under **Check again first**, and those whose posting came down under **Posting down**. Click any of them to put it on the desk; the list stays in view as you scroll the desk, and **J**, **K** and **Enter** do the same from the keyboard.
 
-The desk starts with the first in line, under **Send next**, and says why it leads, or where a draft you picked stands in line and what put it after the one ahead, with a link back to the first.
+The desk starts with the first in line, under **Send next**, and says why it leads, or where a draft you picked stands in line and what put it after the one ahead, with a link back to the first. It keeps the draft on it while the page refreshes, even when another becomes first. If that draft stops being ready without you, such as one sent in another window, the page says which it was and what it is now, and shows the next from its name.
 
 On the Pipeline board, a card in line to send shows its **Priority** beside its **Score** when the two differ, and its tooltip has the points between them and what they decided.
 

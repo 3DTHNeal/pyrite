@@ -1,7 +1,8 @@
 "use strict";
 // Ready to send: drafts that passed the assay. Nothing in Pyrite submits an application, so this page is a desk for
 // doing it yourself on each employer's own site, one at a time. A list down the left has every draft at the stage, and
-// clicking one puts it on the desk. The desk starts with the draft to send next, says why it leads, and has everything
+// clicking one puts it on the desk. The desk starts with the draft to send next, says why it leads, keeps it while the
+// page refreshes, whatever becomes of the order, and has everything
 // it needs in the order you'd use it: what to settle first, the posting, the files in the format that site takes, the
 // checklist, then I applied. The list numbers the drafts that can go in the order to send them, with whatever would
 // stop or slow each one. Drafts that can't go as they are, because their files changed after the assay passed them or
@@ -326,7 +327,7 @@ function readyDownDesk(ctx, job) {
 // Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Above it, on a
 // narrow screen, the desk comes back into view. Focus stays on the list, so J and K go on from there.
 function readyChoose(ctx, job) {
-  ctx.memo.picked = job.id;
+  Object.assign(ctx.memo, { picked: job.id, gone: null });
   ctx.redraw();
   readyShowDesk();
 }
@@ -340,15 +341,60 @@ function readyShowDesk() {
 
 // Once `job` has left the desk, sent or passed, the next draft is shown from its name, with focus there, rather than at
 // the step the last one had reached, where a second press would have recorded an application nobody made (#876). It
-// keeps the desk while the new state comes, and Undo puts `job` back on it. With none left, focus is on the line that
-// says so. Focus you've moved elsewhere meanwhile, such as to a job's panel, stays.
+// keeps the desk while the new state comes, and Undo puts `job` back on it.
 function readyNext(ctx, job) {
-  Object.assign(ctx.memo, { left: job.id, picked: ctx.memo.desk });
+  // A page not drawn since, as you'd gone elsewhere by the time it was recorded, starts with the first in line.
+  const drawn = ctx.memo.desk && ctx.memo.desk.id !== job.id;
+  Object.assign(ctx.memo, { left: { id: job.id, at: changesMade }, gone: null, picked: drawn ? ctx.memo.desk.id : null });
+  readyFromName(ctx);
+}
+
+// Shows the draft now on the desk from its name, with focus there, or on the line that says there's none left. Focus
+// you've moved elsewhere meanwhile, such as to a job's panel, stays there, over a desk that's at the name all the same.
+function readyFromName(ctx) {
   const root = $("stage-page");
-  if (stageAt !== ctx.slug || !(focusLost() || root.contains(document.activeElement))) return;
+  if (stageAt !== ctx.slug) return;
   readyShowDesk();
+  if (!(focusLost() || root.contains(document.activeElement))) return;
   const next = root.querySelector(".ready-desk-title h4, .empty-state");
   if (next) next.focus();
+}
+
+// Which draft is on the desk, of `all` that are ready. The one on show stays until you pick another or it's no longer
+// ready, so a refresh changes the list beside it and never what you're sending. One you sent or passed gives way to the
+// first in line, and comes back if you undo that. One gone any other way, as another window or a board check does it, is
+// named with where it went, for as long as the draft shown in its place is on the desk.
+function readyOnDesk(ctx, all) {
+  const memo = ctx.memo;
+  const was = memo.desk;
+  if (memo.picked && !all.some((job) => job.id === memo.picked)) {
+    memo.picked = null;
+    // What you do here moves the job in the state the page already has. Anything else comes with a new one.
+    if (memo.state === ctx.state) Object.assign(memo, { left: { id: was.id, at: changesMade }, gone: null });
+    else {
+      memo.gone = { id: was.id, said: readyGone(ctx, was) };
+      announce(memo.gone.said);
+    }
+    queueMicrotask(() => readyFromName(ctx));  // Once it's drawn.
+  }
+  // Undo is a change of yours made since. Another window's reopening isn't, and leaves the desk as it is.
+  const back = memo.left && changesMade > memo.left.at && all.find((job) => job.id === memo.left.id);
+  if (back) Object.assign(memo, { picked: back.id, left: null });
+  if (memo.gone && all.some((job) => job.id === memo.gone.id)) memo.gone = null;
+  const desk = all.find((job) => job.id === memo.picked) || all[0] || null;
+  Object.assign(memo, { desk, state: ctx.state });
+  // The copy kept from last time shows a draft, but today's state picks the one to start with.
+  if (desk && !keptAt) memo.picked = desk.id;
+  return desk;
+}
+
+// Which draft left the desk by itself, and where it is now.
+function readyGone(ctx, was) {
+  const job = ctx.state.jobs.find((each) => each.id === was.id);
+  // One passed on with no reason given has its fit's as its note, which isn't why.
+  const note = job && job.closing_note && job.closing_note !== was.fit_reason ? `: ${clip(job.closing_note, CARD_REASON)}` : "";
+  const now = !job ? "It's no longer in Pyrite" : `It's now ${jobStatus(job)}${job.status === "needs_fix" ? ", blocked by the assay" : note}`;
+  return `${was.company}: ${was.title} left the desk. ${now}${/[.!?…]$/.test(now) ? "" : "."}`;
 }
 
 const readyPass = (ctx, job) => stageTriage(job, "pass", "Pass", "btn", () => readyNext(ctx, job));
@@ -389,21 +435,18 @@ stagePage("ready", {
     return able.length > 1 ? [readyCheckButton(able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
   },
 
-  empty: "Nothing to send. A draft comes here once it passes the assay.",
+  empty(ctx) {
+    readyOnDesk(ctx, []);
+    return `${ctx.memo.gone ? `${ctx.memo.gone.said} ` : ""}Nothing to send. A draft comes here once it passes the assay.`;
+  },
 
   // Every draft at the stage is in the list beside the desk, and clicking one puts it on the desk: those that can go in
   // the order to send them, then those to check again first, then those whose posting came down. The desk starts with
-  // the first that can go. Its own panel opens from the desk's Open job panel.
+  // the first that can go, and keeps it (readyOnDesk). Its own panel opens from the desk's Open job panel.
   render(ctx) {
     const { send, recheck, down } = readyGroups(ctx.jobs);
     const all = [...send, ...recheck, ...down];
-    // A pick that has been sent or passed is forgotten, so it doesn't jump the line if it ever comes back.
-    if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
-    // One just sent or passed that Undo brought back is on the desk again.
-    const back = all.find((job) => job.id === ctx.memo.left);
-    if (back) Object.assign(ctx.memo, { picked: back.id, left: null });
-    const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
-    ctx.memo.desk = desk.id;
+    const desk = readyOnDesk(ctx, all);
     const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
       : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
         : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(ctx, desk));
@@ -417,6 +460,7 @@ stagePage("ready", {
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);
     // The desk first, as the narrow layout shows it. Beside the list, the stylesheet puts it on the right.
+    if (ctx.memo.gone) main.querySelector(".ready-desk").before(h("p", { class: "callout ready-gone" }, ctx.memo.gone.said));
     return h("div", { class: "ready-wrap" }, h("div", { class: `ready-page${list.length ? "" : " alone"}` },
       h("div", { class: "ready-main" }, main),
       list.length ? h("div", { class: "ready-picker", role: "group", "aria-label": "Drafts at this stage" }, list) : null));
