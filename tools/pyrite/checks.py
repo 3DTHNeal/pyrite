@@ -9464,7 +9464,7 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     """How many of the skill terms the posting uses also appear on the resume, each named as the posting writes it."""
     covered: list[str] = []
     missing: list[str] = []
-    for pattern, _weight in cfg["scoring"]["keywords"]:
+    for pattern, _weight in (cfg.get("scoring") or {}).get("keywords") or []:
         found = re.search(pattern, description, re.I)
         if found:
             (covered if re.search(pattern, resume, re.I) else missing).append(term_label(found))

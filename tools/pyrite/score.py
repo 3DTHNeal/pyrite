@@ -232,6 +232,17 @@ def _named(name: str) -> str:
     return rf"(?<!\w){re.escape(name)}(?!\w)"
 
 
+@lru_cache(maxsize=1024)
+def _compiles(pattern: str) -> bool:
+    """Whether a pattern under [promote] can be read. One that can't is passed over here, since it only orders what you see:
+    bad_patterns() names it, and stops a board check by it."""
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
 @lru_cache(maxsize=20000)
 def _mentions(terms: tuple[str, ...], text: str) -> int:
     """Cached because the dashboard ranks every job on every refresh, and descriptions rarely change."""
@@ -251,7 +262,7 @@ def _in_industry(industry: dict[str, Any], job: dict[str, Any], mentions_needed:
     company, title = job.get("company") or "", job.get("title") or ""
     if _any([_named(name) for name in industry.get("companies", [])], company):
         return True
-    terms = industry.get("terms", [])
+    terms = [term for term in industry.get("terms", []) if _compiles(term)]
     if _any(terms, f"{company}\n{title}"):
         return True
     return _mentions(tuple(terms), job.get("description") or "") >= mentions_needed
@@ -300,7 +311,10 @@ def preferred_cities(location: str, cfg: dict[str, Any], sure: bool = False, des
 
 def _names_city(item: dict[str, Any], location: str, stamp: tuple[str, float, int]) -> bool:
     """Whether a posting's place names this preferred city itself, rather than somewhere near it."""
-    return bool(re.search(item.get("match") or _city_pattern(str(item.get("name") or ""), stamp), location, re.I))
+    match, name = item.get("match"), str(item.get("name") or "")
+    if match and _compiles(match):
+        return bool(re.search(match, location, re.I))
+    return bool(name and re.search(_city_pattern(name, stamp), location, re.I))
 
 
 def _city_that_counts(cities: list[dict[str, Any]], location: str, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -1121,13 +1135,17 @@ def moving_score(cfg: dict[str, Any]) -> float:
 NEAR, CITY, ANY = "near", "city", "any"
 
 
+def _scoring(cfg: dict[str, Any], key: str) -> list[Any]:
+    """One of the lists under [scoring], empty when it isn't there, which store.scoring_missing() names."""
+    return _table(cfg.get("scoring")).get(key) or []
+
+
 def level(title: str, cfg: dict[str, Any]) -> str:
     """How senior a title reads: "top" for a level_top word, "mid" for a level_mid one, or "" for neither."""
-    scoring = cfg["scoring"]
     # Grouped, so a pattern with alternatives such as "principal|staff" is whole words too, not "Principality".
-    if _any([rf"\b(?:{p})\b" for p in scoring["level_top"]], title or ""):
+    if _any([rf"\b(?:{p})\b" for p in _scoring(cfg, "level_top")], title or ""):
         return "top"
-    return "mid" if _any([rf"\b(?:{p})\b\.?" for p in scoring["level_mid"]], title or "") else ""
+    return "mid" if _any([rf"\b(?:{p})\b\.?" for p in _scoring(cfg, "level_mid")], title or "") else ""
 
 
 def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = None, industry_unknown: bool = False,
@@ -1144,8 +1162,7 @@ def match_track(title: str, cfg: dict[str, Any], job: dict[str, Any] | None = No
     area or in a preferred city's, unless nearby_any_level under [location] is false: fewer jobs come up there, and one
     worth a look may not say its level. A track with `local_only` takes only postings in your area.
     """
-    scoring = cfg["scoring"]
-    if _any([rf"\b(?:{p})\b" for p in scoring["exclude_titles"]], title):
+    if _any([rf"\b(?:{p})\b" for p in _scoring(cfg, "exclude_titles")], title):
         return None
     seniority = level(title, cfg)
     top, mid = seniority == "top", seniority == "mid"
@@ -1394,7 +1411,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     body = f"{title}\n{description}"
     keyword_points = 0
     hits = []
-    for pattern, weight in cfg["scoring"]["keywords"]:
+    for pattern, weight in _scoring(cfg, "keywords"):
         found = re.search(pattern, body, re.I)
         if found:
             keyword_points += weight
@@ -1407,7 +1424,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     if anywhere and may_be_abroad(location, cfg, description, link):
         flags.append(MAYBE_ABROAD_FLAG)
-    for label, pattern, penalty in cfg["scoring"]["flags"]:
+    for label, pattern, penalty in _scoring(cfg, "flags"):
         if phrases.search(pattern, body):
             flags.append(label)
             score -= penalty

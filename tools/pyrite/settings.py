@@ -69,8 +69,9 @@ def skills(promote: dict[str, Any]) -> dict[str, Any]:
 
 
 def view() -> dict[str, Any]:
-    promote = tomllib.loads(_read()).get("promote") or {}
-    return {"version": _version(promote), "promote": promote, "skills": skills(promote),
+    cfg = tomllib.loads(_read())
+    promote = store.promote_read(cfg)[0]
+    return {"version": _version(cfg.get("promote")), "promote": promote, "skills": skills(promote),
             # So the page can tell a city with its state from one that could be any of that name.
             "states": score.US_STATES}
 
@@ -341,6 +342,10 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"[promote] in search.toml has {_and(lost)}, which this tab can't show, so saving here would "
                              f"remove {them}. Nothing was saved. Change {them} in profile/search.toml itself, or take {them} "
                              "out and save again.")
+        left = [said for id, said in store.promote_read(current)[1] if id != "promote.points"]
+        if left:
+            raise ValueError(f"{left[0]} Saving here would take it out, so nothing was saved. Change it in profile/search.toml, then "
+                             "reload Settings.")
         promote = validate(body.get("promote"))
         updated = _replace_section(text, render(promote))
         parsed = tomllib.loads(updated)

@@ -575,7 +575,11 @@ def _company(ident: str, spec) -> str:
 
 
 def check_patterns(cfg: dict[str, Any]) -> None:
-    """Stop before reading any board when a pattern in search.toml can't be read, since it would fail every posting."""
+    """Stop before reading any board when a pattern in search.toml can't be read, since it would fail every posting, or when
+    a list under [scoring] isn't there to judge one by."""
+    missing = store.scoring_missing(cfg)
+    if missing:
+        raise ConfigError(" ".join(missing))
     problems = scoring.pattern_problems(cfg)
     if problems:
         raise ConfigError(" ".join(problems) + " Fix it, then try again.")
