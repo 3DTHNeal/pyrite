@@ -130,6 +130,20 @@ class Switch(Look):
         self.assertEqual(self.browse(look, "#settings/dashboard"), ["beforeunload"])
 
 
+    def test_choosing_to_stay_with_your_edits_puts_the_switch_back(self):
+        # It had flipped already, so the next time the page loaded, for any reason, it came up in the other look.
+        def look(page):
+            # A page of its own, since this one takes every question the browser asks.
+            address, page = page.url, page.context.browser.new_context().new_page()
+            page.on("dialog", lambda dialog: dialog.dismiss())
+            page.goto(address)
+            page.get_by_label("Closing soon within").fill("9")
+            page.get_by_label("Use the new look").click()
+            page.wait_for_timeout(1500)
+            return page.get_by_label("Use the new look").is_checked(), page.evaluate("() => localStorage.getItem('pyrite-look')"), page.get_by_label("Closing soon within").input_value()
+        self.assertEqual(self.browse(look, "#settings/dashboard"), (False, None, "9"))
+
+
 class SameThings(Look):
     maxDiff = None
 
@@ -215,6 +229,60 @@ class Overview(Look):
             page.wait_for_selector(".profile-card")
             return page.locator(".look-assay").count(), page.locator(".profile-needs").is_visible()
         self.assertEqual(self.browse(look, "#profile"), (0, True))
+
+    def overview(self, needs, saves=0):
+        """The overview with one role type's postings, that many things needing you, and that many saves."""
+        self.conn.execute("DELETE FROM jobs")
+        self.add(status="new", track=support.CFG["track"][0]["name"], description="We use Python and C++ to test firmware.")
+        self.conn.commit()
+
+        def change(page):
+            def more(route):
+                found = route.fetch().json()
+                found["needs"] = [{"severity": "warn", "title": f"Thing {n}", "detail": "To do.", "step": "skills"} for n in range(needs)]
+                found["history"] = [{"stamp": f"{n}", "at": store.now(), "reason": f"Save {n}", "key": "facts", "path": "profile/facts.md", "kept": True} for n in range(saves)]
+                route.fulfill(json=found)
+            page.route("**/api/profile", more)
+            self.turn_on(page)
+            page.wait_for_selector(".look-assay")
+        return change
+
+    def test_neither_side_stands_empty_when_a_lot_needs_you(self):
+        for needs in (0, 1, 6):
+            change = self.overview(needs)
+
+            def look(page, change=change):
+                change(page)
+                return page.evaluate("""() => { const at = (s) => document.querySelector(s).getBoundingClientRect(), sheet = at(".look-assay");
+                  const last = [...document.querySelectorAll(".look-assay > *")].pop().getBoundingClientRect();
+                  return { blank: Math.round(sheet.bottom - last.bottom), under: Math.round(at(".profile-groups").top - sheet.bottom) }; }""")
+            with self.subTest(needs=needs):
+                seen = self.browse(look, "#profile", width=1920, height=1080)
+                self.assertLess(seen["blank"], 230)
+                self.assertLess(seen["under"], 40)
+
+    def test_a_way_to_the_saves_puts_their_heading_in_sight(self):
+        change = self.overview(2, saves=12)
+        for width, height in ((390, 844), (683, 384), (1366, 768)):
+            def look(page):
+                change(page)
+                page.get_by_role("button", name="See or put back a save").click()
+                page.wait_for_timeout(200)
+                return page.evaluate("""() => { const el = document.activeElement, r = el.getBoundingClientRect(); return [el.textContent, document.elementFromPoint(r.left + 20, r.top + r.height / 2) === el]; }""")
+            with self.subTest(width=width):
+                self.assertEqual(self.browse(look, "#profile", width, height), ["History", True])
+
+    def test_while_setting_up_the_list_shows_whats_left(self):
+        def look(page):
+            def guiding(route):
+                found = route.fetch().json()
+                found["guide"] = {**(found["guide"] or {}), "active": True, "set": 1, "required": 3, "next": "skills"}
+                route.fulfill(json=found)
+            page.route("**/api/profile", guiding)
+            self.turn_on(page)
+            page.wait_for_selector(".profile-rail-step.current")
+            return page.evaluate("() => [document.querySelectorAll('.profile-rail-progress').length, [...document.querySelectorAll('.profile-rail-step .dot')].every((d) => d.checkVisibility())]")
+        self.assertEqual(self.browse(look, "#profile/skills"), [1, True])
 
     def test_the_share_beside_each_role_type_is_coverages(self):
         track = support.CFG["track"][0]["name"]
@@ -326,6 +394,13 @@ class Sources(Look):
             self.turn_on(page)
             page.wait_for_selector("#sources tbody tr")
             return page.evaluate("""() => [...document.querySelectorAll("#sources tr")].map((tr) => [...tr.children].map((c) => c.innerText.trim()))""")
+        def narrow(page):
+            self.turn_on(page)
+            page.wait_for_selector("#sources tbody tr")
+            return page.evaluate("() => { const box = document.querySelector('#view-sources > .table-wrap'); return box.scrollWidth - box.clientWidth; }")
+        for width in (360, 683, 820, 900, 1024, 1366):
+            with self.subTest(width=width):
+                self.assertEqual(self.browse(narrow, "#sources", width=width), 0)
         head, *rows = self.browse(look, "#sources")
         self.assertEqual([name.lower() for name in head[3:9]], ["read", "by title", "by place", "by score", "other", "not left out"])
         self.assertEqual({row[1]: row[3:9] for row in rows}, {"Acme": ["41", "30", "8", "·", "1", "2"], "Stark": ["1,096", "1,071", "20", "5", "·", "0"]})

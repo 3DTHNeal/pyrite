@@ -24,7 +24,19 @@ function lookPanel() {
       said.textContent = "This browser isn't keeping settings for Pyrite, so the look can't change.";
       return;
     }
+    // With edits not saved the browser asks before it loads the page again. Still here a moment later, you chose to
+    // stay, so the choice goes back too rather than waiting for the next time the page loads.
+    const asks = !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     location.reload();
+    if (asks) {
+      setTimeout(() => {
+        box.checked = lookOn;
+        try {
+          if (lookOn) localStorage.setItem(LOOK_KEY, "new");
+          else localStorage.removeItem(LOOK_KEY);
+        } catch (err) { /* Then nothing was kept to put back. */ }
+      }, 1000);
+    }
   });
   return h("div", { class: "panel new-look" }, h("h2", {}, "New look"),
     h("label", { class: "check" }, box, h("span", {}, "Use the new look (preview)",
@@ -93,16 +105,19 @@ function lookSaves(history) {
     saves.length ? h("button", { class: "btn small look-more", type: "button", onclick: () => {
       const head = history.querySelector("h2");
       head.tabIndex = -1;
-      history.scrollIntoView({ block: "start" });
+      head.scrollIntoView({ block: "center" });  // Clear of the top bar, whose height differs by window.
       head.focus({ preventScroll: true });
     } }, "See or put back a save") : null);
 }
 
-// Profile's overview once setup is done: what the facts back, with what needs you beside it, over the sections.
+// Profile's overview once setup is done: what the facts back, with what needs you beside it, over the sections. With
+// more needing you than there are role types, the sections go up under those instead, so neither side stands empty.
 function lookHub(needs, cards, history) {
   const coverage = lookCoverage();
-  return [h("div", { class: `look-top${coverage ? "" : " alone"}` }, coverage, h("div", { class: "look-side" }, needs, lookSaves(history))),
-    ...cards, (profileData.history || []).length ? history : null];
+  const beside = coverage && needs.querySelectorAll(".profile-need").length > coverage.querySelectorAll(".look-assay-row").length;
+  return [h("div", { class: `look-top${coverage ? "" : " alone"}` }, coverage ? h("div", { class: "look-left" }, coverage, beside ? cards : null) : null,
+    h("div", { class: "look-side" }, needs, lookSaves(history))),
+  ...(beside ? [] : cards), (profileData.history || []).length ? history : null];
 }
 
 // ---- Rows that open ----

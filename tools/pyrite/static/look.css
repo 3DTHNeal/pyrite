@@ -10,6 +10,7 @@
 
 /* ---- Profile's overview ---- */
 :root[data-look="new"] .look-top { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch; }
+:root[data-look="new"] .look-left { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: stretch; min-width: 0; }
 :root[data-look="new"] .look-top.alone { grid-template-columns: minmax(0, 1fr); }
 :root[data-look="new"] .look-assay { container: look-assay / inline-size; }
 :root[data-look="new"] .look-assay-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
@@ -61,11 +62,12 @@
 :root[data-look="new"] .profile-back:hover { color: var(--accent-ink); }
 :root[data-look="new"] :is(.profile-rail-group p, .look-group) { display: block; margin: 0; padding: 0 8px 4px; font: 650 11px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
 :root[data-look="new"] .profile-rail-group p::before { display: none; }
-:root[data-look="new"] .profile-rail-step { grid-template-columns: minmax(0, 1fr) auto; }
-:root[data-look="new"] .profile-rail-step.not_set:not(.current) { color: var(--ink-3); }
-/* Only one that needs you is marked. The rest are said to a screen reader, as before. */
-:root[data-look="new"] .profile-rail-step .dot { display: none; }
-:root[data-look="new"] .profile-rail-step.attention .dot { display: block; order: 3; width: 6px; height: 6px; border: 0; border-radius: 0; }
+/* Only one that needs you is marked. The rest are said to a screen reader, as before. While setting up, each keeps its
+   mark, since what's left to do is what the list is for. */
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step { grid-template-columns: minmax(0, 1fr) auto; }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step.not_set:not(.current) { color: var(--ink-3); }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .dot { display: none; }
+:root[data-look="new"] .profile-rail:not(:has(.profile-rail-progress)) .profile-rail-step.attention .dot { display: block; order: 3; width: 6px; height: 6px; border: 0; border-radius: 0; }
 :root[data-look="new"] .profile-stage { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 :root[data-look="new"] .profile-stage-head { padding: 18px 24px 4px; }
 :root[data-look="new"] .profile-stage-head p { max-width: 100ch; }
@@ -73,9 +75,11 @@
 :root[data-look="new"] .profile-main { max-width: none; gap: 14px; container: look-main / inline-size; }
 /* What was a box is a part of the sheet, with a rule over it. So is each heading that stands alone. */
 :root[data-look="new"] .profile-form { gap: 14px; }
-:root[data-look="new"] .profile-form > :is(section, details, .panel, .profile-employer, .profile-sub), :root[data-look="new"] .profile-main .stack > :is(.profile-employer, .panel), :root[data-look="new"] .gap-list > .gap-row {
+:root[data-look="new"] .profile-form > :is(section, details, .panel, .profile-employer, .profile-sub), :root[data-look="new"] .profile-main :is(.stack, .profile-pair) > :is(.profile-employer, .panel), :root[data-look="new"] .gap-list > .gap-row {
   margin: 0; padding: 16px 0 4px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
 :root[data-look="new"] .gap-list { gap: 12px; }
+:root[data-look="new"] .profile-pair { column-gap: 28px; }
+:root[data-look="new"] .profile-tool > .btn { justify-self: start; }
 :root[data-look="new"] .profile-sub { font-size: 14px; font-weight: 600; margin: 0; }
 :root[data-look="new"] :is(.profile-advanced, .profile-writes) > summary { color: var(--ink); font-size: 14px; font-weight: 600; }
 :root[data-look="new"] .profile-writes { margin: 0 24px; padding: 14px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
@@ -96,6 +100,8 @@
 :root[data-look="new"] .profile-form .look-role.look-role { padding: 8px 0; gap: 14px; }
 :root[data-look="new"] .profile-form .look-role.look-role:not(.look-shut) { padding-bottom: 20px; }
 :root[data-look="new"] .profile-form .look-fold.look-shut.look-shut { gap: 0; }
+/* Open, a part shows what it holds itself. */
+:root[data-look="new"] .look-fold:not(.look-shut) > .look-bar > .look-said { visibility: hidden; }
 :root[data-look="new"] .look-role > .row { grid-template-columns: 16px minmax(160px, 296px) minmax(0, 1fr) repeat(4, auto); gap: 4px; }
 :root[data-look="new"] .look-role > .row > small { font: 600 13px var(--mono); }
 :root[data-look="new"] .look-role > .row > .look-said { padding: 0 8px; }
@@ -130,7 +136,9 @@
 :root[data-look="new"] .look-why h2 { margin-bottom: 8px; }
 :root[data-look="new"] .look-why p { font-size: 13px; }
 :root[data-look="new"] .look-controls { min-width: 0; }
-:root[data-look="new"] .look-controls input[type="number"] { font-family: var(--mono); }
+:root[data-look="new"] .look-controls .option-fields input[type="number"] { font-family: var(--mono); }
+/* One alone has the row to itself, so its words aren't stacked beside an empty sheet. */
+:root[data-look="new"] .look-controls .option-fields > :only-child { grid-column: 1 / -1; max-width: 80ch; }
 :root[data-look="new"] .look-controls .option-fields { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); max-width: 1040px; }
 :root[data-look="new"] .look-controls .option-fields input[type="number"] { width: 232px; }
 :root[data-look="new"] .look-controls > :is(.error:empty, :last-child) { margin-bottom: 0; }
@@ -197,7 +205,16 @@
   :root[data-look="new"] .profile-foot { padding: 10px 14px; }
   :root[data-look="new"] .settings-section { padding: 14px 14px 4px; }
 }
-@media (max-width: 640px) {
+/* Each source is a block where its columns don't fit, as it is on a phone today: how it's doing, whose it is and what
+   it said, then its figures by name. */
+@media (max-width: 820px) {
+  :root[data-look="new"] #sources, :root[data-look="new"] #sources tbody { display: block; }
+  :root[data-look="new"] #sources thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  :root[data-look="new"] #sources tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  :root[data-look="new"] #sources tr:last-child { border-bottom: 0; }
+  :root[data-look="new"] #sources td { display: block; padding: 0; border: 0; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+  :root[data-look="new"] #sources td:nth-child(2) { flex: 1; font-weight: 600; }
+  :root[data-look="new"] #sources td:nth-child(3) { flex: 0 0 100%; }
   :root[data-look="new"] #sources td::before { content: none; }
   :root[data-look="new"] #sources td[data-name] { flex: 0 0 auto; font-size: 12px; color: var(--ink-2); }
   :root[data-look="new"] #sources td[data-name]:empty { display: none; }
