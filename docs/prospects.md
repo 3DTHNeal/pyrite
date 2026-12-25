@@ -20,7 +20,7 @@ A posting you add is kept whatever the filters think, and still gets a score so 
 
 ### Dead links
 
-When **Open posting** leads to a page that's gone, or that says the job is closed, press **Posting is gone** beside it in the panel. The job moves to Closed as **Posting closed** and isn't counted as a pass. It keeps any draft, and it comes back where it was if the posting does. **Undo** and **Reopen** put it back too.
+When **Open posting** leads to a page that's gone, or that says the job is closed, press **Posting is gone** beside it in the panel. The job moves to Closed as **Posting closed** and isn't counted as a pass. It keeps any draft, and it comes back where it was if the posting does. **Undo** and **Reopen** put it back too, and a job you added yourself may need one of them, since a board check often has nothing to say it's back.
 
 A board check does this by itself. It asks the link of every job you haven't sent, whichever stage it's at, and closes the ones whose site says twice that the page is gone, unless the job is listed somewhere else that's still up, which it then follows. A site that's down, asks you to sign in or doesn't answer closes nothing. An application you've sent is never closed for a dead link, since a posting often comes down while they're still interviewing. A job you put back with **Reopen** stays, whatever its link says, until that link has worked again.
 

@@ -255,6 +255,32 @@ ThreadingHTTPServer.daemon_threads = False
 SLOW_ANSWERS_SECONDS = float(os.environ.get("PYRITE_TEST_SLOW_ANSWERS") or 0)
 
 
+class Held:
+    """What a page asks of one address, held until the test lets it go: `Held(page, "**/api/state")`."""
+
+    def __init__(self, page, address: str):
+        self.page, self.waiting, self.open = page, [], False
+        page.route(address, self._take)
+
+    def _take(self, route):
+        if self.open:
+            route.continue_()
+        else:
+            self.waiting.append(route)
+
+    def out(self, count: int = 1):
+        """Once the page has asked this many times and waits."""
+        while len(self.waiting) < count:
+            self.page.evaluate("fetch('/api/alive').then((res) => res.json())")
+        return self
+
+    def go(self):
+        """Answers what's waiting, and whatever comes after it at once."""
+        self.open = True
+        for route in self.waiting:
+            route.continue_()
+
+
 def _answer_late(answer):
     def late(self):
         # A test of the server's own may hand it a request with no path.

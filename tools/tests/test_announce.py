@@ -336,7 +336,7 @@ class OfferSaves(InTheBrowser):
         def look(page):
             card = page.locator(f".offer-card[data-offer='{job}']")
             card.wait_for()
-            support.settled(page)  # Drawn again while a save is out, the page takes focus to another part's button, a fault still in it.
+            support.settled(page)
             found = []
             for box, value, save, part in (("input[aria-label^='Base pay from']", "158,000", "Save terms", "terms"),
                                            ("textarea[aria-label^='Your notes on the offer']", "Four day week.", "Save notes", "notes")):
@@ -351,6 +351,50 @@ class OfferSaves(InTheBrowser):
                   document.activeElement.closest(".offer-card")?.dataset.offer]"""))
             return found
         self.assertEqual(self.browse(look, "#pipeline/offer"), [[["Terms saved."], "terms", str(job)], [["Notes saved."], "notes", str(job)]])
+
+    def test_a_save_drawn_again_while_its_out_keeps_the_keyboard_on_its_part(self):
+        # Focus was on the new Save, which wasn't the one pressed, so it went to another part's (#930).
+        self.add(source_id="first", status="offer", company="Alder Motion", title="Firmware Engineer")
+        job = self.job("offer")
+
+        def look(page):
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            support.settled(page)
+            found = []
+            for box, value, save, part in (("input[aria-label^='Base pay from']", "158,000", "Save terms", "terms"),
+                                           ("textarea[aria-label^='Your notes on the offer']", "Four day week.", "Save notes", "notes")):
+                held = support.Held(page, "**/action")
+                card.locator(box).fill(value)
+                card.get_by_role("button", name=save).focus()
+                page.keyboard.press("Enter")
+                held.out()
+                page.evaluate("() => renderStage()")
+                held.go()
+                card.locator(f"[data-open={part}]").wait_for()
+                support.settled(page)
+                found.append(page.evaluate("""() => [document.activeElement.dataset.open || document.activeElement.textContent,
+                  document.activeElement.closest(".offer-card")?.dataset.offer]"""))
+            return found
+        self.assertEqual(self.browse(look, "#pipeline/offer"), [["terms", str(job)], ["notes", str(job)]])
+
+    def test_a_button_off_the_page_you_went_on_to_keeps_the_keyboard(self):
+        job = self.job("offer")
+
+        def look(page):
+            card = page.locator(f".offer-card[data-offer='{job}']")
+            card.wait_for()
+            support.settled(page)
+            card.locator("input[aria-label^='Base pay from']").fill("158,000")
+            held = support.Held(page, "**/api/state")
+            card.get_by_role("button", name="Save terms").focus()
+            page.keyboard.press("Enter")
+            held.out()
+            page.focus(".rail-nav button[data-tab='pipeline']")
+            held.go()
+            page.wait_for_function("() => document.getElementById('said').textContent === 'Terms saved.'")
+            return page.evaluate("() => document.activeElement.dataset.tab")
+        self.assertEqual(self.browse(look, "#pipeline/offer"), "pipeline")
 
     def test_a_box_you_went_on_to_while_it_saved_keeps_the_keyboard(self):
         job = self.job("offer")
