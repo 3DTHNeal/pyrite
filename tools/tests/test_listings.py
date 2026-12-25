@@ -161,6 +161,20 @@ class Listings(Base):
         self.check(lever=[("other", "Boise, ID")], cfg={**SETTINGS, "watch": {"lever": {"acme": "Acme"}}})
         self.assertEqual((self.job()["posting_closed_at"], self.job()["status"]), (None, "new"))
 
+    def test_how_long_a_check_took_does_not_make_a_listing_it_saw_older_than_one_it_missed(self):
+        """Both are of one check, so neither is news to the other, however long it took between them."""
+        self.check(FAR, lever=[HOME])
+        closing = discover._close_missing
+
+        def later(*args):
+            self.clock.advance(60)
+            closing(*args)
+        with mock.patch.object(discover, "_close_missing", later):
+            self.check(FAR, lever=[("other", "Boise, ID")])
+        self.follows(FAR, "elsewhere")
+        self.check(lever=[("other", "Boise, ID")], cfg={**SETTINGS, "watch": {"lever": {"acme": "Acme"}}})
+        self.assertEqual((self.job()["posting_closed_at"], self.job()["status"]), (None, "new"))
+
     def test_a_board_that_could_not_be_read_still_lists_what_it_did(self):
         self.check(FAR, lever=[HOME])
         self.follows(HOME, "local", "lever")

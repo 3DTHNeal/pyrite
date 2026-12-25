@@ -824,7 +824,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             if result["error"]:
                 continue
             try:
-                _close_missing(conn, result, started, now())
+                _close_missing(conn, result, started)
                 conn.commit()
             except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
@@ -1890,8 +1890,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     stats["new_ids"].append(cursor.lastrowid)
 
 
-def _close_missing(conn, result, started: str, ts: str) -> None:
-    """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say."""
+def _close_missing(conn, result, started: str) -> None:
+    """Mark the listings a board has taken down. What that makes of their jobs is _settle's to say. They're down as of
+    when the pan began, so one it saw on another board, before it got to this, isn't older than one it missed."""
     key = result["source_key"]
     gone = [row["source_id"] for row in conn.execute(
         "SELECT source_id FROM listings WHERE source_key = ? AND last_seen < ? AND closed_at IS NULL", (key, started))]
@@ -1904,7 +1905,7 @@ def _close_missing(conn, result, started: str, ts: str) -> None:
         confirmed = set(result.get("closed", []))
         gone = [source_id for source_id in gone if source_id in confirmed]
     conn.executemany("UPDATE listings SET closed_at = ? WHERE source_key = ? AND source_id = ?",
-                     [(ts, key, source_id) for source_id in gone])
+                     [(started, key, source_id) for source_id in gone])
 
 
 def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: dict[str, Any]) -> None:
