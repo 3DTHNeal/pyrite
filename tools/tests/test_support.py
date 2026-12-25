@@ -40,7 +40,8 @@ class Linear(unittest.TestCase):
         def read(n):
             clock[0] += cost(n) * (dict(slowed).get(calls[0], 1))
             calls[0] += 1
-        with mock.patch.object(support, "process_time", lambda: clock[0] // tick * tick if tick else clock[0]):
+        with mock.patch.object(support, "TIMED_SECONDS", 0.06), \
+                mock.patch.object(support, "process_time", lambda: clock[0] // tick * tick if tick else clock[0]):
             try:
                 support.assert_linear(self, read, size)
             except AssertionError as err:
@@ -91,7 +92,7 @@ class Linear(unittest.TestCase):
         # A limit in seconds passes on a quick computer and fails on a busy one. These three time a wait, not a read.
         waits = {"test_support.py", "test_draft_hold.py", "test_autofill.py"}
         found = {path.name for path in Path(__file__).parent.glob("test_*.py")
-                 if re.search(r"assertLess\w*\([^\n]*\b(?:process_time|perf_counter|monotonic)(?:_ns)?\(", path.read_text(encoding="utf-8"))}
+                 if re.search(r"assertLess\w*\([^\n]*\bmonotonic(?:_ns)?\(|\b(?:process_time|perf_counter)(?:_ns)?\(", path.read_text(encoding="utf-8"))}
         self.assertEqual(found - waits, set(), "Use support.assert_linear")
 
 
