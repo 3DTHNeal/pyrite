@@ -93,13 +93,14 @@ class RescoreNow(unittest.TestCase):
         self.assertEqual(status, 200, done)
         # The counts it reports are what `rescore` did, and what the database now holds.
         self.assertEqual({key: done[key] for key in returned[0]}, returned[0])
-        self.assertEqual(returned[0], {"kept": 1, "dropped": 1, "held": 1, "back": 0, "removed": ["Acme: Principal Firmware Engineer (location)"]})
+        self.assertEqual(returned[0], {"kept": 1, "dropped": 1, "held": 1, "back": 0, "moved": 1, "removed": ["Acme: Principal Firmware Engineer (location)"]})
         with closing(sqlite3.connect(self.db)) as conn:  # The untouched remote one is left out; the one with a note stayed.
             self.assertEqual(conn.execute("SELECT source_id, status, left_out FROM jobs ORDER BY source_id").fetchall(),
                              [("1", "new", None), ("2", "passed", "location"), ("3", "new", None)])
         self.assertIn("left out 1 that no longer pass", done["said"])
         copies = self.copies()
         self.assertEqual(len(copies), 1)
+        self.assertTrue(copies[0]["auto"])  # One of Pyrite's own, so ten rescores never push out a copy you made (#911).
         self.assertEqual(done["backup"]["name"], copies[0]["name"])
         self.assertEqual(done["backup"]["folder"], "data/backups")
         self.assertEqual(self.jobs(self.root / "data" / "backups" / copies[0]["name"]), ["1", "2", "3"])

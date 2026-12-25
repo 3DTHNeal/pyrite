@@ -4,7 +4,7 @@
 // the titles never kept, and the points for skills and flags. What drafts lead with for each goes in run-notes.md, as
 // does Roles so far, a line of prose about the kinds of role you've gone for. A role type can be limited to some of the
 // industries under [[promote.industry]], picked from the names there.
-// Every change is scored against your prospects by the real scorer, so the section shows what would be dropped first.
+// Every change is scored against your prospects by the real scorer, so the section shows what would be left out first.
 
 profileStep("roles", {
   render(ctx) {
@@ -331,14 +331,14 @@ profileStep("roles", {
       fill(prospects,
         h("p", {}, h("b", {}, `Of ${profileCount(p.total, "prospect")}, ${p.kept} would be kept and ${dropped} would no longer pass.`),
           p.held ? ` A rescore leaves the ${p.held} you've acted on as ${p.held === 1 ? "it is" : "they are"}.` : null),
-        p.dropped.length ? h("div", { class: "stack" }, h("b", {}, "Would be dropped"),
+        p.dropped.length ? h("div", { class: "stack" }, h("b", {}, "Would be left out"),
           h("ul", { class: "profile-rules" }, p.dropped.map((j) => h("li", {}, `${job(j)}, because ${j.why}`,
             j.held ? h("span", { class: "muted" }, " (kept, since you've acted on it)")
-              : j.already ? h("span", { class: "muted" }, " (the next rescore drops it with or without this change)") : null))),
+              : j.already ? h("span", { class: "muted" }, " (the next rescore leaves it out with or without this change)") : null))),
           p.more_dropped ? h("small", { class: "muted" }, `… and ${p.more_dropped} more`) : null) : null,
         p.moved.length ? h("div", { class: "stack" }, h("b", {}, "Would score differently"),
           h("ul", { class: "profile-rules" }, p.moved.map((j) => j.was_dropped
-            ? h("li", {}, `${job(j)}: ${j.after} as ${j.track_after}`, h("span", { class: "muted" }, ", where your settings now would drop it"))
+            ? h("li", {}, `${job(j)}: ${j.after} as ${j.track_after}`, h("span", { class: "muted" }, ", where your settings now would leave it out"))
             : h("li", {}, `${job(j)}: ${j.before} → ${j.after}`,
               j.track_after !== j.track_before ? h("span", { class: "muted" }, `, ${j.track_before || "no role type"} → ${j.track_after || "no role type"}`) : null))),
           p.more_moved ? h("small", { class: "muted" }, `… and ${p.more_moved} more`) : null)

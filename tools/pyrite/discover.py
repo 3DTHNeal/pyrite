@@ -1929,7 +1929,7 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
     Each one that passes gets its score and reasons again. One that no longer passes is left out, with the reason
     (_leave_out), unless you've acted on it: then it stays, with its new score, and is counted as held. `removed` names the ones left
     out now, and "dropped" counts them, the name each run's stats have always had for it. One left out before that passes
-    again comes back, counted as `back`. A posting you added is scored again too, and never left out. Jobs past new, and
+    again comes back, counted as `back`. `moved` counts the ones whose score changed, of those that stay. A posting you added is scored again too, and never left out. Jobs past new, and
     ones you imported, keep the score they were decided on. Ask through tasks.rescore, which copies the database first.
     Records that the prospects now have this code's scoring and these settings, so the next sweep doesn't do it again.
 
@@ -1941,7 +1941,7 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
     conn.commit()  # Never a download with a write open: everything else would wait for it.
     if lists:
         nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
-    count = {"kept": 0, "dropped": 0, "held": 0, "back": 0, "out": 0}
+    count = {"kept": 0, "dropped": 0, "held": 0, "back": 0, "out": 0, "moved": 0}
     removed = []
     _fill_in_existing(conn, cfg)
     if get_meta(conn, LEFT_OUT_VERSION) is None:
@@ -1965,15 +1965,18 @@ def rescore(conn, cfg=None, lists: bool = True) -> dict[str, Any]:
             _move(conn, job, row)
         came, reason = _apply(conn, row, *judgement)
         count[came] += 1
+        count["moved"] += came in ("kept", "held") and get_job(conn, row["id"])["score"] != job["score"]
         if came == "dropped":
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
     for job in conn.execute(added).fetchall():
-        _score(conn, job["id"], scored.get(tuple(job)) or _in_full(job, cfg, scoring.ADDED_TRACK))
+        verdict = scored.get(tuple(job)) or _in_full(job, cfg, scoring.ADDED_TRACK)
+        _score(conn, job["id"], verdict)
         count["kept"] += 1
+        count["moved"] += verdict.score != job["score"]
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))
     conn.commit()
-    return {**{came: count[came] for came in ("kept", "dropped", "held", "back")}, "removed": removed}
+    return {**{came: count[came] for came in ("kept", "dropped", "held", "back", "moved")}, "removed": removed}
 
 
 def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
@@ -2043,14 +2046,17 @@ def copy_first(conn, kind: str = "auto") -> dict[str, Any] | None:
 
 
 def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
-    """What a sweep's own rescore did, naming the prospects it left out."""
+    """What a sweep's own rescore did, naming the prospects it left out, or "" when no score moved and no prospect came or
+    went."""
     def count(number: int) -> str:
         return f"{number} prospect{'' if number == 1 else 's'}"
 
-    if result.get("settings") and result.get("from") == result.get("to"):
-        said = [f"Your search settings changed since the prospects were scored, so {count(result['kept'])} got new scores."]
-    else:
-        said = [f"Scoring changed in this version, so {count(result['kept'])} got new scores."]
+    moved = result.get("moved", result["kept"])
+    if not moved and not result["dropped"] and not result.get("back"):
+        return ""
+    settings = result.get("settings") and result.get("from") == result.get("to")
+    said = [("Your search settings changed since the prospects were scored" if settings else "Scoring changed in this version")
+            + (f", so {count(moved)} got new scores." if moved else ".")]
     if result["dropped"]:
         named = result["removed"][:names] + ([f"{len(result['removed']) - names} more"] if len(result["removed"]) > names else [])
         said.append(f"Left out {count(result['dropped'])} that no longer pass: {'; '.join(named)}.")
@@ -2157,15 +2163,18 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
     (score_returned). Done last, so the order the boards and listings came in changes nothing."""
     listed = _listings(conn, "SELECT job_id FROM listings WHERE closed_at IS NOT NULL UNION "
                        "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
-    for job_id, listings in listed.items():
+    known = _as_known(conn, cfg, watched)
+    for job_id, rows in listed.items():
+        listings, came_down = known(rows), max(row["closed_at"] or "" for row in rows)
         try:
             if any(row["closed_at"] is None and row["source_key"] in watched for row in listings):
                 _follow(conn, get_job(conn, job_id), listings, cfg, watched, started)
-            # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last.
+            # One on a board you no longer watch is never seen to come down, so it counts for as long as it was seen last,
+            # and not at all once that's too long ago (_as_known).
             elif (any(row["gone_by"] == store.KEPT and not row["closed_at"] for row in listings)
-                    and max(row["closed_at"] or "" for row in listings) <= (get_job(conn, job_id)["status_changed_at"] or "")):
+                    and came_down <= (get_job(conn, job_id)["status_changed_at"] or "")):
                 pass  # You put the job back after its page was gone, and nothing has come down since.
-            elif max(row["closed_at"] or "" for row in listings) > max((row["last_seen"] for row in listings if not row["closed_at"]), default=""):
+            elif came_down > max((row["last_seen"] for row in listings if not row["closed_at"]), default=""):
                 _close(conn, get_job(conn, job_id), stats)
             conn.commit()
         except Exception:  # Left to the next sweep, which looks again.
@@ -2184,6 +2193,20 @@ def _listings(conn, jobs: str) -> dict[int, list[Any]]:
     for row in conn.execute(f"SELECT * FROM listings WHERE job_id IN ({jobs}) ORDER BY first_seen, source_key, source_id"):
         found.setdefault(row["job_id"], []).append(row)
     return found
+
+
+def _as_known(conn, cfg: dict[str, Any], watched: set[str]) -> Callable[[list[Any]], list[Any]]:
+    """What gives a job's listings as far as anyone knows. One not seen for `ghost_after_down_days` (the usual number where
+    that's turned off), on a board that can't be read or that you no longer watch, isn't up any more, so it counts as down
+    since it was seen last (#911). A board that was read and doesn't say one is gone, as a Workday search doesn't, still
+    has it, and so does one you put back after its page was gone."""
+    since = _days_ago(ghost_after_days(cfg) or DEFAULT_GHOST_AFTER_DOWN_DAYS)
+    answering = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE COALESCE(last_error, '') = ''")} & watched
+
+    def known(listings: list[Any]) -> list[Any]:
+        return [{**dict(row), "closed_at": row["last_seen"]} if not row["closed_at"] and row["last_seen"] < since
+                and row["gone_by"] != store.KEPT and row["source_key"] not in answering else row for row in listings]
+    return known
 
 
 def _close(conn, job, stats: dict[str, Any]) -> None:
@@ -2349,8 +2372,11 @@ def _take_answer(conn, asked: dict[str, Any], answer: str, started: str) -> None
                 _up_again(conn, now_at, now())
             else:
                 _follow_link(conn, now_at, row)
-    elif answer == link.UP and row and not gone_by and not asked["follows"]:
-        _follow_link(conn, now_at, row)
+    elif answer == link.UP and row and not gone_by:
+        if asked["follows"]:  # Seen today, though its board may not say so.
+            conn.execute(f"UPDATE listings SET last_seen = ? {at}", (now(), *listing))
+        else:
+            _follow_link(conn, now_at, row)
 
 
 def _follow_link(conn, job, row) -> None:
@@ -2466,7 +2492,8 @@ def _at_best(conn, cfg: dict[str, Any]) -> Callable[[Any], Any]:
     """What gives each prospect a rescore judges as its best listing has it, or as it is where it has only one."""
     watched = {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}
     listed = _listings(conn, "SELECT job_id FROM listings GROUP BY job_id HAVING COUNT(*) > 1")
-    return lambda job: best_listing(job, listed[job["id"]], cfg, watched) if job["id"] in listed and not _yours(conn, job) else job
+    known = _as_known(conn, cfg, watched)
+    return lambda job: best_listing(job, known(listed[job["id"]]), cfg, watched) if job["id"] in listed and not _yours(conn, job) else job
 
 
 def _yours(conn, job) -> bool:

@@ -1,17 +1,21 @@
 """Postings and jobs that come back: one you added that the filters had left out, a prospect whose posting is up again or
 that you put back, one whose board moved its closing date, and one dropped for its wording by rules since mended."""
 import copy
+import json
+import re
 import unittest
 import unittest.mock as mock
+from contextlib import closing
 
-from support import CFG, Base, Clock
+from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
 
 from pyrite import discover, postings, score, server, sources, store, tracking
+from pyrite.sections import roles, where
 
 TEXT = "firmware embedded c++ python robot hardware"
 TITLE = "Principal Firmware Engineer"
 SETTINGS = {**copy.deepcopy(CFG), "watch": {"lever": {"acme": "Acme"}}, "workday": {"queries": [], "max_pages": 1}}
-HOME, FAR = "Madison, WI", "Denver, CO"
+HOME, FAR, REMOTE = "Madison, WI", "Denver, CO", "Remote - US"
 # The same search after a move: Madison is out of its area, and Denver in.
 MOVED = {**SETTINGS, "location": {**SETTINGS["location"], "places": [FAR], "local": [], "local_exact": [], "home": "", "accept_remote": False}}
 # And with nothing listed that a posting might ask for, so the same one scores less.
@@ -177,6 +181,161 @@ class BackToProspects(Boards):
         store.set_status(self.conn, job, "passed", "Too far")
         server.apply_action(self.conn, job, {"action": "unpass"}, MOVED)
         self.assertEqual((self.job(job)["status"], self.job(job)["score"]), ("new", 12))
+
+
+DAY = 24 * 3600
+
+
+class OnTwoBoards(Boards):
+    """#911: a listing on a board that can't be read is up for as long as a sent job's posting may be down, and no longer."""
+    CFG = {**SETTINGS, "watch": {"lever": {"acme": "Acme"}, "ashby": {"acme": "Acme"}}}
+    DOWN = TimeoutError("timed out")
+
+    def both(self, lever, ashby, cfg=None):
+        return self.check(*lever, cfg=cfg or self.CFG, also={"ashby": ashby})
+
+    def on_both(self, status="applied"):
+        self.both([self.posting()], [self.posting("9", REMOTE, board="ashby")])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = 1").fetchone()[0], 2)
+        store.set_status(self.conn, 1, status)
+
+    def after(self, days, lever=(), ashby=DOWN, cfg=None):
+        self.clock.advance(days * DAY)
+        self.both(lever, ashby, cfg)
+        return bool(self.job()["posting_closed_at"])
+
+    def test_one_you_sent_comes_down_once_the_other_was_not_seen_for_that_long(self):
+        self.on_both()
+        self.assertFalse(self.after(1))
+        self.assertFalse(self.after(12))
+        self.assertTrue(self.after(2))
+        self.assertEqual(self.job()["status"], "applied")  # Ghosting counts its days from here.
+        # And it's up again once the other can be read and still lists it, as no repost.
+        self.assertFalse(self.after(1, ashby=[self.posting("9", REMOTE, board="ashby")]))
+        self.assertEqual(self.job()["reposts"], 0)
+
+    def test_the_setting_says_how_long_and_turned_off_it_is_the_usual(self):
+        for days, wait in ((3, 3), (0, 14)):
+            with self.subTest(days):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status; DELETE FROM rejected")
+                cfg = {**self.CFG, "run": {**self.CFG["run"], "ghost_after_down_days": days}}
+                self.on_both()
+                self.assertFalse(self.after(wait - 1, cfg=cfg))
+                self.assertTrue(self.after(2, cfg=cfg))
+
+    def test_a_board_read_today_that_lists_it_is_up(self):
+        self.on_both()
+        self.assertFalse(self.after(30, ashby=[self.posting("9", REMOTE, board="ashby")]))
+
+    def test_one_read_today_that_leaves_out_what_it_lists_says_nothing_of_it(self):
+        """As a Workday search does, and a board read short: only what it says is gone is gone."""
+        class Short(list):
+            complete = False
+        self.on_both()
+        other = Short([self.posting("8", FAR, title="Head Baker", board="ashby")])
+        with mock.patch.object(discover, "_read_feed", side_effect=lambda kind, *_: other if kind == "ashby" else
+                               [self.posting("7", FAR, title="Head Baker")]):
+            self.clock.advance(30 * DAY)
+            discover.run(self.conn, cfg=self.CFG)
+        self.assertIsNone(self.job()["posting_closed_at"])
+
+    def test_a_board_you_stopped_watching_goes_the_same_way(self):
+        self.on_both()
+        lever = {**self.CFG, "watch": {"lever": {"acme": "Acme"}}}
+        self.assertFalse(self.after(1, [self.posting()], cfg=lever))
+        self.assertTrue(self.after(20, cfg=lever))
+
+    def test_a_prospect_does_not_follow_a_listing_not_seen_for_that_long(self):
+        up = [self.posting("1", REMOTE)]
+        self.both(up, [self.posting("9", HOME, board="ashby")])
+        self.after(13, up)
+        self.assertEqual(self.job()["location"], HOME)
+        self.after(3, up)
+        self.assertEqual((self.job()["location"], self.job()["posting_closed_at"]), (REMOTE, None))
+        # A rescore reads the listings the same way.
+        self.assertEqual(discover.rescore_due(self.conn, self.CFG)["changed"], 0)
+        discover.rescore(self.conn, self.CFG)
+        self.assertEqual(self.job()["location"], REMOTE)
+
+    def test_one_whose_own_link_answers_is_up(self):
+        self.on_both("shortlisted")
+        with mock.patch.object(discover.link, "answer", return_value=discover.link.UP):
+            for days in (10, 10):
+                self.assertFalse(self.after(days))
+        self.assertEqual(self.job()["status"], "shortlisted")
+
+
+class Previews(Boards):
+    """#911: Profile's previews judge a job by its best listing, as a rescore does."""
+
+    def test_they_say_what_a_rescore_would_do(self):
+        self.check(self.posting("1", HOME), self.posting("2", REMOTE))
+        self.assertEqual(self.job()["location"], HOME)
+        path = store.DB_PATH.parent / "previews.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(path.unlink, missing_ok=True)
+        remote_only = {**SETTINGS, "location": {**MOVED["location"], "accept_remote": True}}
+        self.conn.commit()
+        with closing(store.sqlite3.connect(path)) as kept:
+            self.conn.backup(kept)
+        with mock.patch.object(store, "DB_PATH", path):
+            found = roles._prospects(SETTINGS, remote_only, True)
+            self.assertEqual((found["total"], found["kept"], found["dropped"]), (1, 1, []), found)
+            self.assertEqual([job["after"] for job in found["moved"]], [score.evaluate(TITLE, REMOTE, "", TEXT, remote_only, "Acme").score])
+            places = where._place_prospects(SETTINGS, remote_only)
+        self.assertEqual((places["now"]["local"], places["after"]["remote"], places["after"]["out"]), (1, 1, 0))
+        self.assertEqual([(move["location"], move["now"], move["after"]) for move in places["moves"]], [(REMOTE, "local", "remote")])
+        done = discover.rescore(self.conn, remote_only)
+        self.assertEqual((done["kept"], done["dropped"], self.job()["location"]), (1, 0, REMOTE))
+
+
+class WhatARescoreSays(Boards):
+    """#911 and #906: a board check says how many scores moved, nothing when none did, and when it had to put them off."""
+
+    def test_only_scores_that_moved_are_counted(self):
+        self.check(self.posting("1"), self.posting("2", title="Staff Controls Engineer", text="plc ladder controls, another team"))
+        store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION - 1))
+        self.conn.execute("UPDATE jobs SET score = score - 5 WHERE id = 1")
+        done = discover.rescore_if_outdated(self.conn, SETTINGS)
+        self.assertEqual((done["kept"], done["moved"]), (2, 1))
+        self.assertEqual(discover.rescore_summary(done), "Scoring changed in this version, so 1 prospect got new scores.")
+        store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION - 1))
+        done = discover.rescore_if_outdated(self.conn, SETTINGS)
+        self.assertEqual((done["kept"], done["moved"], discover.rescore_summary({**done, "backup": "a.db"})), (2, 0, ""))
+
+    def test_with_none_moved_it_still_says_what_was_left_out_and_why(self):
+        said = discover.rescore_summary({"kept": 3, "moved": 0, "dropped": 1, "held": 1, "back": 0, "settings": True, "removed": ["Acme: Lead (location)"]})
+        self.assertEqual(said, "Your search settings changed since the prospects were scored. Left out 1 prospect that no longer pass: "
+                               "Acme: Lead (location). Kept 1 prospect you've acted on that no longer pass.")
+
+
+class ThePageSays(OnThePage, ClaudeRun):
+    def swept(self, **stats):
+        """The line about the latest board check, with these in its stats."""
+        self.conn.execute("DELETE FROM runs")
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                          (store.now(), store.now(), json.dumps({"partial": False, "sources": 1, "postings": 9, "new": 0, **stats})))
+        return self.on_page(lambda page, _: page.inner_text("#sweep"))
+
+    def test_the_line_about_a_check_counts_the_scores_that_moved(self):
+        rescored = {"kept": 40, "dropped": 0, "held": 0, "back": 0, "removed": []}
+        for said, there in (({**rescored, "moved": 2}, "so 2 prospects got new scores."), (rescored, "so 40 prospects got new scores."),
+                            ({**rescored, "moved": 0}, ""),
+                            ({**rescored, "moved": 0, "dropped": 1, "removed": ["Acme: Lead (location)"]}, "1 that no longer pass was left out: Acme: Lead")):
+            with self.subTest(said):
+                line = self.swept(rescored=said)
+                self.assertIn(there, line)
+                self.assertEqual("coring changed" in line, bool(there))
+
+    def test_rescore_now_says_a_prospect_is_left_out_not_dropped(self):
+        self.add(source_id="prospect", title=TITLE, location=REMOTE, description=TEXT)
+
+        def look(page, _):
+            page.evaluate("() => { const box = document.createElement('div'); box.id = 'asked'; box.append(profileRescore()); document.body.append(box); }")
+            page.wait_for_selector("#asked .callout")
+            return page.inner_text("#asked")
+        self.assertRegex(self.on_page(look, cfg={**CFG, "location": {**CFG["location"], "accept_remote": False}}), r"1 would be left out\.")
+        self.assertEqual(re.findall(r"(?i)would be dropped|rescore drops|settings now would drop", page_code()), [])
 
 
 if __name__ == "__main__":
