@@ -243,7 +243,8 @@ class ByHand(Page):
     def test_closed_with_no_fact_isnt_saved(self):
         def act(page, dialogs):
             self.row(page, self.label("rust")).locator("select").select_option("yes")
-            page.wait_for_timeout(600)
+            page.wait_for_selector(".profile-review:has-text('Nothing to save yet')")
+            support.settled(page)
             return page.inner_text(".profile-dirty"), page.inner_text(".gap-editor"), page.inner_text(".profile-review")
 
         dirty, editor, review = self.look(act)
@@ -527,10 +528,12 @@ class WithTheAgent(Page):
             seen.append(asks())
             page.get_by_label("Your message").fill("Half a")
             page.evaluate("() => profileGo('skills')")
-            page.wait_for_function("() => profileAt === 'skills'")
+            page.wait_for_function("() => profileAt === 'skills' && !document.querySelector('.gap-chat')")
+            support.settled(page)
             seen.append(asks())
             page.evaluate("() => profileGo('gaps')")
             page.wait_for_selector(".gap-chat textarea")
+            support.settled(page)
             self.tell(page)
             seen.append(asks())
             for card in page.locator(".gap-proposal").all():
