@@ -3044,6 +3044,8 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
     by itself. Only a draft the page showed is deleted: `delete` names each one."""
     action = body.get("action")
     if action == "settings":
+        if body.get("by_itself") is True and tidy.settings(load_config())["by_itself"] is None:
+            raise ValueError("Look over the first list of drafts to go and press Tidy now first. Nothing was saved.")
         # Without by_itself, the first list of drafts to go still waits for a yes, and only the days are set.
         said = {} if body.get("by_itself") is None else {tidy.BY_ITSELF: body["by_itself"]}
         options.save({"version": body.get("version"), "values": {**said, tidy.AFTER_DAYS: body.get("days")}},

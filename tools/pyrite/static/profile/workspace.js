@@ -222,7 +222,7 @@ profileStep("workspace", {
             try {
               const { action } = body();
               const now = await api("/api/profile/tidy", body());
-              if (action === "settings") unsaved = null;
+              if (action === "settings") unsaved = now.by_itself === null && unsaved ? { by_itself: unsaved.by_itself } : null;
               show(now);
               panel.focus();
               toast(now.said || { settings: "Saved.", keep: "Kept. The next tidy archives it.", let_go: "The next tidy sets that aside to be deleted.",
@@ -261,7 +261,7 @@ profileStep("workspace", {
         // The first list of drafts to go is shown whole, and Tidy now under it is your yes to it and, with the box ticked, to
         // later ones going by themselves.
         const first = found.by_itself === null && going.length + found.delete.length > 0;
-        if (first && !shown) ["going", "delete"].forEach((key) => open.add(key));
+        if (first && !shown) ["going", "delete", "waiting"].forEach((key) => open.add(key));
         shown = first;
         const waiting = (row) => {
           const keep = h("button", { class: "btn small", type: "button", "aria-label": `Keep: ${row.company}, ${row.title}` }, "Keep");
@@ -276,8 +276,8 @@ profileStep("workspace", {
         const days = h("input", { type: "number", min: 14, max: 365, step: 1, value: unsaved?.days ?? found.days, "aria-label": "Days before a draft is deleted" });
         const itself = h("input", { type: "checkbox", checked: unsaved?.by_itself ?? found.by_itself ?? first });
         const byItself = " Tidy by itself after each board check and Claude run";
-        // Until you've said, Save is of the days alone, unless you ticked the box where there's no list to say yes to.
-        const typed = () => ({ by_itself: first ? null : unsaved?.by_itself ?? found.by_itself, days: settingsNumber(days) });
+        // Until you've said, Save is of the days alone: only Tidy now under the first list is a yes to it.
+        const typed = () => ({ by_itself: found.by_itself === null ? null : itself.checked, days: settingsNumber(days) });
         days.addEventListener("input", () => { unsaved = { ...unsaved, days: days.value }; });
         itself.addEventListener("input", () => { unsaved = { ...unsaved, by_itself: itself.checked }; });
         const save = act(h("button", { class: "btn", type: "button" }, "Save"), () => ({ action: "settings", version, ...typed() }));
@@ -305,7 +305,7 @@ profileStep("workspace", {
             () => window.confirm(`Let ${profileCount(mayGo.length, "draft")} be deleted? They may hold words of yours. The next tidy puts them with the others that wait.`))) : null,
           list("left", `${profileCount(found.left.length, "folder")} left where ${found.left.length === 1 ? "it is" : "they are"}`, found.left, why),
           h("div", { class: "part-actions" },
-            first ? null : h("label", { class: "check" }, itself, byItself),
+            found.by_itself === null ? null : h("label", { class: "check" }, itself, byItself),
             h("label", {}, "Delete after ", days, " days"), save));
         // Once the run ends, the buttons it held come back, unless you're in the middle of something here.
         const again = () => setTimeout(() => {

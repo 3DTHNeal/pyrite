@@ -216,7 +216,7 @@ class Leaving(Tidying):
         def ts(days):
             return (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
         for title, gone_by, closed_at, last_seen, due in (
-                ("Still listed", store.BY_LINK, None, ts(15), False), ("Taken off later", store.BY_YOU, ts(10), ts(9), False),
+                ("Still listed", store.BY_LINK, ts(-20), ts(15), False), ("Listed with no day", store.BY_LINK, None, ts(15), False), ("Taken off later", store.BY_YOU, ts(10), ts(9), False),
                 ("Off its board", store.BY_LINK, ts(0), ts(0), True), ("Board not watched now", store.BY_LINK, None, ts(-3), True)):
             job = self.job(title, "closed")
             self.conn.execute("INSERT INTO listings (source_key, source_id, job_id, first_seen, last_seen, closed_at, gone_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -304,7 +304,7 @@ class Leaving(Tidying):
         tracking.posting_gone(self.conn, posted)
         self.conn.commit()
         self.tidy()
-        self.tidy(self.later(tidy.DAYS))
+        self.tidy(self.later(tidy.DAYS + 1))  # A day more, since a closed job's link is still asked about on the last.
         self.assertEqual({self.at(job) for job in (undone, reopened, posted)}, {""})
         server.apply_action(self.conn, undone, {"action": "unpass"}, CFG)
         server.apply_action(self.conn, reopened, {"action": "reopen"}, CFG)
@@ -646,6 +646,7 @@ class Stopped(Tidying):
         with mock.patch.object(tidy, "_as_it_is", side_effect=as_it_is), mock.patch.object(tidy, "_record_move", side_effect=real):
             done = self.tidy()
         self.assertEqual((names(done["skipped"]), names(done["moved"])), (["Sent"], ["Waiting"]))
+        self.assertEqual(done["skipped"][0]["why"], tidy.NOT_WHOLE)
         self.assertEqual((self.place(job), self.place(other)), (places.READY, places.IN_PROGRESS))
 
     def test_a_sent_copy_that_is_not_what_was_recorded_is_said_and_moves_as_it_is(self):
@@ -864,9 +865,10 @@ class ByItself(Tidying):
         self.assertEqual(self.after({**CFG, "tidy": {"by_itself": False}}), "")
         self.assertEqual(self.place(job), places.READY)
 
-    def test_a_check_that_deletes_many_names_the_first_few(self):
+    def test_a_check_names_every_draft_it_deleted(self):
         rows = [{"company": "Acme", "title": f"T{n}"} for n in range(9)]
-        self.assertIn("Deleted: T0 at Acme, T1 at Acme, T2 at Acme, T3 at Acme and 5 more.", tidy.said({"moved": [], "deleted": rows, "skipped": []}))
+        said = tidy.said({"moved": [], "deleted": rows, "skipped": []})
+        self.assertIn(f"Deleted: {', '.join(f'T{n} at Acme' for n in range(8))} and T8 at Acme.", said)
 
     def test_trouble_tidying_never_fails_the_check(self):
         with mock.patch.object(tidy, "run", side_effect=OSError("disk")):
@@ -934,6 +936,11 @@ class AskedFor(Tidying):
         with mock.patch.object(server.options, "save") as save:
             self.ask(action="settings", version="v", by_itself=None, days=30)
             self.assertEqual(save.call_args.args[0]["values"], {tidy.AFTER_DAYS: 30})
+            self.ask(action="settings", version="v", by_itself=False, days=30)
+            save.reset_mock()
+            with self.assertRaises(ValueError):  # Only Tidy now under the first list is a yes to it.
+                self.ask(action="settings", version="v", by_itself=True, days=30)
+            save.assert_not_called()
 
     def test_nothing_goes_when_that_cannot_be_saved(self):
         job = self.job("Passed", "passed")

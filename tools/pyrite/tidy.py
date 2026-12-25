@@ -41,11 +41,13 @@ MOVING = Path("data") / "moving-draft.json"  # The last folder that got a new na
 GOING = ".going-"  # Before a folder's name in to-delete once its deletion has begun.
 OVER = ("passed", "closed")
 IN_USE = "Something in it is open in another program. Close that, then tidy again."
+NOT_WHOLE = "Something in it changed as it was moved, such as a link to a file elsewhere, so it was put back."
 BUSY = "The database was busy, so it's left for the next time."
 RUNNING = "Pyrite is working on it now, so it's left for the next time."
 
 # What a tidy may delete is only what Pyrite is known to have made. These it writes from the draft and the posting alone.
 SHEETS = {fill.SHEET, fill.SHEET_JSON}
+NAMED = 25  # How many deleted drafts a check names before it says how many more.
 SYSTEM = re.compile(r"\.DS_Store|Thumbs\.db|desktop\.ini|\._.*", re.I)
 # Beside the draft, so that you asked to keep it is known however old a database is put back.
 KEEP = ".keep"
@@ -207,11 +209,11 @@ def _path(job) -> str:
 
 def _still_asked(conn, job, today: date) -> bool:
     """Whether a board check still asks if a closed job's page is back, as discover._check_links does: while its board goes
-    on listing it, and for a while after it stops."""
+    on listing it, and for a while after the page went or the board stopped."""
     if job["status"] != "closed":
         return False
     since = today - timedelta(days=discover.LINK_ASKED_AGAIN_DAYS)
-    return any(store.local_day(row["closed_at"] or row["last_seen"]) > since for row in conn.execute(
+    return any(store.local_day(max(row["closed_at"] or "", row["last_seen"])) >= since for row in conn.execute(
         "SELECT closed_at, last_seen, gone_by FROM listings WHERE job_id = ?", (job["id"],)) if row["gone_by"] in discover.GONE_BY)
 
 
@@ -296,6 +298,10 @@ def _meant() -> dict[str, str]:
     return {str(old): str(new) for old, new in found.items()} if isinstance(found, dict) else {}
 
 
+class NotWhole(OSError):
+    """A folder isn't after a move what it was before."""
+
+
 def _move(conn, job, rel: str, place: str) -> None:
     old = store.ROOT / rel
     (store.ROOT / place).mkdir(parents=True, exist_ok=True)
@@ -309,7 +315,7 @@ def _move(conn, job, rel: str, place: str) -> None:
     os.rename(old, new)
     try:
         if _as_it_is(new) != was:
-            raise OSError(f"{rel} didn't arrive whole")
+            raise NotWhole(rel)
         _record_move(conn, job, rel, to)
         if place == places.LEAVING:
             _said_there(conn, job["id"])
@@ -451,7 +457,7 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
             done["skipped"].append({**row, "why": RUNNING})
         except (OSError, sqlite3.OperationalError) as err:
             conn.rollback()
-            done["skipped"].append({**row, "why": IN_USE if isinstance(err, OSError) else BUSY})
+            done["skipped"].append({**row, "why": NOT_WHOLE if isinstance(err, NotWhole) else IN_USE if isinstance(err, OSError) else BUSY})
         else:
             done["moved" if to else "deleted"].append(row)
     return done
@@ -493,9 +499,12 @@ def said(done: dict[str, Any]) -> str:
         (len(done["deleted"]), f"{util.plural(len(done['deleted']), 'draft')} deleted")) if count]
     text = f"Tidied applications: {', '.join(parts)}." if parts else ""
     if done["deleted"]:
-        text += f" Deleted: {claude_code.some([row['title'] + ' at ' + row['company'] for row in done['deleted']])}."
-    if done["skipped"]:
-        text += f" {util.plural(len(done['skipped']), 'folder')} left for the next time, being in use."
+        text += f" Deleted: {claude_code.some([row['title'] + ' at ' + row['company'] for row in done['deleted']], NAMED)}."
+    changed = sum(row["why"] == NOT_WHOLE for row in done["skipped"])
+    if len(done["skipped"]) > changed:
+        text += f" {util.plural(len(done['skipped']) - changed, 'folder')} left for the next time, being in use."
+    if changed:
+        text += f" {util.plural(changed, 'folder')} put back where found, since something inside changed as it moved."
     return text.strip()
 
 
