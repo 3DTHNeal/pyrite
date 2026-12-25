@@ -232,7 +232,7 @@ class Closing(Focus):
                 page.evaluate("() => { document.querySelector('#drawer').append(h('a', { href: '#help/dashboard/documents', id: 'out' }, 'assay')); }")
                 page.focus("#out")
                 page.keyboard.press("Enter")
-                page.wait_for_timeout(700)
+                page.wait_for_function("() => document.activeElement.closest('#help-page')")
                 seen.append(self.on(page)[:2])
             return seen
         self.assertEqual(self.keyboard(steps), [["H3", "Documents"]] * 2)
@@ -280,16 +280,20 @@ class Redrawn(Focus):
     def test_enter_held_down_on_pass_passes_one(self):
         # Focus goes on to the next row's Pass, which the same press must not reach.
         def steps(page):
+            second = page.locator("#radar tbody tr[data-id]").nth(1).get_attribute("data-id")
             page.locator("#radar tbody tr[data-id]").first.locator("button:text-is('Pass')").focus()
+            new = "() => state.jobs.filter((j) => j.status === 'new').length"
             page.keyboard.down("Enter")
-            for _ in range(8):
-                page.wait_for_timeout(120)
+            page.keyboard.down("Enter")  # Still held, while the pass is on its way.
+            page.wait_for_function("(id) => document.activeElement.matches(`#radar tr[data-id='${id}'] button`)", arg=second)
+            for _ in range(4):  # And once focus is on the next row.
                 page.keyboard.down("Enter")
             page.keyboard.up("Enter")
-            left = page.evaluate("() => state.jobs.filter((j) => j.status === 'new').length")
+            support.settled(page)
+            left = page.evaluate(new)
             page.keyboard.press("Enter")
-            page.wait_for_timeout(400)
-            return left, page.evaluate("() => state.jobs.filter((j) => j.status === 'new').length")
+            page.wait_for_selector(f"#radar tr[data-id='{second}']", state="detached")
+            return left, page.evaluate(new)
         self.assertEqual(self.keyboard(steps, "#radar", "#radar tbody tr[data-id]"), (1, 0))
 
     def test_save_the_rule_keeps_focus(self):
@@ -319,7 +323,7 @@ class Redrawn(Focus):
             page.keyboard.type("I ")
             box = self.on(page)[1], page.evaluate("() => document.activeElement.value")
             self.press(page, "Save notes")
-            page.wait_for_timeout(600)
+            support.settled(page)
             return box, self.on(page)
         box, button = self.keyboard(steps)
         self.assertEqual(box, ("Your notes", "I Asked about rigs"))

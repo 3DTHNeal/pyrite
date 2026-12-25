@@ -8,7 +8,7 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support
 
 from pyrite import doctor, profile, server, store, workspace
 
@@ -63,6 +63,7 @@ class OnProfile(unittest.TestCase):
             browser = pw.chromium.launch(headless=True)
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.add_init_script(support.COUNT_ASKS)
                 errors: list[str] = []
                 page.on("pageerror", lambda err: errors.append(str(err)))
                 page.on("dialog", lambda dialog: (self.asked.append(dialog.message), dialog.accept()))

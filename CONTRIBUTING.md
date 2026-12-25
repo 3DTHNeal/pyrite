@@ -20,6 +20,15 @@ Pyrite is a personal project. I run it on my own job search and share it so othe
 
   `tools/run_tests.py` runs every test `python -m unittest discover -s tools/tests` would, one process to a module, and fails if any was missed. Name modules to run only those (`tools/run_tests.py test_todo test_flags`), and `-j 2` holds it to two processes. Each module's files, ports and workspace have to be its own, since another may be running beside it. A failed test runs once more by itself at the end, and the run says whether it failed again. The run fails either way: look for the fault before you call the test flaky. `discover` itself still works, in one process and over twice the time.
 
+  A test can also pass only because nothing else was running, or because the page had its answers at once. Before a push, run the modules you added or changed the hard way, then the whole suite:
+
+  ```bash
+  .venv/Scripts/python.exe tools/run_tests.py --need-browser --repeat 5 -j 12 --slow-answers 0.6 test_todo test_flags
+  .venv/Scripts/python.exe tools/run_tests.py --need-browser
+  ```
+
+  The first runs each module five times, more at once than most computers have cores, with every answer to a page 0.6 seconds late, and says how many of the five each test failed. `--need-browser` fails a run that skipped the page's tests for want of Playwright (`tools/requirements-autofill.txt`) or its Chromium. On Linux or macOS, `--as-windows` runs what you've committed with Windows' line endings and a temporary folder that's a link, though only CI has Windows' clock and file locks. When a page test fails with slow answers, ask first whether the page is at fault: it may have lost what was typed, or done something twice.
+
   To see a change against a search the size of a real one, make the invented one the tests use, a few hundred messy postings with the drafts, mail and rounds that follow, in an empty folder outside the repository. Then set `PYRITE_HOME` to that folder and run `tools/pyrite.py serve`:
 
   ```bash

@@ -93,6 +93,7 @@ class InTheBrowser(Base):
                     page = browser.new_page(viewport={"width": width, "height": height})
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.add_init_script(f"({LISTEN})()")
+                    page.add_init_script(support.COUNT_ASKS)
                     page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
                     return look(page)
                 finally:

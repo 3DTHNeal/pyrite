@@ -4,8 +4,10 @@ Each test here writes a small suite of its own and runs the runner on it, worker
 import ast
 import contextlib
 import io
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +40,7 @@ class Runner(unittest.TestCase):
 
     def write(self, name: str, code: str) -> None:
         path = self.folder / name
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(textwrap.dedent(code), encoding="utf-8")
 
     def ran(self, *args: str, split: dict[str, int] | None = None) -> tuple[int, str]:
@@ -263,6 +265,130 @@ class Skips(Runner):
         self.assertIn("Ran 6 tests, every one discover finds", said)
         self.assertRegex(said, r"(?m)^ +2 skipped: no browser$")
         self.assertRegex(said, r"(?m)^ +1 skipped: not on this computer$")
+
+
+class Repeated(Runner):
+    """--repeat: a test that fails now and then is caught, and said with how often it failed."""
+
+    def test_each_failure_is_said_with_how_many_runs_it_failed(self):
+        been = str(self.folder / "been")
+        self.write("test_a.py", PASSES)
+        self.write("test_bad.py", f"""
+            import unittest
+            class Bad(unittest.TestCase):
+                def test_always(self): self.fail("every time")
+                def test_never(self): pass
+                def test_twice(self):
+                    for n in (1, 2):
+                        try: open({been!r} + str(n), "x").close()
+                        except FileExistsError: continue
+                        self.fail("one of two")
+        """)
+        code, said = self.ran("--repeat", "4", "-j", "1", split={"test_bad": 2})  # In turn, so the first two fail both.
+        self.assertEqual(code, 1, said)
+        self.assertIn("Ran 24 tests", said)
+        self.assertEqual(len(re.findall(r"(?m)^ok +test_a ", said)), 4, said)
+        ending = said.rsplit("Ran ", 1)[1]
+        self.assertEqual(re.findall(r"(?m)^  failed (.+)$", ending), ["4 of 4 runs: test_bad.Bad.test_always", "2 of 4 runs: test_bad.Bad.test_twice"])
+        self.assertEqual(said.count("AssertionError: every time"), 1, "The same failure is shown once.")
+        self.assertNotIn("by itself", said)  # Four runs say more than a second try.
+
+    def test_a_process_that_dies_is_counted_too(self):
+        self.write("test_bad.py", "import os, unittest\nclass Bad(unittest.TestCase):\n    def test_x(self): os._exit(3)\n")
+        code, said = self.ran("--repeat", "2")
+        self.assertEqual(code, 1, said)
+        self.assertIn("  failed 2 of 2 runs: test_bad, ended before its tests did, with exit code 3", said)
+
+    def test_runs_that_all_pass_pass(self):
+        self.write("test_a.py", PASSES)
+        code, said = self.ran("--repeat", "3")
+        self.assertEqual(code, 0, said)
+        self.assertRegex(said, r"Ran 9 tests, every one discover finds 3 times over, in")
+
+
+class BrowserTests(Runner):
+    """Without Playwright or its browser the page's tests skip, which a run says, and one asked for them all fails."""
+    SKIPS = """
+        import unittest
+        class Page(unittest.TestCase):
+            def test_one(self): self.skipTest("Playwright isn't installed")
+            def test_two(self): self.skipTest("Playwright's Chromium isn't installed")
+            @unittest.skip("needs git")
+            def test_three(self): pass
+    """
+
+    def test_a_run_ends_by_saying_how_many_were_skipped(self):
+        self.write("test_a.py", self.SKIPS)
+        code, said = self.ran()
+        self.assertEqual(code, 0, said)
+        self.assertRegex(said.rstrip().splitlines()[-1], r"^2 browser tests were skipped\b")
+
+    def test_a_run_that_needs_them_fails(self):
+        self.write("test_a.py", self.SKIPS)
+        code, said = self.ran("--need-browser")
+        self.assertEqual(code, 1, said)
+        self.assertRegex(said.rstrip().splitlines()[-1], r"^FAILED: 2 browser tests were skipped\b")
+
+    def test_a_run_that_skips_none_says_nothing_of_them(self):
+        self.write("test_a.py", PASSES + "    @unittest.skip('needs git')\n    def test_four(self): pass\n")
+        code, said = self.ran("--need-browser")
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("browser", said)
+
+    def test_every_skip_for_want_of_a_browser_is_known_by_its_words(self):
+        reasons = {reason for path in (CODE_ROOT / "tools" / "tests").glob("*.py") if path.name != Path(__file__).name
+                   for reason in re.findall(r"""(?:SkipTest|skipTest|skip\w*)\((?:[^"\n]*, )?"([^"\n]+)"\)""", path.read_text(encoding="utf-8"))}
+        about = {reason for reason in reasons if re.search("playwright|chromium|browser", reason, re.I)}
+        self.assertGreater(len(about), 1)
+        self.assertEqual({reason for reason in about if not run_tests.NO_BROWSER.fullmatch(reason)}, set())
+
+
+class SlowAnswers(Runner):
+    def test_every_process_is_told_a_second_try_too(self):
+        # support.py reads it, and test_support holds what it does with it.
+        self.write("test_a.py", """
+            import os, unittest
+            class Told(unittest.TestCase):
+                def test_told(self): self.assertEqual(os.environ.get("PYRITE_TEST_SLOW_ANSWERS"), "0.6")
+                def test_not_told(self): self.assertNotIn("PYRITE_TEST_SLOW_ANSWERS", os.environ)
+        """)
+        code, said = self.ran("--slow-answers", "0.6")
+        self.assertEqual(code, 1, said)
+        self.assertEqual(re.findall(r"(?m)^  by itself: (.+)$", said), ["failed again, test_a.Told.test_not_told"])
+        self.assertIn("0.6 s late", said)
+
+    def test_a_wait_that_isnt_one_is_refused(self):
+        for seconds in ("0", "-1", "nan", "soon"):
+            with self.subTest(seconds), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.ran("--slow-answers", seconds)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+@unittest.skipIf(os.name == "nt", "Windows is what it stands in for")
+class AsWindows(Runner):
+    """--as-windows: what's committed, with Windows' line endings, and a temporary folder with two names."""
+
+    def test_what_differs_there_differs_here(self):
+        self.write("tools/tests/test_a.py", """
+            import os, tempfile, unittest
+            from pathlib import Path
+            class There(unittest.TestCase):
+                def test_lines(self): self.assertEqual(Path(__file__).read_bytes().count(b"\\r\\n"), 6)
+                def test_folder(self): self.assertNotEqual(tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir()))
+        """)
+        shutil.copy(CODE_ROOT / "tools" / "run_tests.py", self.folder / "tools")
+        shutil.copy(CODE_ROOT / ".gitattributes", self.folder)
+        for command in (["init", "--quiet"], ["add", "."], ["-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "--quiet", "-m", "A suite"]):
+            subprocess.run(["git", *command], cwd=self.folder, check=True, capture_output=True)
+        self.write("tools/tests/test_b.py", "import nothing_here\n")
+
+        def ran(*args):
+            return subprocess.run([sys.executable, str(self.folder / "tools" / "run_tests.py"), *args], capture_output=True, text=True, encoding="utf-8")
+        there = ran("--as-windows", "test_a")
+        self.assertEqual(there.returncode, 0, there.stdout + there.stderr)
+        self.assertIn("Ran 2 tests", there.stdout)
+        self.assertIn("tools/tests/test_b.py", there.stdout)  # Not committed, so not in it, which the run says.
+        self.assertEqual(ran("test_a").returncode, 1)
 
 
 class Coverage(Runner):
