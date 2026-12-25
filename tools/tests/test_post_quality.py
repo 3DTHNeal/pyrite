@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from support import CFG, Base, Clock, assert_linear, local_noon, stub_feed
 
-from pyrite import discover, quality, score, server, sources, store
+from pyrite import deadline, discover, quality, score, server, sources, store
 
 FIRMWARE = "firmware embedded c++ python robot hardware"
 
@@ -100,12 +100,16 @@ class OneSentence(unittest.TestCase):
     SOMETHING_ELSE = ("Our acquisition by Globex is expected to close on November 30, 2026", "Our plant in Shelbyville is scheduled to close on November 30, 2026.",
                       "The sale of our Shelbyville plant will close on November 30, 2026.", "The merger with Initech, announced in May, is expected to close on November 30, 2026.",
                       "Our office on Main Street will close on November 30, 2026.", "The warehouse at the airport closes on November 30, 2026.",
-                      "The takeover of Initech by Globex is expected to close on November 30, 2026.", "The transaction is expected to close on November 30, 2026.")
+                      "The takeover of Initech by Globex is expected to close on November 30, 2026.", "The transaction is expected to close on November 30, 2026.",
+                      "The deal closes on November 30, 2026, and applications close January 15, 2027.", "Our plant will close on November 30, 2026, but you can apply by January 15, 2027.",
+                      "The deal closes on November 30, 2026 and applications are accepted until January 15, 2027.",
+                      "The office closes on November 30, 2026, while this posting closes on January 15, 2027.")
     THE_POSTING = ("This opportunity closes on November 30, 2026.", "Our plant in Shelbyville is hiring, and this opportunity will close on November 30, 2026.",
                    "This opportunity at our plant in Shelbyville will close on November 30, 2026.", "The window for our plant in Shelbyville will close on November 30, 2026.",
                    "The posting for our office in Austin will close on November 30, 2026.", "Applications to our plant in Shelbyville will close on November 30, 2026.",
                    "Based at our plant in Shelbyville, this listing closes on November 30, 2026.", "Location: our plant in Shelbyville. Closes on November 30, 2026.",
-                   "Apply by November 30, 2026.", "This posting is expected to close on November 30, 2026.")
+                   "Apply by November 30, 2026.", "Applications close November 30, 2026, and the deal closes on January 15, 2027.",
+                   "The deal closes on January 15, 2027, and applications close November 30, 2026.", "Our office will close on November 30, 2026 to applications.", "This posting is expected to close on November 30, 2026.")
 
     def test_each_wording(self):
         text = lambda said: f"{FIRMWARE}. {said} Benefits."
@@ -123,8 +127,14 @@ class OneSentence(unittest.TestCase):
                 with self.subTest(said):
                     self.assertEqual(discover.gate(text(said), date(2026, 12, 23), place="Austin, TX"), gone)
 
+    def test_the_date_beside_applying_is_the_deadline(self):
+        for said, day in (("The deal closes on November 30, 2026, and applications close January 15, 2027.", "2027-01-15"),
+                          ("The deal closes on November 30, 2026.", None), ("The deal closes on January 15, 2027, and applications close November 30, 2026.", "2026-11-30")):
+            with self.subTest(said):
+                self.assertEqual(deadline.from_posting(said), day)
+
     def test_a_long_posting_is_read_quickly(self):
-        for line in ("If there are no current openings ", "We pay the registration fee ", "You will receive a check ", "You will receive a check for it. Deposit ", "This is our talent pool ", " \t ",
+        for line in ("The deal closes on November 30, 2026, and applications close ", "If there are no current openings ", "We pay the registration fee ", "You will receive a check ", "You will receive a check for it. Deposit ", "This is our talent pool ", " \t ",
                      "New Agents will pay a training fee ", "Our plant in Shelbyville by the lake at the end closes on "):
             with self.subTest(line):
                 assert_linear(self, lambda count, line=line: (quality.not_an_opening.__wrapped__("", line * count), quality.scam_signs.__wrapped__(line * count),

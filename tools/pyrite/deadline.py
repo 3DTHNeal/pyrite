@@ -1015,7 +1015,10 @@ def _in_posting(description: str, today: date | None, place: str, _places: FileS
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
         # at all, as the label "Closing on 3 February", is the posting (func-closes-on).
-        if (_BARE_CLOSE.fullmatch(cue.group(0)) and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}")
+        # Where another cue follows in its sentence, only the words up to this one's date are about it: "The deal closes on
+        # November 30, and applications close January 15" closes on January 15.
+        about = own[:_date_end(own)] if _CUE.search(description, cue.end(), cue.end() + len(own)) else own
+        if (_BARE_CLOSE.fullmatch(cue.group(0)) and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {about}")
                 and (earlier is not None or _NOT_THE_POSTING.search(_LABEL_BREAK.split(sentences[-1])[-1]))):
             continue
         if not floor and (earlier is None or when > earlier):
