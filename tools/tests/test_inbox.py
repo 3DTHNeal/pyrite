@@ -1362,6 +1362,21 @@ class ReplySetup(InboxBase):
             self._cli(self.creds)
         self.assertEqual(caught.exception.code, 1)
 
+    def test_command_lists_what_a_check_found_before_it_failed(self):
+        # The next check finds nothing new, so a list left out here is never printed.
+        found = [{"company": "Contoso", "job_id": 7, "sender": "sam@contoso.com"}]
+        for hits in (found, []):
+            with self.subTest(found=len(hits)), mock.patch.object(mailcheck, "check", return_value={
+                    "state": "error", "message": "Gmail didn't give the text of a message.", "found": hits, "alerts": []}):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as caught:
+                    cli.main(["inbox"])
+                self.assertEqual(caught.exception.code, 1)
+                self.assertIn("Gmail didn't give the text of a message.", out.getvalue())
+                self.assertEqual("Possible reply: Contoso (job 7), from sam@contoso.com" in out.getvalue(), bool(hits))
+                self.assertEqual("The mail check failed." in out.getvalue(), not hits)
+                self.assertNotIn("No new possible replies", out.getvalue())
+
     def test_sweep_unit_runs_the_sweep_the_dashboard_runs(self):
         # `pyrite sweep` claims the run, so the timer and the button can't overlap, and trouble with mail never fails it
         # (test_trouble_with_mail_never_fails_a_sweep). Running discover and then inbox did neither.

@@ -135,17 +135,22 @@ def cmd_inbox(args, conn):
     if result["state"] == "not_configured":
         print(f"Reply detection isn't set up, so no mail was checked. {result['message']} See docs/mail.md.")
         return
-    if result["state"] == "error":
-        print(f"The mail check failed. {result['message']}")
-        sys.exit(1)
-    where = f" from {result['folder']}" if result.get("folder") else ""
-    print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")
-    for hit in result["found"]:
-        print(f"Possible reply: {hit['company']} (job {hit['job_id']}), from {hit['sender']}")
-    if result["found"]:
-        print("Nothing was changed. Confirm or dismiss these on the dashboard.")
+    failed, found, alerts = result["state"] == "error", result.get("found") or [], result.get("alerts") or []
+    if failed:
+        print(f"{'Only part of your mail could be read' if found or alerts else 'The mail check failed'}. {result['message']}")
     else:
+        where = f" from {result['folder']}" if result.get("folder") else ""
+        print(f"Read {result['messages']} message headers{where} for {result['jobs']} applications, read-only. {mail.summary(result)}")
+    for hit in found:
+        print(f"Possible reply: {hit['company']} (job {hit['job_id']}), from {hit['sender']}")
+    if failed and alerts:
+        print(f"{util.plural(len(alerts), 'possible scam')}, on the dashboard.")
+    if found:
+        print("Nothing was changed. Confirm or dismiss these on the dashboard.")
+    elif not failed:
         print("No new possible replies.")
+    if failed:
+        sys.exit(1)
 
 
 def cmd_sources(args):
