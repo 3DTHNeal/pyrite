@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 
 from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
-from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
+from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
 
 SOURCE = "gmail"  # `source = "gmail"` under [inbox] in search.toml picks this over IMAP.
@@ -92,17 +92,7 @@ OVERLAP_DAYS = 2
 MAX_PAGES = 15
 GAP_META = "gmail_unread"
 
-# The first word of a company's name says little on its own when it's one of these, so a domain using it isn't a look-alike.
-GENERIC_WORDS = {
-    "american", "bank", "capital", "data", "digital", "east", "first", "general", "global", "group", "health", "international",
-    "media", "national", "network", "north", "pacific", "south", "united", "west", "world",
-}
 JOB_WORDS = ("apply", "career", "careers", "hiring", "hr", "job", "jobs", "recruit", "recruiter", "recruiting", "recruitment", "talent", "team")
-# Endings anyone can register for a few cents, which scams favour. A company's own name at one of these isn't its own.
-CHEAP_ENDINGS = {
-    "biz", "buzz", "cfd", "click", "cyou", "fun", "icu", "info", "live", "monster", "online", "rest", "sbs", "shop", "site",
-    "space", "store", "top", "website", "work", "xyz",
-}
 # What a young company puts around its name when the plain one was taken: getacme.com, joinacme.com, acmehq.com.
 NAME_PREFIXES = ("get", "go", "hello", "hey", "hi", "join", "meet", "the", "try", "use", "with")
 NAME_SUFFIXES = ("ai", "app", "apps", "co", "global", "group", "hq", "inc", "io", "lab", "labs", "team", "tech", "us", "usa")

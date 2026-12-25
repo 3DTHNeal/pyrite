@@ -95,6 +95,16 @@ TWO_PART_SUFFIXES = {
     "co.uk", "org.uk", "ac.uk", "com.au", "co.nz", "co.jp", "co.kr", "co.in", "co.il", "com.br", "com.cn", "com.mx", "com.sg",
 }
 PLACEHOLDER_COMPANIES = {"company not recorded"}
+# The first word of a company's name says little on its own when it's one of these, so a domain using it isn't a look-alike.
+GENERIC_WORDS = {
+    "american", "bank", "capital", "data", "digital", "east", "first", "general", "global", "group", "health", "international",
+    "media", "national", "network", "north", "pacific", "south", "united", "west", "world",
+}
+# Endings anyone can register for a few cents, which scams favour. A company's own name at one of these isn't its own.
+CHEAP_ENDINGS = {
+    "biz", "buzz", "cfd", "click", "cyou", "fun", "icu", "info", "live", "monster", "online", "rest", "sbs", "shop", "site",
+    "space", "store", "top", "website", "work", "xyz",
+}
 LEGAL_SUFFIX = re.compile(r"[,.\s]+(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc)\.?$", re.I)
 # Mailing lists carry List-Unsubscribe. From an employer that's usually marketing
 # unless the subject is about hiring: think of a holiday sale versus an interview.
