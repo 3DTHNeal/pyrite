@@ -204,9 +204,31 @@ class OnTwoBoards(Boards):
         store.set_status(self.conn, 1, status)
 
     def after(self, days, lever=(), ashby=DOWN, cfg=None):
-        self.clock.advance(days * DAY)
-        self.both(lever, ashby, cfg)
+        """Whether its posting is down after a check a day for so many days."""
+        for _ in range(days):
+            self.clock.advance(DAY)
+            self.both(lever, ashby, cfg)
         return bool(self.job()["posting_closed_at"])
+
+    def test_three_weeks_with_no_checks_and_then_one_failed_read_mark_nothing(self):
+        self.on_both()
+        self.clock.advance(21 * DAY)
+        self.assertFalse(self.after(1))
+        # Counted from the first check that couldn't read it.
+        self.assertFalse(self.after(13))
+        self.assertTrue(self.after(2))
+
+    def test_nor_does_one_failed_read_after_reads_that_said_nothing_of_it(self):
+        class Short(list):
+            complete = False
+        self.on_both()
+        other = Short([self.posting("8", FAR, title="Head Baker", board="ashby")])
+        with mock.patch.object(discover, "_read_feed", side_effect=lambda kind, *_: other if kind == "ashby" else
+                               [self.posting("7", FAR, title="Head Baker")]):
+            for _ in range(20):
+                self.clock.advance(DAY)
+                discover.run(self.conn, cfg=self.CFG)
+        self.assertFalse(self.after(1))
 
     def test_one_you_sent_comes_down_once_the_other_was_not_seen_for_that_long(self):
         self.on_both()
@@ -536,6 +558,13 @@ class ItsClosingDateMoved(Boards):
         self.assertEqual(self.job()["status"], "new")
         self.wait(14)
         self.assertEqual(self.check(TimeoutError("timed out"))["expired"], 1)
+
+    def test_after_weeks_with_no_checks_one_failed_read_passes_on_nothing(self):
+        self.found()
+        self.wait(21)
+        self.assertEqual((self.check(TimeoutError("timed out"))["expired"], self.job()["status"]), (0, "new"))
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
+        self.assertEqual(self.shown(), (self.later.isoformat(), False))
 
     def test_one_the_board_took_down_closes_and_one_on_no_board_you_watch_passes(self):
         self.found()

@@ -105,7 +105,7 @@ A twin is either the same job listed again or a repost, and `_still_listed()` de
 
 `_close_missing()` runs per board after every board is saved, and marks listings. `_settle()` then closes a job once none of its listings is up on a board you watch, so one still listed elsewhere only moves, and one whose company changed boards closes with its new listing. For a board's listings that this board check didn't see:
 
-- **A board that failed closes nothing.** But a listing not seen for `ghost_after_down_days` (14 where that's 0), on a board that can't be read or that you no longer watch, no longer keeps a job up that came down everywhere else (`_as_known()`, #911).
+- **A board that failed closes nothing.** But a listing on a board that checks haven't been able to read for `ghost_after_down_days` (14 where that's 0), or that you no longer watch, no longer keeps a job up that came down everywhere else (`_as_known()`, #911). The days count from the first check that missed the board (`_out_of_reach()`), so one failed read after weeks with the computer off marks nothing down.
 - **A complete listing that's empty closes nothing.** An empty feed is more likely an outage or a moved board than every job closing at once.
 - **A complete listing with postings in it** takes down every listing it no longer has.
 - **An incomplete listing** takes down only what the board confirmed is gone.

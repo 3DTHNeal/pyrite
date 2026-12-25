@@ -6,7 +6,7 @@
 - Postings dropped as no opening, a scam or past their date before Pyrite's rules for those words were mended are read again once, up to 100 a day (#775).
 - Towns around yours that a posting names with no state, left out before an update let them in, are read again at the next check.
 - Ten rescores no longer push out the backups you made yourself: the copy each one makes counts as one of Pyrite's own (#911).
-- A job on two boards comes down when one takes it down and the other hasn't been readable for `ghost_after_down_days`, so one you sent can count as ghosted (#911).
+- A job on two boards comes down when one takes it down and the other hasn't been readable for `ghost_after_down_days`, so one you sent can count as ghosted. The days count from the first check that couldn't read it, so one failed read after weeks without a check changes nothing (#911).
 - The previews in **Roles you want** and **Where you'll work** judge a job by the best of its listings, as a rescore does, and say it would be left out, not dropped (#911).
 - After an update, a board check says how many scores changed, not how many prospects there are, and says nothing when none did (#911).
 - A board check that couldn't copy the database before scoring your prospects again says so, and why, in its summary, and leaves every score as it was, with nothing left out (#906).

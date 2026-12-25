@@ -5,6 +5,7 @@ import queue
 import re
 import sqlite3
 import threading
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
@@ -1309,13 +1310,15 @@ def _overdue(conn, today: date, cfg: dict[str, Any]) -> list[tuple[Any, dict[str
 
 
 def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
-    """Whether a board you watch lists a job, so its closing date is what that says now: one seen there no longer ago than a
-    listing counts for (_unseen_since). Not one whose date you set."""
+    """Whether a board you watch lists a job, so its closing date is what that says now: one seen there lately, or on a board
+    that hasn't been out of reach for as long as a listing counts for (_out_of_reach). Not one whose date you set."""
     if job["closes_on"] or job["source_key"] not in {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}:
         return False
     at = conn.execute("SELECT closed_at, last_seen FROM listings WHERE source_key = ? AND source_id = ?",
                       (job["source_key"], job["source_id"])).fetchone() or {"closed_at": job["posting_closed_at"], "last_seen": job["last_seen"]}
-    return not at["closed_at"] and at["last_seen"] >= _unseen_since(cfg)
+    if at["closed_at"] or at["last_seen"] >= _unseen_since(cfg):
+        return not at["closed_at"]
+    return job["source_key"] not in _answering(conn) and not _out_of_reach(conn, cfg)(job["source_key"], at["last_seen"])
 
 
 def _known_by(job, today: date, places: tuple[str, ...]) -> tuple[str | None, bool]:
@@ -2305,21 +2308,40 @@ def _listings(conn, jobs: str) -> dict[int, list[Any]]:
 
 
 def _unseen_since(cfg: dict[str, Any]) -> str:
-    """How long ago a listing may have been seen last and still count as up on a board that can't be read, as a time."""
+    """How long ago a board may have gone out of reach and its listings still count as up, as a time."""
     return _days_ago(ghost_after_days(cfg) or DEFAULT_GHOST_AFTER_DOWN_DAYS)
 
 
-def _as_known(conn, cfg: dict[str, Any], watched: set[str]) -> Callable[[list[Any]], list[Any]]:
-    """What gives a job's listings as far as anyone knows. One not seen for `ghost_after_down_days` (the usual number where
-    that's turned off), on a board that can't be read or that you no longer watch, isn't up any more, so it counts as down
-    since it was seen last (#911). A board that was read and doesn't say one is gone, as a Workday search doesn't, still
-    has it, and so does one you put back after its page was gone."""
+def _answering(conn) -> set[str]:
+    """The boards whose last read worked."""
+    return {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE COALESCE(last_error, '') = ''")}
+
+
+def _out_of_reach(conn, cfg: dict[str, Any]) -> Callable[[str, str], bool]:
+    """What says whether a board has been out of reach for so long that its listing last seen then isn't up as far as anyone
+    knows. Counted from the first full check since then that didn't read the board, so weeks in which none ran, and one
+    failed read after them, say nothing."""
     since = _unseen_since(cfg)
-    answering = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status WHERE COALESCE(last_error, '') = ''")} & watched
+    read = {row["source_key"]: row["last_ok"] or "" for row in conn.execute("SELECT source_key, last_ok FROM source_status")}
+    checks = [row["started_at"] for row in conn.execute(
+        "SELECT started_at FROM runs WHERE COALESCE(stats, '') NOT LIKE '%\"partial\": true%' ORDER BY started_at")]
+
+    def out(key: str, last_seen: str) -> bool:
+        missed = bisect_right(checks, max(last_seen, read.get(key, "")))
+        return missed < len(checks) and checks[missed] < since
+    return out
+
+
+def _as_known(conn, cfg: dict[str, Any], watched: set[str]) -> Callable[[list[Any]], list[Any]]:
+    """What gives a job's listings as far as anyone knows. One on a board that can't be read or that you no longer watch,
+    and hasn't been for `ghost_after_down_days` (the usual number where that's turned off), isn't up any more, so it counts
+    as down since it was seen last (#911). A board that was read and doesn't say one is gone, as a Workday search doesn't,
+    still has it, and so does one you put back after its page was gone."""
+    answering, out = _answering(conn) & watched, _out_of_reach(conn, cfg)
 
     def known(listings: list[Any]) -> list[Any]:
-        return [{**dict(row), "closed_at": row["last_seen"]} if not row["closed_at"] and row["last_seen"] < since
-                and row["gone_by"] != store.KEPT and row["source_key"] not in answering else row for row in listings]
+        return [{**dict(row), "closed_at": row["last_seen"]} if not row["closed_at"] and row["gone_by"] != store.KEPT
+                and row["source_key"] not in answering and out(row["source_key"], row["last_seen"]) else row for row in listings]
     return known
 
 
