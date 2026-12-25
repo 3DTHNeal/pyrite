@@ -63,6 +63,32 @@ CONTRACT_TEXT = re.compile(
     r"|\b(?:w-?2|1099|c2c|corp[- ]to[- ]corp)\s+(?:contract|only|basis|position|role)\b",
     re.I)
 
+# What makes such words say the role isn't one, read in the words just before them in their part of the sentence: a denial
+# of them, not of something else a contract role does without ("no visa sponsorship for a contract role"), or work done
+# on one, as in "You will manage a 12-month engagement" (#817). "This contract role" is one whatever is denied of it.
+_DENIED = re.compile(
+    r"(?:\bno(?:\s+(?:current|longer))?|(?:\b(?:not|never|nor|without|rather than|instead of)|n['’]t)(?!\s+(?:just|only|merely|simply)\b)"
+    r"(?:\s+(?!(?:available|offered|provided|included|paid|eligible|covered|possible)\b)[\w'’-]+){0,6})\s*$", re.I)
+_WORK_ON = re.compile(
+    r"\b(?:manag(?:e|es|ed|ing)|lead(?:s|ing)?|led|deliver(?:s|ed|ing)?|run(?:s|ning)?|ran|overs(?:ee|ees|aw|eeing)|support(?:s|ed|ing)?"
+    r"|supervis(?:e|es|ed|ing)|negotiat(?:e|es|ed|ing)|execut(?:e|es|ed|ing)|coordinat(?:e|es|ed|ing)|administ(?:er|ers|ered|ering)"
+    r"|w[io]n(?:s|ning)?|sell(?:s|ing)?|sold|scop(?:e|es|ed|ing)|staff(?:s|ed|ing))(?:\s+[\w'’-]+){0,3}\s*$", re.I)
+_PART_ENDS = re.compile(r"[.!?;:,\n]|\bbut\b", re.I)
+
+
+def _contract_said(title: str, body: str) -> re.Match[str] | None:
+    """What says a job is a contract or part-time role: its title, or the first of the posting's words for one that
+    aren't denied, asked as a question, or about work done on somebody else's contract."""
+    for pattern, text in ((CONTRACT_TITLE, title), (CONTRACT_TEXT, f"{title}\n{body}")):
+        for found in pattern.finditer(text):
+            before = _PART_ENDS.split(text[max(0, found.start() - 80):found.start()])[-1]
+            asked = text[found.end():found.end() + 1] == "?"
+            sure = re.match(r"(?:this|the)\b", found.group(0), re.I) and not re.search(r"\bnot\s*$", before, re.I)
+            if sure or not (asked or _DENIED.search(before) or _WORK_ON.search(before)):
+                return found
+    return None
+
+
 # What a new [dealbreakers] says above itself, when a save from the page is the first to write one.
 HEADER = (
     "# What you'd rather not apply to. A job with one of these stays in Prospects, marked Dealbreaker with why, but the",
@@ -148,9 +174,11 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
         hits.append({"rule": "min_pay", "label": f"Pays at most {pay.money(job['pay_high'], currency)}, under your "
                                                  f"{pay.money(floor, currency)}"})
     if found["contract"]:
-        said_so = CONTRACT_TITLE.search(title) or CONTRACT_TEXT.search(text)
+        said_so = _contract_said(title, body)
         if said_so:
-            hits.append({"rule": "contract", "label": f"Contract or part-time: {_quoted(said_so.group(0))}"})
+            # The whole sentence, as a flag's quote is, so a wrong hold is easy to see (#817). A title is there to read.
+            quote = _quoted(said_so.group(0)) if said_so.re is CONTRACT_TITLE else f"“{score._sentence(said_so)}”"
+            hits.append({"rule": "contract", "label": f"Contract or part-time: {quote}"})
     if found["flags"]:
         flagged = [flag for flag in job.get("flags") or [] if flag in found["flags"]]
         if flagged:
