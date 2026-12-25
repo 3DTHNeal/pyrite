@@ -6037,6 +6037,7 @@ function noteBlock(job) {
 
 // Who may be the hiring manager: whoever Claude's last look found, each with the page that says so and what makes them
 // doubtful, or that it couldn't tell, and searches to open yourself. Picking one puts them on the job as a guess.
+const whoShown = new Map();  // Whether you left it open, by job.
 function whoBlock(job) {
   const who = job.who;
   if (!who) return null;
@@ -6065,8 +6066,10 @@ function whoBlock(job) {
     const href = source && safeHref(source.url);
     return href ? h("li", {}, h("a", { href, target: "_blank", rel: "noopener noreferrer" }, source.title), source.date ? h("span", { class: "muted" }, ` · ${source.date}`) : null) : null;
   };
-  return h("div", { id: "who-to-write-to" }, h("h4", { tabindex: "-1" }, "Who to write to"),
-    who.reports_to ? h("p", {}, "The posting says this job reports to: ", h("strong", {}, who.reports_to)) : null,
+  // Shut until there's something in it, or you open it, so it takes a line of a panel that has a lot to show.
+  const shown = whoShown.has(job.id) ? whoShown.get(job.id) : Boolean(running || report || who.state === "failed");
+  const block = h("details", { id: "who-to-write-to", open: shown }, h("summary", {}, "Who to write to",
+    who.reports_to ? h("span", { class: "muted" }, ` · the posting says it reports to: ${who.reports_to}`) : null),
     h("div", { class: "outlook-head" }, look, h("span", { class: "muted" }, line)), error,
     found.length ? [
       h("ul", { class: "who-found" }, found.map((person) => h("li", {},
@@ -6080,8 +6083,11 @@ function whoBlock(job) {
       h("p", { class: "info-note" }, "None of them is confirmed as the hiring manager. Pyrite kept only names and titles it saw on these pages, so open the page before you write. "
         + "Write to them puts one on the job as its likely hiring manager, and the note then asks to be pointed on if it isn't their team."),
     ] : report && !running ? h("p", { class: "info-note" }, "Couldn't tell who's hiring for this job from public pages. A search below may do better, or write to a recruiter there.") : null,
+    report && report.dropped_said && !running ? h("p", { class: "info-note" }, report.dropped_said) : null,
     who.links.length ? h("p", { class: "muted" }, "Look on LinkedIn yourself, since it doesn't allow automated reading: ",
       who.links.flatMap((link, i) => [i ? " · " : "", h("a", { href: safeHref(link.url), target: "_blank", rel: "noopener noreferrer" }, link.name)])) : null);
+  block.addEventListener("toggle", () => whoShown.set(job.id, block.open));
+  return block;
 }
 
 // Logs a note or message about a sent application. Each one shows in the timeline, and the follow-up reminder moves to a week after it.

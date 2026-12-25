@@ -97,11 +97,11 @@ After applying, find the hiring manager ([Who to write to](#who-to-write-to)) an
 
 Postings rarely name the hiring manager. While an application waits to hear, **Who to write to** under **Reaching out** helps you work out who it may be:
 
-- **The title the posting says the job reports to**, when it says one.
+- **The title the posting says the job reports to**, when it says one, on the block's own line, which opens to the rest.
 - **Look with Claude**, which searches public pages for whoever holds that title or leads the job's team: the employer's own team and news pages, talks, trade press. It shows up to three people, each with the page, how they fit the job, and what makes them doubtful, such as a page with no date, one over 18 months old, or one that doesn't name the employer.
 - **Searches on LinkedIn** to open yourself: likely managers, recruiters and hiring posts. LinkedIn's terms forbid automated reading, so Claude isn't allowed to open it.
 
-Often it can't tell, and says so, since a wrong name is worse than none. Pyrite keeps a person only when a page the run cites gave their name and their title as shown, and drops the rest. That shows the page says so, not that they're hiring for this job, so open the page before you write. It never looks for, guesses or shows an email address, and sites that sell contact details don't count as pages.
+Often it can't tell, and says so, since a wrong name is worse than none. Pyrite keeps a person only when a page the run cites gave that name that title, and says how many it left out. That shows the page says so, not that they're hiring for this job, so open the page before you write. It never looks for, guesses or shows an email address, and sites that sell contact details don't count as pages.
 
 **Write to them** puts a person on the job under **People** as its **Likely hiring manager**. The note then greets them, and asks "If this isn't your team, could you point me to who it is?" Once you know who it is, add them as **Hiring manager**, who is greeted over a guess. `pyrite who <id>` does the look from the command line. It uses Sonnet unless `model` under `[who]` in `search.toml` says otherwise, or the Settings tab's **Who to write to** does.
 
@@ -113,7 +113,7 @@ Often it can't tell, and says so, since a wrong name is worse than none. Pyrite 
 - a follow-up, once the day in **Next step** has come, or with none set, once you were last in touch as long ago as **Follow up after** says;
 - a thank-you, for a week after an interview, until you log a note since.
 
-Pyrite writes it from what's on the job, without Claude: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. It greets who the interview was with, who your last note went to, or the hiring manager, likely hiring manager or recruiter under **People**, and says "Hello," when the record doesn't plainly name one. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears it.
+Pyrite writes it from what's on the job, without Claude: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. It greets who the interview was with, who your last note went to, or the hiring manager under **People**. With none there, a first note greets the likely hiring manager, and a follow-up greets the recruiter before them. Once you've talked with someone there, a likely one is passed over unless your last note went to them. It says "Hello," when the record doesn't plainly name one. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears it.
 
 A thank-you needs something you talked about, so your notes from that round are right under it, for you to add a line from in your own words. They aren't in the note, and **Copy** leaves them out.
 

@@ -96,7 +96,7 @@ def command(claude: str, model: str, barred: Iterable[str] = ()) -> list[str]:
         "--tools", "WebSearch,WebFetch",
         "--allowedTools", "WebSearch,WebFetch",
         "--disallowedTools", ",".join(["Write,Edit,NotebookEdit,Bash,PowerShell,Read,Agent,Task",
-                                       *(f"WebFetch(domain:{prefix}{site})" for site in barred for prefix in ("", "*."))]),
+                                       *(f"WebFetch(domain:{prefix}{site})" for site in barred for prefix in ("", "www.", "*."))]),
     ]
 
 
@@ -276,7 +276,8 @@ def _bare(url: str) -> str:
 
 
 def _text(value, limit: int) -> str:
-    return CONTROL.sub(" ", value).strip()[:limit] if isinstance(value, str) else ""
+    # Half a character, which JSON can hold and a file can't, would lose the whole run as its answer is saved.
+    return CONTROL.sub(" ", value.encode("utf-8", "ignore").decode()).strip()[:limit] if isinstance(value, str) else ""
 
 
 def _json(answer: str, what: str = "outlook") -> dict[str, Any]:
