@@ -429,5 +429,35 @@ class SelectedText(Steady):
         self.assertEqual(self.statuses(ids), ["new", "passed", "new", "passed"])
 
 
+class OnAPhone(Steady):
+    def test_the_strip_of_stages_shows_the_one_you_are_on(self):
+        self.jobs("offer", count=1, applied_at=store.now(), offer_at=store.now())
+        shown = """() => { const strip = document.querySelector('.stage-switcher').getBoundingClientRect();
+          const at = document.querySelector('.stage-switcher [aria-current]').getBoundingClientRect();
+          return [at.left >= strip.left - 1 && at.right <= strip.right + 1, window.scrollY]; }"""
+
+        def look(page):
+            self.up(page)
+            seen = {}
+            for slug in ("offer", "waiting", "tailoring"):
+                page.evaluate("(slug) => showTab(`pipeline/${slug}`)", slug)
+                seen[slug] = page.evaluate(shown)
+            # Scrolled by hand, it stays there over a refresh.
+            page.evaluate("() => { document.querySelector('.stage-switcher').scrollLeft = 120; }")
+            self.again(page)
+            return seen, page.evaluate("() => document.querySelector('.stage-switcher').scrollLeft")
+        seen, left = self.browse(look, "#pipeline", width=390, height=800)
+        self.assertEqual(seen, {slug: [True, 0] for slug in ("offer", "waiting", "tailoring")})
+        self.assertEqual(left, 120)
+
+    def test_why_a_draft_is_marked_rework_leads_its_reason(self):
+        first, second = self.jobs("ready", count=2, ready_at=store.now())
+        self.answered_since(second)
+        order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == second)
+        self.assertTrue(order["rework"])
+        self.assertTrue(order["detail"].startswith("Written before you answered “Team size”. "), order["detail"])
+        self.assertGreater(len(order["detail"]), len("Written before you answered “Team size”. "))
+
+
 if __name__ == "__main__":
     unittest.main()

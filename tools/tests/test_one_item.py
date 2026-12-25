@@ -212,7 +212,8 @@ class ReadyOnce(test_announce.InTheBrowser):
                          {"Kestrel": ["Send"], "Quill": ["Send"], "Halcyon": ["Send"], "Pemberton": ["Blocked", "Rework"], "Fenwick": ["Rework"],
                           "Alder": ["Rework"], "Orrery": ["Check again"], "Marlow": []})
         said = {name: (self.items(state, job) or [{}])[0] for name, job in jobs.items()}
-        self.assertTrue(said["Kestrel"]["detail"].endswith("Written before you answered “Team size”."), said["Kestrel"])
+        # First, since a phone shows two lines of it.
+        self.assertTrue(said["Kestrel"]["detail"].startswith("Written before you answered “Team size”. "), said["Kestrel"])
         self.assertIn("Written before you answered “Team size”, “Rust” and “Safety certification”.", said["Quill"]["detail"])
         self.assertIn("Written before you answered “Team size”.", said["Orrery"]["own"])
         self.assertEqual({name for name, item in said.items() if item.get("rework")}, {"Kestrel", "Quill", "Orrery"})
