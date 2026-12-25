@@ -7098,6 +7098,22 @@ def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[
     return "\n".join(plain) if denied else text, denied
 
 
+_LIST_NUMBER = re.compile(r"[ \t]*(\d{1,2})[.)](?=[ \t]+\D)")
+
+
+def _unnumbered(text: str) -> str:
+    """A brief without the numbers its lists are marked with, which count nothing. A marker is 1, or the one after the last:
+    any other number that starts a line, as where a sentence was cut across two, is still a figure."""
+    lines, last = [], 0
+    for line in text.split("\n"):
+        marker = _LIST_NUMBER.match(line)
+        if marker and int(marker[1]) in (1, last + 1):
+            last = int(marker[1])
+            line = line[marker.end():]
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "",
                 gaps: bool = True) -> tuple[list[str], list[str]]:
     """Check an interview prep brief.
@@ -7139,7 +7155,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(f"Brief has an unfilled placeholder: {placeholder!r}")
 
     known = without_contact(sources) + "\n" + posting
-    errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
+    errors += number_errors("Brief", _unnumbered(body), known, "that aren't in the fact bank or the posting")
     # A denial's numbers are the line under "Unsupported" it denies, or the posting's (#284, #326).
     denied = [(span, set_aside(set_aside(span, company), title)) for span in dict.fromkeys(disclaimed)]
     errors += denial_errors("Brief", denied, guard["unsupported"], unsupported_text(cfg), posting)
