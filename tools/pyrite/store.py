@@ -731,6 +731,31 @@ def source_text(path: Path) -> str:
         raise unreadable(path, err) from None
 
 
+FACTS = "profile/facts.md"
+
+
+def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
+    """Each file drafts are judged by that's there and can't be read, by its path, with what UnreadableFile says of it:
+    the fact bank, the approved sources and the heading source. While one is, no draft is ready to send and nothing is
+    asked of Claude that rests on them (#767)."""
+    guard = _table(cfg, "guard")
+    named = guard.get("approved_sources")
+    found = {}
+    for rel in dict.fromkeys([FACTS, *(named if isinstance(named, list) else []), guard.get("heading_source")]):
+        if isinstance(rel, str) and rel:
+            try:
+                source_text(ROOT / rel)
+            except UnreadableFile as err:
+                found[rel] = str(err)
+    return found
+
+
+def refuse_unread(cfg: dict[str, Any]) -> None:
+    """Raise UnreadableFile for the first of unread_sources(), before Claude is asked for what the check would refuse."""
+    for said in unread_sources(cfg).values():
+        raise UnreadableFile(said)
+
+
 def edited_text(path: Path) -> str:
     """A profile file's text as util.read_edited reads it, or "" when there's no such file. Raises UnreadableFile for one
     that's there and can't be read."""

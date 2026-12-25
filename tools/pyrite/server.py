@@ -925,7 +925,26 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
              # Picking a resume has its own button there, and the item itself opens Profile, where the same card is first.
              **({"tab": "profile", "action": todo["action"]} if todo.get("action") else
                 {"tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")})}
-            for todo in profile.setup_todos(cfg) if todo.get("severity") != "info"]
+            for todo in profile.setup_todos(cfg) if todo.get("severity") != "info" and todo.get("id") != doctor.UNREAD]
+
+
+def _facts_now() -> str | None:
+    """facts.md as it is, or None while it's there and can't be read, which is never the same as an empty one."""
+    try:
+        return profile.read("facts")
+    except store.UnreadableFile:
+        return None
+
+
+def _unread_order(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """One to-do item for the profile files that can't be read, which leads: until they are, no draft can go (#767)."""
+    found = doctor.unread_todos(ROOT, cfg)
+    if not found:
+        return []
+    files = [todo["file"] for todo in found]
+    return [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
+             "text": found[0]["title"] if len(found) == 1 else f"{', '.join(files[:-1])} and {files[-1]} can't be read.",
+             "detail": found[0]["detail"] if len(found) == 1 else "Profile says why for each, and where its earlier copies are."}]
 
 
 def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1156,7 +1175,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     encouraged = companies.encouraged(conn)
     ghosted_on = ghosting(conn, cfg)
     unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
-    facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
+    # A blocked draft's words name the fact it goes against, or none while the facts can't be read.
+    facts = (_facts_now() or "") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["encouraged"] = job["id"] in encouraged
         job["seen"] = job["id"] in seen
@@ -1312,7 +1332,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _judge_order(live, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
-                    + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
+                    + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
+                    + worksearch.reminders(conn, cfg) + interviews.orders(conn)
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
@@ -1564,7 +1585,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
     job["check_where"] = drafts.check_where(job["draft_text"], job["check_result"])
     # The fact each blocked number contradicts, beside it, and the lines Add it to your fact bank takes (#584, #585).
-    job["blocked_lines"] = drafts.blocked_lines(job, profile.read("facts"))
+    # None is offered while the facts can't be read: with no line of theirs to go by, any number would look new.
+    facts = _facts_now()
+    job["blocked_lines"] = drafts.blocked_lines(job, facts) if facts is not None else []
     # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
     job["confirmable"] = drafts.confirmable_now(conn, job, cfg)
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
@@ -1598,7 +1621,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
         "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
-    job["notes_md"] = ""
+    job["notes_md"], job["notes_unread"] = "", ""
     job["prep_file"] = ""
     # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).
     job["prep_md"] = ""
@@ -1609,7 +1632,15 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         folder = ROOT / job["app_folder"]
         path = folder / "notes.md"
         if path.exists():
-            job["notes_md"] = path.read_text(encoding="utf-8")
+            try:
+                job["notes_md"] = store.source_text(path)
+            except store.UnreadableFile as err:
+                # Shown as far as they read, and marked. Nothing is written over them from this (refresh._run_kept, #811).
+                job["notes_unread"] = str(err)
+                try:
+                    job["notes_md"] = path.read_text(encoding="utf-8", errors="replace").replace("\0", "")
+                except OSError:
+                    pass
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
             job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
@@ -2095,6 +2126,9 @@ class Handler(BaseHTTPRequestHandler):
             handle()
         except tomllib.TOMLDecodeError as err:
             self._json({"error": f"profile/search.toml can't be read, so nothing loaded. Fix it and reload: {err}"}, 500)
+        except store.UnreadableFile as err:
+            # Not search.toml's own trouble: only what reads this file stops, and To do and Profile say what to do (#767).
+            self._json({"error": f"{err} Then reload: this needs it, and most of the dashboard doesn't."}, 500)
         except store.ConfigError as err:
             self._json({"error": f"{err} Nothing loads until it's fixed, so reload once it is."}, 500)
         except sqlite3.OperationalError as err:
@@ -2949,8 +2983,12 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
 
 def _profile_page() -> dict[str, Any]:
     """Everything the Profile tab shows: the files as the sections read them, History, and the offer to draft fact lines
-    from a resume just imported, while it stands (#550)."""
-    return {**profile.view(), **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
+    from a resume just imported, while it stands (#550). While one of the files can't be read, it's which, and the
+    sections that still open."""
+    shown = profile.view()
+    if shown.get("unread"):
+        return {**shown, "history": profile.history(), "resume_offer": None}
+    return {**shown, **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
 
 
 # What you can say to the offer to draft fact lines from a resume you imported. Each puts it away for good.

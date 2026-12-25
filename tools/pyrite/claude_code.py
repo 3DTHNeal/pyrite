@@ -613,6 +613,7 @@ def start_run(conn, job_id: int, worker: str, *, refusal: Refusal, begin: Callab
     problem = refusal(conn, get_job(conn, job_id))
     if problem:
         raise ValueError(problem)
+    store.refuse_unread(store.load_config())  # Every one of these rests on your facts (#767).
     claude = find()
     if not claude:
         raise ValueError(f"Claude Code wasn't found on this PC, so {cannot}.")

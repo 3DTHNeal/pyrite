@@ -239,6 +239,8 @@ def not_ready(kind: str) -> str | None:
     if kind in FROM_FACTS and "profile/facts.md" in doctor.still_blank(ROOT):
         return ("profile/facts.md is still blank, so Claude has nothing true to write from. Fill it in first: "
                 "`pyrite doctor` lists what else is left.")
+    if kind in FROM_FACTS and (unread := store.unread_sources(_config())):
+        return next(iter(unread.values()))  # Nothing is judged or written against half a fact bank (#767).
     if kind in FROM_FACTS:
         unwritten = doctor.not_written_yet(ROOT, _config())
         if unwritten:

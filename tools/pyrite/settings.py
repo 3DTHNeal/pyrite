@@ -33,7 +33,10 @@ class Conflict(ValueError):
 
 
 def _read() -> str:
-    return util.read_edited(store.CONFIG_PATH)
+    try:
+        return util.read_edited(store.CONFIG_PATH)
+    except UnicodeDecodeError as err:
+        raise store.unreadable(store.CONFIG_PATH, err) from None
 
 
 def _version(promote: dict[str, Any] | None) -> str:
@@ -42,15 +45,15 @@ def _version(promote: dict[str, Any] | None) -> str:
 
 def _claimable_facts() -> str:
     """facts.md without the sections that list what must not be claimed."""
-    path = store.CONFIG_PATH.with_name("facts.md")
-    if not path.exists():
-        return ""
-    return claimable(confirmed.without(path.read_text(encoding="utf-8")))
+    return claimable(confirmed.without(store.source_text(store.CONFIG_PATH.with_name("facts.md"))))
 
 
 def skills(promote: dict[str, Any]) -> dict[str, Any]:
-    """For each industry, which of the skills it wants appear in the fact bank."""
-    facts = _claimable_facts()
+    """For each industry, which of the skills it wants appear in the fact bank. None are said while it can't be read."""
+    try:
+        facts = _claimable_facts()
+    except store.UnreadableFile:
+        return {}
     result = {}
     for industry in promote.get("industry", []):
         have: list[str] = []

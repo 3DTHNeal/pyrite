@@ -24,7 +24,19 @@ from . import discover, factsdoc, inbox, mail, nearby, score, store, tomledit, u
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, ConfigError, backspaced, command_line, config_warnings, parse_config, read_config
+from .store import (
+    DB_PATH,
+    EXAMPLE_ROOT,
+    IS_EXAMPLE,
+    ConfigError,
+    UnreadableFile,
+    backspaced,
+    command_line,
+    config_warnings,
+    parse_config,
+    read_config,
+    source_text,
+)
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -223,6 +235,37 @@ def _blank_fix(blank: list[str]) -> str:
     return fix
 
 
+# The finding that a profile file can't be read, which To do says apart from what's left to set up.
+UNREAD = "unread"
+# The folder under data/history that keeps each one's earlier versions, as profile.keep() names them.
+KEPT_AS = {"profile/facts.md": "facts", "profile/approved-terms.txt": "terms", "profile/resume.md": "resume",
+           "profile/cover-letter.md": "letter", "profile/run-notes.md": "run_notes", "profile/search.toml": "config"}
+
+
+def unread_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Each profile file and approved source that's there and can't be read, as when an editor saved it in another
+    encoding than UTF-8, with what to do and where its earlier copies are (#767). search.toml that can't be read is
+    here only when there's no `cfg`: any other trouble in it has words of its own."""
+    guard = (cfg or {}).get("guard")
+    guard = guard if isinstance(guard, dict) else {}
+    named = guard.get("approved_sources")
+    judged = [rel for rel in ("profile/facts.md", *(named if isinstance(named, list) else []), guard.get("heading_source"))
+              if isinstance(rel, str) and rel]
+    todos = []
+    for rel in dict.fromkeys([*(["profile/search.toml"] if cfg is None else []), *(rel for rel in KEPT_AS if rel != "profile/search.toml"), *judged]):
+        try:
+            source_text(root / rel)
+        except UnreadableFile as err:
+            title, _, fix = str(err).partition(". ")
+            if cfg is None or rel in judged:
+                fix += " Until then no draft shows as ready to send, and nothing is checked, written or saved to your profile."
+            kept = root / "data" / "history" / KEPT_AS.get(rel, "")
+            if rel in KEPT_AS and kept.is_dir() and any(kept.iterdir()):
+                fix += f" The earlier copies Pyrite kept of it are in data/history/{KEPT_AS[rel]} in your workspace."
+            todos.append({"id": UNREAD, "what": f"{title}.", "title": f"{title}.", "fix": fix, "detail": fix, "severity": "bad", "file": rel})
+    return todos
+
+
 def _setting_todos(root: Path) -> list[dict[str, Any]]:
     """Settings in search.toml that aren't what they need to be, and that Pyrite goes on with all the same (#800)."""
     from . import options  # Here, since it's built on this module.
@@ -257,6 +300,8 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos: list[dict[str, Any]] = []
     if gone := store.lost(root / "data" / "pyrite.db"):
         todos.append({"what": "Pyrite's database is gone.", "fix": gone, "step": "workspace", "severity": "bad"})
+    unread = unread_todos(root, cfg)
+    todos += unread
     same = still_example(root)
     if same:
         # One finding for all of them, since the fix is the same, with the first named in full so it's easy to find.
@@ -438,9 +483,10 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _score_todos(cfg)
     todos += _flag_todos(cfg)
     todos += _dealbreaker_todos(cfg)
-    todos += _master_todos(root, cfg)
-    todos += _unguarded_todos(root, cfg)
-    todos += _unenforced_todos(root, cfg)
+    if not unread:  # These hold the files to each other, which would find fault with the ones that read.
+        todos += _master_todos(root, cfg)
+        todos += _unguarded_todos(root, cfg)
+        todos += _unenforced_todos(root, cfg)
     todos += _setting_todos(root)
     todos += _backspace_todos(root)
     todos += _seed_todos(root)

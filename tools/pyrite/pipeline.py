@@ -504,9 +504,11 @@ def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) ->
     to check again, not one to send."""
     result = job["check_result"] or {}
     checked = result.get("checked")
-    if job["status"] != "ready" or not checked or not job["app_folder"]:
+    if job["status"] != "ready" or not job["app_folder"]:
         return []
-    return checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources"))
+    changed = checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources")) if checked else []
+    # A pass from before its sources were recorded can't show that one changed, and no draft is ready while one can't be read (#767).
+    return changed + [rel for rel in store.unread_sources(cfg) if rel not in changed]
 
 
 def changed_said(changed: list[str]) -> str:

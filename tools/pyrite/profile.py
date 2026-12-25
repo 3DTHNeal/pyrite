@@ -237,10 +237,7 @@ def known_titles(cfg: dict[str, Any], texts: dict[str, str] | None = None) -> tu
     source = cfg.get("guard", {}).get("heading_source", "")
     if texts is not None and source == FILES["resume"] and "resume" in texts:
         return titles_in(texts["resume"])
-    path = store.ROOT / source if source else None
-    if not path or not path.is_file():
-        return ()
-    return titles_in(path.read_text(encoding="utf-8"))
+    return titles_in(store.source_text(store.ROOT / source)) if source else ()
 
 
 def titles_in(text: str) -> tuple[str, ...]:
@@ -265,10 +262,33 @@ def _config(text: str) -> tuple[dict[str, Any] | None, str]:
     return store.settled(cfg), f"{FILES['config']}: {problems[0]}" if problems else ""
 
 
+def _unread_view(unread: list[dict[str, Any]], cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """What the Profile tab shows while one of its files can't be read: which, with what to do, and the sections that
+    read none of them, so a backup can still be put back (#767). Nothing here stands for what the others hold: they're
+    left out, not empty."""
+    works = {"tools": _tools_summary, "workspace": _workspace_summary}
+    steps = [{**step, "status": "set", "summary": works[step["id"]]()[1], "changed": None} for step in STEPS if step["id"] in works]
+    return {
+        "unread": True, "editable": not store.IS_EXAMPLE, "versions": {}, "steps": steps,
+        "exists": {key: _path(key).exists() for key in FILES},
+        "needs": [{key: todo[key] for key in ("severity", "title", "detail")} | {"step": None} for todo in unread],
+        "setting_up": workspace.setting_up(), "guide": None, "by_itself": [], "work_search_on": worksearch.on(cfg or {}),
+    }
+
+
 def view() -> dict[str, Any]:
     """What the Profile tab shows: each file's version, and the parts of them it edits."""
-    texts = {key: read(key) for key in FILES}
+    try:
+        texts = {key: read(key) for key in FILES}
+    except store.UnreadableFile:
+        try:
+            parsed = _config(read("config"))[0]
+        except store.UnreadableFile:
+            parsed = None
+        return _unread_view(doctor.unread_todos(store.ROOT, parsed), parsed)
     parsed, unusable = _config(texts["config"])
+    if unreadable := doctor.unread_todos(store.ROOT, parsed or {}):  # An approved source that isn't one of FILES.
+        return _unread_view(unreadable, parsed)
     cfg = parsed or {}
     doc = factsdoc.Doc(texts["facts"])
     employers, labeled, unread = doc.timeline(known_titles(cfg))
@@ -687,7 +707,7 @@ def progress() -> dict[str, Any] | None:
         at = workspace.setup_finished_at()
         return {"active": False, "finished": True, "finished_at": at} if at else None
     found = view()["guide"]
-    return found if found["active"] or found["finished"] else None
+    return found if found and (found["active"] or found["finished"]) else None
 
 
 def _clean(key: str, text) -> str:
