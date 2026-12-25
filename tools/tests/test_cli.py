@@ -240,7 +240,7 @@ class WordsOrJson(Base):
         self.assertIn("week", json.loads(self.command("usage")))
         self.assertEqual(self.command("rescore", terminal=True),
                          "Applied your filters again to 0 prospects. Kept 0 with new scores, left out 0 that no longer pass.\n")
-        self.assertEqual(json.loads(self.command("rescore")), {"kept": 0, "dropped": 0, "held": 0, "back": 0, "removed": [], "backup": None})
+        self.assertEqual(json.loads(self.command("rescore")), {"kept": 0, "dropped": 0, "held": 0, "back": 0, "moved": 0, "removed": [], "backup": None})
 
 
 class Words(unittest.TestCase):

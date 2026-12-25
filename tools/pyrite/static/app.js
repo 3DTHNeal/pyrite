@@ -658,7 +658,12 @@ function renderSweep() {
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What that left out is named, and is under Closed.
     const r = run.stats.rescored;
-    if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""}.`);
+    // One from before the scores that moved were counted has only how many were kept.
+    const moved = r ? r.moved ?? r.kept : 0;
+    const rescored = [moved ? `${plural(moved, "prospect")} got new scores` : "",
+      r && r.dropped ? `${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
+    if (rescored.length) parts.push(`Scoring changed, so ${rescored.join(" and ")}.`);
+    if (run.stats.rescore_put_off) parts.push(run.stats.rescore_put_off);
   } else {
     parts.push("The boards haven't been checked yet.");
   }

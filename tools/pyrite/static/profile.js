@@ -592,7 +592,7 @@ function profileRescore() {
         go.disabled = false;
       }
     });
-    const moves = [due.changed ? `${due.changed} would score differently` : "", due.dropped ? `${due.dropped} would be dropped` : ""];
+    const moves = [due.changed ? `${due.changed} would score differently` : "", due.dropped ? `${due.dropped} would be left out` : ""];
     fill(box, said, h("div", { class: "callout info stack" },
       h("b", {}, `Your prospects were scored before your latest settings. Of ${profileCount(due.total, "prospect")}, ${moves.filter(Boolean).join(" and ")}.`),
       due.held ? h("p", {}, `${profileCount(due.held, "prospect")} you've acted on would be kept as ${due.held === 1 ? "it is" : "they are"}.`) : null,

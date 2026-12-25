@@ -659,6 +659,7 @@ class SaidGone(Checked):
         for status in UNSENT:
             with self.subTest(status):
                 job = self.add(source_id=f"s-{status}", status=status, next_action="Ask Sam", next_action_date="2030-01-02")
+                discover.score_returned(self.conn, job, CFG)  # As its board's check had it, since one back in Prospects is scored again.
                 before = dict(store.get_job(self.conn, job))
                 self.act(job, action="posting_gone", note="404")
                 row = store.get_job(self.conn, job)

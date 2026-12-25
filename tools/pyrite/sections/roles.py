@@ -416,8 +416,8 @@ def try_title(title: str, cfg: dict[str, Any]) -> dict[str, Any]:
 
 def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> dict[str, Any]:
     """What a rescore with `cfg` would do to the prospects, each one a board found that's still new, scored as
-    `pyrite rescore` scores it and compared with how the settings `before` score it. One that `before` would drop too
-    is marked `already`, since the next rescore drops it either way. Read from the database without changing it."""
+    `pyrite rescore` scores it, by its best listing, and compared with how the settings `before` score it. One that `before` would leave
+    out too is marked `already`, since the next rescore leaves it out either way. Read from the database without changing it."""
     found: dict[str, Any] = {"total": 0, "changed": changed, "kept": 0, "held": 0, "dropped": [], "moved": [],
                              "more_dropped": 0, "more_moved": 0}
     path = store.DB_PATH
@@ -433,10 +433,11 @@ def _prospects(before: dict[str, Any], cfg: dict[str, Any], changed: bool) -> di
             if not changed:
                 return found
             old, new = _with_scoring(before), _with_scoring(cfg)
+            listed_before, listed_after = discover._at_best(conn, old), discover._at_best(conn, new)
             for row in rows:
                 # Against the settings as they are, not the stored score, so what's shown is what this change does.
-                was, was_reason = discover.judge(row, old)
-                verdict, reason = discover.judge(row, new)
+                was, was_reason = discover.judge(listed_before(row), old)
+                verdict, reason = discover.judge(listed_after(row), new)
                 named = {"id": row["id"], "company": row["company"], "title": row["title"], "before": was.score,
                          "track_before": was.track}
                 if reason:

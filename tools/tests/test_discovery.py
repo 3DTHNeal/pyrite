@@ -1130,7 +1130,7 @@ class DiscoveryMatching(Discovery):
         ids = {r["source_id"]: r["id"] for r in self.conn.execute("SELECT id, source_id FROM jobs")}
         store.set_status(self.conn, ids["2"], "applied")
         self.conn.execute("UPDATE jobs SET location = 'Berlin, Germany' WHERE id IN (?, ?)", (ids["1"], ids["2"]))
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0, "back": 0,
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0, "back": 0, "moved": 0,
                                                                  "removed": ["Acme: Principal Firmware Engineer (location)"]})
         self.assertEqual(store.get_job(self.conn, ids["2"])["status"], "applied")
 
@@ -1141,7 +1141,7 @@ class DiscoveryMatching(Discovery):
         untitled = self.add(source_key="manual", source_id="m2", company="Initech", title="Test Technician", location="Madison, WI")
         sent = self.add(source_key="manual", source_id="m3", company="Initech", title="Firmware Lead", status="applied", score=0,
                         description="")
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "back": 0, "removed": []})
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "back": 0, "moved": 2, "removed": []})
         row = store.get_job(self.conn, added)
         self.assertGreater(row["score"], 25)
         self.assertEqual((row["track"], row["location_kind"]), ("Embedded, controls and simulation", "elsewhere"))

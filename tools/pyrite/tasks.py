@@ -637,7 +637,7 @@ def rescore(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     with the copy as `backup`."""
     with _here(conn, RESCORE) as said:
         try:
-            copy = discover.copy_first(conn, "")
+            copy = discover.copy_first(conn)
         except (OSError, ValueError, sqlite3.Error) as err:
             why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
             raise Refused(f"The database couldn't be copied first, so nothing was scored again: {why.rstrip('.')}.") from err
@@ -674,8 +674,10 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
-    if stats.get("rescored"):
-        said += " " + discover.rescore_summary(stats["rescored"])
+    if rescored := stats.get("rescored") and discover.rescore_summary(stats["rescored"]):
+        said += " " + rescored
+    if stats.get("rescore_put_off"):
+        said += f" {stats['rescore_put_off']}"
     gmail = cfg.get("inbox", {}).get("source", "imap") == mail.SOURCE
     progress(conn, task_id, "Checking mail for replies" + (", through Claude Code and your Gmail connector" if gmail else ""))
     try:
