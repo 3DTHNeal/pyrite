@@ -207,6 +207,42 @@ class AMessageWithUndoStays(Steady):
         self.assertEqual(self.statuses(ids), ["passed", "new", "new", "new"])
 
 
+    @mock.patch.object(store, "IS_EXAMPLE", False)
+    def test_so_does_what_claude_answered_on_a_section_you_left(self):
+        ids = self.jobs()
+
+        def look(page):
+            self.up(page)
+            page.set_default_timeout(5000)
+            said = []
+            for at, (press, heard) in enumerate((
+                    ("() => { gapChat.draw = () => false; gapChatTurn(''); }", "Your agent answered, on Profile › Gaps to answer."),
+                    ("() => [...document.querySelectorAll('.my-role[open] button')].find((b) => b.textContent === 'Suggest picks').click()",
+                     "My roles has Claude's picks for Staff Firmware Engineer."))):
+                waiting = []
+                page.route("**/api/gaps/chat", lambda route, *, waiting=waiting: waiting.append(route))
+                page.route("**/api/profile/suggest-picks", lambda route, *, waiting=waiting: waiting.append(route))
+                if at:
+                    page.evaluate("location.hash = '#profile/my_roles'")
+                    page.click("button:has-text('+ Add a role')")
+                    page.fill(".my-role[open] [aria-label='Role name']", "Staff Firmware Engineer")
+                with page.expect_request(lambda request: "gaps/chat" in request.url or "suggest-picks" in request.url):
+                    page.evaluate(press)
+                page.evaluate("location.hash = '#radar'")
+                page.click(f"#radar tr[data-id='{ids[at]}'] button:text-is('Pass')")
+                page.wait_for_selector("#toast button:text-is('Undo')")
+                with page.expect_response(lambda response: "gaps/chat" in response.url or "suggest-picks" in response.url):
+                    waiting[0].fulfill(json={"message": "How many?", "proposals": [], "left_out": 0, "lead": [], "also": []})
+                page.wait_for_function("(heard) => toastsWaiting.some(([text]) => text === heard) || document.getElementById('toast').textContent === heard", arg=heard)
+                said.append(page.locator("#toast button:visible").count())
+                page.evaluate("toastDone()")
+                said.append(page.inner_text("#toast"))
+                page.evaluate("toastDone()")
+            return said
+        self.assertEqual(self.browse(look, "#radar"), [1, "Your agent answered, on Profile › Gaps to answer.", 1,
+                                                       "My roles has Claude's picks for Staff Firmware Engineer."])
+
+
 class WhatYouOpenedStays(Steady):
     """Over the page's refresh, a fold you opened stays open, with focus where it was and the page where it was."""
     AT = "() => [document.querySelector(FOLD).open, document.activeElement.textContent, window.scrollY]"
