@@ -825,8 +825,13 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
             conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, ?, ?)",
                          (detail, now(), kind, message.excerpt()))
             found.append({"job_id": job["id"], "company": job["company"], "sender": message.address, "kind": kind,
-                          "message_id": getattr(message, "message_id", "")})
+                          "mail": message.mark(), "message_id": getattr(message, "message_id", "")})
     return found
+
+
+def emails(found: Sequence[dict[str, Any]]) -> int:
+    """How many emails a check's matches are, since one that may be about several jobs is a match on each."""
+    return len({hit.get("mail") or f"match {number}" for number, hit in enumerate(found)})
 
 
 def _old_text() -> str:

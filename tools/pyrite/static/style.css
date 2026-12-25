@@ -220,8 +220,8 @@ div.order:hover { background: transparent; }
 .order-group.folded .group-chevron { transform: rotate(-45deg); }
 .group-items { list-style: none; margin: 0 0 6px; padding: 0 0 0 136px; display: grid; gap: 2px; }
 .group-items .order { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
-.group-items li { position: relative; }
-.group-items li::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; border-left: 2px solid var(--line); }
+.group-items > li { position: relative; }
+.group-items > li::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; border-left: 2px solid var(--line); }
 .failed-report { margin-top: 6px; white-space: normal; color: var(--ink); }
 .lost-report { margin-bottom: 8px; }
 .failed-report summary { margin-top: 6px; cursor: pointer; color: var(--ink-2); }
@@ -478,6 +478,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .callout ul { margin: 4px 0 0; padding-left: 18px; }
 .reply-detail { margin: 4px 0; overflow-wrap: anywhere; font-weight: 600; }
 .reply-actions { margin-top: 6px; }
+/* The jobs one email may be about: in a line, each its own button, wrapping whole. */
+.reply-jobs { margin: 4px 0; font-size: 13px; }
+.reply-jobs ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.reply-jobs ul li { display: block; overflow-wrap: anywhere; }
+.reply-jobs ul li[hidden] { display: none; }
+.reply-jobs .linkish { font-weight: 500; color: var(--accent-ink); text-decoration: underline; min-height: 24px; }
 .reply-strip { margin-top: 10px; }
 .reply-strip details { margin-top: 8px; }
 .reply-strip summary { cursor: pointer; color: var(--ink-2); width: fit-content; }

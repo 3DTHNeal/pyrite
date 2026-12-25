@@ -877,13 +877,13 @@ function foldGroup(kind, folded) {
 const inboxGroups = () => state.inbox || state.orders.map((o) => ({ kind: o.kind, cause: null, action: o.action || null, orders: [o] }));
 
 // The jobs on the list as it's laid out, each once, for J and K to walk in the job panel.
-const inboxJobIds = () => [...new Set(inboxGroups().flatMap((g) => g.orders.map((o) => o.job_id)).filter(Boolean))];
+const inboxJobIds = () => [...new Set(inboxGroups().flatMap((g) => g.orders.flatMap((o) => (o.jobs ? o.jobs.map((job) => job.id) : [o.job_id]))).filter(Boolean))];
 
 // The jobs a group names, as a folded group sums them up. An item for a job or a mail starts with its company or its
 // sender. One for neither, such as a Finish setup item, is a whole sentence, so those are counted, not run together.
 function groupNames(orders) {
-  const named = orders.filter((o) => o.job_id || o.alert_id);
-  const names = [...new Set(named.map((o) => o.text.split(": ")[0]))];
+  const named = orders.filter((o) => o.job_id || o.alert_id || o.jobs);
+  const names = [...new Set(named.flatMap((o) => (o.jobs ? o.jobs.map((job) => job.company) : [o.text.split(": ")[0]])))];
   const unnamed = orders.length - named.length;
   if (!names.length) return `${plural(unnamed, "thing")} to do`;
   const more = Math.max(names.length - 3, 0) + unnamed;
@@ -897,6 +897,7 @@ function groupNames(orders) {
 // round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  replyOpened = o.reply ? { id: o.job_id, line: o.reply } : null;
   // One to send asks you to read its draft, so it opens on that (#711).
   if (o.kind === "Send" && !o.drawer) drawerTab = "documents";
   // An interview with no day opens at the form that asks for it (#754).
@@ -948,7 +949,8 @@ async function openOrder(o, sluiceIds) {
 }
 
 // An item on To do, the same from one drawing of the list to the next, so focus can find it again.
-const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|");
+// A possible reply is one email, whichever jobs it's still on.
+const orderKey = (o) => (o.reply ? `${o.kind}|${o.reply}` : [o.kind, o.job_id || "", o.round_id || (o.focus === "terms" ? "terms" : ""), o.alert_id || "", o.tab || ""].join("|"));
 
 // Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
 function focusInOrders() {
@@ -969,7 +971,7 @@ function refocus(was) {
   if (!li) return;
   const controls = [...li.querySelectorAll("button, summary, a[href]")].filter((el) => !el.closest(".group-items") || li.closest(".group-items"));
   const same = !was.main && controls.find((el) => !el.classList.contains("order") && !el.disabled && el.textContent === was.label);
-  const target = same || li.querySelector(".order") || controls[0];
+  const target = same || li.querySelector("button.order") || controls[0];
   if (target) target.focus();
 }
 
@@ -1015,9 +1017,10 @@ function renderOrders() {
         h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
           o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null,
           o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
-          why ? h("span", { class: "why" }, why) : null)),
+          why ? h("span", { class: "why" }, why) : null,
+          o.jobs && o.jobs.length > 1 ? replyJobs(o.reply, o.jobs, "", sluiceIds) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
-      o.kind === "Possible reply" ? replyDismiss(state.jobs.find((job) => job.id === o.job_id), "btn dismiss") : null,
+      o.reply ? orderDismiss(o) : null,
       o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
@@ -1467,6 +1470,7 @@ function renderBoard() {
         "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || `Have Claude write ${tailorNowSaid()}. Uses your Claude plan.`,
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => {
+        replyOpened = null;
         if (job.possible_reply) drawerTab = "overview";  // Where the mail its mark speaks of is, whichever tab was open last.
         openJob(job.id, jobs.map((j) => j.id));
       } },
@@ -3978,9 +3982,9 @@ function panelRefused(what, why, id = openJobId) {
 
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
 // Answers whether it went through.
-async function tryAct(id, body, what = "That didn't go through", saves = []) {
+async function tryAct(id, body, what = "That didn't go through", saves = [], how = {}) {
   try {
-    return await act(id, body, saves);
+    return await act(id, body, saves, how);
   } catch (err) {
     panelRefused(what, err.message, id);
     return false;
@@ -5081,12 +5085,72 @@ function replyDetailShown(line) {
   return found[1] + when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
 }
 
-// Dismiss settles only the message shown, which it names, so the next one then shows (#861).
-const dismissReply = (job) => ({ action: "dismiss_reply", reply: job.possible_reply.detail });
+// The email a job's panel shows: the one whose To do item, or whose name on another job, you opened it from, or the first.
+let replyOpened = null;
+function replyShown(job) {
+  const reply = job.possible_reply;
+  const opened = reply && replyOpened && replyOpened.id === job.id && (reply.waiting || []).find((one) => one.detail === replyOpened.line);
+  return opened ? { ...reply, ...opened } : reply;
+}
 
-// The one Dismiss a possible reply has, on every page that shows one: beside the message's line and over its text, which
-// may be long.
-const replyDismissed = (job) => `Dismissed for ${stageNamed(job)}.${job.possible_reply.count > 1 ? ` ${plural(job.possible_reply.count - 1, "message")} left there.` : ""}`;
+function openReplyJob(id, line, list) {
+  replyOpened = { id, line };
+  drawerTab = "overview";
+  return openJob(id, list);
+}
+
+// The jobs one email may be about, each opening its own. A press on Dismiss settles it on all of them, so all are named:
+// more than five are cut to four, and the rest open in place.
+const repliesNamed = new Set();
+function replyJobs(line, jobs, lead, list) {
+  const at = (job) => job.company.trim().toLowerCase();
+  const across = jobs.some((job) => at(job) !== at(jobs[0]));
+  const plain = (job) => (across ? `${job.company}: ${job.title}` : job.title);
+  const name = (job) => plain(job) + (jobs.filter((other) => plain(other) === plain(job)).length > 1 && job.applied_at ? `, applied ${shortDate(job.applied_at)}` : "");
+  const cut = jobs.length > 5 && !repliesNamed.has(line) ? 4 : jobs.length;
+  const item = (job, i) => h("li", { hidden: i >= cut }, h("button", { class: "linkish", type: "button", onclick: () => openReplyJob(job.id, line, list) }, name(job)),
+    job.interviewed ? h("span", { class: "muted" }, " (interviewed)") : null);
+  const items = jobs.map(item);
+  const more = cut < jobs.length ? h("li", {}, h("button", { class: "linkish reply-more", type: "button", onclick: () => {
+    repliesNamed.add(line);
+    items.forEach((one) => { one.hidden = false; });
+    items[cut].querySelector("button").focus();
+    more.remove();
+  } }, `${jobs.length - cut} more`)) : null;
+  return h("div", { class: "reply-jobs" }, lead ? h("span", { class: "muted" }, lead) : null, h("ul", {}, items, more));
+}
+
+// On a job's own page: the others the same email is on.
+const replyAlso = (reply) => (reply.also && reply.also.length ? replyJobs(reply.detail, reply.also, "The same email is also on:") : null);
+
+// What logging a reply or a rejection leaves: it settles the mail on that job alone, since only you know if it answers the rest.
+function replyStays(reply) {
+  const also = reply && reply.also ? reply.also.length : 0;
+  return also ? ` The email is still listed for ${plural(also, "other job")}.` : "";
+}
+
+// The ways to dismiss an email from a job: on every job it's on, which the page names beside it, or on this one alone.
+// Each names the message, so the next one then shows (#861), and answers what came of it, with Undo.
+function replyPresses(job, reply) {
+  const also = reply.also || [];
+  const body = { action: "dismiss_reply", reply: reply.detail };
+  const press = (label, more, title, said) => ({ label, title, body: { ...body, ...more },
+    done: (answer) => (answer.dismissed.length ? said(answer.dismissed.length) : "That email was settled already."),
+    undo: (answer) => (answer.dismissed.length ? () => api(`/api/job/${job.id}/action`, { action: "undo_dismiss", events: answer.dismissed }) : null) });
+  const left = reply.count > 1 ? ` ${plural(reply.count - 1, "message")} left there.` : "";
+  if (!also.length) {
+    return [press("Dismiss", {}, "It isn't a reply to this application, or there's nothing in it to act on. The timeline keeps it.",
+      () => `Dismissed for ${stageNamed(job)}.${left}`)];
+  }
+  const all = also.length + 1;
+  const at = (one) => one.company.trim().toLowerCase();
+  const where = also.every((other) => at(other) === at(job)) ? ` at ${job.company}` : "";
+  return [press(`Dismiss for all ${all} jobs`, { jobs: [job.id, ...also.map((other) => other.id)] },
+    "There's nothing in it to act on for any of the jobs named here. Their timelines keep it.",
+    (count) => `Dismissed for ${count === all ? `all ${all} jobs` : plural(count, "job")}${where}.`),
+  press("Not about this job", {}, "Dismisses it here only. It stays listed for the other jobs named.",
+    () => `Dismissed for ${stageNamed(job)}. Still listed for ${plural(also.length, "other job")}.`)];
+}
 
 // A second press at the same spot this soon is a double click's, or a key held down: the next message's Dismiss is drawn
 // right under it, so it does nothing.
@@ -5100,11 +5164,16 @@ function replyGuard(button) {
   }, { capture: true });
   return button;
 }
-function replyDismiss(job, cls = "btn small") {
-  if (!job || !job.possible_reply) return null;
-  return replyGuard(stageAct(job, "Dismiss", dismissReply(job), { cls,
-    title: "It isn't a reply to this application, or there's nothing in it to act on. The timeline keeps it.",
-    done: replyDismissed(job) }));
+function replyDismiss(job, reply = job && job.possible_reply, cls = "btn small") {
+  if (!job || !reply) return null;
+  return replyPresses(job, reply).map((press) => replyGuard(stageAct(job, press.label, press.body, { cls, title: press.title, done: press.done, undo: press.undo })));
+}
+
+// The Dismiss of an email's item on To do, for every job it names.
+function orderDismiss(o) {
+  const [first, ...also] = o.jobs || [];
+  const job = first && state.jobs.find((one) => one.id === first.id);
+  return (replyDismiss(job, { detail: o.reply, also, count: 1 }, "btn dismiss") || [])[0];
 }
 
 // A possible reply on a page whose other buttons already say what came of the job: its line, Dismiss, then its text.
@@ -5113,18 +5182,23 @@ function replyStrip(job) {
   if (!reply) return null;
   return h("div", { class: "callout reply-strip", "data-job": String(job.id) },
     h("strong", {}, REPLY_LOOKS[reply.kind] ? `Possible reply: ${REPLY_LOOKS[reply.kind]}` : "Possible reply"),
-    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
+    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
     h("div", { class: "row reply-actions" }, replyDismiss(job), reply.count > 1 ? h("span", { class: "muted" }, `One of ${reply.count} messages: Dismiss shows the next.`) : null),
     reply.excerpt ? keptFold(job.id, "reply", {}, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
 }
 
 function replyBlock(job) {
-  const reply = job.possible_reply;
+  const reply = replyShown(job);
   if (!reply) return null;
   const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   const looks = REPLY_LOOKS[reply.kind];
   const log = (label, kind, more = {}, cls = "btn primary") => h("button", { class: cls, type: "button", title: more.encouraged ? ENCOURAGED_MEANS : null,
-    onclick: () => tryAct(job.id, { action: "heard_back", kind, ...more }, undefined, ["update"]) }, label);
+    onclick: () => {
+      const body = { action: "heard_back", kind, ...more };
+      const undo = movesTo(job, body) ? () => undoMove(job.id) : null;
+      const what = kind === "reply" ? "reply" : "rejection";
+      tryAct(job.id, body, undefined, ["update"], { landed: () => toast(`Logged the ${what} for ${stageNamed(job)}.${replyStays(reply)}`, undo) });
+    } }, label);
   // The one step the text points to, beside Dismiss. The status buttons below still offer every other, but on a job the
   // board check marked ghosted they only offer Reopen, so both are here (#747). So are they after an interview, where a no
   // may come in words that get no label (#846).
@@ -5137,9 +5211,9 @@ function replyBlock(job) {
       : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
-    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
-    h("div", { class: "row reply-actions" }, quick, replyGuard(h("button", { class: "btn", type: "button",
-      onclick: async () => { if (await tryAct(job.id, dismissReply(job))) toast(replyDismissed(job)); } }, "Dismiss"))),
+    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
+    h("div", { class: "row reply-actions" }, quick, replyPresses(job, reply).map((press) => replyGuard(h("button", { class: "btn", type: "button", title: press.title,
+      onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => toast(press.done(answer), press.undo(answer)) }) }, press.label)))),
     h("p", {}, `An automatic match${looks ? " on the sender and company, and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `${looks ? "Read" : "Check the address it's from, read"} the email, then update the status if it's real.${more}`),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null);
@@ -6874,6 +6948,7 @@ function closeDrawer() {
   roundAsked = null;
   panelAsked += 1;
   openJobId = null;
+  replyOpened = null;
   focusOnOpen = null;
   $("drawer").hidden = true;
   placeDrawer();

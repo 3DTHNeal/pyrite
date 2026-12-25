@@ -237,7 +237,7 @@ function waitingToggle(ctx, job, name, label, part, cls = "btn small") {
 }
 
 const waitingOutcome = (job, key, cls = "btn small") => stageAct(job, WAITING_OUTCOMES[key].label, WAITING_OUTCOMES[key].body,
-  { cls, done: WAITING_OUTCOMES[key].done(job), title: WAITING_OUTCOMES[key].title || null,
+  { cls, done: WAITING_OUTCOMES[key].done(job) + replyStays(job.possible_reply), title: WAITING_OUTCOMES[key].title || null,
     askNote: key === "encouraged" ? encouragedAsk(job) : "" });
 
 // Logs a note sent today, as Reached out in the job's panel does, but in one click. While the reminder is the automatic
@@ -254,7 +254,7 @@ function waitingReply(job) {
   const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
   return [h("p", { class: "waiting-says" }, h("strong", {}, looks ? `${capitalized(looks)}.` : "A possible reply."),
     ` An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
-  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail))];
+  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply)];
 }
 
 // The start of its text, under the buttons, so a long one never pushes them down.
@@ -292,11 +292,11 @@ function waitingStepFor(ctx, job, kind) {
       const shown = { says: waitingReply(job), mail: waitingMail(ctx, job) };
       if (job.possible_reply.kind === "rejection") {
         return { ...shown, buttons: [stageAct(job, "Log the rejection", WAITING_OUTCOMES.rejected.body,
-          { cls: "btn small primary", done: WAITING_OUTCOMES.rejected.done(job) }), waitingOutcome(job, "encouraged"), waitingOutcome(job, "reply"), dismiss], covers: ["rejected", "encouraged", "reply"] };
+          { cls: "btn small primary", done: WAITING_OUTCOMES.rejected.done(job) + replyStays(job.possible_reply) }), waitingOutcome(job, "encouraged"), waitingOutcome(job, "reply"), dismiss], covers: ["rejected", "encouraged", "reply"] };
       }
       if (job.possible_reply.kind === "response") {
         return { ...shown, buttons: [stageAct(job, "Log the reply", WAITING_OUTCOMES.reply.body,
-          { cls: "btn small primary", done: WAITING_OUTCOMES.reply.done(job) }), waitingOutcome(job, "interview"), dismiss], covers: ["reply", "interview"] };
+          { cls: "btn small primary", done: WAITING_OUTCOMES.reply.done(job) + replyStays(job.possible_reply) }), waitingOutcome(job, "interview"), dismiss], covers: ["reply", "interview"] };
       }
       return { ...shown, buttons: [waitingOutcome(job, "reply", "btn small primary"), waitingOutcome(job, "rejected"), dismiss], covers: ["reply", "rejected"] };
     }

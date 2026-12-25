@@ -125,8 +125,9 @@ const stageOrder = () => [...new Set([...$("stage-page").querySelectorAll(".stag
 // null for no. The button is off until the page has what the press did, however often it's drawn meanwhile, or while `off`.
 // `focus` is what to put focus on once the page is drawn again, since the button may be gone from under it, with `done`
 // said to a screen reader as well as shown, and `left` is called as soon as a move has taken the job off the page. One
-// that moves the job offers Undo, as the panel's do (#877). Interview goes on to ask its day, in the job's panel.
-function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "", off = false } = {}) {
+// that moves the job offers Undo, as the panel's do (#877), and so does one given `undo`, which answers how from what the
+// server answered, as `done` may too. Interview goes on to ask its day, in the job's panel.
+function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = null, focus = "", left = null, askNote = "", off = false, undo = null } = {}) {
   const press = async () => {
     const more = typeof ask === "function" ? await ask() : !ask || window.confirm(ask) ? {} : null;
     if (!more) return;
@@ -135,15 +136,17 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     const moves = movesTo(job, body);
     let refused = null;
     await pressOnce(job.id, body, async () => {
+      let answer;
       try {
-        await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
+        answer = await jobAction(job.id, askNote ? { ...body, note: note.trim() } : { ...body, ...more });
       } catch (err) {
         refused = err;
         return;
       }
       // Those on show stay off: the page isn't drawn while you type on it, and until it is it can't show what this did.
       pressButtons(job.id, body).forEach((button) => { button.off = true; });
-      if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
+      const said = typeof done === "function" ? done(answer) : done;
+      if (said) toast(said, moves ? () => undoMove(job.id) : undo ? undo(answer) : undefined);
       if (left) left();
       if (asksRoundDay(body)) {
         await thenRefresh(async () => {
@@ -154,7 +157,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
       }
       await refresh();
       if (focus) {
-        if (done) announce(done);
+        if (said) announce(said);
         focusWhenDrawn(focus);
       }
     });

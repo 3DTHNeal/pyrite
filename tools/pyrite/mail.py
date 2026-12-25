@@ -1259,7 +1259,7 @@ def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
 def summary(result: dict[str, Any]) -> str:
     """One sentence for the sweep's report."""
     if result["state"] == "ok":
-        replies, alerts = len(result["found"]), len(result.get("alerts", []))
+        replies, alerts = inbox.emails(result["found"]), len(result.get("alerts", []))
         said = f"Mail checked: {replies} possible repl{'y' if replies == 1 else 'ies'}"
         said += f", {alerts} possible scam{'' if alerts == 1 else 's'}." if alerts else "."
         left_out = result.get("left_out", 0)
@@ -1275,7 +1275,7 @@ def summary(result: dict[str, Any]) -> str:
             said += f" {unproven} {whose} copied text was left out because it wasn't what Gmail returned for {them}."
         return said
     if result["state"] == "error":
-        replies = len(result.get("found", []))
+        replies = inbox.emails(result.get("found", []))
         if replies:
             return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}. See the Sources tab."
         return "Mail couldn't be checked: see the Sources tab."

@@ -494,7 +494,42 @@ def _joined(*parts: str) -> str:
 def _replies(conn) -> dict[int, dict[str, Any]]:
     """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no."""
     found, talked = possible_replies(conn), interviews.interviewed(conn, booked=True)
-    return {job_id: {**reply, "interviewed": job_id in talked} for job_id, reply in found.items()}
+    if not found:
+        return {}
+    named = {row["id"]: {**dict(row), "interviewed": row["id"] in talked} for row in conn.execute(
+        f"SELECT id, company, title, applied_at FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
+    on: dict[str, list[dict[str, Any]]] = {}  # The jobs each email waits on, those with an interview first.
+    for job_id in sorted(found, key=lambda job_id: (job_id not in talked, job_id)):
+        for message in found[job_id]["waiting"]:
+            on.setdefault(message["detail"], []).append(named[job_id])
+
+    def with_others(job_id, message):
+        return {**message, "also": [job for job in on[message["detail"]] if job["id"] != job_id]}
+    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id],
+                     "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
+
+
+def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
+    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about."""
+    emails: dict[str, dict[str, Any]] = {}
+    for reply in replies.values():
+        for message in reply["waiting"]:
+            if message["detail"] not in emails:
+                jobs = [job for job in (reply["job"], *message["also"])]
+                emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
+    orders = []
+    for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
+        jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
+        one = jobs[0] if len(jobs) == 1 else None
+        companies_ = {job["company"].strip().lower() for job in jobs}
+        about = f"may be about {len(jobs)} jobs"
+        orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": one["id"] if one else None, "drawer": "overview",
+                       "text": f"{one['company']}: {one['title']}" if one else
+                       f"{jobs[0]['company']}: {about}" if len(companies_) == 1 else about.capitalize(),
+                       "detail": _joined(looks and f"{looks}.", mail_["detail"]), "reply": mail_["detail"], "jobs": jobs,
+                       "reply_kind": mail_["kind"], "mail_text": mail_["excerpt"]})
+    return orders
 
 
 def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refreshes: dict[int, dict[str, Any]],
@@ -605,19 +640,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{alert['sender']}: {alert['subject'] or '(no subject)'}",
                        "detail": "; ".join(alert["reasons"]) + ". Don't reply, click or pay. Dismiss this if it's genuine.",
                        "mail_text": alert.get("excerpt") or ""})
+    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
         if job["scam_signs"] and job["status"] in NOT_SENT:
             orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
                            "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
                            + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
-        if job["possible_reply"]:
-            reply = job["possible_reply"]
-            looks = REPLY_LOOKS.get(reply.get("kind", ""), "")
-            several = f"One of {reply['count']} messages." if reply["count"] > 1 else ""
-            orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name, "drawer": "overview",
-                           "detail": joined(looks and f"{looks}.", several, reply["detail"]),
-                           "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
@@ -708,7 +737,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     if len(sends) > 1:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
         sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
-    listed = {o["job_id"] for o in orders}
+    listed = {o["job_id"] for o in orders} | {job["id"] for o in orders for job in o.get("jobs", ())}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
     # One of your dealbreakers has already decided, unless you picked the job anyway.
     closing = sorted((j for j in jobs if j["status"] in ("new", "shortlisted", "needs_fix") and j.get("decide_soon") and j["id"] not in listed
@@ -770,7 +799,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
-    "Possible reply": "Mail that may answer one of your applications. Open each to log what it says, or Dismiss it.",
+    "Possible reply": "Mail that may answer an application of yours, each email once. Open its job to log what it says, or Dismiss it.",
     "Act now": "Interviews today, and interviews and offers with a next step that's due.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
@@ -1287,6 +1316,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
+    # The to-do list has them all. A job says only the one it shows, so each email's text isn't sent once for every job.
+    for job in live:
+        if job["possible_reply"]:
+            job["possible_reply"] = {key: value for key, value in job["possible_reply"].items() if key not in ("waiting", "job")}
     if briefing:
         for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
@@ -1633,8 +1666,13 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
     else:
-        _apply_action(conn, job_id, body, cfg)
+        return _apply_action(conn, job_id, body, cfg) or {}
     return {}
+
+
+def _numbers(value: Any) -> bool:
+    """Whether a request's value is a list of ids, with at least one."""
+    return isinstance(value, list) and bool(value) and all(type(each) is int for each in value)
 
 
 def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1685,7 +1723,7 @@ def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> 
                                 "recorded. Look the draft over, then press I applied again.")
 
 
-def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] | None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -1789,7 +1827,13 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # The message the page showed, so mail that came since is still there to read. A page from before #861 names none.
         if "reply" in body and not isinstance(body["reply"], str):
             raise ValueError("The mail to dismiss should be its line, as the page showed it.")
-        store.dismiss_reply(conn, job_id, body.get("reply"))
+        if "jobs" in body and not (_numbers(body["jobs"]) and job_id in body["jobs"]):
+            raise ValueError("The jobs to dismiss it on should be the ones the page named, this one among them.")
+        return {"dismissed": store.dismiss_reply(conn, job_id, body.get("reply"), body.get("jobs"))}
+    elif action == "undo_dismiss":
+        if not _numbers(body.get("events")):
+            raise ValueError("Say what to undo.")
+        store.undo_dismissal(conn, body["events"])
     elif action == "acknowledge_changes":
         store.acknowledge_sent_changes(conn, job_id)
     elif action == "reached_out":
@@ -1880,6 +1924,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
     else:
         raise ValueError(f"Unknown action {action!r}")
+    return None
 
 
 def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: str) -> None:

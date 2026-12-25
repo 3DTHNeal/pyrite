@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from typing import Any, TypeVar
 
-from . import deadline, notify, store
+from . import deadline, inbox, notify, store
 
 CLOSING_DAYS = 2
 # The day the last "closes soon" notification went out, so a second pan that day doesn't repeat it.
@@ -76,7 +76,7 @@ def mail_found(cfg: dict[str, Any], result: dict[str, Any]) -> None:
     it found, since the next check won't find it again, and says that it read only part."""
     if not enabled(cfg, "mail"):
         return
-    replies, scams = len(result.get("found") or []), len(result.get("alerts") or [])
+    replies, scams = inbox.emails(result.get("found") or []), len(result.get("alerts") or [])
     if not replies and not scams:
         return
     parts = ([_count(replies, "possible reply", "possible replies")] if replies else []) \

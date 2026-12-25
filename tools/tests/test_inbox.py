@@ -932,6 +932,165 @@ class ReplyNeverChangesStatus(InboxBase):
         self.assertLess(len(self.replies(job)[0]), 330)
 
 
+class OneEmailAtATime(InboxBase):
+    """One email that may be about several applications is listed once, with all of them, and one press settles it on
+    exactly those the page named. An earlier try settled it on ones nobody saw."""
+
+    NO_TITLE = ("dana@contoso.com", "An update on your application")
+
+    def three(self):
+        return [self.applied(title=title) for title in ("Firmware Engineer", "Test Engineer", "Staff Engineer")]
+
+    def items(self):
+        return [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Possible reply"]
+
+    def read(self, subject=NO_TITLE[1], body="Hello from the team.", hour=16, **kw):
+        return self.scan(mail(self.NO_TITLE[0], subject, date=f"Fri, 06 Nov 2026 {hour:02}:30:00 +0000", body=body, **kw))
+
+    def act(self, job, **body):
+        return server.apply_action(self.conn, job, body, CFG)
+
+    def open_on(self, jobs):
+        return [len(store.open_replies(self.conn).get(job, [])) for job in jobs]
+
+    def test_it_is_one_item_that_names_every_job(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        self.assertEqual({job["id"] for job in item["jobs"]}, set(jobs))
+        self.assertEqual({job["title"] for job in item["jobs"]}, {"Firmware Engineer", "Test Engineer", "Staff Engineer"})
+        self.assertEqual((item["text"], item["job_id"]), ("Contoso: may be about 3 jobs", None))
+        self.assertIn(self.NO_TITLE[1], item["reply"])
+
+    def test_one_job_reads_and_opens_as_it_did(self):
+        job = self.applied()
+        self.read()
+        [item] = self.items()
+        self.assertEqual((item["job_id"], item["drawer"], [one["id"] for one in item["jobs"]]), (job, "overview", [job]))
+        self.assertEqual(item["text"], f"Contoso: {store.get_job(self.conn, job)['title']}")
+
+    def test_each_email_on_a_job_is_an_item_the_ones_that_answer_first(self):
+        self.applied()
+        self.read("Hello", hour=9)
+        self.read("Your application", "Unfortunately, we have decided not to move forward with your application.", 8)
+        self.read("Hello again", hour=12)
+        self.assertEqual([item["reply"].split(" | ")[1] for item in self.items()],
+                         ["Subject: Your application", "Subject: Hello again", "Subject: Hello"])
+        self.assertFalse([item for item in self.items() if "One of" in item["detail"]])
+
+    def test_an_interviewed_job_is_named_first_and_marked_and_its_mail_leads(self):
+        jobs = self.three()
+        other = self.applied(company="Fabrikam", title="Chip Designer")
+        interviews.add_round(self.conn, jobs[1], {"at": "2026-11-05T10:00", "kind": "phone_screen"})
+        self.read()
+        self.scan(mail("sam@fabrikam.com", "Hello", date="Fri, 06 Nov 2026 20:30:00 +0000"))
+        first, second = self.items()
+        self.assertEqual((first["jobs"][0]["id"], [job["interviewed"] for job in first["jobs"]]), (jobs[1], [True, False, False]))
+        self.assertEqual(second["job_id"], other)
+
+    def test_a_press_settles_it_on_the_jobs_it_names_and_no_other(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        answer = self.act(jobs[0], action="dismiss_reply", reply=item["reply"], jobs=jobs[:2])
+        self.assertEqual((self.open_on(jobs), len(answer["dismissed"])), ([0, 0, 1], 2))
+        self.assertEqual([job["id"] for job in self.items()[0]["jobs"]], jobs[2:])
+
+    def test_a_press_with_no_list_settles_one_job(self):
+        jobs = self.three()
+        self.read()
+        answer = self.act(jobs[0], action="dismiss_reply", reply=self.items()[0]["reply"])
+        self.assertEqual((self.open_on(jobs), len(answer["dismissed"])), ([0, 1, 1], 1))
+
+    def test_a_job_settled_since_the_page_was_drawn_is_skipped(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        self.act(jobs[1], action="heard_back", kind="rejected")
+        answer = self.act(jobs[0], action="dismiss_reply", reply=item["reply"], jobs=jobs)
+        self.assertEqual((self.open_on(jobs), len(answer["dismissed"])), ([0, 0, 0], 2))
+
+    def test_a_list_that_names_a_job_without_the_email_settles_none(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        stranger = self.applied(company="Fabrikam")
+        for named in ([*jobs, stranger], [*jobs, 99999], [], "all", [str(jobs[0])], [True], jobs[1:]):
+            with self.subTest(named=named), self.assertRaises(ValueError):
+                self.act(jobs[0], action="dismiss_reply", reply=item["reply"], jobs=named)
+            self.assertEqual(self.open_on(jobs), [1, 1, 1])
+        with self.assertRaises(ValueError):  # All of them means all of one email's.
+            self.act(jobs[0], action="dismiss_reply", jobs=jobs)
+
+    def test_logging_what_it_says_settles_only_that_job(self):
+        jobs = self.three()
+        self.read()
+        self.act(jobs[0], action="heard_back", kind="rejected")
+        self.assertEqual(self.open_on(jobs), [0, 1, 1])
+        self.assertEqual({job["id"] for job in self.items()[0]["jobs"]}, set(jobs[1:]))
+
+    def test_undo_lists_it_again_on_the_jobs_that_press_settled(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        self.act(jobs[0], action="dismiss_reply", reply=item["reply"])
+        answer = self.act(jobs[1], action="dismiss_reply", reply=item["reply"], jobs=jobs[1:])
+        self.act(jobs[1], action="undo_dismiss", events=answer["dismissed"])
+        self.assertEqual(self.open_on(jobs), [0, 1, 1])
+        with self.assertRaises(ValueError):  # Once.
+            self.act(jobs[1], action="undo_dismiss", events=answer["dismissed"])
+
+    def test_undo_leaves_what_was_logged_since(self):
+        jobs = self.three()
+        self.read()
+        [item] = self.items()
+        answer = self.act(jobs[0], action="dismiss_reply", reply=item["reply"], jobs=jobs)
+        self.act(jobs[2], action="heard_back", kind="rejected")
+        self.act(jobs[0], action="undo_dismiss", events=answer["dismissed"])
+        self.assertEqual((self.open_on(jobs), store.get_job(self.conn, jobs[2])["status"]), ([1, 1, 0], "rejected"))
+
+    def test_undo_takes_only_a_dismissal(self):
+        job = self.applied()
+        self.read()
+        other = self.conn.execute("SELECT id FROM events WHERE kind = ?", (store.REPLY_DETECTED,)).fetchone()[0]
+        for events in ([other], [99999], [], "all", [True], None):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                self.act(job, action="undo_dismiss", events=events)
+        self.assertEqual(self.open_on([job]), [1])
+
+    def test_a_job_says_which_others_an_email_is_on(self):
+        jobs = self.three()
+        self.read()
+        reply = server.job_detail(self.conn, jobs[0], CFG)["possible_reply"]
+        self.assertEqual({job["id"] for job in reply["also"]}, set(jobs[1:]))
+        self.act(jobs[1], action="dismiss_reply", reply=reply["detail"])
+        self.assertEqual([job["id"] for job in server.job_detail(self.conn, jobs[0], CFG)["possible_reply"]["also"]], jobs[2:])
+
+    def test_the_panel_has_every_email_waiting_on_the_job(self):
+        # An item for the second email opens the panel at that one.
+        job = self.applied()
+        self.read("Hello", hour=9)
+        self.read("Hello again", hour=12)
+        waiting = server.job_detail(self.conn, job, CFG)["possible_reply"]["waiting"]
+        self.assertEqual([one["detail"].split(" | ")[1] for one in waiting], ["Subject: Hello again", "Subject: Hello"])
+
+    def test_two_employers_one_recruiter_writes_for_are_both_named(self):
+        jobs = [self.applied(company="Contoso"), self.applied(company="Fabrikam", title="Chip Designer")]
+        for job in jobs:
+            self.act(job, action="add_person", fields={"name": "Dana Reyes", "email": "dana@reyes-search.example"})
+        self.conn.commit()
+        self.scan(mail("dana@reyes-search.example", "Next steps", date="Fri, 06 Nov 2026 16:30:00 +0000"))
+        [item] = self.items()
+        self.assertEqual((item["text"], {job["company"] for job in item["jobs"]}), ("May be about 2 jobs", {"Contoso", "Fabrikam"}))
+
+    def test_a_check_counts_it_once(self):
+        self.three()
+        found = self.read()
+        self.assertEqual(len(found["found"]), 3)
+        self.assertEqual(inbox.emails(found["found"]), 1)
+        self.assertIn("1 possible reply", mailcheck.summary({**found, "alerts": []}))
+
+
 class WhichReplyShows(InboxBase):
     """#861: an answer isn't hidden by later mail from the same employer, and Dismiss settles only the message shown."""
 
@@ -947,12 +1106,12 @@ class WhichReplyShows(InboxBase):
     def shown(self, job):
         """The subject of the message To do and the panel show, held to be the same one, and how many wait."""
         state = server.build_state(self.conn, CFG)
-        orders = [o for o in state["orders"] if o["kind"] == "Possible reply" and o["job_id"] == job]
+        orders = [o for o in state["orders"] if o["kind"] == "Possible reply" and job in [each["id"] for each in o["jobs"]]]
         reply = server.job_detail(self.conn, job, CFG)["possible_reply"]
         if reply is None:
             self.assertEqual(orders, [])
             return None
-        self.assertEqual(len(orders), 1)
+        self.assertEqual(len(orders), reply["count"])
         self.assertIn(reply["detail"], orders[0]["detail"])
         return reply["detail"].split(" | ")[1].removeprefix("Subject: "), reply["count"]
 
@@ -1283,8 +1442,8 @@ class GhostedByTheBoardCheck(InboxBase):
         at = app.index("function replyBlock(")
         code = """const h = (tag, props, ...kids) => tag === "button" ? [`<${kids.join("")}>`] : kids.flat(9).filter(Boolean);
 const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
-const replyGuard = (button) => button;
-const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismissReply = () => ({});
+const replyGuard = (button) => button, replyShown = (job) => job.possible_reply, replyAlso = () => null, replyPresses = () => [{ label: "Dismiss" }];
+const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {};
 """ + app[at:app.index("\n}\n", at) + 3]
         both = ["Log the reply", "Log the rejection", "Dismiss"]
         for status, kind, interviewed, want in (

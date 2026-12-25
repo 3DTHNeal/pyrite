@@ -1845,25 +1845,51 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
                                                  "excerpt": (kept["excerpt"] or "") if kept else ""})
     for messages in found.values():
         # By the date its line ends with, since a mail check may read an older message after a newer one.
-        messages.sort(key=lambda message: (bool(message["kind"]), message["detail"].rpartition("| Date: ")[2]), reverse=True)
+        messages.sort(key=lambda message: (bool(message["kind"]), reply_date(message["detail"])), reverse=True)
     return found
 
 
+def reply_date(detail: str) -> str:
+    """When a possible reply was sent, as its timeline line ends, in an order that sorts."""
+    return detail.rpartition("| Date: ")[2]
+
+
 def possible_replies(conn) -> dict[int, dict[str, Any]]:
-    """The mail to show on each job with some you haven't dealt with yet, and how many wait there."""
-    return {job_id: {**messages[0], "count": len(messages)} for job_id, messages in open_replies(conn).items()}
+    """The mail to show on each job with some you haven't dealt with yet, how many wait there, and all of them."""
+    return {job_id: {**messages[0], "count": len(messages), "waiting": messages} for job_id, messages in open_replies(conn).items()}
 
 
-def dismiss_reply(conn, job_id: int, detail: str | None = None) -> None:
-    """Settle one message on a job, by its timeline line: the one the page showed, or the one shown now if it names none.
-    One settled already is left as it is, as when a second tab presses what the first did."""
-    waiting = [message["detail"] for message in open_replies(conn).get(job_id, [])]
+def dismiss_reply(conn, job_id: int, detail: str | None = None, jobs: list[int] | None = None) -> list[int]:
+    """Settle one message, by its timeline line: the one the page showed, or the one shown now if it names none. It's
+    settled on this job, or on each of `jobs`, the ones the page named, and never on another that has it. Answers the
+    events that did it, for undo_dismissal().
+
+    Where it's settled already it's left as it is, as when a second tab presses what the first did. A job in `jobs`
+    that never had it refuses them all."""
+    waiting = open_replies(conn)
     if detail is None:
-        detail = waiting[0] if waiting else ""
-    elif not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ? AND detail = ?", (job_id, REPLY_DETECTED, detail)).fetchone():
-        raise ValueError("That mail isn't on this job.")
-    if detail in waiting:
-        log_event(conn, job_id, REPLY_DISMISSED, detail)
+        if jobs is not None:
+            raise ValueError("Say which mail to dismiss on those jobs.")
+        detail = waiting[job_id][0]["detail"] if job_id in waiting else ""
+    else:
+        have = {row[0] for row in conn.execute("SELECT job_id FROM events WHERE kind = ? AND detail = ?", (REPLY_DETECTED, detail))}
+        if not {job_id, *(jobs or ())} <= have:
+            raise ValueError("That mail isn't on this job." if jobs is None else "That mail isn't on every job named.")
+    settled = []
+    for each in dict.fromkeys([job_id] if jobs is None else jobs):
+        if detail in [message["detail"] for message in waiting.get(each, [])]:
+            log_event(conn, each, REPLY_DISMISSED, detail)
+            settled.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    return settled
+
+
+def undo_dismissal(conn, events: list[int]) -> None:
+    """Take back one press of Dismiss, by the events it logged, so the mail waits again where nothing since settled it."""
+    marks = ", ".join("?" * len(events))
+    found = conn.execute(f"SELECT detail FROM events WHERE kind = ? AND id IN ({marks})", (REPLY_DISMISSED, *events)).fetchall()
+    if len(found) != len(set(events)) or len({row["detail"] for row in found}) != 1:
+        raise ValueError("That was undone already.")
+    conn.execute(f"DELETE FROM events WHERE kind = ? AND id IN ({marks})", (REPLY_DISMISSED, *events))
 
 
 def ghosted_by_board_check(conn, job_id: int) -> bool:

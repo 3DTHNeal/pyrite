@@ -95,9 +95,8 @@ class ShortRows(support.Base):
 
     def test_one_with_mail_that_may_be_its_reply_is_whole_and_on_the_list(self):
         job = self.add(source_id="heard", company="Brightwater Motion", title="Embedded Engineer", status="passed")
-        reply = {job: {"detail": "Your application", "kind": "", "excerpt": "", "count": 1}}
-        with mock.patch.object(server, "possible_replies", return_value=reply):
-            state = server.build_state(self.conn, CFG)
+        store.log_event(self.conn, job, store.REPLY_DETECTED, "Your application")
+        state = server.build_state(self.conn, CFG)
         self.assertNotIn("short", jobs(state)[job])
         self.assertEqual([o["job_id"] for o in state["orders"] if o["kind"] == "Possible reply"], [job])
 
