@@ -200,6 +200,44 @@ class NextOnTheDesk(ReadyDrafts):
         self.assertTrue(server.build_state(self.conn, self.cfg)["stats"]["to_send"])
 
 
+class AppliedWithNoAnswer(ReadyDrafts):
+    """I applied, pressed as the connection goes, may have been recorded or not, and the page can't know which (#734)."""
+    UNSURE = "Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."
+
+    def test_it_says_it_may_not_be_recorded_wherever_its_pressed(self):
+        other = self.add(source_id="other", company="Kestrel", status="shortlisted")
+        self.drafts(("Halcyon",))
+        job = self.conn.execute("SELECT id FROM jobs WHERE company = 'Halcyon'").fetchone()[0]
+
+        def look(page):
+            def lost(route):
+                if recorded:
+                    route.fetch()  # The server hears it, and its answer is what's lost.
+                route.abort()
+            page.route("**/api/job/*/action", lost)
+            recorded = False
+            support.i_applied(page, "#stage-page .ready-desk button:text-is('I applied')")
+            page.wait_for_selector("#toast:not([hidden])")
+            desk = page.inner_text("#toast")
+            page.evaluate("(id) => openJob(id)", other)
+            page.click("#drawer .job-actions details.more summary")
+            page.click("#drawer button:text-is('I applied without a draft')")
+            page.click("#drawer .applied-form button:text-is('Record it')")
+            page.wait_for_function("() => document.querySelector('#drawer .applied-form .error').textContent")
+            without = page.inner_text("#drawer .applied-form .error")
+            recorded = True
+            page.evaluate("(id) => openJob(id)", job)
+            support.i_applied(page)
+            page.wait_for_selector("#refresh-error .callout")
+            return desk, without, page.inner_text("#refresh-error")
+        desk, without, panel = self.browse(look, "#pipeline/ready")
+        self.assertEqual(desk, f"Halcyon: {self.UNSURE}")
+        self.assertEqual(without, self.UNSURE)
+        self.assertIn(self.UNSURE, panel)
+        self.assertNotIn("didn't go through", panel)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+
 class StaysOnTheDesk(ReadyDrafts):
     """The page looks at the server by itself each minute. The draft you're sending stays on the desk through it, whatever
     has become of the order, and one that can't stay is named with where it went."""

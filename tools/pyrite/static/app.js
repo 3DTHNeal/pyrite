@@ -488,6 +488,17 @@ function offTodo(gone) {
 // I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
 // sent again with the answer (#673, #694). Not answered, nothing is recorded.
 async function sendAction(id, body) {
+  const applied = body.action === "applied_without_draft" || (body.action === "status" && body.status === "applied");
+  try {
+    return await sendAsked(id, body);
+  } catch (err) {
+    // No answer, or half of one, leaves it unknown whether the server had recorded it by then (#734).
+    if (!applied || err.status || err.cancelled) throw err;
+    throw Object.assign(new Error("Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."), { unsure: true });
+  }
+}
+
+async function sendAsked(id, body) {
   const path = `/api/job/${id}/action`;
   // Where the edit began, worked out as it's sent: a save that waited for the one before it began from that one's text.
   if (typeof body.was === "function") body = { ...body, was: body.was() };
@@ -496,7 +507,7 @@ async function sendAction(id, body) {
   } catch (err) {
     if (!err.data || !err.data.which_sent) throw err;
     const keep = await askWhichSent(id, err.data.which_sent, err.data.kept_on);
-    if (!keep) throw new Error("Nothing was recorded.");
+    if (!keep) throw Object.assign(new Error("Nothing was recorded."), { cancelled: true });
     return api(path, { ...body, keep });
   }
 }
@@ -4471,7 +4482,7 @@ async function moveWithUndo(job, body) {
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
-    panelRefused("That didn't go through", err.message, job.id);
+    panelRefused(err.unsure ? "No answer" : "That didn't go through", err.message, job.id);
     return;
   }
   if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
