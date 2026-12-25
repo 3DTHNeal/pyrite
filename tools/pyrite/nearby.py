@@ -833,6 +833,32 @@ def area(location: str, places: Iterable[str], loc_cfg: dict[str, Any],
     return (min(near)[1], round(min(near)[0], 1)) if near else None
 
 
+def names_around(places: Iterable[str], loc_cfg: dict[str, Any]) -> dict[str, frozenset[str]]:
+    """Each town in the area of a city among `places`, or within the miles set of home, by its name as it's compared, with
+    the states it's there in. A town called what a state or a country is isn't here, since on its own it says that. {}
+    with no Census list."""
+    found = home(loc_cfg)
+    reach = radius(loc_cfg)
+    return _around(tuple(places), area_miles(loc_cfg), tuple(found["point"]) if found and reach is not None else None, reach or 0.0,
+                   _stamp("place"))
+
+
+@lru_cache(maxsize=16)
+def _around(places: tuple[str, ...], reach: float, home_point: tuple[float, float] | None, home_reach: float,
+            stamp: FileStamp) -> dict[str, frozenset[str]]:
+    middles = [(middle, reach + edge) for place in places for middle, edge in _middle(place, stamp)] if reach else []
+    if home_point:
+        middles.append((home_point, home_reach))
+    found: dict[str, set[str]] = {}
+    for state, name, lat, lon in _towns(stamp) if middles else ():
+        # A degree of latitude is 69 miles, which leaves out most of the list before the slower measure.
+        if any(abs(lat - middle[0]) * 69 <= far + 1 and miles(middle, (lat, lon)) <= far for middle, far in middles):
+            town = _town_name(name)
+            if not _state(town) and town not in score._BY_NAME:
+                found.setdefault(town, set()).add(state)
+    return {town: frozenset(states) for town, states in found.items()}
+
+
 def _cities(cfg: dict[str, Any]) -> list[str]:
     """The cities named in search.toml that have an area: under `places`, and the preferred ones."""
     loc, promote = cfg.get("location"), cfg.get("promote")

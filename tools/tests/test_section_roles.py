@@ -290,7 +290,7 @@ class Roles(unittest.TestCase):
                 self.assertEqual(dealbreakers.unknown_flags(tomllib.loads(self.text("config"))), [])
 
     def test_a_flag_taken_off_leaves_its_dealbreaker_and_says_so(self):
-        a, b, c = self.CLEARANCE, self.PHD, self.TRAVEL
+        a, c = self.CLEARANCE, self.TRAVEL
         for name, rows in (("taken off", [a, c]), ("the last taken off and another added", [a, c, ["Nights", "night shift", 5]])):
             with self.subTest(name):
                 self.with_flags("PhD required")

@@ -250,7 +250,7 @@ def flag_labels(cfg: dict[str, Any]) -> list[str]:
 def unknown_flags(cfg: dict[str, Any]) -> list[str]:
     """The flags made a dealbreaker that no flag under [scoring] is called, as when one's label was changed by hand, so
     they hold nothing back (#812). Not one of `problems`, which stop the dashboard and every save until they're fixed."""
-    known = {*flag_labels(cfg), score.ELSEWHERE_FLAG}
+    known = {*flag_labels(cfg), score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG}
     return [flag for flag in rules(cfg)["flags"] if flag not in known]
 
 

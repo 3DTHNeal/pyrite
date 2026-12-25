@@ -623,8 +623,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             config = _set_rows(config, key, rows)
             count += len({tuple(r) for r in rows} ^ {tuple(r) for r in old_rows}) or 1
             if key == "flags":
-                config, said = _dealbreakers_follow(config, cfg, old_rows, rows)
-                notes += said
+                config, followed = _dealbreakers_follow(config, cfg, old_rows, rows)
+                notes += followed
     run = _table(cfg, "run")
     for key, label in SCORE_LIMITS.items():
         # A limit sent back as the file holds it is left alone, though the field wouldn't take it, such as 40.5.

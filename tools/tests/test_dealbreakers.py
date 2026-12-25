@@ -8,7 +8,7 @@ import unittest.mock as mock
 from datetime import date
 from pathlib import Path
 
-from support import CFG, Base, ClaudeRun, OnThePage, WORKSPACE_TODOS, assert_linear  # Also sets up the throwaway workspace every path points into.
+from support import CFG, WORKSPACE_TODOS, Base, ClaudeRun, OnThePage, assert_linear  # Also sets up the throwaway workspace every path points into.
 
 from pyrite import daily, dealbreakers, pipeline, profile, score, server, settings, store, words
 

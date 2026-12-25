@@ -13,6 +13,7 @@ posting stays up that long, not that it comes down then, so once that date passe
 close any day but hasn't closed. Only a firm deadline that has passed makes a job a pass.
 """
 import re
+import unicodedata
 import urllib.parse
 from collections.abc import Iterator
 from datetime import date
@@ -33,8 +34,6 @@ _DAY_FIRST = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\
 _NUMBERED = re.compile(r"\b(\d{1,2})([/.-])(\d{1,2})\2(20\d\d)\b")
 # What says a posting writes 02/04/2027 for 2 April: pay in euros or pounds, when its place doesn't say.
 _DAY_FIRST_MONEY = re.compile(r"[€£]|\b(?:EUR|GBP)\b")
-# Places abroad that write dates month first as the US does, or as often that way as the other.
-_MONTH_FIRST_ABROAD = re.compile(r"\b(?:canada|canadian|toronto|vancouver|montreal|ontario|philippines)\b", re.I)
 # A place's country, written as its two-letter code (ISO 3166), as in "Lyon, FR" or "Remote - NL", with UK and EU as
 # boards write them. NA is left out, since a board means North America by it.
 _ISO_CODES = """
@@ -60,9 +59,10 @@ _SHARED_MONTH_FIRST = {
     "AS": re.compile(r"₹|\bINR\b|(?-i:\bRs\.?\s?\d)|\blakhs?\b|\bLPA\b", re.I),
     "PR": re.compile(r"\bR\$|\bBRL\b"),
 }
-# Cities abroad after a code that is a US state's or territory's too, by that code, as `nearby.normalize` writes them.
-# Each names the place abroad without the Census list or any pay to say so: "Hamburg, DE" is in Germany. None is a
-# town of the same name in that state. A city not here needs the list, or pay in the country's money.
+# Cities abroad by their country's or their state's code, as `nearby.normalize` writes them, for the score as well as for
+# dates. Each names the place abroad without the Census list or any pay to say so: "Hamburg" is in Germany, with no code
+# and after DE, which is Delaware's too. None is a town of the same name in the state that shares its code, and one as
+# well known in the US as abroad isn't here, as Milan, Geneva and Cambridge aren't. `_TOWNS_BOTH` are between the two.
 _TOWNS_ABROAD = {
     "DE": "berlin munich munchen hamburg frankfurt koln cologne stuttgart dusseldorf dortmund essen leipzig dresden bremen "
           "hannover nuremberg nurnberg bonn karlsruhe mannheim heidelberg aachen freiburg darmstadt wiesbaden mainz "
@@ -80,9 +80,38 @@ _TOWNS_ABROAD = {
     "MP": "indore bhopal gwalior jabalpur",
     "AS": "guwahati",
     "PR": "curitiba londrina maringa ponta_grossa cascavel foz_do_iguacu",
+    "CA": "toronto montreal calgary edmonton winnipeg mississauga quebec_city",
+    "PH": "manila makati taguig quezon_city",
+    "GB": "london edinburgh milton_keynes", "IE": "dublin galway",
+    "FR": "paris lyon marseille toulouse bordeaux strasbourg nantes grenoble lille montpellier sophia_antipolis",
+    "NL": "amsterdam rotterdam eindhoven utrecht delft groningen the_hague den_haag nijmegen veldhoven",
+    "BE": "brussels antwerp ghent leuven", "CH": "zurich basel lausanne", "AT": "graz linz salzburg innsbruck",
+    "ES": "madrid barcelona bilbao zaragoza malaga", "IT": "milano torino turin bologna genova", "PT": "lisbon porto braga",
+    "SE": "stockholm gothenburg malmo uppsala linkoping", "NO": "oslo trondheim stavanger",
+    "DK": "copenhagen aarhus odense aalborg", "FI": "helsinki espoo tampere oulu",
+    "PL": "warsaw krakow wroclaw gdansk poznan katowice", "CZ": "prague brno ostrava", "HU": "budapest debrecen",
+    "RO": "bucharest cluj_napoca timisoara iasi", "TR": "istanbul ankara izmir", "AE": "dubai abu_dhabi",
+    "CN": "shanghai beijing shenzhen guangzhou suzhou hangzhou chengdu nanjing wuhan",
+    "TW": "taipei hsinchu taichung tainan kaohsiung", "JP": "tokyo osaka kyoto yokohama nagoya fukuoka",
+    "KR": "seoul busan incheon suwon", "MY": "penang kuala_lumpur", "TH": "bangkok", "VN": "hanoi ho_chi_minh_city da_nang",
+    "AU": "sydney melbourne adelaide canberra", "NZ": "auckland christchurch", "ZA": "johannesburg cape_town pretoria",
+    "BR": "sao_paulo rio_de_janeiro belo_horizonte", "MX": "guadalajara monterrey mexico_city tijuana",
 }
+# Those of them with a town of the name in the US that has employers of its own, as Dublin has in Ohio and California: with
+# nothing else to say which, a job there may be abroad, where one in Hamburg is.
+_TOWNS_BOTH = frozenset(("dublin", "london", "paris", "berlin", "amsterdam", "rotterdam", "warsaw", "lisbon", "melbourne", "potsdam",
+                          "munster", "antwerp"))
 _TOWNS_ABROAD_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split())
                          for code, names in _TOWNS_ABROAD.items()}
+# Any of them by name. "Cali" alone is as often California, and "New Berlin" isn't Berlin.
+_CITY_ABROAD = re.compile(
+    r"(?<![\w-])(?<!\bnew\s)(?:" + "|".join(sorted((name.replace(" ", r"[\s-]+") for name in frozenset().union(*_TOWNS_ABROAD_BY_CODE.values()) - {"cali"}),
+                                                 key=len, reverse=True)) + r")(?!\w)", re.I)
+_US_NEXT = re.compile(r"[\s,(\-–]+(?:united states|usa?\b|u\.s\.)", re.I)
+# Places abroad that write dates month first as the US does, or as often that way as the other.
+_MONTH_FIRST_ABROAD = re.compile(
+    r"\b(?:canada|canadian|vancouver|ontario|philippines|"
+    + "|".join(name.replace(" ", r"[\s-]+") for code in ("CA", "PH") for name in sorted(_TOWNS_ABROAD_BY_CODE[code])) + r")\b", re.I)
 # Towns in the US after a code that is a country's too, by that code, as `nearby.normalize` writes them: the bigger
 # cities and the towns best known for their employers. Each names the state without the Census list, and whatever the
 # pay says, so "Chicago, IL" paying in shekels is still Chicago, Illinois. None is a town of the same name in that country.
@@ -223,7 +252,7 @@ _PLACE_LIST_PIECES = re.compile(rf"({_PLACE_LIST.pattern})")
 # is that country's own: Germany's .de, India's .in, Israel's .il, Argentina's .ar and Indonesia's .id, and Colombia's
 # .com.co and the like, since a bare .co is any company's. The US's own are .gov, .mil, .edu and .us.
 _LINK_ENDINGS = (("DE", re.compile(r"\.de$")), ("IN", re.compile(r"\.in$")), ("IL", re.compile(r"\.il$")),
-                 ("AR", re.compile(r"\.ar$")), ("ID", re.compile(r"\.id$")),
+                 ("AR", re.compile(r"\.ar$")), ("ID", re.compile(r"\.id$")), ("GB", re.compile(r"\.uk$")),
                  ("CO", re.compile(r"\.(?:com|org|net|gov|edu|mil|nom)\.co$")), ("US", re.compile(r"\.(?:gov|mil|edu|us)$")))
 # Indeed's sites for one country each, as de.indeed.com, list only that country's jobs.
 _INDEED = re.compile(r"^(de|in|il|co|ar|id)\.indeed\.com$")
@@ -616,8 +645,8 @@ def _yours_said(code: str, place: str) -> bool | None:
 
 def link_country(link: str) -> str | None:
     """The country a posting's link says it's in, as a code, where its host is that country's own and the country
-    shares its code with a US state, or "US" for a host only the US has: an employer's careers site or a job board on
-    Germany's .de, say, or one of Indeed's sites for one country. None for any other host, as the boards Pyrite reads
+    shares its code with a US state or is the United Kingdom, whose towns so many in the US are named after, or "US" for
+    a host only the US has: an employer's careers site or a job board on Germany's .de, say, or one of Indeed's sites for one country. None for any other host, as the boards Pyrite reads
     are on .com or .io for every employer, Lever's on .co, and Personio's on .de for employers anywhere."""
     try:
         host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
@@ -780,6 +809,22 @@ def town_abroad(place: str) -> bool:
     the score puts such a place abroad as its deadline does."""
     code = _deciding(place)[1]
     return code in _TOWNS_ABROAD_BY_CODE and _abroad_town(code, place)
+
+
+@lru_cache(maxsize=20000)
+def city_abroad(place: str) -> bool:
+    """Whether a place names a city Pyrite knows abroad (`_TOWNS_ABROAD`), with or without its country, as "Hamburg" and
+    "Lyon Office" do. With "United States" or a US state after it, as in "Hamburg, Erie County, NY", it's the American
+    town of that name, unless the state's code is the city's own country's, as in "Munich, BY, DE"."""
+    plain = "".join(letter for letter in unicodedata.normalize("NFKD", place) if not unicodedata.combining(letter))
+    for found in _CITY_ABROAD.finditer(plain):
+        rest = score._PLACE_SPLIT.split(re.split(r"[|;]", plain[found.end():], maxsplit=1)[0], maxsplit=1)[0]
+        if _US_NEXT.match(rest):
+            continue
+        state = score.STATE_AFTER.search(rest)
+        if not state or nearby.normalize(found[0]) in _TOWNS_ABROAD_BY_CODE.get(state[1], ()):
+            return True
+    return False
 
 
 def _abroad_town(code: str, place: str) -> bool:
