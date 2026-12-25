@@ -29,7 +29,7 @@ my-job-search/
   applications/    one folder per job: posting.md, the drafts, notes.md, the built documents, and sent/
                    archive/, in-progress/ and to-delete/ are where a tidy moves them
   data/pyrite.db   everything Pyrite tracks
-  data/gap-notes/  the gaps named by drafts that were deleted
+  data/gap-notes/  the gaps named by drafts that were deleted, whose folders' names are in data/deleted-drafts.txt
   data/backups/    copies of the database
 ```
 
@@ -41,11 +41,13 @@ The database is the one file that can't be regenerated: each job's history, what
 
 [`places.py`](../tools/pyrite/places.py) says where in `applications/` a folder can be, and every reader that goes through the folders asks it. [`tidy.py`](../tools/pyrite/tidy.py) does the moving and deleting. `look()` decides and changes nothing, and `run()` does what `look()` found, one folder at a time:
 
-1. It takes the job's draft hold, so nothing is writing the folder, and starts a write transaction, so nothing moves the job meanwhile.
+1. It takes the job's draft hold, so nothing is writing the folder, starts a write transaction, so nothing moves the job meanwhile, and asks again whether a run has begun.
 2. It renames the folder, then records `app_folder` and `files` in that transaction. If the record fails, the folder is renamed back.
 3. To delete one, it keeps the gaps its notes name, renames the folder to `to-delete/.going-<name>`, records that the draft is gone, and only then removes the files.
 
-`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. It runs before each tidy and as the dashboard starts.
+What may be deleted is decided file by file (`_yours()`), and anything that can't be told is taken for the person's. A draft is Claude's when it's word for word what a run wrote, whose digests [`keepdraft.py`](../tools/pyrite/keepdraft.py) keeps for each job, or, for one from before those were kept, when it was last changed while Claude was writing it. A document is Pyrite's when it has the name Pyrite gives it and is as the last check read it.
+
+`heal()` puts right a tidy that was stopped, or an older database put back. Folder names are unique across all the places, so a job whose folder isn't where its row says is found by its name. A deleted folder's name goes in `data/deleted-drafts.txt` and is never used again, so an older database learns that its draft is gone instead of taking another job's folder. It runs before each tidy and as the dashboard starts.
 
 ## The database
 

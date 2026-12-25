@@ -211,7 +211,7 @@ class PutBack(Workspace):
             job, _ = self.draft(conn)
         real, looks = refresh.going, []
 
-        def going(conn):
+        def going(conn, but=None):
             looks.append(1)
             if len(looks) == 1:
                 with closing(store.connect()) as other:

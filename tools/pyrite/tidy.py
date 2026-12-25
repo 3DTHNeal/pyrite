@@ -7,9 +7,9 @@ job itself always stays, with its timeline, so the pass still counts and the pos
 
 `look()` says what there is to do and `run()` does it. Nothing happens by itself until `by_itself` under [tidy] is on.
 
-What's deleted is only what Pyrite made for an application that never went anywhere. Anything that was ever marked sent,
-has a reply, an interview or a person on it, that you edited, or that holds a file Pyrite doesn't write, is archived
-instead, and says why (`_more_than_a_draft`). The gaps its notes named are kept for Gaps to answer (gaps.keep_notes).
+What's deleted is only what Pyrite is known to have made, for an application that never went anywhere. Anything that was
+ever marked sent, has a reply, an interview or a person on it, or holds a file or a word that may be yours is archived
+instead, and says why (`_more_than_a_draft`), until you say it can go (`let_go`). The gaps its notes named are kept for Gaps to answer (gaps.keep_notes).
 
 Safe to stop anywhere. A folder is renamed first and the database told next, in one transaction, and `heal()` finds a
 folder whose move wasn't recorded by its name, which no two folders share. One being deleted is renamed out of sight
@@ -19,30 +19,35 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
+from collections import Counter
 from contextlib import suppress
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from assay import seal
 
-from . import answers, checks, claude_code, drafthold, drafts, fill, gaps, handedit, inuse, outreach, places, prep, store, tracking, util, words, workday
+from . import checks, claude_code, drafthold, drafts, fill, gaps, handedit, inuse, keepdraft, pipeline, places, store, tracking, util, words
 
 DAYS = places.DAYS
 BY_ITSELF, AFTER_DAYS = "tidy.by_itself", "tidy.delete_after_days"
-PUT_THERE, DELETED, KEPT = "draft_to_delete", tracking.DRAFT_DELETED, "draft_kept"
-EVENTS = (PUT_THERE, DELETED, KEPT)
+PUT_THERE, DELETED, KEPT, LET_GO = "draft_to_delete", tracking.DRAFT_DELETED, "draft_kept", "draft_let_go"
+EVENTS = (PUT_THERE, DELETED, KEPT, LET_GO)
 GOING = ".going-"  # Before a folder's name in to-delete once its deletion has begun.
 OVER = ("passed", "closed")
 IN_USE = "Something in it is open in another program. Close that, then tidy again."
+BUSY = "The database was busy, so it's left for the next time."
 RUNNING = "Pyrite is working on it now, so it's left for the next time."
 
-# What Pyrite writes in an application's folder, by name. Anything else there is yours.
-OURS = {"posting.md", "resume.md", "cover-letter.md", "notes.md", answers.DATA, answers.RECORD, fill.SHEET, fill.SHEET_JSON,
-        outreach.DATA, prep.BRIEF, workday.LOG}
-OUR_FOLDERS = {checks.SUPERSEDED_FOLDER, "set-aside", ".kept"}
-SYSTEM = re.compile(r"\.DS_Store|Thumbs\.db|desktop\.ini|\._.*|.*\.previous\..*|.*\.tmp", re.I)
+# What a tidy may delete is only what Pyrite is known to have made. These it writes from the draft and the posting alone.
+SHEETS = {fill.SHEET, fill.SHEET_JSON}
+SYSTEM = re.compile(r"\.DS_Store|Thumbs\.db|desktop\.ini|\._.*", re.I)
+# Beside the draft, so that you asked to keep it is known however old a database is put back.
+KEEP = ".keep"
+# What a job was moved to only once it had been sent, whether or not it says when.
+AFTER_SENT = tuple(status for status in store.STATUSES if status not in (*tracking.NOT_SENT, *OVER))
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -57,11 +62,13 @@ def _went_somewhere(conn, job, folder: Path) -> str:
     """Why this is more than a draft nobody saw, or "": it was sent, or marked so once, or someone answered."""
     if job["applied_at"]:
         return "You sent it."
-    marked = f"Undid the move to {words.status_name('applied')}"
+    kinds = [*AFTER_SENT, "sent_copy"]
+    undone = [f"Undid the move to {words.status_name(status)}%" for status in AFTER_SENT]
     if (store._recorded(job, "sent_files") or store.sent_copies(folder) or store.set_aside(folder) or (folder / store.MADE).exists()
-            or conn.execute("SELECT 1 FROM events WHERE job_id = ? AND (kind IN ('applied', 'sent_copy') OR kind = ? AND detail LIKE ?)",
-                            (job["id"], tracking.UNDONE, f"{marked}%")).fetchone()):
-        return "It was marked sent once."
+            or conn.execute(f"SELECT 1 FROM events WHERE job_id = ? AND (kind IN ({', '.join('?' * len(kinds))}) OR kind = ? AND "
+                            f"({' OR '.join(['detail LIKE ?'] * len(undone))}))",
+                            (job["id"], *kinds, tracking.UNDONE, *undone)).fetchone()):
+        return "It was marked sent or answered once."
     if (job["status"] not in (*tracking.NOT_SENT, *OVER) or any(job[at] for at in ("response_at", "interview_at", "offer_at"))
             or conn.execute("SELECT 1 FROM rounds WHERE job_id = :id UNION SELECT 1 FROM people WHERE job_id = :id UNION "
                             "SELECT 1 FROM events WHERE job_id = :id AND kind IN (:out, :mail)",
@@ -70,47 +77,92 @@ def _went_somewhere(conn, job, folder: Path) -> str:
     return ""
 
 
-def _is_ours(path: Path) -> bool:
-    name = path.name
-    if SYSTEM.fullmatch(name):
-        return True
-    if path.is_symlink():
+def _prints(job) -> dict[str, str]:
+    """The digest the last check took of each file, or {} where it says none."""
+    try:
+        verdict = json.loads(job["check_result"] or "{}")
+        prints = verdict.get("checked") or verdict["judged_on"]["files"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return prints if isinstance(prints, dict) else {}
+
+
+def _calls(conn, job_id: int) -> list[tuple[float, float]]:
+    """When Claude was writing this job's draft, as clock times. It writes the files itself, before its answer ends."""
+    ends = [(datetime.fromisoformat(ts).timestamp(), seconds or 0) for ts, seconds in
+            conn.execute("SELECT ts, seconds FROM claude_runs WHERE job_id = ? AND kind = 'tailor' AND ok = 1", (job_id,))]
+    return [(end - seconds - 1, end) for end, seconds in ends]
+
+
+def _posting_as_saved(job, path: Path) -> bool:
+    head, _, rest = path.read_text(encoding="utf-8", errors="replace").partition("- **Saved:** ")
+    return head.count("\n") == 4 and rest.partition("\n\n")[2] == f"{job['description']}\n"
+
+
+def _yours(conn, cfg: dict[str, Any], job, folder: Path) -> tuple[list[str], list[str]]:
+    """The files here that Pyrite isn't known to have made as they are now: those of its own that may hold a change of
+    yours, and the rest.
+
+    A draft is Claude's when it's word for word what a run wrote (keepdraft.claudes), or, for one from before that was
+    kept, when it was last changed while Claude was writing it. A document is Pyrite's when it has the name Pyrite gives
+    it and is as the last check read it. Anything that can't be told is taken for yours."""
+    wrote, calls, prints = keepdraft.claudes(conn, job["id"]), _calls(conn, job["id"]), _prints(job)
+    built = {f"{stem}{ending}" for stem in pipeline.document_names(cfg, job["company"]) for ending in (".docx", ".pdf", ".txt")}
+    changed, others = [], []
+    for path in sorted(folder.iterdir()):
+        name = path.name
+        if path.is_symlink() or not path.is_file():
+            if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
+                others.append(name)
+        elif name in keepdraft.TEXT or name.endswith(".previous.md"):
+            at = path.stat().st_mtime
+            if seal.file_digest(path) not in wrote and not (name in keepdraft.TEXT and any(began <= at <= end for began, end in calls)):
+                changed.append(name)
+        elif name == "posting.md":
+            if not _posting_as_saved(job, path) and not any(path.stat().st_mtime <= end for _, end in calls):
+                changed.append(name)
+        elif name in built:
+            if prints.get(name) != seal.file_digest(path):
+                changed.append(name)
+        elif name not in SHEETS and not SYSTEM.fullmatch(name):
+            others.append(name)
+    return changed, others
+
+
+def _let_go(conn, job, folder: Path) -> bool:
+    """Whether you said this draft can go, and nothing has happened to it since: neither the job nor any of its files."""
+    said = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job["id"], LET_GO)).fetchone()[0]
+    if not said or (job["status_changed_at"] or "") > said:
         return False
-    if path.is_dir():
-        return name in OUR_FOLDERS
-    return name in OURS or bool(path.suffix in (".pdf", ".docx", ".txt") and store.SENT_BUILD.search(path.stem))
+    last = datetime.fromisoformat(said).timestamp() + 1  # A time on the timeline is to the second.
+    return all(path.lstat().st_mtime <= last for path in folder.rglob("*") if path.name not in SHEETS and not SYSTEM.fullmatch(path.name)
+               and not path.is_dir())
 
 
-def _edited(conn, job, folder: Path) -> bool:
-    """Whether you changed the draft yourself: on the dashboard, or in another program since the assay last read it."""
-    if drafts.hand_edited(conn, job["id"]):
-        return True
-    verdict = json.loads(job["check_result"] or "null") or {}
-    prints = verdict.get("checked") or (verdict.get("judged_on") or {}).get("files") or {}
-    # A document built since, as by a try that failed part way, is no edit, and nor is one that's gone.
-    return bool(prints) and any((now := seal.file_digest(folder / name)) and now != prints.get(name) for name in {*prints, "cover-letter.md"})
-
-
-def _more_than_a_draft(conn, job, folder: Path) -> str:
+def _more_than_a_draft(conn, cfg: dict[str, Any], job, folder: Path) -> str:
     """Why the folder of a job that's over is kept rather than deleted, as a sentence, or ""."""
     went = _went_somewhere(conn, job, folder)
     if went:
         return went
-    if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job["id"], KEPT)).fetchone():
+    if (folder / KEEP).exists():
         return "You asked to keep it."
-    yours = sorted(path.name for path in folder.iterdir() if not _is_ours(path))
-    if yours:
-        return f"It has {util.plural(len(yours), 'file')} Pyrite didn't write: {claude_code.some(yours)}."
-    return "You edited the draft." if _edited(conn, job, folder) else ""
+    if _let_go(conn, job, folder):
+        return ""
+    if drafts.hand_edited(conn, job["id"]):
+        return "You edited the draft."
+    changed, others = _yours(conn, cfg, job, folder)
+    if others:
+        return f"It holds more than a draft: {claude_code.some(others)}."
+    return f"Your own words may be in {claude_code.some(changed)}." if changed else ""
 
 
-def _belongs(conn, job, folder: Path) -> tuple[str, str]:
+def _belongs(conn, cfg: dict[str, Any], job, folder: Path) -> tuple[str, str]:
     """The place a job's folder should be in, and why, for one that's archived without being sent."""
     if job["applied_at"]:
         return places.ARCHIVE, ""
     if job["status"] in tracking.NOT_SENT:
         return (places.READY if job["status"] == "ready" else places.IN_PROGRESS), ""
-    why = _more_than_a_draft(conn, job, folder)
+    why = _more_than_a_draft(conn, cfg, job, folder)
     return (places.ARCHIVE, why) if why else (places.LEAVING, "")
 
 
@@ -133,15 +185,19 @@ def _on(conn, job, days: int, today: date) -> date | None:
     return max(store.local_day(put), store.local_day(job["status_changed_at"] or put)) + timedelta(days=days)
 
 
-def _claimed(conn) -> dict[str, int]:
-    return {str(folder).replace("\\", "/").rstrip("/").lower(): count for folder, count in
-            conn.execute("SELECT app_folder, COUNT(*) FROM jobs WHERE app_folder != '' GROUP BY app_folder")}
+def _path(job) -> str:
+    return str(job["app_folder"]).replace("\\", "/").rstrip("/")
 
 
-def busy(conn) -> str:
+def _claimed(conn) -> Counter[str]:
+    """How many jobs have each folder, however their rows spell it."""
+    return Counter(_path(job).lower() for job in conn.execute("SELECT app_folder FROM jobs WHERE app_folder != ''"))
+
+
+def busy(conn, but: int | None = None) -> str:
     """Why nothing can be moved now, or "". A run keeps the path of the folder it's at work in, and one that has Claude
-    write was told which others it may not read."""
-    going = inuse.going(conn)
+    write was told which others it may not read. `but` is a job whose draft this holds itself."""
+    going = inuse.going(conn, but)
     return f"{going}, and it may have a folder in use. Tidy up once it's done." if going else ""
 
 
@@ -153,20 +209,20 @@ def look(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     named, claimed = _your_files(), _claimed(conn)
     found: dict[str, Any] = {"moves": [], "delete": [], "waiting": [], "kept": [], "left": [], "busy": busy(conn), **settings(cfg)}
     for job in conn.execute("SELECT * FROM jobs WHERE app_folder != '' ORDER BY company, title, id").fetchall():
-        rel = str(job["app_folder"]).replace("\\", "/").rstrip("/")
+        rel = _path(job)
         at, folder = places.where(rel), store.ROOT / rel
         if at is None or folder.is_symlink() or not folder.is_dir():
             continue
         row = {"id": job["id"], "company": job["company"], "title": job["title"], "folder": rel, "why": ""}
-        to, row["why"] = _belongs(conn, job, folder)
-        stays = ("Another job has the same folder." if claimed.get(rel.lower(), 0) > 1 else
+        to, row["why"] = _belongs(conn, cfg, job, folder)
+        stays = ("Another job has the same folder." if claimed[rel.lower()] > 1 else
                  "profile/search.toml or profile/run-notes.md names it, so it stays where they say." if places.named_in(rel, named) else "")
         if stays:
             if at != to:
                 found["left"].append({**row, "why": stays})
             continue
         if to == places.ARCHIVE and row["why"]:
-            found["kept"].append(row)
+            found["kept"].append({**row, "may_go": not _went_somewhere(conn, job, folder)})
         if at != to:
             found["moves"].append({**row, "to": to})
         elif at == places.LEAVING:
@@ -179,7 +235,8 @@ def look(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
 # ---------- Moving and deleting ----------
 
 def _record_move(conn, job, rel: str, to: str) -> None:
-    files = [to + path[len(rel):] if path.startswith(f"{rel}/") else path for path in json.loads(job["files"] or "[]")]
+    files = [path.replace("\\", "/") for path in json.loads(job["files"] or "[]")]
+    files = [to + path[len(rel):] if path.startswith(f"{rel}/") else path for path in files]
     conn.execute("UPDATE jobs SET app_folder = ?, files = ? WHERE id = ?", (to, json.dumps(files), job["id"]))
 
 
@@ -227,7 +284,7 @@ def _move(conn, job, rel: str, place: str, days: int) -> None:
 def _record_deleted(conn, job, folder: Path) -> None:
     posting = job["description"] or checks.saved_posting(folder)
     conn.execute("UPDATE jobs SET app_folder = '', files = '[]', check_result = '', undo = NULL, description = ? WHERE id = ?", (posting, job["id"]))
-    conn.execute("DELETE FROM meta WHERE key = ?", (handedit._key(job["id"]),))
+    conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (handedit._key(job["id"]), keepdraft._wrote_key(job["id"])))
     store.log_event(conn, job["id"], DELETED, "Its draft was deleted, since the job was over and it was never sent. The job stays here.")
 
 
@@ -243,14 +300,19 @@ def _remove(folder: Path) -> None:
 def _delete(conn, job, rel: str) -> None:
     old = store.ROOT / rel
     going = old.with_name(GOING + old.name)
-    gaps.keep_notes(store.ROOT, job["id"], old)  # First: kept twice they count once, and lost they're gone.
-    os.rename(old, going)
+    renamed = False
     try:
+        # First, so a stop loses neither. heal() drops the ones of a draft that's still here.
+        gaps.keep_notes(store.ROOT, job["id"], old)
+        places.add_deleted(store.ROOT, old.name)
+        os.rename(old, going)
+        renamed = True
         _record_deleted(conn, job, going)
         conn.commit()
     except BaseException:
         conn.rollback()
-        _put_back(old, going)
+        if renamed:
+            _put_back(old, going)
         places.drop_gaps(store.ROOT, job["id"])
         raise
     _remove(going)
@@ -258,23 +320,34 @@ def _delete(conn, job, rel: str) -> None:
 
 def heal(conn) -> int:
     """Put right what a tidy that was stopped, or an older database put back, left: a job whose folder isn't where its row
-    says is given the one with its name in another place, unless another job has that. Returns how many were. Then what a
-    deletion left goes."""
+    says is given the one with its name in another place, unless another job has that, or is told its draft was deleted.
+    Returns how many were found. Then what a deletion left goes."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")  # So it never takes a move another tidy is half way through for one that was stopped.
-    claimed, moved = _claimed(conn), []
+    claimed, moved, deleted = _claimed(conn), [], places.deleted(store.ROOT)
+    noted = {job_id for _path, job_id, _name in places.kept_gaps(store.ROOT)}
     for job in conn.execute("SELECT * FROM jobs WHERE app_folder != ''").fetchall():
-        rel = str(job["app_folder"]).replace("\\", "/").rstrip("/")
+        rel = _path(job)
         at = places.where(rel)
-        if at is None or (store.ROOT / rel).exists():
+        if at is None:
+            continue
+        if (store.ROOT / rel).exists():
+            if job["id"] in noted:
+                places.drop_gaps(store.ROOT, job["id"])  # Kept as its draft was about to go, which it didn't.
             continue
         name = rel.rpartition("/")[2]
         going = store.ROOT / places.LEAVING / f"{GOING}{name}"
         if going.is_dir():
             with suppress(OSError):  # Open in another program, it goes back the next time.
                 os.rename(going, going.with_name(name))
-        there = [f"{place}/{name}" for place in places.PLACES if (store.ROOT / place / name).is_dir()]
-        there = [path for path in there if path.lower() not in claimed]
+            if going.exists() or (store.ROOT / rel).exists():
+                continue
+        found = [f"{place}/{name}" for place in places.PLACES if (store.ROOT / place / name).is_dir()]
+        there = [path for path in found if path.lower() not in claimed]
+        if not found and name.lower() in deleted and not job["applied_at"]:
+            _record_deleted(conn, job, store.ROOT / rel)  # The database is older than the day it was deleted.
+            if tracking.stands(conn, store.get_job(conn, job["id"]), job["status"]) != job["status"]:
+                store.set_status(conn, job["id"], "shortlisted")
         if len(there) != 1:
             continue
         _record_move(conn, job, rel, there[0])
@@ -302,7 +375,9 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
         raise ValueError(why)
     heal(conn)
     found, days = look(conn, cfg, today), settings(cfg)["days"]
-    going = found["delete"] if delete is None else [row for row in [*found["delete"], *found["waiting"]] if row["id"] in delete]
+    # With the rest, only what's due goes: a wait that began again since the page was read isn't up. Alone, it's Delete now.
+    could = found["delete"] if move else [*found["delete"], *found["waiting"]]
+    going = could if delete is None else [row for row in could if row["id"] in delete]
     done: dict[str, Any] = {"moved": [], "deleted": [], "skipped": []}
     for row in [*found["waiting"], *found["delete"]]:
         if not row["since"] and row not in going:  # Nothing says when it was put there, so its wait starts now.
@@ -315,7 +390,11 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
                 conn.execute("BEGIN IMMEDIATE")  # So nothing moves the job between this look at it and the record.
                 job = store.get_job(conn, row["id"])
                 folder = store.ROOT / row["folder"]
-                if job["app_folder"] != row["folder"] or _belongs(conn, job, folder)[0] != (to or places.LEAVING):
+                if busy(conn, job["id"]):
+                    conn.rollback()  # Started since, and what it's at work in may be any of them.
+                    done["skipped"].append({**row, "why": RUNNING})
+                    continue
+                if _path(job) != row["folder"] or _belongs(conn, cfg, job, folder)[0] != (to or places.LEAVING):
                     conn.rollback()  # You moved it on since.
                     continue
                 if to:
@@ -324,9 +403,9 @@ def run(conn, cfg: dict[str, Any], today: date | None = None, delete: list[int] 
                     _delete(conn, job, row["folder"])
         except drafthold.Held:
             done["skipped"].append({**row, "why": RUNNING})
-        except OSError:
+        except (OSError, sqlite3.OperationalError) as err:
             conn.rollback()
-            done["skipped"].append({**row, "why": IN_USE})
+            done["skipped"].append({**row, "why": IN_USE if isinstance(err, OSError) else BUSY})
         else:
             done["moved" if to else "deleted"].append(row)
     return done
@@ -337,7 +416,20 @@ def keep(conn, job_id: int) -> None:
     job = store.get_job(conn, job_id)
     if places.where(job["app_folder"] or "") != places.LEAVING:
         raise ValueError("Only a draft that's waiting to be deleted can be kept. This one isn't.")
+    (store.ROOT / _path(job) / KEEP).write_text("You asked Pyrite to keep this draft.\n", encoding="utf-8")
     store.log_event(conn, job_id, KEPT, "You asked to keep this draft.")
+    conn.commit()
+
+
+def let_go(conn, job_id: int) -> None:
+    """Take a draft that's kept because it may hold work of yours for one that can go: the next tidy puts it in to-delete,
+    with the same wait as any other. Never one that was sent or answered."""
+    job = store.get_job(conn, job_id)
+    folder = store.ROOT / _path(job)
+    if job["status"] not in OVER or not places.where(_path(job)) or not folder.is_dir() or _went_somewhere(conn, job, folder):
+        raise ValueError("Only a draft for a job that's over and was never sent can be deleted. This one is kept.")
+    (folder / KEEP).unlink(missing_ok=True)
+    store.log_event(conn, job_id, LET_GO, "You said this draft can be deleted.")
     conn.commit()
 
 
@@ -375,11 +467,13 @@ def would(found: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def after_check(conn, cfg: dict[str, Any]) -> str:
-    """The tidy a board check ends with, once you've turned it on. It never fails the check. Returns what to say of it."""
-    if not settings(cfg)["by_itself"] or store.IS_EXAMPLE or busy(conn):
-        return ""
+def after_check(conn) -> str:
+    """The tidy a board check ends with, once you've turned it on. It never fails the check. Returns what to say of it.
+    The settings are read now, since you may have changed them during a run that took hours."""
     try:
+        cfg = store.load_config()
+        if not settings(cfg)["by_itself"] or store.IS_EXAMPLE or busy(conn):
+            return ""
         return said(run(conn, cfg))
     except Exception as err:
         conn.rollback()

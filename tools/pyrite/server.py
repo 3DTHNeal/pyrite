@@ -3033,7 +3033,7 @@ def _tidy_page(done: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def _tidy(body: dict[str, Any]) -> dict[str, Any]:
-    """Tidy the applications folder now, delete one draft now, keep one, or save how it's done
+    """Tidy the applications folder now, delete one draft now, keep one, let one go that was kept, or save how it's done
     by itself. Only a draft the page showed is deleted: `delete` names each one."""
     action = body.get("action")
     if action == "settings":
@@ -3043,6 +3043,13 @@ def _tidy(body: dict[str, Any]) -> dict[str, Any]:
     with closing(connect()) as conn:
         if action == "keep":
             tidy.keep(conn, _job_number(body.get("id")))
+            return _tidy_page()
+        if action == "let_go":
+            ids = body.get("ids")
+            if not isinstance(ids, list) or not ids:
+                raise ValueError("Say which drafts can go.")
+            for job_id in [_job_number(each) for each in ids]:
+                tidy.let_go(conn, job_id)
             return _tidy_page()
         if action == "delete":  # One, and nothing else is moved.
             done = tidy.run(conn, load_config(), delete=[_job_number(body.get("id"))], move=False)

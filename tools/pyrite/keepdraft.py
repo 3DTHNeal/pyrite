@@ -94,6 +94,27 @@ def writes(folder: Path, found: dict[str, str] | None = None) -> None:
         _write(folder, {**record, "wrote": {**wrote, **{name: [*wrote.get(name, []), digest] for name, digest in now.items()}}})
 
 
+def _wrote_key(job_id: int) -> str:
+    return f"claude_wrote:{job_id}"
+
+
+def claudes(conn, job_id: int) -> set[str]:
+    """The digest of everything a Claude run is known to have written in this job's draft. A file that isn't one of these
+    may hold work of yours."""
+    return set(json.loads(store.get_meta(conn, _wrote_key(job_id)) or "[]"))
+
+
+def _remember_wrote(conn, job_id: int | None, folder: Path) -> None:
+    """Add what this run wrote to claudes(). A file it left as it found it was never its own, so that isn't added."""
+    record = _read(folder)
+    if job_id is None or not record or not record["wrote"]:
+        return
+    new = {digest for name, digests in record["wrote"].items() for digest in digests if digest and digest != record["files"].get(name)}
+    if not new <= (known := claudes(conn, job_id)):
+        store.set_meta(conn, _wrote_key(job_id), json.dumps(sorted(known | new)))
+        conn.commit()
+
+
 class CantKeep(ClaudeFailed):
     """The draft couldn't be copied first, so Claude wasn't asked to write it."""
 
@@ -244,6 +265,7 @@ def writing(conn, folder: Path, names: Iterable[str], *, job_id: int | None = No
             _mend(conn, folder, job_id, verdict, kept)
         raise
     else:
+        _remember_wrote(conn, job_id, folder)
         if not kept.refused:
             _settle(folder)
     finally:

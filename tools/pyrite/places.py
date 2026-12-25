@@ -57,11 +57,29 @@ def folders(root: Path) -> list[Path]:
 
 
 def free_name(root: Path, name: str, places: tuple[str, ...] = PLACES) -> str:
-    """The name, or the first of name-2, name-3 and on that no folder in these places has."""
-    found, number = name, 2
-    while found in NOT_ONE or any((root / place / found).exists() for place in places):
+    """The name, or the first of name-2, name-3 and on that no folder in these places has, nor any that was deleted had: an
+    older database put back may still name that one."""
+    found, number, was = name, 2, deleted(root)
+    while found in NOT_ONE or found.lower() in was or any((root / place / found).exists() for place in places):
         found, number = f"{name}-{number}", number + 1
     return found
+
+
+DELETED = Path("data") / "deleted-drafts.txt"
+
+
+def deleted(root: Path) -> set[str]:
+    """The names, in lower case, of the folders a tidy has deleted."""
+    try:
+        return {line.strip().lower() for line in (root / DELETED).read_text(encoding="utf-8").splitlines() if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def add_deleted(root: Path, name: str) -> None:
+    (root / DELETED).parent.mkdir(parents=True, exist_ok=True)
+    with (root / DELETED).open("a", encoding="utf-8", newline="\n") as file:
+        file.write(f"{name}\n")
 
 
 def named_in(rel: str, text: str) -> bool:

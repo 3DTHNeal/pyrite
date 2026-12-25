@@ -14,6 +14,8 @@ profileStep("workspace", {
   render() {
     const box = h("div", { class: "stack" }, h("p", { class: "muted" }, "Loading…"));
 
+    let version = null; // Of the settings, as last read. Two panels here save some, so a save of one must not refuse the other.
+
     const gitPanel = (about) => {
       const git = about.git;
       const commands = h("pre", { class: "profile-commands" },
@@ -104,7 +106,7 @@ profileStep("workspace", {
         save.disabled = true;
         error.textContent = "";
         try {
-          const done = await api("/api/profile/backup/folder", { folder: field.value, version: about.version });
+          const done = await api("/api/profile/backup/folder", { folder: field.value, version });
           typed = null;
           toast(done.second.folder ? "Saved the second folder." : "Backups stay on this computer.");
           draw(done);
@@ -201,6 +203,7 @@ profileStep("workspace", {
       let unsaved = null; // Settings changed and not saved, kept the same way.
 
       const show = (found) => {
+        version = found.version;
         if (found.demo) {
           fill(panel, heading(), h("p", { class: "muted" }, "In your own workspace, this tidies applications/. It's off in the demo."));
           return;
@@ -241,6 +244,10 @@ profileStep("workspace", {
         const why = (row) => (row.why ? h("small", { class: "muted" }, row.why) : null);
         const sure = (rows) => window.confirm(`Delete ${rows.length === 1 ? `the draft for ${rows[0].company}: ${rows[0].title}` : profileCount(rows.length, "draft")} for good? `
           + "The jobs stay in Closed.");
+        const kept = (row) => h("span", { class: "tidy-row" }, why(row), row.may_go
+          ? act(h("button", { class: "btn small", type: "button", "aria-label": `Let the draft for ${row.company}: ${row.title} be deleted` }, "Let it go"),
+            () => ({ action: "let_go", ids: [row.id] })) : null);
+        const mayGo = found.kept.filter((row) => row.may_go);
         const to = (place) => found.moves.filter((row) => row.to === place);
         const going = to(leaving);
         const waiting = (row) => {
@@ -257,7 +264,7 @@ profileStep("workspace", {
         const itself = h("input", { type: "checkbox", checked: unsaved?.by_itself ?? found.by_itself });
         const typed = () => ({ by_itself: itself.checked, days: settingsNumber(days) });
         [days, itself].forEach((field) => field.addEventListener("input", () => { unsaved = { by_itself: itself.checked, days: days.value }; }));
-        const save = act(h("button", { class: "btn", type: "button" }, "Save"), () => ({ action: "settings", version: found.version, ...typed() }));
+        const save = act(h("button", { class: "btn", type: "button" }, "Save"), () => ({ action: "settings", version, ...typed() }));
         fill(panel, heading(),
           h("p", {}, "Only drafts ready to send stay at the top of ", h("code", {}, `${ready}/`), ". Drafts being written or blocked go to ",
             h("code", {}, `${progress}/`), ", and what you sent goes to ", h("code", {}, `${archive}/`),
@@ -273,11 +280,21 @@ profileStep("workspace", {
           found.busy ? h("p", { class: "muted" }, found.busy) : null,
           error,
           list("waiting", `${profileCount(found.waiting.length, "draft")} waiting to be deleted`, found.waiting, waiting),
-          list("kept", `${profileCount(found.kept.length, "draft")} never sent, kept rather than deleted`, found.kept, why),
+          list("kept", `${profileCount(found.kept.length, "draft")} never sent, kept rather than deleted`, found.kept, kept),
+          mayGo.length > 1 ? h("div", { class: "part-actions" }, act(h("button", { class: "btn small", type: "button" }, `Let all ${mayGo.length} go`),
+            () => ({ action: "let_go", ids: mayGo.map((row) => row.id) }),
+            () => window.confirm(`Let ${profileCount(mayGo.length, "draft")} be deleted? They may hold words of yours. The next tidy puts them with the others that wait.`))) : null,
           list("left", `${profileCount(found.left.length, "folder")} left where ${found.left.length === 1 ? "it is" : "they are"}`, found.left, why),
           h("div", { class: "part-actions" },
             h("label", { class: "check" }, itself, " Tidy by itself after each board check and Claude run"),
             h("label", {}, "Delete after ", days, " days"), save));
+        // Once the run ends, the buttons it held come back, unless you're in the middle of something here.
+        const again = () => setTimeout(() => {
+          if (!panel.isConnected) return;
+          if (panel.contains(document.activeElement)) again();
+          else api("/api/profile/tidy").then((now) => { if (panel.isConnected && !panel.contains(document.activeElement)) show(now); else again(); }, again);
+        }, 10000);
+        if (found.busy) again();
       };
       fill(panel, heading(), h("p", { class: "muted" }, "Loading…"));
       api("/api/profile/tidy").then(show, (err) => fill(panel, heading(), h("p", { class: "error", role: "alert" }, err.message)));
@@ -311,6 +328,7 @@ profileStep("workspace", {
     // Made once, so a backup, which draws the rest again, leaves what you opened or typed in it.
     let tidied = null;
     const draw = (about, copying = false) => {
+      version = about.version;
       tidied ??= tidyPanel();
       fill(box,
         h("section", { class: "panel stack", "aria-label": "Folder in use" },

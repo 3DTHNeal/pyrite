@@ -28,15 +28,15 @@ def _researched() -> Iterator[tuple[str, Path, int]]:
     yield "Research on work search rules", worksearch.research_path(), worksearch.TIME_LIMIT_MINUTES
 
 
-def going(conn) -> str | None:
+def going(conn, but: int | None = None) -> str | None:
     """What an update, a restart, Put back or a rescore waits for, as a sentence with no end, "A board check is going", or
-    None. `conn` may be read-only."""
+    None. `conn` may be read-only. `but` is a job whose draft the asker holds itself."""
     label = tasks.going(conn)
     if label:
         return f"{'An' if label[0] in 'AEIOaeio' else 'A'} {label} is going"
     for kind in tasks.waiting(conn):
         return f"The scheduled {tasks.LABELS[kind]} is waiting its turn"
-    writing = refresh.going(conn)
+    writing = refresh.going(conn, but)
     if writing:
         return writing
     for name, states in _ON_A_JOB:
