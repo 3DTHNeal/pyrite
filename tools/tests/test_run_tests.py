@@ -378,17 +378,33 @@ class AsWindows(Runner):
         """)
         shutil.copy(CODE_ROOT / "tools" / "run_tests.py", self.folder / "tools")
         shutil.copy(CODE_ROOT / ".gitattributes", self.folder)
-        for command in (["init", "--quiet"], ["add", "."], ["-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "--quiet", "-m", "A suite"]):
+        for command in (["init", "--quiet"], ["add", "."], ["-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "--quiet", "-m", "A suite"],
+                        ["worktree", "add", "--quiet", "--detach", "beside"]):
             subprocess.run(["git", *command], cwd=self.folder, check=True, capture_output=True)
-        self.write("tools/tests/test_b.py", "import nothing_here\n")
+        left = self.folder / "left"
+        left.mkdir()
 
-        def ran(*args):
-            return subprocess.run([sys.executable, str(self.folder / "tools" / "run_tests.py"), *args], capture_output=True, text=True, encoding="utf-8")
-        there = ran("--as-windows", "test_a")
-        self.assertEqual(there.returncode, 0, there.stdout + there.stderr)
-        self.assertIn("Ran 2 tests", there.stdout)
-        self.assertIn("tools/tests/test_b.py", there.stdout)  # Not committed, so not in it, which the run says.
-        self.assertEqual(ran("test_a").returncode, 1)
+        def ran(root, *args):
+            return subprocess.run([sys.executable, str(root / "tools" / "run_tests.py"), *args], env={**os.environ, "TMPDIR": str(left)},
+                                  capture_output=True, text=True, encoding="utf-8")
+        for root in (self.folder, self.folder / "beside"):  # A worktree is a clone's source as much as its repository is.
+            (root / "tools" / "tests" / "test_b.py").write_text("import nothing_here\n", encoding="utf-8")
+            with self.subTest(root.name):
+                there = ran(root, "--as-windows", "test_a")
+                self.assertEqual(there.returncode, 0, there.stdout + there.stderr)
+                self.assertIn("Ran 2 tests", there.stdout)
+                self.assertIn("tools/tests/test_b.py", there.stdout)  # Not committed, so not in it, which the run says, and again
+                self.assertIn("Not in this run: ", there.stdout.rstrip().splitlines()[-1])  # at its end, where it's read.
+                self.assertEqual(list(left.iterdir()), [], "Nothing is left behind.")
+                self.assertEqual(ran(root, "test_a").returncode, 1)
+
+    def test_a_folder_with_no_repository_is_said_in_words(self):
+        (self.folder / "tools").mkdir()
+        shutil.copy(CODE_ROOT / "tools" / "run_tests.py", self.folder / "tools")
+        there = subprocess.run([sys.executable, str(self.folder / "tools" / "run_tests.py"), "--as-windows"], capture_output=True, text=True, encoding="utf-8",
+                               env={**os.environ, "GIT_CEILING_DIRECTORIES": str(self.folder.parent)})
+        self.assertEqual((there.returncode, there.stderr), (2, ""))
+        self.assertIn("isn't a git repository", there.stdout)
 
 
 class Coverage(Runner):

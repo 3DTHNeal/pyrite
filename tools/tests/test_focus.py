@@ -32,6 +32,7 @@ class Focus(test_announce.InTheBrowser):
         def look(page):
             page.set_default_timeout(8000)
             page.wait_for_selector(ready)
+            page.wait_for_function("() => state")  # Profile and Help are drawn without it, and until it's in, Go to doesn't open.
             return steps(page)
         return self.browse(look, address, **size)
 
@@ -480,8 +481,8 @@ class Help(test_announce.InTheBrowser):
             for _press in range(2):
                 before = page.evaluate("() => location.hash")
                 page.keyboard.press("ArrowDown")
-                page.wait_for_function("(before) => location.hash !== before", arg=before)
-                page.wait_for_timeout(300)
+                page.wait_for_function("""(before) => location.hash !== before
+                  && location.hash === `#profile/${document.querySelector(".profile-rail-select").value}`""", arg=before)  # The new section's own box.
                 seen.append(page.evaluate("() => [document.activeElement.className, `#profile/${document.activeElement.value}` === location.hash]"))
             # A section chosen any other way still puts focus on its heading.
             page.evaluate("() => { document.activeElement.blur(); location.hash = '#profile/history'; }")

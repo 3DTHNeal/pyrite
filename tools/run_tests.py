@@ -276,7 +276,11 @@ def as_windows(argv: list[str]) -> int:
     if not shutil.which("git"):
         say("--as-windows needs git.")
         return 2
-    changed = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8").stdout.rstrip()
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if status.returncode:
+        say(f"--as-windows runs what's committed, and this folder isn't a git repository it can read. Git says: {status.stderr.strip()}")
+        return 2
+    changed = status.stdout.rstrip()
     if changed:
         say(f"Only what's committed is run. These changes aren't:\n{changed}\n")
     with tempfile.TemporaryDirectory(prefix="pyrite-windows-", ignore_cleanup_errors=True) as tmp:
@@ -285,7 +289,11 @@ def as_windows(argv: list[str]) -> int:
         real.mkdir()
         link.symlink_to(real, target_is_directory=True)
         env = {**os.environ, "TMPDIR": str(link), "TEMP": str(link), "TMP": str(link)}
-        return subprocess.run([sys.executable, str(clone / "tools" / "run_tests.py"), *argv], cwd=clone, env=env).returncode
+        code = subprocess.run([sys.executable, str(clone / "tools" / "run_tests.py"), *argv], cwd=clone, env=env).returncode
+    if changed:
+        files = len(changed.splitlines())
+        say(f"Not in this run: {files} changed file{'' if files == 1 else 's'} listed at the top, not committed yet.")
+    return code
 
 
 def held_back(text: str) -> float:
@@ -366,7 +374,7 @@ def run(chosen: list[str], jobs: int, coverage: bool, scratch: Path, started: fl
                     say(problem)
                     failures = set(worker.failed) or {f"{worker.label}, {problem}"}
                     if failures <= shown:
-                        say("Shown above, from another run.\n")
+                        say("The same tests failed in another run, whose output is above.\n")
                     else:
                         show(worker.log)
                     shown |= failures

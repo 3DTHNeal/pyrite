@@ -9,7 +9,7 @@ from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, answered
 
 from pyrite import demo, offers, outcomes, server, store, worksearch
 
@@ -328,7 +328,7 @@ class OfferPage(Base):
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, answered(httpd), sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)

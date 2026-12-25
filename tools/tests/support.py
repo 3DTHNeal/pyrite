@@ -18,7 +18,8 @@ import tempfile
 import unittest
 import unittest.mock as mock
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from functools import _lru_cache_wrapper
 from http.server import ThreadingHTTPServer
@@ -242,7 +243,8 @@ dashkey.PATH = Path(_keys.name) / "dashboard-key"
 server.Handler.require_key = False
 
 # A test's server ends once every request it was sent has been answered. By default one still going when its test ends is
-# left to finish by itself, and what it writes lands in the next test's database.
+# left to finish by itself, and what it writes lands in the next test's database. One that never ends is stopped by the
+# limit above, which prints where it is.
 ThreadingHTTPServer.daemon_threads = False
 
 # A test can pass only because the server answers at once: it reads what the page drew first, or looks for what a press did
@@ -538,14 +540,22 @@ def i_applied(page, press="#drawer button.primary:text-is('I applied')", answer=
 
 
 # Counts a page's requests still on their way, from before its own scripts run. One is over once what read its answer has
-# drawn it: a timer set as the answer is handed over runs after everything that was waiting for it.
+# drawn it: a timer set as the answer is handed over runs after everything that was waiting for it. An answer that nothing
+# has begun to read by then never will be, so it's over too.
 COUNT_ASKS = """(() => {
   window.asking = 0;
-  const ask = window.fetch, over = () => setTimeout(() => { window.asking -= 1; });
-  window.fetch = (...what) => { window.asking += 1; return ask(...what).catch((err) => { over(); throw err; }); };
+  const ask = window.fetch, unread = new WeakSet(), over = () => setTimeout(() => { window.asking -= 1; });
+  window.fetch = (...what) => {
+    window.asking += 1;
+    return ask(...what).then((res) => {
+      unread.add(res);
+      setTimeout(() => { if (unread.delete(res)) window.asking -= 1; });
+      return res;
+    }, (err) => { over(); throw err; });
+  };
   for (const how of ["json", "text", "blob", "arrayBuffer"]) {
     const read = Response.prototype[how];
-    Response.prototype[how] = function () { return read.call(this).finally(over); };
+    Response.prototype[how] = function () { return unread.delete(this) ? read.call(this).finally(over) : read.call(this); };
   }
 })()"""
 
@@ -554,7 +564,21 @@ def settled(page) -> None:
     """Waits until the page has every answer it asked for and has drawn them, however long the server takes: in place of
     page.wait_for_timeout(), which is right only where the server is quicker. For a page opened with COUNT_ASKS. What the
     page asks for after a pause of its own, such as once typing stops, isn't asked for yet: wait for what that shows."""
+    if not page.evaluate("() => 'asking' in window"):
+        raise AssertionError("Nothing counts this page's requests. Before page.goto(), call page.add_init_script(support.COUNT_ASKS).")
     page.wait_for_function("() => window.asking === 0")
+
+
+@contextmanager
+def answered(httpd: ThreadingHTTPServer) -> Iterator[None]:
+    """Ends the server with this block, once it has answered everything. Last but the browser in a `with` that stands in
+    for something, such as the database: a request still going is then answered with the stand-in, not the real one. Ending
+    the server a second time, as a `finally` around it all may, does nothing."""
+    try:
+        yield
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 class OnThePage:
@@ -582,7 +606,7 @@ class OnThePage:
                   mock.patch.object(tasks, "not_ready", return_value=None),
                   mock.patch.object(tasks, "start", side_effect=lambda conn, kind, args=None: self.started.append(kind)),
                   mock.patch.object(refresh, "start", side_effect=lambda conn, job, which, ask=None: self.started.append(which)),
-                  sync_playwright() as pw):
+                  answered(httpd), sync_playwright() as pw):
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
