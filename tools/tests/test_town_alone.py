@@ -48,9 +48,26 @@ class TownAlone(unittest.TestCase):
             ("New York, NY", ("York", "New York Mills", "Albany, New York")),
         ), "out")
 
-    def test_a_town_better_known_abroad_stays_out(self):
-        self.table((("Dublin, OH", ("Dublin", "Dublin Office", "Greater Dublin")), ("London, KY", ("London", "London HQ")),
-                    ("Paris, TX", ("Paris",)), ("Melbourne, FL", ("Melbourne",)), ("Hamburg, NY", ("Hamburg",))), "out")
+    def test_a_town_better_known_abroad_is_kept_when_yours_has_the_name(self):
+        """"Dublin" was dropped for someone in Dublin, OH, whatever the posting said."""
+        self.table((("Dublin, OH", ("Dublin", "Dublin Office", "Greater Dublin", "Dublin | Austin, TX")), ("London, KY", ("London", "London HQ")),
+                    ("Paris, TX", ("Paris",)), ("Melbourne, FL", ("Melbourne",)), ("Hamburg, NY", ("Hamburg",))), "unknown")
+        self.table((("Boston, MA", ("Dublin", "London", "Paris Office")), ("Dublin, OH", ("Dublin, Ireland", "Remote - Dublin", "London", "Dublin | London", "Dublin | Galway, Ireland"))), "out")
+
+    def test_anything_abroad_in_the_posting_drops_it_unless_it_names_your_state(self):
+        near = ("", "Pay: $120,000 - $150,000 a year.", "Our Dublin, OH office.", "Our Dublin, Ohio office works with Cork, Ireland.", "Dublin, OH. Pay: $120,000, or \u20ac90,000 abroad.")
+        far = ("Pay: \u20ac60,000 a year.", "Pay: $120,000, or \u20ac90,000 abroad.", "Our office in Ireland.", "Based in Dublin, Ireland. $120,000 a year.", "Our Dublin, CA office.")
+        for want, rows in (("unknown", near), ("out", far)):
+            for said in rows:
+                with self.subTest(said):
+                    self.assertEqual(kind("Dublin", "Dublin, OH", said), want)
+        for link, want in (("https://careers.contoso.ie/1", "out"), ("https://careers.contoso.co.uk/1", "out"), ("https://boards.greenhouse.io/contoso/jobs/1", "unknown"),
+                           ("https://careers.contoso.com/1", "unknown")):
+            with self.subTest(link):
+                self.assertEqual(kind("Dublin", "Dublin, OH", link=link), want)
+                self.assertEqual(kind("Dublin", "Dublin, OH", "Our Dublin, OH office.", link), "unknown")
+        # A country's name is nothing against a town that isn't better known there.
+        self.assertEqual(kind("Boston", description="Teams in Ireland."), "unknown")
 
     def test_what_the_posting_says_decides_where_it_can(self):
         far = ("Pay: £55,000 - £65,000 a year.", "Salary CAD 90,000 a year.", "You'll work from our Boston, TX plant.",
@@ -72,7 +89,8 @@ class TownAlone(unittest.TestCase):
         ("Portland, ME", ("Our Portland, Oregon office.", "Our Portland, OR office.", "our Portland (OR) office", "our Portland (Oregon) office",
                           "our Portland [OR] office", "our Portland OR office", "Based in Portland OR.", "in Portland Oregon", "Portland, Oregon, United States",
                           "offices in Portland, Oregon and Seattle, Washington", "PORTLAND, OR", "Portland, Oregon, where it rains")),
-        ("Columbus, OH", ("You'll work in Columbus, Georgia.", "Columbus (GA)", "Columbus GA", "Columbus (Georgia)", "Columbus Georgia", "our Columbus, Indiana plant")),
+        ("Columbus, OH", ("You'll work in Columbus, Georgia.", "Columbus (GA)", "Columbus GA", "Columbus (Georgia)", "Columbus Georgia", "our Columbus, Indiana plant",
+                          "Columbus GA-based")),
         ("Vancouver, WA", ("Our Vancouver, British Columbia office.", "Vancouver, BC", "Vancouver BC", "Vancouver (British Columbia)")),
         ("Rochester, MN", ("Rochester (New York)", "Rochester, NY")),
     )
@@ -83,6 +101,7 @@ class TownAlone(unittest.TestCase):
         ("Boston, MA", ("Offices in Boston, Texas, and California.", "Boston, New York and Denver", "Boston, New York.", "Denver, Boston, Georgia.", "Boston ID: 4512",
                         "Boston ID 4512", "Boston, Oregon, Texas and Ohio", "Boston Washington Street", "Boston Virginia Tech alumni", "Boston MS in Physics",
                         "Boston MA in Economics", "BOSTON IN PERSON", "Boston Indiana University alumni", "Boston, ON-SITE", "boston or remote")),
+        ("Columbus, OH", ("the Columbus PA system", "Columbus PA systems", "our Columbus CO-OP", "Columbus CO-OP program")),
         ("New York, NY", ("New York, Texas.", "New York, Oregon and Ohio", "New York (NY)")),
     )
 

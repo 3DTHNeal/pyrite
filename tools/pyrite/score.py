@@ -780,10 +780,10 @@ def _your_towns(places: tuple[str, ...]) -> dict[str, list[tuple[str, str]]]:
 def names_your_town(location: str, loc_cfg: dict[str, Any], description: str = "", link: str = "", workplace: str = "") -> bool:
     """Whether a posting's place is only your town, or one in your area by the Census list, with no state, as "Boston" or
     "Boston HQ" is when "Boston, MA" is a place of yours, or your home with miles set. It could be another Boston, so it's
-    no more than a place Pyrite isn't sure of, and not even that where something says it's another: a town better known
-    abroad, as Dublin is to someone in Dublin, OH; the posting's pay or link, as in `deadline.state_or_country`; or the
-    town written with another state in the posting, and never with yours (_states_said). A remote role (`workplace`, or
-    its place) isn't in your town whatever it names."""
+    no more than a place Pyrite isn't sure of, and not even that where something says it's another: the posting's pay or
+    link, as in `deadline.state_or_country`; the town written with another state in the posting, and never with yours
+    (_states_said); or, for a town better known abroad, as Dublin is to someone in Dublin, OH, anything that says it's there
+    (`deadline.says_abroad`). A remote role (`workplace`, or its place) isn't in your town whatever it names."""
     if REMOTE.search(location) or workplace_kind(workplace) == "remote":
         return False
     return _only_your_town(location, _your_places(loc_cfg), description, link, nearby.names_around(_plain(loc_cfg.get("places")), loc_cfg))
@@ -799,20 +799,26 @@ def lists_your_town(location: str, places: tuple[str, ...], description: str = "
                     around: dict[str, frozenset[str]] | None = None) -> bool:
     """Whether one of the places a posting lists, read alone, is only a town of `places` with no state, as "Boston | Atlanta |
     Denver (United States)" has your Denver (#763), or of the towns `around` them (nearby.names_around). Enough to keep it,
-    and less than names_your_town says of its place."""
-    return any(_only_your_town(place, places, description, link, around) for place in nearby._LISTED.split(location[:nearby.MAX_READ]))
+    and less than names_your_town says of its place. A town better known abroad isn't yours beside another place abroad, as in
+    "Dublin | London"."""
+    from . import deadline  # Imported here, as it imports this module.
+    listed = nearby._LISTED.split(location[:nearby.MAX_READ])
+    return any(_only_your_town(place, places, description, link, around)
+               and not (any(map(deadline.known_abroad, nearby.towns_alone(place))) and any(_foreign(other) for other in listed if other != place))
+               for place in listed)
 
 
 def _only_your_town(location: str, places: tuple[str, ...], description: str = "", link: str = "",
                     around: dict[str, frozenset[str]] | None = None) -> bool:
-    """names_your_town, of the places given, and of the towns `around` them by name, each with its states."""
+    """names_your_town, of the places given, and of the towns `around` them by name, each with its states. With no `around`,
+    as for a preferred city, a town better known abroad is left as abroad."""
     from . import deadline  # Imported here, as it imports this module.
     yours = _your_towns(places)
-    around = around or {}
+    a_place_of_yours, around = around is not None, around or {}
     towns = nearby.towns_alone(location) if yours or around else ()
     if not towns or any(town not in yours and town not in around for town in towns):
         return False
-    if _foreign(location) or any(town in known for town in towns for known in deadline._TOWNS_ABROAD_BY_CODE.values()):
+    if FOREIGN.search(location) or (not a_place_of_yours and any(map(deadline.known_abroad, towns))):
         return False
     pays = deadline._pay_currencies(description)
     if pays and "USD" not in pays:
@@ -822,7 +828,8 @@ def _only_your_town(location: str, places: tuple[str, ...], description: str = "
         written = yours.get(town, [])
         states = frozenset(state for _, state in written) | around.get(town, frozenset())
         said, mine = _states_said(tuple(dict.fromkeys([name for name, _ in written] or [town])), states, description, nearby._stamp("place"))
-        if said and not mine:
+        abroad = deadline.known_abroad(town)
+        if not mine and (said or (abroad and deadline.says_abroad(abroad, description, link))):
             return False
         named += mine
     # Its own words, or pay in dollars, over its link: an employer abroad has offices here.
@@ -845,7 +852,7 @@ _STATE_SAID = re.compile(
     rf"|(?P<name>{_STATE_NAMES})\b{_NOT_A_SCHOOL}{_LIST_GOES_ON}|(?P<province>{_PROVINCE_NAMES})\b{_NOT_A_SCHOOL}{_LIST_GOES_ON})"
     rf"|\s{{0,3}}[(\[]\s?(?:(?P<code2>{'|'.join(US_STATES)})|(?P<name2>{_STATE_NAMES})|(?P<abroad2>{_PROVINCE_CODES}|{_PROVINCE_NAMES}))\s?[)\]]"
     rf"|[ \t\xa0](?:(?P<word>IN|OR|ME|OK|HI|LA|DC|ID)\b(?!\s+[A-Z\d])(?!\s*[:#])"
-    rf"|(?P<code3>(?!(?:IN|OR|ME|OK|HI|LA|DC|ID)\b)(?:{'|'.join(US_STATES)}))\b(?!\s+(?:in|or|and|degree)\b|/)"
+    rf"|(?P<code3>(?!(?:IN|OR|ME|OK|HI|LA|DC|ID)\b)(?:{'|'.join(US_STATES)}))\b(?!\s+(?:in|or|and|degree|systems?)\b|/|-(?!based\b)\w)"
     rf"|(?P<name3>(?!New York|Washington)(?:{_STATE_NAMES}))\b{_NOT_A_SCHOOL}{_LIST_GOES_ON}|(?P<abroad3>BC|British Columbia)\b)")
 _STATE_CODES = {name: code for code, name in US_STATES.items()}
 

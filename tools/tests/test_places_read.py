@@ -143,8 +143,9 @@ class ATownInYourArea(WithPlaces):
     def test_its_kept_as_unclear_and_any_other_bare_town_stays_out(self):
         for settings in (HOME, {"places": ["Columbus, OH"], "area_miles": 15}):
             self.table("unknown", ("Westerville", "Grove City", "Worthington", "Westerville Office", "Grove City | Columbus", "Austin, TX | Westerville", "Westerville | Boston, MA"), **settings)
-            # "Dublin" is better known abroad, "Delaware" says a state, and Cleveland is out of reach.
-            self.table("out", ("Cleveland", "Boston", "Dublin", "Delaware", "Westerville, PA"), **settings)
+            # Dublin, OH, is in the area. "Delaware" says a state, and Cleveland is out of reach.
+            self.table("unknown", ("Dublin", "Dublin Office"), **settings)
+            self.table("out", ("Cleveland", "Boston", "London", "Remote - Dublin", "Delaware", "Westerville, PA"), **settings)
             self.table("local", ("Westerville, OH", "Grove City, OH"), **settings)
         self.table("out", ("Westerville", "Grove City"), places=["Columbus, OH"], area_miles=0)
         self.table("out", ("Westerville",), home="Columbus, OH")

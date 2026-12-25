@@ -651,22 +651,47 @@ def _yours_said(code: str, place: str) -> bool | None:
     return False if state and state[1] == code else None
 
 
+def _own_host(link: str) -> str:
+    """The host a posting's link is on, or "" for one that says nothing of where its employer is (`_LINK_ANYWHERE`)."""
+    try:
+        host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
+    except ValueError:  # Not a web address, as "http://[::1" isn't.
+        return ""
+    return "" if _LINK_ANYWHERE.search(host) or hosts.within(host, hosts.SHARED) else host
+
+
 def link_country(link: str) -> str | None:
     """The country a posting's link says it's in, as a code, where its host is that country's own and the country
     shares its code with a US state or is the United Kingdom, whose towns so many in the US are named after, or "US" for
     a host only the US has: an employer's careers site or a job board on Germany's .de, say, or one of Indeed's sites
     for one country. None for any other host, as the boards Pyrite reads are on .com or .io for every employer, Lever's on
     .co, and Personio's on .de for employers anywhere."""
-    try:
-        host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
-    except ValueError:  # Not a web address, as "http://[::1" isn't.
-        return None
-    if not host or _LINK_ANYWHERE.search(host) or hosts.within(host, hosts.SHARED):
+    host = _own_host(link)
+    if not host:
         return None
     indeed = _INDEED.match(host)
     if indeed:
         return indeed[1].upper()
     return next((code for code, ending in _LINK_ENDINGS if ending.search(host)), None)
+
+
+def known_abroad(town: str) -> frozenset[str]:
+    """The codes of the countries a town, as `nearby.towns_alone` gives it, is a city Pyrite knows in (`_TOWNS_ABROAD`)."""
+    return frozenset(code for code, towns in _TOWNS_ABROAD_BY_CODE.items() if town in towns)
+
+
+def says_abroad(codes: frozenset[str], text: str, link: str) -> bool:
+    """Whether a posting in a town known in these countries, with no state, says it's abroad: any pay in other money than
+    US dollars, a link on a host of another country's or of theirs, or one of them by name."""
+    if set(_pay_currencies(text)) - {"USD"} or link_country(link) not in (None, "US"):
+        return True
+    host = _own_host(link)
+    # A bare .co is any company's.
+    if any(host.endswith(f".{code.lower()}") for code in codes - {"CO"}):
+        return True
+    names = {name for code in codes if (country := score._BY_CODE.get(code))
+             for name in (country, *score.COUNTRIES[country]) if name == "UK" or not name.isupper()}
+    return bool(names) and re.search(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b", text) is not None
 
 
 def _pay_hits(text: str) -> Iterator[re.Match[str]]:
