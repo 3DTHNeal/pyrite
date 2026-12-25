@@ -148,6 +148,8 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         lines.append(boards_missed(stats["missed"]))
     if stats.get("near_unread"):
         lines.append(near_unread(stats["near_unread"]))
+    if stats.get("rescore_put_off"):
+        lines.append(stats["rescore_put_off"])
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))

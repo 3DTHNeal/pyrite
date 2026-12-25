@@ -663,6 +663,7 @@ function renderSweep() {
     const rescored = [moved ? `${plural(moved, "prospect")} got new scores` : "",
       r && r.dropped ? `${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
     if (rescored.length) parts.push(`Scoring changed, so ${rescored.join(" and ")}.`);
+    if (run.stats.rescore_put_off) parts.push(run.stats.rescore_put_off);
   } else {
     parts.push("The boards haven't been checked yet.");
   }

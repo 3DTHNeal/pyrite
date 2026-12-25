@@ -674,6 +674,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
     if rescored := stats.get("rescored") and discover.rescore_summary(stats["rescored"]):
         said += " " + rescored
+    if stats.get("rescore_put_off"):
+        said += f" {stats['rescore_put_off']}"
     gmail = cfg.get("inbox", {}).get("source", "imap") == mail.SOURCE
     progress(conn, task_id, "Checking mail for replies" + (", through Claude Code and your Gmail connector" if gmail else ""))
     try:

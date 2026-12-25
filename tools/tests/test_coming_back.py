@@ -9,7 +9,7 @@ from contextlib import closing
 
 from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
 
-from pyrite import discover, postings, score, server, sources, store, tracking
+from pyrite import discover, mail, postings, score, server, sources, store, tasks, tracking, words
 from pyrite.sections import roles, where
 
 TEXT = "firmware embedded c++ python robot hardware"
@@ -308,6 +308,24 @@ class WhatARescoreSays(Boards):
         self.assertEqual(said, "Your search settings changed since the prospects were scored. Left out 1 prospect that no longer pass: "
                                "Acme: Lead (location). Kept 1 prospect you've acted on that no longer pass.")
 
+    PUT_OFF = ("Your prospects keep their old scores for now: the database couldn't be copied before scoring them again (No space left on "
+               "device). The next board check tries again.")
+
+    def test_one_put_off_for_want_of_a_copy_says_so(self):
+        self.check(self.posting())
+        with mock.patch.object(discover, "copy_first", side_effect=OSError(28, "No space left on device", "pyrite.db")):
+            stats = self.check(self.posting(), cfg=MOVED)
+        self.assertNotIn("rescored", stats)
+        self.assertEqual((stats["rescore_put_off"], self.job()["status"]), (self.PUT_OFF, "new"))
+        self.assertIn(self.PUT_OFF, words.discover(stats, []))
+        with mock.patch.object(discover, "run", return_value=stats), mock.patch.object(mail, "check", return_value={}), \
+                mock.patch.object(mail, "summary", return_value="No mail."):
+            self.assertIn(self.PUT_OFF, tasks._sweep(self.conn, SETTINGS, tasks.begin(self.conn, tasks.SWEEP, here=True)))
+        # And once there's room, the next check does it.
+        stats = self.check(self.posting(), cfg=MOVED)
+        self.assertNotIn("rescore_put_off", stats)
+        self.assertEqual((stats["rescored"]["dropped"], self.job()["left_out"]), (1, "location"))
+
 
 class ThePageSays(OnThePage, ClaudeRun):
     def swept(self, **stats):
@@ -326,6 +344,9 @@ class ThePageSays(OnThePage, ClaudeRun):
                 line = self.swept(rescored=said)
                 self.assertIn(there, line)
                 self.assertEqual("coring changed" in line, bool(there))
+
+    def test_a_rescore_put_off_is_said_there_too(self):
+        self.assertIn(WhatARescoreSays.PUT_OFF, self.swept(rescore_put_off=WhatARescoreSays.PUT_OFF))
 
     def test_rescore_now_says_a_prospect_is_left_out_not_dropped(self):
         self.add(source_id="prospect", title=TITLE, location=REMOTE, description=TEXT)

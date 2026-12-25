@@ -121,7 +121,8 @@ class RescoreNow(unittest.TestCase):
     def test_a_pan_puts_off_its_rescore_when_no_copy_can_be_made(self):
         with closing(store.connect()) as conn, \
                 mock.patch.object(backup, "make", side_effect=ValueError("disk full")):
-            self.assertIsNone(discover.rescore_if_outdated(conn, NO_REMOTE))
+            self.assertEqual(list(discover.rescore_if_outdated(conn, NO_REMOTE) or ()), ["put_off"])
+            self.assertEqual({row["status"] for row in conn.execute("SELECT status FROM jobs")}, {"new"})
         self.assertEqual(self.jobs(), ["1", "2", "3"])
 
     def test_it_refuses_while_a_run_is_going_and_changes_nothing(self):

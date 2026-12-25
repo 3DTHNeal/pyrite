@@ -903,7 +903,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                  # met for the first time, and the ones an earlier check left out and this one passed over.
                  "left_out": {},
                  "closed": 0, "links_gone": 0, "drafts_closed": [], "reposted": 0, "redated": 0, "new_ids": []}
-        if rescored:
+        if rescored and "put_off" in rescored:
+            stats["rescore_put_off"] = rescored["put_off"]
+        elif rescored:
             stats["rescored"] = rescored
         if unmeasured:
             stats["unmeasured"] = unmeasured
@@ -2013,7 +2015,7 @@ def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """Rescore when the prospects were scored otherwise than they would be now: by an older version of this code, or
     with search.toml settings that have changed since, as a save in Roles you want or Where you'll work changes them.
     For a board check, which has the Census lists. Returns what `rescore` did, the versions, and whether the settings had
-    changed, or None when the scores are current.
+    changed, None when the scores are current, or only why it was `put_off`, in words.
 
     A database from before the settings were recorded takes the ones in search.toml now as the ones it was scored with,
     so an update alone doesn't rescore it."""
@@ -2025,12 +2027,15 @@ def rescore_if_outdated(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if before >= scoring.VERSION and had == key:
         return None
     # The database can't be made again, so a copy comes first, as for Rescore now. One that can't be made puts the rescore
-    # off to the next pan rather than change every prospect without one.
+    # off to the next pan rather than change every prospect without one, and says so, or the scores stay old for as long as
+    # the copy fails with nobody told (#906).
     conn.commit()
     try:
         copy = copy_first(conn)
-    except (OSError, ValueError, sqlite3.Error):
-        return None
+    except (OSError, ValueError, sqlite3.Error) as err:
+        why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+        return {"put_off": "Your prospects keep their old scores for now: the database couldn't be copied before scoring them again "
+                           f"({why.rstrip('.')}). The next board check tries again."}
     return {**rescore(conn, cfg, lists=False), "from": before, "to": scoring.VERSION, "settings": had != key, "backup": copy and copy["name"]}
 
 

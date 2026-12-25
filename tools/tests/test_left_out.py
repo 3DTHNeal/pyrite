@@ -329,7 +329,7 @@ class EveryWayIn(unittest.TestCase):
     def test_no_copy_no_change(self):
         for failure in (ValueError("The copy didn't check out."), PermissionError(13, "Permission denied")):
             with self.subTest(type(failure).__name__), mock.patch.object(backup, "make", side_effect=failure):
-                self.assertIsNone(self.check())
+                self.assertEqual(list(self.check() or ()), ["put_off"])
                 self.assertNotIn(self.command("rescore")[1], (0, None))
                 with self.assertRaises(ValueError):
                     server._rescore_now({})
