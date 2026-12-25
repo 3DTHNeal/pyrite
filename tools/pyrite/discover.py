@@ -2263,8 +2263,11 @@ def _settle(conn, cfg: dict[str, Any], watched: set[str], started: str, stats: d
     # stopped before it scored is scored by the next.
     for row in conn.execute("SELECT id FROM jobs WHERE status = 'new' AND id IN (SELECT job_id FROM events WHERE kind = 'new' "
                             "AND detail = ?)", (BACK_UP,)).fetchall():
-        score_returned(conn, row["id"], cfg, yours=False)
-        conn.commit()
+        try:
+            score_returned(conn, row["id"], cfg, yours=False)
+            conn.commit()
+        except Exception:  # Left to the next sweep, which looks again.
+            conn.rollback()
 
 
 def _listings(conn, jobs: str) -> dict[int, list[Any]]:
