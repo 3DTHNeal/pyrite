@@ -183,9 +183,9 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
             move["roles"].append({"old": was, "new": role})
             continue
 
-        # An employer with its roles under it.
+        # An employer with its roles under it. With none that reads, its dates came from no role, and stay as they are.
         span_start = span_end = None
-        if (_value(old.start), _value(old.end)) == _span(old_values) and _span(new_values) != _span(old_values):
+        if old_values and (_value(old.start), _value(old.end)) == _span(old_values) and _span(new_values) != _span(old_values):
             start, end = _span_text(roles)
             span_start = start if _span(new_values)[0] != _span(old_values)[0] else None
             span_end = end if _span(new_values)[1] != _span(old_values)[1] else None
@@ -368,12 +368,12 @@ def _stint(key: int, roles: list[tuple[str, str, str]], dates: tuple[str, str] |
 def _pair_stints(stints: list[dict[str, Any]], heads: list[dict[str, Any]]) -> tuple[dict[int, int], set[int]]:
     """Which of `heads`, all of one employer's name, is each of its stints', by their keys, and the stints that could be
     more than one's or share theirs (#761). The surest sign is read first: the same dates or a role in common, then a
-    title, then dates that overlap, then being the only one left. Where a sign points at two, it settles nothing, and
-    dates that never overlap rule a heading out."""
+    title, then dates that overlap, then being the only one left, unless both have titles and share none (#850). Where a
+    sign points at two, it settles nothing, and dates that never overlap rule a heading out."""
     signs = (lambda a, b: a["span"] == b["span"] is not None or any(role[1] is not None for role in a["roles"] & b["roles"]),
              lambda a, b: bool(a["titles"] & b["titles"]),
              lambda a, b: a["span"] is not None and b["span"] is not None,
-             lambda a, b: True)
+             lambda a, b: not (a["titles"] and b["titles"]))  # A title they share has paired them above.
     pairs: dict[int, int] = {}
     left, free = list(stints), list(heads)
 
@@ -508,9 +508,9 @@ def _sync_headings(text: str, moves: list[dict[str, Any]], removed: list[factsdo
         parts = list(head["parts"])
         if move["name"] != old.name:
             parts[0] = move["name"]
-        before_span = _span([(_value(r.start), _value(r.end)) for r in old.roles])
+        before_span = _span([(_value(r.start), _value(r.end)) for r in old.roles]) if old.roles else None
         after_span = _span([(r["new"]["start"][0], r["new"]["end"][0]) for r in roles])
-        if head["dates"] and (head["start"], head["end"]) == before_span and after_span != before_span:
+        if before_span and head["dates"] and (head["start"], head["end"]) == before_span and after_span != before_span:
             start, end = _span_text([r["new"] for r in roles])
             parts[-1] = _dates_part(head, start if after_span[0] != before_span[0] else None,
                                     end if after_span[1] != before_span[1] else None)
