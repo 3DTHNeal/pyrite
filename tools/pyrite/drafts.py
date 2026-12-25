@@ -16,7 +16,7 @@ from assay import seal
 from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
-from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, get_job, log_event, places_listed, sent_copies, shorten
+from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
@@ -453,7 +453,10 @@ def confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, 
     key = (str(ROOT), seal.value_digest([read, row["check_result"], cfg]), *(stamp(path) for path in files))
     kept = _OFFERED.get(job["id"])
     if kept is None or kept[0] != key:
-        kept = (key, confirmable(row, cfg))
+        try:
+            kept = (key, confirmable(row, cfg))
+        except UnreadableFile:
+            return {}  # Confirming a line is refused too while a source can't be read, so none is offered, and none kept.
         _OFFERED[job["id"]] = kept
     return kept[1]
 
@@ -577,10 +580,14 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 
 def confirmed_in(job, cfg: dict[str, Any]) -> list[str]:
     """The lines you confirmed as honest that a draft ready to send holds, where each was confirmed, as the check reads
-    them, so I applied's question names them (#596). A line of facts.md's this draft doesn't have isn't one."""
+    them, so I applied's question names them (#596). A line of facts.md's this draft doesn't have isn't one. While facts.md
+    can't be read there are none to name, and the draft isn't one to send (#767)."""
     if job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
         return []
-    held = checks.confirmed_lines(cfg)
+    try:
+        held = checks.confirmed_lines(cfg)
+    except UnreadableFile:
+        return []
     found: list[str] = []
     for kind, text in texts(job).items() if held else ():
         rows = checks.COMMENT.sub("", text or "").split("\n")

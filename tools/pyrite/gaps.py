@@ -377,17 +377,16 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     """Every group with what it holds and where it stands, for `pyrite gaps` and the Profile tab.
 
     A group is a question unless it's answered, already in Unsupported, or every gap in it says it's settled. One
-    raised again by notes written after its answer says so, since that draft may have been written without it."""
+    raised again by notes written after its answer says so, since that draft may have been written without it.
+
+    Raises store.UnreadableFile while facts.md can't be read: with none of its lines, every gap would be a question again."""
     root = root or store.ROOT
     gaps, folders = read_all(root)
     jobs: dict[str, dict[str, Any]] = {}
     if conn is not None:
         for row in conn.execute("SELECT id, company, title, status, applied_at, app_folder FROM jobs WHERE app_folder IS NOT NULL"):
             jobs[str(row["app_folder"]).replace("\\", "/").rstrip("/")] = dict(row)
-    try:
-        facts = (root / "profile" / "facts.md").read_text(encoding="utf-8")
-    except OSError:
-        facts = ""
+    facts = store.source_text(root / "profile" / "facts.md")
     # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
     have = _fact_lines(facts)
     unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()

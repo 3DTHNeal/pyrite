@@ -314,7 +314,7 @@ class HowPyriteRuns(SettingsBase):
 
     def test_a_save_sets_the_keys_it_names_and_leaves_every_other_line_alone(self):
         self.save(claude__model="opus", claude__effort="high", run__tailor_per_day=3, dashboard__reach_out=False, inbox__source="gmail")
-        text, cfg = self.text(), store.load_config()
+        text, cfg = self.text(), store.read_config(store.CONFIG_PATH)  # As it's written, without the numbers that stand in for missing lines.
         for line in SETTINGS_TOML.splitlines():
             self.assertIn(line, text)
         self.assertEqual(cfg["claude"], {"model": "opus", "effort": "high"})

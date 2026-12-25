@@ -24,7 +24,7 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """[location] and [market] as Where you'll work edits them. accept_remote and accept_relocation are as the filters
     read them when they're left out: remote taken, relocation not."""
     loc = cfg.get("location") or {}
-    chosen = cfg.get("market") or {}
+    chosen = cfg["market"] if isinstance(cfg.get("market"), dict) else {}
     patterns = lambda key: [str(p) for p in loc.get(key) or []]
     return {
         "places": score._plain(loc.get("places")),

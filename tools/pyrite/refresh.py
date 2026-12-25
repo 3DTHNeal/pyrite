@@ -558,6 +558,9 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
     previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
     earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
     try:
+        store.refuse_unread(cfg)  # The check would refuse what comes back (#850).
+        if NOTES in changes(which, cfg):
+            store.source_text(ROOT / folder / NOTES)  # Read with characters lost, it would be written back without them (#811).
         for path, content in previous.items():
             path.write_bytes(content)
         claude = claude or find_claude()

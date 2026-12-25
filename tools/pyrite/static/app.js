@@ -3678,18 +3678,9 @@ async function refresh(byItself = false) {
   const asked = ++stateAsked;
   const changes = changesMade;
   stateSkipped = false;
+  let fresh;
   try {
-    const fresh = await api("/api/state");
-    // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
-    // is on its way. Either says what was there before.
-    if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
-    if (changes < changesMade && refreshComing) return void (stateSkipped = true);
-    stateDrawn = asked;
-    state = fresh;
-    keptAt = null;
-    if (followRestart(state)) return;
-    render(byItself);
-    keepState();
+    fresh = await api("/api/state");
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
     if (asked < stateDrawn) return;
@@ -3704,6 +3695,25 @@ async function refresh(byItself = false) {
       shownPutBack = true;
       location.hash = "#profile/workspace";
     }
+    return;
+  }
+  // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
+  // is on its way. Either says what was there before.
+  if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
+  if (changes < changesMade && refreshComing) return void (stateSkipped = true);
+  stateDrawn = asked;
+  state = fresh;
+  keptAt = null;
+  if (followRestart(state)) return;
+  try {
+    render(byItself);
+    keepState();
+  } catch (err) {
+    // The server answered, so it isn't what's wrong (#850).
+    console.error(err);
+    const said = "The page couldn't be drawn, though Pyrite is running. Reload it to try again.";
+    $("sweep").textContent = said;
+    renderStatus(said);
   }
 }
 
@@ -6375,7 +6385,10 @@ async function openJob(id, list, advance = false, still = () => true) {
     } while (at !== savesLanded.get(id));
   } catch (err) {
     if (dropped()) return undefined;
-    return err.status === 404 ? null : false;
+    if (err.status === 404) return null;  // Gone, which each caller says in its own words, or needn't.
+    // Said here, once, so no click on a job does nothing (#811). One that needs the key has its own dialog.
+    if (err.status !== 401) toast(err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message);
+    return false;
   }
   if (dropped()) return undefined;
   if (!still()) return false;
@@ -6478,7 +6491,9 @@ async function openJob(id, list, advance = false, still = () => true) {
       answersBlock(job),
       job.status === "ready" ? toolsRow(job) : null,
       prepBlock(job),
-      job.notes_md ? panelFold(job, "notes", "Fit and interview notes", false, h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
+      job.notes_md || job.notes_unread ? panelFold(job, "notes", "Fit and interview notes", Boolean(job.notes_unread),
+        job.notes_unread ? h("p", { class: "callout bad notes-unread" }, `${job.notes_unread} What can't be read shows as \uFFFD here, and a rewrite of the draft waits until it can.`) : null,
+        h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
     ],
     // What the posting says, and what Pyrite made of it.
     posting: [
