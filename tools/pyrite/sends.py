@@ -57,6 +57,8 @@ SENDS: dict[str, str] = {
     "outlook": (f"the industry's name and codes, the metro area, state and country you set, the employers you follow in "
                 f"it, and the official numbers. {WEB}"),
     "culture": f"the employer's name, the job's title and the posting's link, and nothing about you. {WEB}",
+    "who": (f"the employer's name, the job's title and place, the title its posting says it reports to, if any, and the posting's "
+            f"link, and nothing about you. {WEB}"),
     "localtax": f"the town or county you type, and nothing else about you: not your pay. {WEB}",
     "worksearch": f"your state's name, and nothing else about you. {WEB}",
     # The board check's mail step, with Gmail as the source: a Claude Code run with the Gmail connector (mail.py).

@@ -91,7 +91,25 @@ Nothing ever applies on your behalf. Click **I applied** on the dashboard and it
 
 Its question is the last place a warning can reach you before the documents are frozen as sent, so on a draft that passed with things worth a look it says how many and gives the first, and it names any line you confirmed as honest. OK records it as before.
 
-After applying, find the hiring manager and send one short note within a few days. Log it under **Reaching out** in the job panel with **Reached out**: the day (today unless you change it), who it went to and what you sent or asked, both optional. It goes in the job's timeline, the card shows **Reached out**, and the status stays as it is. Applications one to three days old with nothing logged share one **Reach out** item at the bottom of the to-do list, naming the one whose window closes first and counting the rest. `reach_out = false` under `[dashboard]` in `search.toml` leaves it off. Logging it moves the follow-up reminder to 7 days after the later of the application and the note, so it comes a week after you last made contact; a next step you set yourself is left alone. Log each later note the same way. `pyrite outreach <id> --to "the hiring manager" --note "..."` does it from the command line, with `--on YYYY-MM-DD` for a day before today.
+After applying, find the hiring manager ([Who to write to](#who-to-write-to)) and send one short note within a few days. Log it under **Reaching out** in the job panel with **Reached out**: the day (today unless you change it), who it went to and what you sent or asked, both optional. It goes in the job's timeline, the card shows **Reached out**, and the status stays as it is. Applications one to three days old with nothing logged share one **Reach out** item at the bottom of the to-do list, naming the one whose window closes first and counting the rest. `reach_out = false` under `[dashboard]` in `search.toml` leaves it off. Logging it moves the follow-up reminder to 7 days after the later of the application and the note, so it comes a week after you last made contact; a next step you set yourself is left alone. Log each later note the same way. `pyrite outreach <id> --to "the hiring manager" --note "..."` does it from the command line, with `--on YYYY-MM-DD` for a day before today.
+
+### Who to write to
+
+Postings rarely name the hiring manager. While an application waits to hear, **Who to write to** under **Reaching out** helps you work out who it may be:
+
+- **The title the posting says the job reports to**, when it says one, on the block's own line, which opens to the rest.
+- **Look with Claude**, which searches public pages for whoever holds that title or leads the job's team: the employer's own team and news pages, talks, trade press. It shows up to three people, each with the page, how they fit the job, and what makes them doubtful, such as a page with no date, one over 18 months old, or one that doesn't name the employer.
+- **Searches on LinkedIn** to open yourself: likely managers, recruiters and hiring posts. LinkedIn's terms forbid automated reading, so Claude isn't allowed to open it.
+
+It isn't there while mail that may be their reply waits for you, unless you've looked already.
+
+Often it can't tell, and says so, since a wrong name is worse than none. Pyrite keeps a person only when a page the run cites gave that name that title, and says how many it left out. That shows the page says so, not that they're hiring for this job, so open the page before you write. It never looks for, guesses or shows an email address, and sites that sell contact details don't count as pages.
+
+How they fit and why are Claude's own words, marked as not checked, except that they have the title the posting names, which Pyrite compares itself. Someone whose page doesn't place them at this employer, or may say they've left, has no **Write to them**: if it's them after all, add them under **People** yourself.
+
+**Write to them** puts a person on the job under **People** as its **Likely hiring manager**. The note then greets them, and asks "If this isn't your team, could you point me to who it is?" Once you know who it is, add them as **Hiring manager**, who is greeted over a guess. `pyrite who <id>` does the look from the command line. It uses Sonnet unless `model` under `[who]` in `search.toml` says otherwise, or the Settings tab's **Who to write to** does.
+
+### The note you're due
 
 **Reaching out** has the note you're due, written and ready to copy, one kind at a time:
 
@@ -99,7 +117,7 @@ After applying, find the hiring manager and send one short note within a few day
 - a follow-up, once the day in **Next step** has come, or with none set, once you were last in touch as long ago as **Follow up after** says;
 - a thank-you, for a week after an interview, until you log a note since.
 
-Pyrite writes it from what's on the job, without Claude: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. It greets who the interview was with, who your last note went to, or the hiring manager or recruiter under **People**, and says "Hello," when the record doesn't plainly name one. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears it.
+Pyrite writes it from what's on the job, without Claude: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. It greets who the interview was with, who your last note went to, or the hiring manager under **People**. With none there, a first note greets the likely hiring manager, and a follow-up greets the recruiter before them. Once you've talked with someone there, a likely one is passed over unless your last note went to them. It says "Hello," when the record doesn't plainly name one. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears it.
 
 A thank-you needs something you talked about, so your notes from that round are right under it, for you to add a line from in your own words. They aren't in the note, and **Copy** leaves them out.
 

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import answers, claude_code, culture, localtax, outlook, outreach, prep, refresh, research, tasks, workday, worksearch
+from . import answers, claude_code, culture, localtax, outlook, outreach, prep, refresh, research, tasks, whoto, workday, worksearch
 
 # The runs a button starts on one job, beside the rewrites, which refresh.going names. Each as what it's called and its states.
 _ON_A_JOB: tuple[tuple[str, Callable[..., dict[int, dict[str, Any]]]], ...] = (
@@ -21,6 +21,7 @@ _ON_A_JOB: tuple[tuple[str, Callable[..., dict[int, dict[str, Any]]]], ...] = (
 def _researched() -> Iterator[tuple[str, Path, int]]:
     """Each web research's file, as what it's called, the file and its time limit in minutes."""
     for name, folder, limit in (("Research on an employer", culture.folder(), culture.TIME_LIMIT_MINUTES),
+                                ("A look for who to write to", whoto.folder(), whoto.TIME_LIMIT_MINUTES),
                                 ("An industry's outlook", outlook.folder(), outlook.TIME_LIMIT_MINUTES)):
         for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
             yield name, path, limit

@@ -168,25 +168,41 @@ def _talked(conn, job) -> dict[str, Any] | None:
     return next((row for row in reversed(interviews.rounds(conn, job["id"])) if row["kind"] != "take_home" and interviews._over(row["at"], _now())), None)
 
 
-def _to(conn, job, which: Due) -> list[str]:
+def _to(conn, job, which: Due) -> tuple[list[str], bool]:
     """Whom the note greets: who the interview it's about was with, or who the last note went to once one has gone since, or
-    the one person recorded in the role it's for. Nobody when the record doesn't plainly say."""
-    sent, about = _sent(conn, job["id"]), which.round or _talked(conn, job)
+    the one person recorded in the role it's for. Nobody when the record doesn't plainly say. And whether that's a guess:
+    someone on the job only as who may be its hiring manager, before you've talked with anyone who would know."""
+    sent, talked = _sent(conn, job["id"]), _talked(conn, job)
+    about, people = which.round or talked, interviews.people(conn, job["id"])
+    likely = [person for person in people if person["role"] == "likely_manager"]
     if about and not (which.kind == "follow_up" and _thanked(about["at"], sent)):
         names = _names(about["with_whom"] or "", job["company"])
         roles: tuple[str, ...] = {"hiring_manager": ("hiring_manager",), "recruiter": ("recruiter", "outside_recruiter")}.get(about["kind"], ())
     else:
         to = SENT_TO.match(sent[-1]["detail"] or "") if sent else None
-        names = _names(TO_ENDS.split(to.group(1))[0]) if to else []
-        roles = ("hiring_manager",) if which.kind == "reach_out" else ("hiring_manager", "recruiter", "outside_recruiter")
+        wrote = TO_ENDS.split(to.group(1))[0] if to else ""
+        names = _names(wrote)
+        # A guess is nobody you talked with, and someone you know goes before one in a follow-up.
+        roles = ("hiring_manager", *(() if which.kind == "reach_out" else ("recruiter", "outside_recruiter")), *(() if talked else ("likely_manager",)))
+        if names:
+            def called(rows: list[dict[str, Any]]) -> set[str]:
+                return {name for person in rows for name in _names(person["name"], job["company"])[:1]}
+            known = called([person for person in people if person["role"] != "likely_manager"])
+            whole = any(_plain(person["name"]).casefold() in _plain(wrote).casefold() for person in likely)
+            guessed = len(names) == 1 and names[0] in called(likely) and (whole or names[0] not in known)
+            if not (guessed and any(person["role"] == "hiring_manager" for person in people)):  # You've learned who it is since.
+                return names, not talked and guessed
+            names = []
     if names:
-        return names
-    people = interviews.people(conn, job["id"])
+        return names, False
     for role in roles:
+        if role == "likely_manager":
+            # The last one picked, and nobody by name when it can't be told what to call them.
+            return (_names(likely[-1]["name"], job["company"])[:1], True) if likely else ([], False)
         found = [name for person in people if person["role"] == role for name in _names(person["name"], job["company"])[:1]]
         if found:
-            return found if len(found) == 1 else []
-    return []
+            return found if len(found) == 1 else [], False
+    return [], False
 
 
 # ---- Pyrite's own sentences ----
@@ -215,7 +231,7 @@ def _on(day: date, weekday: bool = False) -> str:
 
 def frame(conn, job, which: Due, cfg: dict[str, Any], lines: list[str]) -> str:
     """The whole note, filled in from the record as it is now, with `lines` of your fact bank in the middle of a first one."""
-    to = _to(conn, job, which)
+    to, guess = _to(conn, job, which)
     if len(to) > MOST_GREETED:
         hello = "Hi all,"
     else:
@@ -234,6 +250,8 @@ def frame(conn, job, which: Due, cfg: dict[str, Any], lines: list[str]) -> str:
                    else f"I'm following up on my application for {role}, which I sent on {applied}")
         still = " I'm still interested, and I'd be glad to hear where things stand."
         ask = "Is there anything else you need from me?"
+    if guess:
+        ask += " If this isn't your team, could you point me to who it is?"
     # "Acme Inc." brings a full stop of its own.
     middle = [" ".join(lines)] if lines else []
     return "\n\n".join([hello, f"{opening.removesuffix('.')}.{still}", *middle, ask, f"Best,\n{_plain(str(cfg['candidate']['name']))}"])

@@ -33,6 +33,7 @@ from pyrite import (
     store,
     tasks,
     update,
+    whoto,
     workday,
     worksearch,
 )
@@ -119,7 +120,7 @@ class InUse(ClaudeRun):
                 self.conn.commit()
 
     def test_research_is_named(self):
-        for record, name in ((culture._record("Acme"), "Research on an employer"), (server.outlook._record("Robotics"), "An industry's outlook"),
+        for record, name in ((culture._record("Acme"), "Research on an employer"), (whoto._record({"id": 1, "company": "Acme", "title": "Engineer"}), "A look for who to write to"), (server.outlook._record("Robotics"), "An industry's outlook"),
                              (localtax._record("Madison, WI"), "Local tax research"), (worksearch._record("WI"), "Research on work search rules")):
             with self.subTest(name):
                 self.addCleanup(record.path.unlink, missing_ok=True)

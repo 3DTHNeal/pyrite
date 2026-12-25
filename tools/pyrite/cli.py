@@ -379,6 +379,23 @@ def cmd_culture(args, conn):
           f"came across.{empty}")
 
 
+@_with_db
+def cmd_who(args, conn):
+    """Have Claude look for who may be the hiring manager for an application you've sent. The dashboard runs it with --worker."""
+    from . import whoto
+    from .claude_code import ClaudeFailed
+
+    if not args.worker and store.IS_EXAMPLE:
+        sys.exit("The demo doesn't run Claude. Point PYRITE_HOME at your own workspace to look for who to write to.")
+    try:
+        if not args.worker and whoto.status(store.get_job(conn, args.id))["state"] == "running":
+            sys.exit("Claude is already looking for who to write to about that job.")
+        report = whoto.run(conn, load_config(), args.id)
+    except (ClaudeFailed, ValueError, store.JobNotFound) as err:
+        sys.exit(str(err))
+    print(whoto.text(report, whoto.panel(conn, store.get_job(conn, args.id))))
+
+
 def cmd_relocate(args):
     """What a job somewhere else is worth after taxes and prices there, against your pay now: one tracked job's, or
     any place and pay you name. Also lists and looks up local taxes, and fetches the price levels again."""
@@ -1934,6 +1951,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", type=int, help=JOB_ID)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_culture)
+
+    p = command("who", "have Claude look for who may be the hiring manager for an application you've sent, with the pages that say so")
+    p.add_argument("id", type=int, help=JOB_ID)
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_who)
 
     p = command("relocate", "what a job elsewhere pays after taxes and local prices, against your pay now",
                        formatter_class=argparse.RawDescriptionHelpFormatter,

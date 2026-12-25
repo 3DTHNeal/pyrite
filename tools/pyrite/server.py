@@ -93,6 +93,7 @@ from . import (
     tracking,
     unenforced,
     update,
+    whoto,
     whyfailed,
     words,
     workday,
@@ -1591,6 +1592,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What the web says about the employer, shared by every job there, and where to read reviews yourself.
     job["culture"] = culture.status(row["company"]) if culture.company_key(row["company"]) else None
     job["culture_links"] = culture.links(row["company"])
+    # Who may be the hiring manager for an application that's waiting to hear, and where to look yourself.
+    job["who"] = whoto.panel(conn, row)
     # For a job that asks you to move: its pay after taxes and prices there, against yours now where you live.
     # By the place as it was found: one that says Outside your area since isn't one you've asked to move for.
     job["relocation"] = relocate.for_job({**job, "location_kind": row["location_kind"]}, cfg)
@@ -1757,6 +1760,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             interviews.add_person(conn, job_id, fields)
         else:
             interviews.delete_person(conn, job_id, which)
+    elif action == "write_to":
+        whoto.pick(conn, job_id, body.get("name"))
     elif action == "undo":
         tracking.undo(conn, job_id)
     elif action == "back_a_stage":
@@ -2392,6 +2397,10 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(rf"/api/job/{JOB_ID}/culture", path)
             if match:
                 culture.start(conn, int(match.group(1)))
+                return self._json({"ok": True}, 202)
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/who", path)
+            if match:
+                whoto.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
             if path == "/api/company":
                 # What you say about a company: that you're interested, or a sign that it is.

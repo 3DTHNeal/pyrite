@@ -45,7 +45,7 @@ class Words(unittest.TestCase):
 
     def test_a_web_search_says_where_its_searches_go_and_nothing_of_the_workspace(self):
         said = sends.view(CFG, Path("/nowhere"))
-        for key in ("outlook", "culture", "localtax", "worksearch"):
+        for key in ("outlook", "culture", "who", "localtax", "worksearch"):
             with self.subTest(key=key):
                 self.assertIn(sends.WEB, said[key])
                 self.assertNotIn("workspace", said[key])
@@ -123,7 +123,7 @@ class Workspace(unittest.TestCase):
         for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "generic"):
             with self.subTest(key=key):
                 self.assertIn("git branch, which files changed and its last few commit messages", said[key])
-        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage", "note"):
+        for key in ("outlook", "culture", "who", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage", "note"):
             with self.subTest(key=key):
                 self.assertNotIn("Claude Code also", said[key])  # These start in an empty folder of their own.
 

@@ -90,7 +90,7 @@ class Launch(unittest.TestCase):
         self.assertEqual(self.record.status()["state"], "failed")
 
     def test_the_research_modules_start_their_runs_only_through_here(self):
-        for name in ("culture.py", "outlook.py", "localtax.py"):
+        for name in ("culture.py", "outlook.py", "localtax.py", "whoto.py"):
             text = (CODE_ROOT / "tools" / "pyrite" / name).read_text(encoding="utf-8")
             with self.subTest(name):
                 self.assertNotIn("subprocess.Popen", text)

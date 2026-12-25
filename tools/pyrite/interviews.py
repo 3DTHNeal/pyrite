@@ -23,7 +23,8 @@ from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job,
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
 ROLES = {"recruiter": "Recruiter", "outside_recruiter": "Outside recruiter", "hiring_manager": "Hiring manager",
-         "interviewer": "Interviewer", "referral": "Referral", "other": "Other"}
+         # Someone who may be, worked out from public pages (whoto.py). Their note asks to be pointed on if they aren't.
+         "likely_manager": "Likely hiring manager", "interviewer": "Interviewer", "referral": "Referral", "other": "Other"}
 MAX_WITH = 300
 MAX_NOTES = 5000
 MAX_NAME = 120
