@@ -101,6 +101,8 @@ Postings rarely name the hiring manager. While an application waits to hear, **W
 - **Look with Claude**, which searches public pages for whoever holds that title or leads the job's team: the employer's own team and news pages, talks, trade press. It shows up to three people, each with the page, how they fit the job, and what makes them doubtful, such as a page with no date, one over 18 months old, or one that doesn't name the employer.
 - **Searches on LinkedIn** to open yourself: likely managers, recruiters and hiring posts. LinkedIn's terms forbid automated reading, so Claude isn't allowed to open it.
 
+It isn't there while mail that may be their reply waits for you, unless you've looked already.
+
 Often it can't tell, and says so, since a wrong name is worse than none. Pyrite keeps a person only when a page the run cites gave that name that title, and says how many it left out. That shows the page says so, not that they're hiring for this job, so open the page before you write. It never looks for, guesses or shows an email address, and sites that sell contact details don't count as pages.
 
 **Write to them** puts a person on the job under **People** as its **Likely hiring manager**. The note then greets them, and asks "If this isn't your team, could you point me to who it is?" Once you know who it is, add them as **Hiring manager**, who is greeted over a guess. `pyrite who <id>` does the look from the command line. It uses Sonnet unless `model` under `[who]` in `search.toml` says otherwise, or the Settings tab's **Who to write to** does.

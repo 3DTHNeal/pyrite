@@ -617,6 +617,16 @@ class OnTheDashboard(OnThePage, Research):
         self.assertEqual(self.on_page(look), 1)
         self.assertEqual(len(interviews.people(self.conn, self.job)), 1)
 
+    def test_it_isnt_offered_while_mail_that_may_be_their_reply_waits(self):
+        def look(page, dialogs):
+            page.evaluate(f"openJob({self.job})")
+            page.wait_for_selector("#reaching-out")
+            return page.locator("#who-to-write-to").count()
+        with mock.patch.object(outreach, "held_back", return_value="There's mail that may be their reply."):
+            self.assertEqual(self.on_page(look), 0)
+            self.look()
+            self.assertEqual(self.on_page(look), 1)
+
     def test_everyone_left_out_isnt_more(self):
         self.look(answer([person(name="Morgan Hale")]))
         self.assertIn("Claude named one person, left out", self.on_page(lambda page, dialogs: self.open_job(page).inner_text()))

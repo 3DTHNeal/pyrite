@@ -20,7 +20,7 @@
 
 - **Symptom:** the full suite failed on the Overview's height, 1,804 px where 1,600 is the most, after the block's own tests passed.
 - **Cause:** the block was added open, with its explanation and links, on every application that waits to hear.
-- **Rule:** proposed: **New blocks start shut.** One that has nothing to show yet takes a line of the panel.
+- **Rule:** proposed: **New blocks start shut.** One that has nothing to show yet takes a line of the panel, or none when there's nothing to do with it yet. Even one line failed CI, whose text is set a little taller.
 
 ### 2026-12-25 A list read the wrong way round gave everyone the next one's title
 

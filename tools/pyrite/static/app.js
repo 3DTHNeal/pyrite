@@ -6040,7 +6040,8 @@ function noteBlock(job) {
 const whoShown = new Map();  // Whether you left it open, by job.
 function whoBlock(job) {
   const who = job.who;
-  if (!who) return null;
+  // Nobody to look for while a note has to wait, as when mail that may be their reply does, unless you've looked already.
+  if (!who || (job.note && job.note.blocked && !who.state)) return null;
   const { report } = who;
   const running = lookingForWho(job);
   const error = h("p", { class: "error", role: "alert" });
