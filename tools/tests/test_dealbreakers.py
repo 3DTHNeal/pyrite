@@ -112,13 +112,19 @@ class Rules(unittest.TestCase):
                 "This is not a remote role; it is a contract position.", "Not a desk job, but a contract role.", "This is not just a part-time job.",
                 "We do not offer benefits for this contract role.", "Relocation is not available for a contract role.", "No visa sponsorship for a contract role.",
                 "Please note: this is a temporary position, not a permanent one.", "Not a contract role? It is. This is a contract role.",
+                "Contoso Staffing is hiring a contract position.", "Contoso Support is offering a contract position.", "You will support customers in a contract role.",
+                "A leading bank has a contract role for you.", "You'll manage a team on a 12-month contract.", "Lead Engineer wanted for a contract position.",
+                "This is a fully managed 12-month contract.", "Not a desk job - a contract role.",
                 "Employment type: Contract", "You'll manage our vendors. This is a 12-month contract.", "Managed services team. 12-month contract.")
     NOT_CONTRACT = ("Not a contract role.", "This is not a part-time position.", "You will manage a 12-month engagement with our customers.",
                     "This isn't a contract role.", "This isn’t a temporary position.", "This is not currently a part-time position.", "There is no temporary position here.",
                     "This is a permanent job, not a contract role.", "A permanent job rather than a contract role.", "We are not looking for a contract engagement.",
                     "We never fill this seat with a temporary assignment.", "Not a contract-to-hire role.", "Looking for a contract role? This one is permanent.",
                     "Led a 6-month contract with a supplier.", "You'll lead a 6 month engagement for each customer.", "Experience running a 12-month assignment abroad.",
-                    "Negotiate a 24-month contract with each supplier.", "You will oversee a temporary assignment of two technicians.")
+                    "Negotiate a 24-month contract with each supplier.", "You will oversee a temporary assignment of two technicians.",
+                    "You will plan and deliver a complex 12-month engagement.", "Managing a temporary assignment abroad is a plus.", "Your job is to support a 12-month engagement.")
+    CONTRACT_TITLES = ("Lead Firmware Engineer - Contract", "Support Engineer - Contract", "Support Technician Part Time", "Staffing Coordinator - Contract",
+                       "Managing Editor (Contract)", "Lead a Team - Contract", "Sales Lead, Temporary", "Engineer, not remote - Contract")
 
     def test_a_posting_that_says_it_isnt_a_contract_role_isnt_held_as_one(self):
         for text in self.CONTRACT:
@@ -130,6 +136,9 @@ class Rules(unittest.TestCase):
         for title in ("Firmware Engineer (not a contract role)", "Firmware Engineer - no contract"):
             with self.subTest(title):
                 self.assertEqual(self.check({"title": title}, contract=True), [])
+        for title in self.CONTRACT_TITLES:
+            with self.subTest(title):
+                self.assertEqual(self.check({"title": title}, contract=True), ["contract"])
 
     def test_a_contract_role_is_held_with_the_sentence_that_says_so(self):
         for title, text, said in (("Firmware Engineer", "We build robots. This is a 12-month contract role.\nApply today.", "This is a 12-month contract role."),
