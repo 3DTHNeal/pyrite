@@ -1,15 +1,18 @@
 """Postings and jobs that come back: one you added that the filters had left out, a prospect whose posting is up again or
 that you put back, one whose board moved its closing date, and one dropped for its wording by rules since mended."""
 import copy
+import dataclasses
 import json
 import re
+import tempfile
 import unittest
 import unittest.mock as mock
 from contextlib import closing
+from datetime import date, timedelta
 
 from support import CFG, Base, ClaudeRun, Clock, OnThePage, page_code
 
-from pyrite import discover, mail, postings, score, server, sources, store, tasks, tracking, words
+from pyrite import discover, mail, postings, score, server, signals, sources, store, tasks, tracking, words
 from pyrite.sections import roles, where
 
 TEXT = "firmware embedded c++ python robot hardware"
@@ -325,6 +328,168 @@ class WhatARescoreSays(Boards):
         stats = self.check(self.posting(), cfg=MOVED)
         self.assertNotIn("rescore_put_off", stats)
         self.assertEqual((stats["rescored"]["dropped"], self.job()["left_out"]), (1, "location"))
+
+
+class ItsClosingDateMoved(Boards):
+    """#764: a job its board still lists isn't passed on for a date the board has since moved."""
+    LIGHT = {**SETTINGS, "watch": {"greenhouse": {"acme": "Acme"}}}
+
+    def setUp(self):
+        super().setUp()
+        self.days = 0
+        test = self
+
+        class Later(date):
+            @classmethod
+            def today(cls):
+                return date.today() + timedelta(days=test.days)
+        self.enterContext(mock.patch.object(discover, "date", Later))
+        self.first = date.today() + timedelta(days=3)
+        self.later = date.today() + timedelta(days=60)
+
+    def wait(self, days):
+        self.days += days
+        self.clock.advance(days * DAY)
+
+    def closing(self, on, sid="1", title=TITLE, **kw):
+        said = f" Applications accepted until {on:%B} {on.day}, {on.year}." if on else ""
+        return self.posting(sid, text=f"{TEXT}.{said}", title=title, **kw)
+
+    def found(self, status="new", **fields):
+        self.assertEqual(self.check(self.closing(self.first))["new"], 1)
+        if status != "new":
+            store.set_status(self.conn, 1, status)
+        for name, value in fields.items():
+            self.conn.execute(f"UPDATE jobs SET {name} = ?", (value,))
+        self.conn.commit()
+        self.had = dict(self.job())
+        self.wait(5)
+
+    def shown(self):
+        """The job's deadline as the dashboard and the queue read it, and whether it has gone by."""
+        today = date.today() + timedelta(days=self.days)
+        folder = store.ROOT / self.job()["app_folder"] if self.job()["app_folder"] else None
+        found = signals.read(dict(self.job()), CFG, signals.context(self.conn, CFG, today), folder)
+        return found["deadline"], found["deadline_expired"]
+
+    def test_a_board_that_sends_the_whole_text_is_read_for_todays(self):
+        for status in ("new", "shortlisted", "ready"):
+            with self.subTest(status):
+                self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+                self.days = 0
+                self.found(status)
+                self.assertTrue(self.shown()[1])
+                self.assertEqual(self.check(self.closing(self.later, title=f"{TITLE}, Robots"))["expired"], 0)
+                self.assertEqual(self.job()["status"], status)
+                self.assertEqual(self.shown(), (self.later.isoformat(), False))
+                self.assertEqual(len(self.said("closing_moved")), 1)
+                for day in (self.first, self.later):
+                    self.assertIn(f"{day:%b} {day.day}", self.said("closing_moved")[0])
+                # A ready draft is checked against the text it was written from.
+                self.assertEqual({name for name in self.had if self.job()[name] != self.had[name]}, {"board_closes_on", "last_seen"})
+        # Said once, and passed on once that day has gone by too.
+        self.assertEqual((self.check(self.closing(self.later))["expired"], len(self.said("closing_moved"))), (0, 1))
+        self.wait(70)
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 1)
+        self.assertIn(f"{self.later:%b} {self.later.day}", self.said("passed")[0])
+
+    def test_it_can_move_again(self):
+        self.found()
+        self.check(self.closing(self.later))
+        self.wait(70)
+        last = self.later + timedelta(days=90)
+        self.assertEqual(self.check(self.closing(last))["expired"], 0)
+        self.assertEqual((self.shown(), len(self.said("closing_moved"))), ((last.isoformat(), False), 2))
+
+    def test_it_says_nothing_of_whether_you_acted_on_the_job(self):
+        self.found()
+        self.check(self.closing(self.later))
+        self.assertFalse(discover.acted_on(self.conn, self.job()))
+        self.assertIn("closing_moved", words.EVENT_NAMES)
+
+    def test_a_date_that_did_not_move_passes_as_ever(self):
+        self.found()
+        self.assertEqual(self.check(self.closing(self.first))["expired"], 1)
+        self.assertEqual((self.job()["status"], self.said("closing_moved")), ("passed", []))
+
+    def test_a_date_taken_off_is_no_deadline(self):
+        self.found()
+        self.assertEqual(self.check(self.closing(None))["expired"], 0)
+        self.assertEqual((self.job()["status"], self.shown(), len(self.said("closing_moved"))), ("new", (None, False), 1))
+        self.assertEqual((self.check(self.closing(None))["expired"], len(self.said("closing_moved"))), (0, 1))
+
+    def test_the_date_you_set_wins(self):
+        gone = (date.today() + timedelta(days=1)).isoformat()
+        self.found(closes_on=gone)
+        self.assertEqual(self.check(self.closing(self.later))["expired"], 1)
+        self.assertEqual((self.shown()[0], self.said("closing_moved")), (gone, []))
+
+    def test_and_it_wins_over_one_the_board_moved(self):
+        self.found()
+        self.check(self.closing(self.later))
+        for day, expired in ((date.today() + timedelta(days=30), 0), (date.today(), 1)):
+            self.conn.execute("UPDATE jobs SET closes_on = ?", (day.isoformat(),))
+            self.assertEqual(self.shown(), (day.isoformat(), bool(expired)))
+            self.assertEqual(self.check(self.closing(self.later))["expired"], expired)
+
+    def test_the_boards_new_date_beats_the_one_in_the_notes(self):
+        with tempfile.TemporaryDirectory(dir=store.ROOT) as folder:
+            (store.ROOT / folder / "notes.md").write_text(f"- **Deadline:** {self.first.isoformat()}\n", encoding="utf-8")
+            self.found("ready", app_folder=store.Path(folder).name)
+            self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
+            self.assertEqual(self.shown(), (self.later.isoformat(), False))
+
+    def light(self, *listed, answer):
+        """A check of a board that sends each posting's text apart, and the ids it was asked for."""
+        with mock.patch.object(sources, "greenhouse_detail", side_effect=answer) as detail:
+            stats = self.check(*(dataclasses.replace(each, description="") for each in listed), cfg=self.LIGHT, board="greenhouse")
+        return stats, [call.args[2] for call in detail.call_args_list]
+
+    def test_a_light_board_is_asked_once_and_only_for_a_job_about_to_be_passed(self):
+        texts = {"1": self.closing(self.first, board="greenhouse"),
+                 "2": self.closing(self.later, "2", "Staff Firmware Engineer", board="greenhouse")}
+        texts["2"] = dataclasses.replace(texts["2"], description=f"Another team entirely. {texts['2'].description}")
+        read = lambda board, company, sid: texts[sid]
+        self.assertEqual(self.light(*texts.values(), answer=read)[0]["new"], 2)
+        self.wait(5)
+        texts["1"] = self.closing(self.later, board="greenhouse")
+        # It can't be read, so the job waits for the next check, as it does for the daily run in between.
+        stats, asked = self.light(*texts.values(), answer=TimeoutError("timed out"))
+        self.assertEqual((stats["expired"], asked, self.job()["status"]), (0, ["1"], "new"))
+        self.assertEqual(discover.settle_expired(self.conn, cfg=self.LIGHT), [])
+        stats, asked = self.light(*texts.values(), answer=read)
+        self.assertEqual((stats["expired"], asked, self.shown()), (0, ["1"], (self.later.isoformat(), False)))
+        self.assertEqual(self.light(*texts.values(), answer=read)[1], [])
+
+    def test_a_job_the_board_cannot_be_asked_about_waits_no_longer_than_its_listing_counts(self):
+        self.found()
+        self.assertEqual(self.check(TimeoutError("timed out"))["expired"], 0)
+        self.assertEqual(self.job()["status"], "new")
+        self.wait(14)
+        self.assertEqual(self.check(TimeoutError("timed out"))["expired"], 1)
+
+    def test_one_the_board_took_down_closes_and_one_on_no_board_you_watch_passes(self):
+        self.found()
+        self.assertEqual((self.check()["expired"], self.job()["status"]), (0, "closed"))
+        self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM source_status")
+        self.days = 0
+        self.found()
+        mine = self.add(source_key="manual", source_id="mine", title="Mine", description=self.closing(self.first).description)
+        self.assertEqual(self.check(cfg=self.LIGHT, board="greenhouse")["expired"], 2)
+        self.assertEqual((self.job()["status"], self.job(mine)["status"]), ("passed", "passed"))
+
+    def test_workday_is_asked_about_one_it_lists_or_says_is_up(self):
+        spec = ("workday", "acme", {"name": "Acme", "wd": "wd1", "site": "External"})
+        cfg = {**SETTINGS, "watch": {}, "location": {}, "workday": {"queries": ["firmware"]}}
+        links = {f"/job/{name}": f"https://acme.wd1.myworkdayjobs.com/External/job/{name}" for name in ("Listed_1", "Up_2", "Gone_3")}
+        with mock.patch.object(sources, "workday_search", return_value={"/job/Listed_1": {"title": TITLE}}), \
+                mock.patch.object(sources, "workday_near", return_value=({}, True)), \
+                mock.patch.object(sources, "is_workday_closed", side_effect=lambda spec, path: path.endswith("3")), \
+                mock.patch.object(sources, "workday_detail", side_effect=lambda spec, company, path: path) as detail:
+            found = discover._fetch_one(spec, cfg, set(links), set(), float("inf"), links, overdue=list(links))
+        self.assertEqual(found["error"], "")
+        self.assertEqual(found["closing"], {"/job/Listed_1": "/job/Listed_1", "/job/Up_2": "/job/Up_2"})
+        self.assertEqual(detail.call_count, 2)
 
 
 class ThePageSays(OnThePage, ClaudeRun):

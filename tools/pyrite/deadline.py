@@ -1134,6 +1134,17 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
             "blockers": [whole for _label, whole in blockers], "blocker_labels": {whole: label for label, whole in blockers}}
 
 
+def for_stored(job: dict[str, Any], folder: Path | None, today: date, places: tuple[str, ...] = ()) -> dict[str, Any]:
+    """for_job for a job as the database has it. Where a board check found that its board has moved the date since, the
+    job's `board_closes_on` has the new one, or "" for a posting that gives none any more (#764). It wins over the notes and
+    the stored text, both read from the posting as it was, and the date you set wins over it."""
+    yours, board = job.get("closes_on"), job.get("board_closes_on")
+    found = for_job(job.get("description") or "", folder, today, yours or board, job.get("location") or "", places, job.get("url") or "")
+    if board == "" and not yours:
+        found.update(deadline=None, deadline_firm=True, days_to_deadline=None)
+    return found
+
+
 def expired(info: dict[str, Any]) -> bool:
     """Whether a job's firm deadline has passed, which makes it a pass. A floor that has passed doesn't."""
     days = info.get("days_to_deadline")
