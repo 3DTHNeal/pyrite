@@ -682,11 +682,12 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
                        "whole": bool(why)})  # Its reason is shown whole, not cut to two lines (#609).
-    # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875).
+    # One written before you answered a gap it lists is marked on the item it has, with Got it beside it (#875). That leads,
+    # and its place in line comes after: a phone shows two lines of it, and has no hover to explain the mark.
     outdated = {job["id"]: _rework_words(job["rework"]) for job in ready if job["rework"]}
     for order in orders[before_ready:]:
         if said := outdated.get(order["job_id"]):
-            order.update(rework=True, detail=joined(order["detail"], said), **({"own": joined(order["own"], said)} if "own" in order else {}))
+            order.update(rework=said, detail=joined(said, order["detail"]), **({"own": joined(said, order["own"])} if "own" in order else {}))
     # One you may have sent already says so first, and in full (#694).
     kept = {job["id"]: job["kept_copy"] for job in ready if job.get("kept_copy")}
     for order in orders[before_ready:]:

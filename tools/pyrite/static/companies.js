@@ -325,6 +325,7 @@ function renderCompany(c) {
 async function companySay(body, draft = "", saves = []) {
   const answer = await api("/api/company", body);
   forgetDraft(draft, saves);
+  SIGN_FORMS.forEach((name) => forgetFold(draft, name));
   await refresh();
   if (openJobId) await redrawKeeping(openJobId);
   return answer;
@@ -399,7 +400,10 @@ const companySignBoxes = (kind) => ({
   note: h("input", { placeholder: "Who, or what they said (optional)", "aria-label": "Note on the sign", maxlength: String(LIMITS.note) }),
 });
 
-// What you type is kept through a redraw, as the panel's other boxes are.
+// The form's folds, on the company's page and in a job's panel.
+const SIGN_FORMS = ["sign", "sign in a panel"];
+
+// What you type is kept through a redraw, as the panel's other boxes are, and the form stays open.
 function companySignForm(c, job) {
   const id = `company:${c.key}`;
   // The same first choice wherever the form is, since what's typed in one is in the other.
@@ -422,11 +426,12 @@ function companySignForm(c, job) {
   boxes.note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) add.click(); });
   const cancel = h("button", { class: "btn small", type: "button", onclick: () => {
     forgetDraft(id, Object.keys(boxes));
+    SIGN_FORMS.forEach((name) => forgetFold(id, name));
     const fresh = companySignForm(c, job);
     fold.replaceWith(fresh);
     fresh.querySelector("summary").focus();
   } }, "Cancel");
-  const fold = h("details", { class: "add-sign", open: begun }, h("summary", {}, c.signs.length ? "Add another sign" : "They're interested in me"),
+  const fold = keptFold(id, SIGN_FORMS[job ? 1 : 0], { class: "add-sign", open: begun }, c.signs.length ? "Add another sign" : "They're interested in me",
     h("div", { class: "stack" }, h("div", { class: "row" }, boxes.kind, boxes.day), boxes.note, h("div", { class: "row" }, add, cancel), error));
   return fold;
 }

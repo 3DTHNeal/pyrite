@@ -47,6 +47,9 @@ function renderStage(force = false) {
   if (!stageAt || !state || !root || $("view-stage").hidden) return;
   // A reason half typed, or its code, waits too, wherever focus is.
   if (!force && stageDrawn === stageAt && (typingIn(root) || root.querySelector(".reason-form"))) return;
+  // The strip of stages stays where you scrolled it, and a stage you come to is in view on it.
+  const strip = stageDrawn === stageAt ? root.querySelector(".stage-switcher") : null;
+  const stripAt = strip && strip.scrollLeft;
   stageDrawn = stageAt;
   const column = stageColumn(stageAt);
   const def = stagePages[stageAt];
@@ -67,6 +70,9 @@ function renderStage(force = false) {
       def.actions ? h("div", { class: "row stage-actions" }, def.actions(ctx)) : null),
     stageSwitcher(),
     empty ? emptyState(icon, empty, "div", { tabindex: "-1" }) : def.render(ctx));
+  const stages = root.querySelector(".stage-switcher");
+  const shown = stages.querySelector("[aria-current]");
+  stages.scrollLeft = strip ? stripAt : shown.offsetLeft - stages.offsetLeft - (stages.clientWidth - shown.offsetWidth) / 2;
   window.scrollTo(0, at);
   stageRefocus(root, focused);
 }
@@ -136,8 +142,13 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     }
     if (done) toast(done, moves ? () => undoMove(job.id) : undefined);
     if (left) left();
+    if (asksRoundDay(body)) {
+      return void await thenRefresh(async () => {
+        await askRoundDay(job.id);
+        return true;
+      });
+    }
     await refresh();
-    if (asksRoundDay(body)) return void await askRoundDay(job.id);
     if (focus) {
       if (done) announce(done);
       focusWhenDrawn(focus);

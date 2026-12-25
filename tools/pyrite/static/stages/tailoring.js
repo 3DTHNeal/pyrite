@@ -432,7 +432,7 @@ function tailoringRecheck(job, detail) {
       }
       await refresh();
       const now = state.jobs.find((j) => j.id === job.id);
-      toast(now && now.status === "ready" ? `${job.company} passed the assay. It's under Ready to send now.`
+      toastInTurn(now && now.status === "ready" ? `${job.company} passed the assay. It's under Ready to send now.`
         : `${job.company} still fails the assay. What it found is up to date.`);
     } }, "Check again");
   return tailoringNamed(button, job);

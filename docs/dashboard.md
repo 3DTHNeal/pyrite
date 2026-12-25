@@ -220,7 +220,7 @@ A run that lost only some of its work to Claude has such a line over the rest of
 
 The heading has the stage's icon, its count, a line on what it holds and any button that covers the whole stage, and **Pipeline ›** above it goes back to the board. A job's name opens its panel, whose **J** and **K** then follow the page's order, as **J** and **K** walk the page itself with no panel open.
 
-On a narrow screen a strip of the stages runs under the heading. The page is drawn again each time the dashboard refreshes, keeping where you'd scrolled, and a box you're typing in waits for the next refresh rather than losing its text.
+On a narrow screen a strip of the stages runs under the heading. The page is drawn again each time the dashboard refreshes, keeping where you'd scrolled, and a box you're typing in waits for the next refresh rather than losing its text. On every view, a refresh waits while text you've selected is on it, and leaves the folds you opened open.
 
 ### The Pipeline board
 
@@ -371,7 +371,9 @@ A job you haven't sent also has **I applied without a draft** there, for one you
 
 Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
 
-Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place.
+Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
+
+A double-click, or Enter held down, acts on the job it was pressed on and never on the one that takes its place.
 
 After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. A closed job has **Reopen**.
 

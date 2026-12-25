@@ -400,7 +400,36 @@ async function jobAction(id, body) {
   const status = job ? movesTo(job, body) : "";
   const answer = await sendAction(id, body);
   if (status) moveNow(id, status);
+  else settleNow(id, body);
   return answer;
+}
+
+// What else the page can tell once the server has done it, with the job where it was: a draft kept as it is after a gap
+// you answered, and a note sent today, which answers a follow-up that was due and moves the reminder on, as
+// store.log_outreach does.
+function settleNow(id, body) {
+  const job = state && state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  if (body.action === "gap_seen") {
+    job.rework = null;
+    offTodo((o) => o.job_id === id && o.kind === "Rework");
+    for (const o of [...state.orders, ...(state.inbox || []).flatMap((group) => group.orders)]) {
+      if (o.job_id !== id || typeof o.rework !== "string") continue;
+      ["detail", "own"].forEach((words) => { if (o[words]) o[words] = o[words].replace(o.rework, "").trim(); });
+      o.rework = null;
+    }
+  } else if (body.action === "reached_out" && (!body.date || body.date === localToday()) && job.status === "applied"
+    && job.chase === "due" && job.next_action === "Follow up") {
+    Object.assign(job, { reached_out: true, chase: "", step_due: false, next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
+    offTodo((o) => o.job_id === id && o.kind === "Follow up");
+  } else return;
+  render();
+}
+
+// Takes items off To do, in the list and in the groups it's laid out in.
+function offTodo(gone) {
+  state.orders = state.orders.filter((o) => !gone(o));
+  if (state.inbox) state.inbox = state.inbox.map((group) => ({ ...group, orders: group.orders.filter((o) => !gone(o)) })).filter((group) => group.orders.length);
 }
 
 // I applied is asked which was sent when the job's sent/ holds a copy that isn't this draft and nothing recorded, then
@@ -471,10 +500,11 @@ function moveNow(id, status) {
     step_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
   if (status === "accepted") state.taken = id;
   else if (state.taken === id) state.taken = null;
-  state.orders = state.orders.filter((item) => item.job_id !== id);
+  offTodo((item) => item.job_id === id);
   for (const stage of state.funnel) {
     const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;
     if (statuses) stage.count = state.jobs.filter((j) => statuses.includes(j.status)).length;
+    if (stage.stage === "Prospects" && state.stats) state.stats.to_triage = stage.count;  // The rail's.
   }
   render();
 }
@@ -741,7 +771,7 @@ function drawBriefing() {
   // A space after when it was, so a screen reader reading the report it's focused on says "just now Judged", not
   // "nowJudged". It's in that line, since at the start of the next one it shows.
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)} `), lost, ...body);
-  return fill($("briefing"), lost, h("details", { class: "stale-report" },
+  return refillFold($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
 }
@@ -791,7 +821,7 @@ function renderCheckSaid() {
 async function gapSeen(id, button) {
   button.disabled = true;
   try {
-    await api(`/api/job/${id}/action`, { action: "gap_seen" });
+    await jobAction(id, { action: "gap_seen" });
     await refresh();
   } catch (err) {
     button.disabled = false;
@@ -984,7 +1014,7 @@ function renderOrders() {
           o.rework ? [" ", pill("warn", "Rework", "Refresh resume rewrites it with your answer, or Got it keeps it as it is.")] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
-      o.mail_text ? mailFold(o.mail_text) : null,
+      o.mail_text ? mailFold(orderKey(o), o.mail_text) : null,
       o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       (o.rework || o.action === "gap_seen") && !state.demo ? h("button", { class: "btn dismiss", type: "button",
@@ -3399,7 +3429,7 @@ function runEnded(kind, task, focusWas) {
   if (task.state !== "done") return;
   if (CHECKS.includes(kind)) {
     // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
-    if ($("view-todo").hidden) toast(task.detail);
+    if ($("view-todo").hidden) toastInTurn(task.detail);
     else announce(task.detail);
     return;
   }
@@ -3409,7 +3439,7 @@ function runEnded(kind, task, focusWas) {
   else {
     const said = kind === "tailor" ? batchSaid(task, state.jobs) : "";
     announce(said || `${run.name} finished: ${task.detail}`);
-    if (said) toast(said, null, false);
+    if (said) toastInTurn(said, false);
   }
   if (!focusWas) return;
   const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
@@ -3467,7 +3497,34 @@ function focusWhenDrawn(selector, ms = 15000) {
   setTimeout(look, 0);
 }
 
-function render() {
+// Whether a refresh the page made by itself left a view as it was, for you to finish with it.
+let drawOwed = false;
+let pressing = false;  // Whether the mouse, or a finger, is down.
+
+// The view on show while text on it is selected, or something in it is being pressed: drawn again, it would drop the
+// selection, or lose the press.
+function viewInHand() {
+  const view = document.querySelector(".view:not([hidden])");
+  const picked = document.getSelection();
+  return view && (pressing || (picked && !picked.isCollapsed && picked.getRangeAt(0).intersectsNode(view))) ? view.id : "";
+}
+
+function drawIfOwed() {
+  if (drawOwed && !viewInHand()) render();
+}
+document.addEventListener("selectionchange", drawIfOwed);
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+// Once its click has been, which comes right after.
+["pointerup", "pointercancel"].forEach((up) => window.addEventListener(up, () => setTimeout(() => {
+  pressing = false;
+  drawIfOwed();
+}), true));
+
+// `byItself` is for a refresh nobody pressed for, which waits for the view in your hands. The rest of the page is drawn.
+function render(byItself = false) {
+  const inHand = byItself ? viewInHand() : "";
+  drawOwed = Boolean(inHand);
+  const draw = (view, ...parts) => { if (view !== inHand) parts.forEach((part) => part()); };
   const focusWas = focusAtRun();
   $("demo-tag").hidden = !state.demo;
   renderLetterKeys();
@@ -3479,16 +3536,14 @@ function render() {
   renderHealth();
   renderSpendWeek();
   renderStatus();
-  renderKpis();
-  renderCheckSaid();
-  renderOrders();
+  draw("view-todo", renderKpis, renderCheckSaid, renderOrders);
   renderRail();
-  renderBoard();
-  renderStage();
-  renderRadar();
-  renderCompanies();
-  renderArchive();
-  renderSources();
+  draw("view-pipeline", renderBoard);
+  draw("view-stage", renderStage);
+  draw("view-radar", renderRadar);
+  draw("view-companies", renderCompanies);
+  draw("view-archive", renderArchive);
+  draw("view-sources", renderSources);
   sayWhatEnded(focusWas);
 }
 
@@ -3585,19 +3640,21 @@ function followRestart(fresh) {
 
 let shownPutBack = false;
 
-async function refresh() {
+async function refresh(byItself = false) {
   const asked = ++stateAsked;
   const changes = changesMade;
+  stateSkipped = false;
   try {
     const fresh = await api("/api/state");
     // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
     // is on its way. Either says what was there before.
     if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
+    if (changes < changesMade && refreshComing) return void (stateSkipped = true);
     stateDrawn = asked;
     state = fresh;
     keptAt = null;
     if (followRestart(state)) return;
-    render();
+    render(byItself);
     keepState();
   } catch (err) {
     // One older than the answer drawn failed before that answer came, so it says nothing about now.
@@ -3620,7 +3677,7 @@ async function refresh() {
 // its job has moved or its check says something else, as after one that ran by itself (#667): it went on saying the
 // assay passed a draft that was blocked by then.
 async function look() {
-  await refresh();
+  await refresh(true);
   const id = openJobId;
   const job = id && state && state.jobs.find((j) => j.id === id);
   // One with something just finished to show, such as a rewrite, is drawn at once, so nothing moves you to it later on.
@@ -3718,14 +3775,49 @@ function forgetDraft(id, fields) {
   if (!Object.keys(draft).length) drafts.delete(id);
 }
 
-// `saves` names the draft fields this action stores, which are dropped once it succeeds.
-async function act(id, body, saves = []) {
-  await holdButtons($("drawer"), async () => {
+// `saves` names the draft fields this action stores, which are dropped once it succeeds. The panel shows what came of it
+// as soon as the server has done it, and `shown` is called then: the page's own list, which takes longer, follows.
+async function act(id, body, saves = [], shown = null) {
+  await thenRefresh(() => holdButtons($("drawer"), async () => {
     await jobAction(id, body);
     forgetDraft(id, saves);
-    await refresh();
     await openJob(id);
-  });
+    if (shown) shown();
+    return true;
+  }));
+}
+
+// Does `work`, which saves something, draws the panel with it and answers whether it did, then reads the state again. One
+// asked for before the save that comes in while the panel is still on its way is left out: it would put back a posting
+// you've just passed on, until the next one.
+let refreshComing = 0;
+let stateSkipped = false;
+async function thenRefresh(work) {
+  refreshComing += 1;
+  let done = false;
+  try {
+    done = await work();
+  } finally {
+    refreshComing -= 1;
+    if (!done && stateSkipped) refresh();
+  }
+  if (done) await refreshBehind();
+}
+
+// What a job's panel takes from the page's state and not from the job's own answer.
+function panelLeansOn(id) {
+  const job = state.jobs.find((j) => j.id === id);
+  return job ? JSON.stringify([firstInLine(job), job.queue_skip, state.taken, fromEmployer(job).length]) : "";
+}
+
+// Reads the state again behind a panel already drawn, which is drawn again only where that says something else now, such
+// as the job's place in line.
+async function refreshBehind() {
+  const id = openJobId;
+  const was = id && panelLeansOn(id);
+  await refresh();
+  const job = id && openJobId === id && state.jobs.find((j) => j.id === id);
+  if (job && (panelMoved(job) || panelLeansOn(id) !== was)) await redrawKeeping(id);
 }
 
 async function dismissAlert(id) {
@@ -3808,7 +3900,7 @@ async function recheck(job) {
 // A check's end, shown for a moment and said once.
 function sayChecked(said) {
   announce(said);
-  toast(said, null, false);
+  toastInTurn(said, false);
 }
 
 // What a check found, for a job that was at `was` before it, read from its own record, which has the verdict's box.
@@ -4113,8 +4205,12 @@ function actionButtons(job, noteEl) {
       return [state.taken && state.taken !== job.id ? null
         : h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
         button("Withdraw or decline", status("withdrawn"))].filter(Boolean);
-    default:
-      return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
+    default: {
+      const back = job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary");
+      // Nobody passed on it, so what the button does needs saying (#815).
+      if (job.can_unpass && job.left_out) back.title = "Puts it back and keeps it there, whatever your filters say.";
+      return [back];
+    }
   }
 }
 
@@ -4122,8 +4218,17 @@ function actionButtons(job, noteEl) {
 async function moveWithUndo(job, body) {
   const asks = asksRoundDay(body);
   if (asks) askRoundNext(job.id);
+  let told = false;
+  const tell = (now) => {
+    told = true;
+    if (!now) return;
+    const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
+      : `${job.company}: ${job.title} is now ${statusName(now)}.`;
+    toast(said, () => undoMove(job.id));
+  };
   try {
-    await act(job.id, body, ["update"]);
+    // Closed or gone from meanwhile, the panel can't say where the job is now, so it's said once the list can.
+    await act(job.id, body, ["update"], () => { if (openJobId === job.id) tell(JSON.parse(panelDrawn.says || "[]")[0]); });
   } catch (err) {
     if (asks) roundAsked = focusOnOpen = null;
     if (err.status === 409) await showWhatChanged(job.id);
@@ -4131,11 +4236,7 @@ async function moveWithUndo(job, body) {
     panelRefused("That didn't go through", err.message);
     return;
   }
-  const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
-  if (!now) return;
-  const said = body.encouraged ? `${job.company}: ${job.title} is now ${statusName(now)}, and the company is under Interested in you.`
-    : `${job.company}: ${job.title} is now ${statusName(now)}.`;
-  toast(said, () => undoMove(job.id));
+  if (!told) tell((state.jobs.find((j) => j.id === job.id) || {}).status);
 }
 
 // Takes back the last move, with the round added in answer to Interview, and drops the question it asked.
@@ -4358,6 +4459,7 @@ function toast(text, undo, heard = true) {
     }
     await refresh();
     if (openJobId) await openJob(openJobId);
+    if (box.hidden) toastDone();
     announce(`Undone: ${text}`);
     const title = openJobId ? $("drawer").querySelector(".drawer-title h2") : null;
     if (title) {
@@ -4369,7 +4471,23 @@ function toast(text, undo, heard = true) {
   toastClear();
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
+  toastTimer = setTimeout(toastDone, 10000);
+}
+
+// What a run said when it ended while a message with Undo was on show, in order.
+const toastsWaiting = [];
+
+function toastDone() {
+  $("toast").hidden = true;
+  if (toastsWaiting.length) toast(...toastsWaiting.shift());
+}
+
+// A message nobody just pressed for, such as a run's end. It never takes the place of one with Undo, which has its whole
+// ten seconds: it shows once that one goes.
+function toastInTurn(text, heard = true) {
+  const box = $("toast");
+  if (!box.hidden && box.querySelector("button")) toastsWaiting.push([text, null, heard]);
+  else toast(text, null, heard);
 }
 
 // ---- Saying what finished, for a screen reader (#576, #577, #578) ----
@@ -4406,6 +4524,31 @@ function nextInList(id) {
   return at < 0 ? null : nav[at + 1] ?? nav[at - 1] ?? null;
 }
 
+// ---- One press, one thing ----
+// What a press takes off a list has something else in its place before a double-click's second click comes, which would
+// act on a job nobody read. So a click that follows another in the same spot counts only on what that one was on, whatever
+// the page has drawn there since. The panel's Previous and Next are the exception: they're for stepping quickly. And Enter
+// held down on a button presses it once.
+let pressedOn = null;  // What the first of a run of clicks was on, once it has clicked.
+
+function pressable(el) {
+  const on = el.closest("button, a, summary, label, input, select, textarea, tr") || el;
+  // A label's click is its box's too.
+  return on.closest("label") || (on.labels && on.labels[0]) || on;
+}
+
+document.addEventListener("mousedown", (e) => { if (e.detail < 2) pressedOn = null; }, true);
+document.addEventListener("click", (e) => {
+  const on = pressable(e.target);
+  if (e.detail > 1 && pressedOn && on !== pressedOn && !on.closest("#drawer .nav")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  } else pressedOn = on;
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.repeat && e.key === "Enter" && e.target.closest("button, a, summary")) e.preventDefault();
+}, true);
+
 // Jobs with a pass or tailor still on its way, so a held-down key or a double click sends it once.
 const triaging = new Set();
 
@@ -4413,12 +4556,16 @@ const triaging = new Set();
 async function triage(job, action, fromPanel, note = "", left = null) {
   if (triaging.has(job.id)) return;
   triaging.add(job.id);
-  try {
-    await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
-  } finally {
-    triaging.delete(job.id);
-  }
+  await thenRefresh(async () => {
+    try {
+      return await (fromPanel ? holdButtons($("drawer"), () => triageNow(job, action, true, note)) : triageNow(job, action, false, note, left));
+    } finally {
+      triaging.delete(job.id);
+    }
+  });
 }
+
+// Answers whether it was done. The next posting shows as soon as it is, and the counts follow.
 
 async function triageNow(job, action, fromPanel, note, left = null) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
@@ -4429,7 +4576,7 @@ async function triageNow(job, action, fromPanel, note, left = null) {
     await jobAction(job.id, body);
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
-    return;
+    return false;
   }
   forgetDraft(job.id, ["update"]);
   if (action === "pass") {
@@ -4444,13 +4591,13 @@ async function triageNow(job, action, fromPanel, note, left = null) {
   }
   if (left) left();
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
-  await refresh();
-  if (!fromPanel) return;
+  if (!fromPanel) return true;
   // From Prospects or To do it moves on, since triage is what those lists are for. Anywhere else, such as the
   // Pipeline, the panel stays on this job and shows where it went.
   if (!navAdvance) await openJob(job.id);
   else if (next) await openJob(next);
   else closeDrawer();
+  return true;
 }
 
 // What could stop this application, gathered where you can't miss it: the deadline, what the posting says that you've said
@@ -4623,8 +4770,10 @@ function sendBlock(job, href) {
     h("p", { class: "muted" }, "Then press I applied. Pyrite never submits anything."));
 }
 
-// The folds of Documents you've opened or shut, by job and name, so the panel drawn again has them as you left them.
+// The folds you've opened or shut, by job, or whatever else they're about, and name, so the page drawn again has them as
+// you left them.
 const foldsMoved = new Map();
+const forgetFold = (id, name) => foldsMoved.delete(`${id} ${name}`);
 function keptFold(id, name, props, label, ...children) {
   const { open = false, ...attrs } = props;
   const key = `${id} ${name}`;
@@ -4716,9 +4865,9 @@ function navBar(id) {
 const MAIL_TEXT_NOTE = "The start of the email, as plain text. Links show only the site they go to, and can't be opened from here.";
 const mailText = (text) => h("blockquote", { class: "mail-text" }, text);
 
-// Folded in the to-do list, so the list stays short until you want to read one.
-function mailFold(text) {
-  return h("details", { class: "mail-fold" }, h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
+// Folded in the to-do list, so the list stays short until you want to read one. `key` is its item's.
+function mailFold(key, text) {
+  return keptFold(key, "mail", { class: "mail-fold" }, "Read its text", h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(text));
 }
 
 // What a possible reply looks like, from plain rules on its subject and text. A receipt is left out before it gets here.
@@ -5754,7 +5903,7 @@ async function watchRefresh(id) {
   try {
     const job = await api(`/api/job/${id}`);
     if (!working(job)) {
-      await refresh();
+      await refresh(true);
       if (openJobId === id) await openJob(id);
       return;
     }
@@ -6317,7 +6466,7 @@ function drawerKeys(e) {
     e.preventDefault();
     return;
   }
-  if (key !== "p" && key !== "t") return;
+  if ((key !== "p" && key !== "t") || e.repeat) return;
   const job = state.jobs.find((j) => j.id === openJobId);
   // Only before anything is written: a ready draft is passed on with the button, never a stray key.
   if (!job || !["new", "shortlisted", "needs_fix"].includes(job.status)) return;

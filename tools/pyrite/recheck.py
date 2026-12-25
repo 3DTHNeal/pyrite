@@ -278,12 +278,12 @@ def run(conn, cfg: dict[str, Any], say, args: str | None) -> str:
                                    refresh.rewriting(conn, job_id) or refresh.run_writing(conn, job_id, "Check it again")):
                 report = finish_job(conn, cfg, job_id)
         except drafthold.Held:
-            busy.append(job["company"])
+            busy.append(job)
             continue
         checked += 1
         if not report["ok"]:
-            failed.append(job["company"])
-    return _said_of_all(checked, failed, busy)
+            failed.append(job)
+    return _said_of_all(checked, _named(failed), _named(busy))
 
 
 class Outcome:
@@ -291,8 +291,8 @@ class Outcome:
 
     def __init__(self) -> None:
         self.checked, self.left, self.left_ready = 0, 0, 0
-        self.dropped: list[str] = []
-        self.back: list[str] = []  # Blocked drafts that pass now.
+        self.dropped: list[Any] = []
+        self.back: list[Any] = []  # Blocked drafts that pass now.
         self.still_blocked = 0
         self.updated = False
         self.added: set[str] = set()
@@ -331,11 +331,11 @@ def run_by_itself(conn, cfg: dict[str, Any], say, task_id: int) -> str:
             found.added |= set(changed)
             if blocked:
                 found.still_blocked += not report["ok"]
-                found.back += [row["company"]] if report["ok"] else []
+                found.back += [row] if report["ok"] else []
                 continue
             found.checked += 1
             if not report["ok"]:
-                found.dropped.append(row["company"])
+                found.dropped.append(row)
         else:
             if any(row["id"] in tried for row in todo):
                 continue  # Once more, for a line added meanwhile.
@@ -377,6 +377,12 @@ def _still_to_check(conn, cfg: dict[str, Any], tried: set[int]) -> list[Any]:
     return sorted(rows, key=lambda row: row["status"] != "ready")
 
 
+def _named(rows: list[Any]) -> list[str]:
+    """Each draft by its employer, and by its title too where more than one here is that employer's (#877)."""
+    at = [row["company"].strip().casefold() for row in rows]
+    return [f"{row['company']} ({row['title']})" if at.count(name) > 1 else row["company"] for row, name in zip(rows, at, strict=True)]
+
+
 def _names(names: list[str]) -> str:
     if len(names) > 3:
         return f"{len(names)} of them"
@@ -414,12 +420,12 @@ def _added_to(sources: set[str]) -> str:
 def _said_by_itself(found: Outcome) -> str:
     """What came of an update to the check, or of lines added to a source, for the ready drafts, which all passed until
     then, and for the blocked ones, which an update alone may let through."""
-    checked, back = found.checked, found.back
+    checked, back, dropped = found.checked, _named(found.back), _named(found.dropped)
     said = "The fact check was updated" if found.updated else f"You added to your {_added_to(found.added) or 'fact bank'}"
     if checked:
         said += ", so your " + ("ready draft was checked again" if checked == 1 else f"{checked} ready drafts were checked again")
-        if found.dropped:
-            said += f".{_blocked(found.dropped, 'no longer passes', 'no longer pass')}"
+        if dropped:
+            said += f".{_blocked(dropped, 'no longer passes', 'no longer pass')}"
         else:
             said += f": {'it still passes' if checked == 1 else 'both still pass' if checked == 2 else 'all still pass'}."
         if back:
