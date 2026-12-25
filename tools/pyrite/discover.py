@@ -1319,12 +1319,10 @@ def _may_have_moved(conn, job, cfg: dict[str, Any]) -> bool:
 
 def _moved_to(job, posting: sources.Posting, today: date, places: tuple[str, ...]) -> str | None:
     """The closing date a job's posting gives today where that isn't the one it's known by and hasn't gone by, "" where it
-    gives no firm one any more, or None where nothing changed. A posting read with no text says nothing."""
+    gives no firm one any more, or None where nothing changed."""
     def read(text: str) -> tuple[str | None, bool]:
         return deadline.in_posting(text, today, job["location"] or "", places, job["url"] or "")
 
-    if not posting.description.strip():
-        return None
     when, firm = read(posting.description)
     known = (job["board_closes_on"], True) if job["board_closes_on"] else read(_text(job))
     if (when, firm) == known or (when and firm and when < today.isoformat()):
@@ -1336,14 +1334,14 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
                    read_today: dict[tuple[str, str], sources.Posting] | None = None) -> list[int]:
     """Pass on each job not yet sent whose firm deadline has gone by (_overdue), unless its board has moved the date (#764).
     `read_today` has the postings a board check has just read for that, by board and id. One its board still lists that
-    isn't among them, as when it couldn't be read, or outside a board check, waits for the next check. The new date is kept
+    isn't among them, or whose text didn't come, or outside a board check, waits for the next check. The new date is kept
     apart in `board_closes_on`, since a draft is checked against the text it was written from."""
     today, cfg = today or date.today(), cfg or {}
     passed = []
     for job, info in _overdue(conn, today, cfg):
         if _may_have_moved(conn, job, cfg):
             posting = (read_today or {}).get((job["source_key"], job["source_id"]))
-            if posting is None:
+            if posting is None or not posting.description.strip():
                 continue
             moved = _moved_to(job, posting, today, deadline.your_places(cfg))
             if moved is not None:

@@ -440,6 +440,14 @@ class ItsClosingDateMoved(Boards):
             self.assertEqual(self.check(self.closing(self.later))["expired"], 0)
             self.assertEqual(self.shown(), (self.later.isoformat(), False))
 
+    def test_one_whose_text_did_not_come_waits_for_the_next_check(self):
+        listed = self.closing(self.first, board="greenhouse")
+        self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["new"], 1)
+        self.wait(5)
+        stats, asked = self.light(listed, answer=lambda *_: dataclasses.replace(listed, description=" "))
+        self.assertEqual((stats["expired"], asked, self.job()["status"], self.said("closing_moved")), (0, ["1"], "new", []))
+        self.assertEqual(self.light(listed, answer=lambda *_: listed)[0]["expired"], 1)
+
     def light(self, *listed, answer):
         """A check of a board that sends each posting's text apart, and the ids it was asked for."""
         with mock.patch.object(sources, "greenhouse_detail", side_effect=answer) as detail:
