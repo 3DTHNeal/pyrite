@@ -17,6 +17,7 @@
    its rows with the others. */
 .offer-card.solo { container: offer-card / inline-size; }
 .offer-head { display: grid; gap: 4px; align-content: start; justify-items: start; padding: 12px 0; min-width: 0; }
+.offer-head .reply-strip { justify-self: stretch; }
 .offer-title { margin: 0; font-size: 17px; line-height: 1.25; }
 .offer-name { display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .offer-name .offer-co { font-weight: 700; overflow-wrap: anywhere; }

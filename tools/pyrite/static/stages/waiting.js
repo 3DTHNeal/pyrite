@@ -247,26 +247,33 @@ function waitingReached(job, label, note, done, cls = "btn small") {
     title: "Logs a note you sent today in the job's timeline, and moves the follow-up reminder on. The job's panel also logs who it went to and what you said." });
 }
 
-// A possible reply: what it looks like, who it's from, and the start of its text, which its sender wrote, so it's text only.
-function waitingReply(ctx, job) {
+// A possible reply: what it looks like and who it's from.
+function waitingReply(job) {
   const reply = job.possible_reply;
   const looks = REPLY_LOOKS[reply.kind];
-  const shut = waitingOpen(ctx, "mail-shut");
   const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
-  const text = reply.excerpt ? h("details", { class: "waiting-mail", open: !shut.has(job.id) },
-    h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null;
-  if (text) text.addEventListener("toggle", () => (text.open ? shut.delete(job.id) : shut.add(job.id)));
   return [h("p", { class: "waiting-says" }, h("strong", {}, looks ? `${capitalized(looks)}.` : "A possible reply."),
     ` An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
-  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), text];
+  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail))];
 }
 
-// What one group asks of a job: its own words, and the buttons for the step it needs. Returns the words, the buttons,
+// The start of its text, under the buttons, so a long one never pushes them down.
+function waitingMail(ctx, job) {
+  const reply = job.possible_reply;
+  if (!reply.excerpt) return null;
+  const shut = waitingOpen(ctx, "mail-shut");
+  const text = h("details", { class: "waiting-mail", open: !shut.has(job.id) },
+    h("summary", {}, "Read its text"), h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt));
+  text.addEventListener("toggle", () => (text.open ? shut.delete(job.id) : shut.add(job.id)));
+  return text;
+}
+
+// What one group asks of a job: its own words, and the buttons for the step it needs. Returns the words, the buttons, a mail's text,
 // which status buttons they already cover, so the fold of status buttons doesn't offer them twice, and the folds they
 // open, for the row to put under them.
 function waitingStep(ctx, job, kind) {
   const result = waitingStepFor(ctx, job, kind);
-  return { says: [], buttons: [], covers: [], folds: [], ...result };
+  return { says: [], buttons: [], mail: null, covers: [], folds: [], ...result };
 }
 
 function waitingStepFor(ctx, job, kind) {
@@ -281,17 +288,17 @@ function waitingStepFor(ctx, job, kind) {
   };
   switch (kind) {
     case "reply": {
-      const dismiss = stageAct(job, "Dismiss", dismissReply(job), { cls: "btn small", done: `Dismissed the mail match for ${job.company}.`,
-        title: "It isn't a reply to this application. Takes it off this list; the timeline keeps it." });
+      const dismiss = replyDismiss(job);
+      const shown = { says: waitingReply(job), mail: waitingMail(ctx, job) };
       if (job.possible_reply.kind === "rejection") {
-        return { says: waitingReply(ctx, job), buttons: [stageAct(job, "Log the rejection", WAITING_OUTCOMES.rejected.body,
+        return { ...shown, buttons: [stageAct(job, "Log the rejection", WAITING_OUTCOMES.rejected.body,
           { cls: "btn small primary", done: WAITING_OUTCOMES.rejected.done(job) }), waitingOutcome(job, "encouraged"), waitingOutcome(job, "reply"), dismiss], covers: ["rejected", "encouraged", "reply"] };
       }
       if (job.possible_reply.kind === "response") {
-        return { says: waitingReply(ctx, job), buttons: [stageAct(job, "Log the reply", WAITING_OUTCOMES.reply.body,
+        return { ...shown, buttons: [stageAct(job, "Log the reply", WAITING_OUTCOMES.reply.body,
           { cls: "btn small primary", done: WAITING_OUTCOMES.reply.done(job) }), waitingOutcome(job, "interview"), dismiss], covers: ["reply", "interview"] };
       }
-      return { says: waitingReply(ctx, job), buttons: [waitingOutcome(job, "reply", "btn small primary"), waitingOutcome(job, "rejected"), dismiss], covers: ["reply", "rejected"] };
+      return { ...shown, buttons: [waitingOutcome(job, "reply", "btn small primary"), waitingOutcome(job, "rejected"), dismiss], covers: ["reply", "rejected"] };
     }
     case "due":
       // A next step you wrote yourself: it's yours to do, then to change.
@@ -323,7 +330,7 @@ function waitingStepFor(ctx, job, kind) {
 // One application: what it is and when it went, its bar, its next step, and Update status, which opens every status
 // button. A job that needs you also says why and has the step it needs under it.
 function waitingRow(ctx, job, scale, kind) {
-  const { says, buttons, covers, folds } = waitingStep(ctx, job, kind);
+  const { says, buttons, mail, covers, folds } = waitingStep(ctx, job, kind);
   const outcomes = Object.keys(WAITING_OUTCOMES).filter((key) => !covers.includes(key)).map((key) => waitingOutcome(job, key));
   const statusPart = h("div", { class: "row waiting-status" }, outcomes);
   const update = waitingToggle(ctx, job, "status", "Update status", statusPart);
@@ -336,6 +343,6 @@ function waitingRow(ctx, job, scale, kind) {
         waitingStrip(job, scale), h("span", { class: "waiting-age" }, waitingAge(job.days_since_applied))),
       waitingNext(job),
       h("div", { class: "waiting-tools" }, update)),
-    kind ? h("div", { class: "waiting-body" }, says, buttons.length ? h("div", { class: "row" }, buttons) : null) : null,
+    kind ? h("div", { class: "waiting-body" }, says, buttons.length ? h("div", { class: "row" }, buttons) : null, mail) : null,
     folds, statusPart);
 }

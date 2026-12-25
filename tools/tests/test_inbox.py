@@ -318,6 +318,8 @@ class ReplyMatching(InboxBase):
         job = self.applied()
         self.scan(
             mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!", body="You can track your application here."),
+            mail("Contoso <contoso@myworkday.com>", "You have successfully applied to Contoso!", body="You have joined a highly competitive "
+                 "field of applicants, so we will respond only to those whose qualifications best match our openings."),
             mail("no-reply@us.greenhouse-mail.io", "Thank you for applying to Contoso", body=""),
             mail("Contoso <contoso@otp.workday.com>", "Reset your password for your candidate account"),
             mail("sam@contoso.com", "We received your application", body="Hi Alex,\n\nThank you for applying!\n\nThe Contoso team"),
@@ -1281,6 +1283,7 @@ class GhostedByTheBoardCheck(InboxBase):
         at = app.index("function replyBlock(")
         code = """const h = (tag, props, ...kids) => tag === "button" ? [`<${kids.join("")}>`] : kids.flat(9).filter(Boolean);
 const [REPLY_LOOKS, ENCOURAGED_LABEL, ENCOURAGED_MEANS, MAIL_TEXT_NOTE] = [{}, "Encouraged", "", ""];
+const replyGuard = (button) => button;
 const replyDetailShown = (x) => x, mailText = (x) => x, tryAct = () => {}, dismissReply = () => ({});
 """ + app[at:app.index("\n}\n", at) + 3]
         both = ["Log the reply", "Log the rejection", "Dismiss"]

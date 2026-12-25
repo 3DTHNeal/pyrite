@@ -614,8 +614,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         if job["possible_reply"]:
             reply = job["possible_reply"]
             looks = REPLY_LOOKS.get(reply.get("kind", ""), "")
+            several = f"One of {reply['count']} messages." if reply["count"] > 1 else ""
             orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name, "drawer": "overview",
-                           "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
+                           "detail": joined(looks and f"{looks}.", several, reply["detail"]),
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
@@ -769,7 +770,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
-    "Possible reply": "Mail that may answer one of your applications. Open each to read it and log what it says.",
+    "Possible reply": "Mail that may answer one of your applications. Open each to log what it says, or Dismiss it.",
     "Act now": "Interviews today, and interviews and offers with a next step that's due.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
@@ -796,7 +797,7 @@ INBOX_CAUSES = {
 
 # Groups that start open with more items than the page's own limit, by kind, and how many. Send lists every draft it
 # names, since sending is the morning's main action (#534).
-INBOX_OPEN_UP_TO = {"Send": SEND_LISTED}
+INBOX_OPEN_UP_TO = {"Send": SEND_LISTED, "Possible reply": 10}
 
 
 def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
