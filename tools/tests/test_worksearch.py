@@ -449,6 +449,112 @@ class InterviewRounds(Base):
                 if item["kind"] in ("interview", "assessment")]
 
 
+class OneNameTwoSpellings(Base):
+    """'Contoso, Inc.' and 'Contoso' are one employer on the record, as in My companies (#769)."""
+    DAY = date(2026, 12, 21)
+    AFTER = date(2026, 12, 23)
+
+    def round_at(self, company, day=None, kind="phone_screen", **kw):
+        job = self.add(company=company, source_id=f"{company}-{day}-{kind}", status="interviewing",
+                       applied_at=local_noon("2026-11-02"), interview_at=local_noon("2026-11-03"), **kw)
+        made = interviews.add_round(self.conn, job, {"at": (day or self.DAY).isoformat(), "kind": kind, "with_whom": ""})
+        self.conn.execute("UPDATE rounds SET created_at = '2026-11-03T12:00:00+00:00' WHERE id = ?", (made,))
+        return made
+
+    def clear(self):
+        for table in ("work_search_off", "events", "rounds", "jobs"):
+            self.conn.execute(f"DELETE FROM {table}")
+
+    def on_record(self):
+        return [(item["id"], item["employer"]) for item in worksearch.activities(self.conn, self.AFTER) if item["kind"] == "interview"]
+
+    def off_before(self, number):
+        """A round's interview taken off while each spelling was an interview of its own."""
+        self.conn.execute("INSERT INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                          (f"round-{number}", self.DAY.isoformat(), store.now()))
+
+    def test_two_rounds_on_one_day_are_one_interview_with_both_names(self):
+        first = self.round_at("Contoso, Inc.")
+        self.round_at("Contoso", kind="technical")
+        self.round_at("CONTOSO", kind="panel")  # Only its case differs, so it isn't named again.
+        self.assertEqual(self.on_record(), [(f"round-{first}", "Contoso, Inc.; Contoso")])
+        self.assertIn("Contoso, Inc.; Contoso", worksearch.csv_text(self.conn, config(), self.AFTER))
+
+    def test_names_that_share_a_word_stay_apart(self):
+        one, other = self.round_at("Quillmesh Robotics"), self.round_at("Quillmesh Health")
+        self.assertEqual(self.on_record(), [(f"round-{one}", "Quillmesh Robotics"), (f"round-{other}", "Quillmesh Health")])
+
+    def test_one_logged_by_hand_under_the_other_spelling_is_the_same_interview(self):
+        self.round_at("Contoso, Inc.")
+        self.round_at("Contoso", kind="technical")
+        body = {"day": self.DAY.isoformat(), "kind": "interview", "employer": "Contoso"}
+        self.assertIn("already counts an interview at Contoso, Inc.; Contoso", worksearch.add(self.conn, body, today=self.AFTER)["note"])
+        self.assertEqual([name for _, name in self.on_record()], ["Contoso"])
+        with self.assertRaisesRegex(ValueError, "already logged an interview at Contoso on"):
+            worksearch.add(self.conn, {**body, "employer": "Contoso Inc"}, today=self.AFTER)
+
+    def test_an_application_logged_under_the_other_spelling_is_pointed_out(self):
+        self.add(company="Contoso, Inc.", source_id="sent", status="applied", applied_at=local_noon("2026-12-21"))
+        body = {"day": "2026-12-21", "kind": "application", "employer": "Contoso"}
+        self.assertIn("already counts an application to Contoso, Inc.", worksearch.add(self.conn, body, today=self.AFTER)["note"])
+
+    def test_a_job_with_no_round_is_dated_by_one_logged_under_the_other_spelling(self):
+        self.add(company="Contoso, Inc.", source_id="undated", status="interviewing", applied_at=local_noon("2026-12-14"),
+                 interview_at=local_noon("2026-12-20"))
+        self.assertEqual(len(worksearch.undated(self.conn)), 1)
+        worksearch.add(self.conn, {"day": "2026-12-21", "kind": "interview", "employer": "Contoso"}, today=self.AFTER)
+        self.assertEqual(worksearch.undated(self.conn), [])
+
+    def test_taken_off_it_stays_off_whichever_spelling_goes_or_comes(self):
+        for gone in ("Contoso, Inc.", "Contoso"):
+            with self.subTest(deleted=gone):
+                self.clear()
+                numbers = {name: self.round_at(name) for name in ("Contoso, Inc.", "Contoso")}
+                name = self.on_record()[0][0]
+                worksearch.remove(self.conn, name)
+                self.assertEqual(self.on_record(), [])
+                job = self.conn.execute("SELECT job_id FROM rounds WHERE id = ?", (numbers[gone],)).fetchone()[0]
+                interviews.delete_round(self.conn, job, numbers[gone])
+                self.assertEqual(self.on_record(), [])
+                interviews.undo_round(self.conn, job, numbers[gone])
+                self.assertEqual(self.on_record(), [])
+                # One added since, under a third spelling, is the same day's interview.
+                late = self.round_at("Contoso LLC", kind="onsite")
+                self.conn.execute("UPDATE rounds SET created_at = ? WHERE id = ?", (store.now(), late))
+                self.assertEqual(self.on_record(), [])
+                worksearch.remove(self.conn, name, undo=True)
+                self.assertEqual(len(self.on_record()), 1)
+
+    def test_one_spelling_taken_off_as_a_copy_stays_off_and_leaves_the_other(self):
+        # Taking the second off by hand was the way to count one interview once. It doesn't come back, nor take the first
+        # with it, not even when its round is deleted.
+        for copy in (0, 1):
+            with self.subTest(copy=copy):
+                self.clear()
+                names = ("Contoso, Inc.", "Contoso")
+                numbers = [self.round_at(name) for name in names]
+                self.off_before(numbers[copy])
+                left = [(f"round-{numbers[1 - copy]}", names[1 - copy])]
+                self.assertEqual(self.on_record(), left)
+                job = self.conn.execute("SELECT job_id FROM rounds WHERE id = ?", (numbers[copy],)).fetchone()[0]
+                interviews.delete_round(self.conn, job, numbers[copy])
+                self.assertEqual(self.on_record(), left)
+
+    def test_a_day_that_may_be_certified_stays_as_it_was_counted(self):
+        last, first = date(2026, 12, 19), date(2026, 12, 20)
+        for day, count in ((last, 2), (first, 1)):
+            with self.subTest(day=day.isoformat()):
+                self.clear()
+                numbers = [self.round_at(name, day) for name in ("Contoso, Inc.", "Contoso")]
+                self.assertEqual(len(self.on_record()), count)
+                self.assertEqual(len(interviews.day_rounds(self.conn, numbers[0], day.isoformat())), 3 - count)
+        # Two that differ only in case were one then, and still are.
+        self.clear()
+        self.round_at("Contoso", last)
+        self.round_at(" contoso", last, kind="panel")
+        self.assertEqual(len(self.on_record()), 1)
+
+
 class Weeks(Base):
     def log(self, day: str, kind: str = "networking", employer: str = "Meetup"):
         return worksearch.add(self.conn, {"day": day, "kind": kind, "employer": employer}, today=THURSDAY)["id"]

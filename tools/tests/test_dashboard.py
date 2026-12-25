@@ -275,6 +275,16 @@ class Dashboard(Base):
         # Another title at the same employer isn't asked about.
         self.assertTrue(server.add_manual_job(self.conn, CFG, "Initech Controls", "Firmware Engineer", "https://jobs.aggregator.example/view/1"))
 
+    def test_another_spelling_of_the_company_asks_first_and_joins_nothing(self):
+        tracked = self.add(company="Contoso, Inc.", title="Firmware Lead", url="https://careers.contoso.example/jobs/7")
+        for company in ("Contoso", "CONTOSO INC", "Contoso LLC"):
+            with self.subTest(company), self.assertRaises(server.SameRole) as asked:
+                server.add_manual_job(self.conn, CFG, company, "Firmware Lead", "https://jobs.aggregator.example/view/7")
+            self.assertEqual(asked.exception.job["id"], tracked)
+        added = server.add_manual_job(self.conn, CFG, "Contoso", "Firmware Lead", "https://jobs.aggregator.example/view/7", anyway=True)
+        self.assertNotEqual(added, tracked)
+        self.assertTrue(server.add_manual_job(self.conn, CFG, "Contoso Health", "Firmware Lead", "https://jobs.aggregator.example/view/8"))
+
     def test_without_a_link_another_place_or_text_is_another_opening(self):
         first = server.add_manual_job(self.conn, CFG, "Initech", "Firmware Lead", "", "Madison, WI", "Builds sensors.")
         self.assertEqual(server.add_manual_job(self.conn, CFG, "Initech", "Firmware Lead", "", "Madison, WI", "Builds sensors."), first)

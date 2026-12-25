@@ -6,7 +6,9 @@ import re
 import stat
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,24 @@ def version(value: Any) -> str:
 def plural(count: int, one: str, many: str = "") -> str:
     """'1 source', '2 sources', or with `many`, '2 companies'."""
     return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+LEGAL_SUFFIXES = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "co", "company"}
+
+
+@lru_cache(maxsize=20000)
+def company_key(name: str | None) -> str:
+    """An employer's name without its legal suffix, case, accents or punctuation, so "Acme, Inc." and "ACME" are one
+    employer, and so are "Nestlé" and "Nestle". Letters of every script count, or "北京科技 Group" and "上海集团 Group"
+    would both be "group". Empty only for a name with no letters or digits.
+
+    What you say about a company is stored under this (companies.py), so changing it needs a migration."""
+    # The accents of European scripts come off. Other scripts' marks, such as the one that makes カ into ガ, are letters'
+    # own, so they're put back together and kept.
+    bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", (name or "").casefold()))
+    letters = (c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in unicodedata.normalize("NFKC", bare))
+    words = "".join(letters).split()
+    return " ".join([word for word in words if word not in LEGAL_SUFFIXES] or words)
 
 
 # What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.

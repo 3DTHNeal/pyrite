@@ -103,6 +103,15 @@ class Rounds(Interviewing):
         self.assertIn("They asked about CAN bus.", text)
         self.assertEqual(interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, self.add(source_id="4", company="Initech"))), "")
 
+    def test_the_prep_brief_gets_notes_kept_under_another_spelling_of_the_employer(self):
+        rid = self.round()
+        interviews.update_round(self.conn, self.job, rid, {"notes": "They asked about CAN bus."})
+        for company, given in (("ACME, Inc.", True), ("Acmé LLC", True), ("Acme Health", False)):
+            with self.subTest(company):
+                later = self.add(source_id=company, company=company, applied_at=store.now(), status="responded")
+                text = interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, later))
+                self.assertEqual("They asked about CAN bus." in text, given)
+
 
 class TakenOffAndPutBack(Interviewing):
     """Remove on a round sits beside Edit notes, so it can be undone, with everything that went with it (#677)."""

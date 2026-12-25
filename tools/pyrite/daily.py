@@ -144,25 +144,27 @@ def _verdicts(message: str) -> list[tuple[str, str, dict[str, Any]]]:
     return found
 
 
-def markings(marks: dict[str, Any] | None) -> str:
+def markings(marks: dict[str, Any] | None, cfg: dict[str, Any] | None = None) -> str:
     """Pyrite's own read of a listing: whether it may be a ghost, any scam signs in its text, its deadline, what its pay
-    says and whether it's rare nearby, then how old the skills it asks for are. The code words these from the listing's
-    dates, reposts, fixed patterns and its own tables, so they go outside the posting's fence."""
+    says, whether it's rare nearby and where it is by Where you'll work in `cfg`, then how old the skills it asks for are.
+    The code words these from the listing's dates, reposts, fixed patterns, your settings and its own tables, so they go
+    outside the posting's fence."""
     if not marks:
         return ""
     ghost = f"yes, {marks.get('ghost_reason') or 'from its dates and reposts'}" if marks.get("ghost_risk") else "no"
     scam = ", ".join(str(sign) for sign in marks.get("scam_signs") or ()) or "none"
-    more = "".join(f"{line}\n" for line in signals.markings(marks))
+    more = "".join(f"{line}\n" for line in signals.markings(marks, cfg))
     return ("\n\n## Pyrite's markings\n\nFrom Pyrite's own checks of this listing's dates, reposts and wording, not from the job board:\n\n"
             f"- Possible ghost: {ghost}\n- Scam signs: {scam}\n{more}" + skillage.prompt_section(marks))
 
 
-def triage_prompt(job, marks: dict[str, Any] | None = None, history: str = "") -> str:
-    """`history` is what came back from earlier applications, as outcomes.prompt_section words it."""
+def triage_prompt(job, marks: dict[str, Any] | None = None, history: str = "", cfg: dict[str, Any] | None = None) -> str:
+    """`history` is what came back from earlier applications, as outcomes.prompt_section words it. `cfg` is search.toml, so
+    the markings say where the job is by your settings as they are now."""
     board = {key: job[key] for key in BOARD_FIELDS}
     # Triage runs with no tools, so a posting can't steer it into reading anything: the two files it judges by come with it.
     return (TRIAGE_INSTRUCTIONS.read_text(encoding="utf-8") + claude_code.profile_section(ROOT, claude_code.PROFILE_FILES[:2])
-            + history + markings(marks) + claude_code.job_line(job) + "\n"
+            + history + markings({**marks, "description": job["description"]} if marks else None, cfg) + claude_code.job_line(job) + "\n"
             + claude_code.posting_block(board, job["description"]) + "\n")
 
 
@@ -211,7 +213,7 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
     job = get_job(conn, job_id)
     if job["status"] != "new" or not job["description"].strip():
         return None  # Moved on meanwhile, or nothing to read. An empty posting is left for you.
-    reply = _ask(conn, job_id, "triage", claude_code.command(claude, [], cfg), triage_prompt(job, marks, history), deadline)
+    reply = _ask(conn, job_id, "triage", claude_code.command(claude, [], cfg), triage_prompt(job, marks, history, cfg), deadline)
     verdict = parse_verdict(reply)
     if not verdict:
         claude_code.mark_failed(conn, reply)
@@ -762,7 +764,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     # Picked from every draft that can go, by the order To do lists them in, so a strong draft from yesterday still
     # leads a stretch written today, and the report and the list name the same one.
     can_go = ready_to_send(conn, cfg)
-    first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
+    first = (f"{can_go[0]['company']} ({can_go[0]['title']})", stretch.Reasons(cfg).of(get_job(conn, can_go[0]["id"])), can_go[0]["id"] not in written,
              worth_a_look(can_go[0])) if can_go else None
     # Some of the work, but not all of it: what Claude's failures cost opens the report, marked (#622).
     failing_all = bool(halted or (errors and not worked))

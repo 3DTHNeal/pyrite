@@ -51,7 +51,7 @@ The Sources tab says the same for each board, in plain text rather than grey whe
 
 Jobs most worth your time come first. A setting opens at its own panel, so `pause` goes to **Pause** on Settings › Daily run. With nothing typed, it lists the views and actions. A run that can't start now, such as in the demo, isn't offered.
 
-The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md) says what each means. Rest the mouse on a job's fit, or move to its card with the keyboard, and one line says what that fit is, with Claude's reason. The word **assay** in a draft's verdict says its own, and opens that page. The code and these docs sometimes use the prospector's name each started with:
+The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md) says what each means. Rest the mouse on a job's fit, or move to its card with the keyboard, and one line says what that fit is, with Claude's reason. A reason that claims something your facts list as unsupported, gives a number found nowhere, or names something under "Do not use" isn't shown: **Claude's reason was held back** stands in its place, and the fit stays. The word **assay** in a draft's verdict says its own, and opens that page. The code and these docs sometimes use the prospector's name each started with:
 
 | On the dashboard | Also called | What it is |
 |---|---|---|
