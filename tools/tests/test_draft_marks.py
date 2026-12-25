@@ -70,6 +70,7 @@ class Browser(Base):
                         dialogs.append(dialog.message)
                         dialog.dismiss()
                     page.on("dialog", answer)
+                    page.add_init_script(support.COUNT_ASKS)
                     page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
                     page.wait_for_selector("#orders li")
                     return look(page, dialogs)

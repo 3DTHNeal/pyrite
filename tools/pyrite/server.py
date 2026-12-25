@@ -2338,13 +2338,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/run":
                 kind = str(body.get("kind") or "")
                 if kind == tasks.CHECK:
-                    recheck.start(conn, body.get("ids"))
-                    return self._json({"ok": True}, 202)
+                    return self._json({"ok": True, "id": recheck.start(conn, body.get("ids"))}, 202)
                 lean = body.get("lean")
                 if kind == tasks.GENERIC and lean is not None and not isinstance(lean, str):
                     raise ValueError("Say which lean to take by its key, or none for a balanced resume.")
-                tasks.start(conn, kind, lean if kind == tasks.GENERIC else None)
-                return self._json({"ok": True}, 202)
+                return self._json({"ok": True, "id": tasks.start(conn, kind, lean if kind == tasks.GENERIC else None)}, 202)
             if path == "/api/ai-usage/gather":
                 # Count the evidence again. Only code reads it, from what [ai_usage] names.
                 from . import aiusage

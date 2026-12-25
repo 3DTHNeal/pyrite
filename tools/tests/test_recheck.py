@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import support
 from support import CFG, LETTER_ROLE, RESUME, WORKSPACE, Base
 
 from pyrite import checks, claude_code, drafthold, notices, pipeline, recheck, server, store, tasks
@@ -645,6 +646,64 @@ class Page(Ready, Browser):
             page.wait_for_selector("#toast:visible")
             return page.inner_text("#toast"), page.locator("#stage-page button:has-text('Check')").count()
         self.assertEqual(self.page(look), ("2 drafts were checked again: both pass.", 0))
+
+    def test_a_check_over_before_the_page_looks_again_still_says_how_it_went(self):
+        # The page said only the end of a run it had seen going, and a check of two drafts can be over before that.
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#pipeline/ready'")
+            held = support.Held(page, "**/api/state")
+            with page.expect_response("**/api/run"):
+                page.click("#stage-page button:text-is('Check all 2 again')")
+            held.out()
+            self.worked()
+            held.go()
+            page.wait_for_selector("#toast:visible", timeout=5000)
+            said = page.inner_text("#toast")
+            page.evaluate("() => { document.getElementById('toast').hidden = true; }")
+            self.draw(page)
+            return said, page.is_visible("#toast")  # Said once.
+        self.assertEqual(self.page(look), ("2 drafts were checked again: both pass.", False))
+
+    def test_another_tabs_check_isnt_taken_for_yours(self):
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#pipeline/ready'")
+            support.settled(page)
+            state = support.Held(page, "**/api/state")
+            page.evaluate("() => { window.told = []; const was = toastInTurn; toastInTurn = (said, ...more) => { window.told.push(said); was(said, ...more); }; }")
+            # A look that was out before the press, with a check in it that another tab ran to its end.
+            other = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 1, 'Theirs.')",
+                                      (tasks.CHECK, store.now(), store.now(), store.now())).lastrowid
+            self.conn.commit()
+            run = support.Held(page, "**/api/run")
+            page.evaluate("() => { refresh(); }")
+            state.out()
+            page.click("#stage-page button:text-is('Check all 2 again')")
+            run.out()
+            state.go()
+            page.wait_for_function("(id) => state.tasks.check && state.tasks.check.id === id", arg=other)
+            state.open, state.waiting = False, []
+            run.go()
+            state.out()
+            self.worked()
+            state.go()
+            support.settled(page)
+            return page.evaluate("() => window.told")
+        self.assertEqual(self.page(look), ["2 drafts were checked again: both pass."])
+
+    def test_a_check_started_from_the_kept_copy_says_how_it_went(self):
+        # Drawn from what the page kept, before its first answer, there was no look to compare with.
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#pipeline/ready'")
+            support.settled(page)
+            state = support.Held(page, "**/api/state")
+            page.reload()
+            with page.expect_response("**/api/run"):
+                page.click("#stage-page button:text-is('Check all 2 again')")
+            self.worked()
+            state.go()
+            page.wait_for_selector("#toast:visible", timeout=5000)
+            return page.inner_text("#toast")
+        self.assertEqual(self.page(look), "2 drafts were checked again: both pass.")
 
     def test_a_check_that_cant_start_says_why(self):
         self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at) VALUES (?, ?, ?)", (tasks.TAILOR, store.now(), store.now()))

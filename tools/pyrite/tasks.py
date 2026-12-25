@@ -571,9 +571,10 @@ def recheck_aside(conn) -> Iterator[None]:
                 conn.commit()
 
 
-def start(conn, kind: str, args: str | None = None) -> None:
-    """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. `args` is a
-    generic resume's lean, checked against your record before anything starts, or which drafts to check (recheck.py)."""
+def start(conn, kind: str, args: str | None = None) -> int:
+    """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. Answers the run's
+    id, by which the page knows its end from another run's. `args` is a generic resume's lean, checked against your record
+    before anything starts, or which drafts to check (recheck.py)."""
     if kind == GENERIC:
         from . import generic
 
@@ -598,6 +599,7 @@ def start(conn, kind: str, args: str | None = None) -> None:
     except OSError as err:
         _finish(conn, task_id, False, f"Couldn't start: {err}")
         raise ValueError(f"Couldn't start the {LABELS[kind]}: {err}") from err
+    return task_id
 
 
 @contextmanager

@@ -144,6 +144,22 @@ class ReadItThenSendIt(Documents):
         self.assertIn("refresh-going", cls)
         self.assertEqual((said, seen), ("Claude is rewriting this resume", True))
 
+    def test_the_note_that_its_going_takes_the_keyboard_as_soon_as_its_shown(self):
+        # It waited for the page's own list, which can take a while, with the keyboard nowhere until then.
+        self.assertTrue(self.draft(RESUME)["ok"])
+
+        def started(conn, job_id, *_args, **_kw):
+            refresh.begin(conn, job_id)
+
+        def look(page, _dialogs):
+            page.click("#drawer summary:has-text('Rewrite or prepare')")
+            support.Held(page, "**/api/state")  # Never answered.
+            page.click("#drawer button:text-is('Refresh resume')")
+            page.wait_for_function("() => document.activeElement.classList.contains('refresh-going')", timeout=5000)
+            return True
+        with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(refresh, "start", side_effect=started):
+            self.assertTrue(self.panel(look))
+
 
 # What has focus, and whether it and the header's main button are in view.
 AT = """() => { const el = document.activeElement, seen = (one) => { const box = one.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; };
