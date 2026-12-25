@@ -88,6 +88,9 @@ class ShortRows(support.Base):
         for part in was:
             if part != "jobs":
                 with self.subTest(part):
+                    if part == "health":  # When each was checked, a second apart on a slow computer.
+                        for state in (new, was):
+                            self.assertTrue(state[part].pop("checked_at"))
                     self.assertEqual(new[part], was[part])
 
     def test_one_with_mail_that_may_be_its_reply_is_whole_and_on_the_list(self):
