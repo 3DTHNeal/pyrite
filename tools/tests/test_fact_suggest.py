@@ -227,6 +227,42 @@ DONE += tuple((said, RAN) for said in (
     "As planned, I ran a Kubernetes cluster",
 ))
 
+# Words that put you near whoever did it, and a line that gives it to you.
+LAB = "Ran a test lab"
+BESIDE = (
+    ("I sat next to a firmware team of 12", "Led a firmware team of 12"),
+    ("I sat right next to a firmware team of 12", "Worked with a firmware team of 12"),
+    ("My desk was beside a firmware team of 12", "Led a firmware team of 12"),
+    ("I worked across the hall from a firmware team of 12", "Led a firmware team of 12"),
+    ("I led demos next to a firmware team of 12", "Led a firmware team of 12"),
+    ("I sat next to the firmware team and led its demos", "Led the firmware team"),
+    ("I sat next to a team that ran a test lab", LAB),
+    ("I sat next to a team that designed and ran a test lab", LAB),
+    ("I sat beside the people who ran a test lab", LAB),
+    ("I worked alongside a team that ran a test lab", LAB),
+    ("I was next door to a group that ran a test lab", LAB),
+    ("I sat near the engineers who ran a test lab", LAB),
+    ("I shared an office with the engineers who ran a test lab", LAB),
+    ("I sat next to Dana, who ran a test lab", LAB),
+)
+# And a line they do bear out, with such words near it.
+BESIDE_AND_DID = (
+    ("I ran a test lab next to the plant", LAB),
+    ("I ran a test lab next to the firmware team", LAB),
+    ("I sat next to the firmware team and ran a test lab", LAB),
+    ("I sat next to the firmware team, and I ran a test lab", LAB),
+    ("I sat next to the firmware team, so I ran a test lab with them", LAB),
+    ("I sat next to a firmware team of 12", "Sat next to a firmware team of 12"),
+    ("I worked alongside a firmware team of 12", "Worked alongside a firmware team of 12"),
+    ("I worked alongside a firmware team of 12", "Worked with a firmware team of 12"),
+    ("I ran a test lab alongside the firmware team", "Ran a test lab with the firmware team"),
+    ("I sat next to my firmware team of 12, which I led", "Led a firmware team of 12"),
+    ("I sat next to a firmware team of 12, which I led", "Led a firmware team of 12"),
+    ("I led a firmware team of 12 and sat next to them", "Led a firmware team of 12"),
+    ("We shipped 3 releases with next to no downtime for the team", "Shipped 3 releases with next to no downtime"),
+    ("I worked next to the milling line and fixed a spindle fault", "Fixed a spindle fault"),
+)
+
 
 class Vet(Base):
     """What a run hands back is shown only if it's the agreed JSON, and each line only if it quotes the source."""
@@ -324,6 +360,10 @@ class Vet(Base):
             ("Dana led the billing migration and I tested it", "Led the billing migration"),
         ), "someone else")
 
+    def test_a_line_about_people_you_were_only_next_to_is_shown_with_a_warning(self):
+        self.warnings(BESIDE, "someone else")
+        self.warnings(BESIDE_AND_DID, "")
+
     def test_two_numbers_the_wrong_way_round_are_shown_with_a_warning(self):
         self.warnings((
             ("We cut review time from 9 days to 4 days", "Cut review time from 4 days to 9 days"),
@@ -393,6 +433,12 @@ class Vet(Base):
             self.vet(answer([{"text": f"Built the test rig{' again' * n}", "quote": "build and test rig I want"} for n in range(factsuggest.MAX_SUGGESTIONS)]),
                      source="I want to design, build and test rig " * times)
         support.assert_linear(self, hoped, 400)
+
+        # And one that names the people you sat next to over and over.
+        def near(times):
+            self.vet(answer([{"text": f"Led a firmware team{' again' * n}", "quote": "next to a firmware team"} for n in range(factsuggest.MAX_SUGGESTIONS)]),
+                     source="I sat next to a firmware team " * times)
+        support.assert_linear(self, near, 400)
 
     def test_a_section_that_would_approve_nothing_is_left_for_the_person_to_choose(self):
         found = self.vet(answer([{"text": "Mentored 3 interns", "section": "Do not use", "quote": "Mentored 3 interns."}]))

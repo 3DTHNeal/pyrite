@@ -23,7 +23,7 @@ function gapAnswer(ctx, group, size, more) {
   const before = group.answer || {};
   const line = group.fact || "";
   return { answer: size, how: line ? "line" : size === "yes" ? "new" : "none", fact: line, text: "", section: titles[0] || GAP_NEW_SECTION, newSection: "",
-    lack: before.answer === "no" ? (before.lines || [])[0] || group.label : group.unsupported || group.label, note: before.answer === size ? before.reason || "" : "", ...more };
+    lack: before.answer === "no" ? (before.lines || [])[0] || group.name : group.unsupported || group.name, note: before.answer === size ? before.reason || "" : "", ...more };
 }
 
 const gapFactSections = (ctx) => ctx.data.sections.filter((s) => s.kind === "facts").map((s) => s.title);

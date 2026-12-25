@@ -139,6 +139,24 @@ class ByHand(Page):
         self.assertEqual({row["id"]: row["reason"] for row in gaps.answers()}, {"rust": "A preference", "team-size": "Not a skill"})
         self.assertEqual(recorded, [["rust"], ["team-size"]])
 
+    def test_a_complete_gap_that_shares_its_name_is_offered_by_its_plain_name(self):
+        for folder, rest in (("a", "Data center power infrastructure, which the posting asks for more than once."), ("b", "Consumer wearables.")):
+            path = self.root / "applications" / f"2026-12-{folder}"
+            path.mkdir()
+            (path / "notes.md").write_text(f"# Hooli: Lead\n\n## Gaps to prepare for\n\n1. **Domain.** {rest}\n", encoding="utf-8")
+
+        def act(page, dialogs):
+            page.click(".gap-once")
+            row = page.locator(".gap-row[aria-label^='Domain (']").first
+            row.locator("select").select_option("no")
+            offered = page.locator("[aria-label^=\"What you haven't done: Domain\"]").input_value()
+            page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+            self.save_it(page)
+            return offered
+
+        self.assertEqual(self.look(act), "Domain")
+        self.assertIn("\n- Domain\n", self.facts())
+
     def test_many_at_once(self):
         def act(page, dialogs):
             page.click(".gap-once")
