@@ -140,7 +140,7 @@ class Changing(Sized):
         result = self.draft(answer)
         self.assertNotIn("Rust in production", result["changes"]["facts"])
         self.assertTrue(result["code"])
-        with mock.patch.object(confirm.notify, "send", return_value=True), self.assertRaises(confirm.CodeNeeded):
+        with mock.patch.object(confirm.notify, "send_code", return_value=True), self.assertRaises(confirm.CodeNeeded):
             self.save(answer)
         confirm._clear()
         self.assertEqual(self.group()["size"], "no", "nothing changes without the code")

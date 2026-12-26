@@ -280,24 +280,27 @@ def sentence(summary: list[str]) -> str:
 def message(code: str, summary: list[str], private: bool = True) -> tuple[str, str]:
     """The notification's title and text. The title carries the code, since it's the line every system shows in full,
     and the text says where it goes. On Windows the notification is labelled Windows PowerShell, the app that shows it,
-    so both name Pyrite. Where the text isn't `private`, since it goes through a command line any account on this
-    computer can list, it says only that a code is waiting: neither the code nor what it's for."""
+    so both name Pyrite, and it cuts off a text over four rows, so what matters most comes first. Where the text isn't
+    `private`, since it goes through a command line any account on this computer can list, it says only that a code is
+    waiting: neither the code nor what it's for."""
     if not private:
         return ("Pyrite is waiting for a code",
                 f"Run `{store.command_line('code')}` in a terminal on this computer to see it and what it's for, then "
                 f"type it into the Pyrite dashboard. It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
                 "Didn't ask for it? Close this, and nothing changes.")
     title = f"Pyrite code: {code[:3]} {code[3:]}"
-    body = (f"Type it into the Pyrite dashboard, where it's asking for a code, to {_purpose(summary)}. "
-            f"It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
-            "Didn't ask for it? Close this, and nothing changes.")
+    body = (f"Didn't ask? Close this, and nothing changes. To {_purpose(summary)}, type it into the Pyrite dashboard within "
+            f"{LIFETIME_SECONDS // 60} minutes.")
     return title, body
 
 
 def _clear() -> None:
+    """Forget the waiting code, and take its notification, which no longer says anything true, off the screen."""
     global _pending
-    _pending = None
+    was, _pending = _pending, None  # First, so nothing below can leave a spent code working.
     _code_file().unlink(missing_ok=True)
+    if was:
+        notify.remove_code(was["id"])
 
 
 def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
@@ -315,7 +318,8 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     store.write_private(path, json.dumps({"code": code, "summary": summary, "expires": _pending["expires"]}))
     shows_code = notify.private()
-    sent = notify.send(*message(code, summary, shows_code))
+    sent = notify.send_code(*message(code, summary, shows_code), _pending["id"])
+    notify.remove_code(_pending["id"], after=LIFETIME_SECONDS)
     return {"needs_code": True, "request_id": _pending["id"], "changes": summary, "sent": sent,
             "shows_code": shows_code, "code_command": store.command_line("code"), "expires_in": LIFETIME_SECONDS}
 

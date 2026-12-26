@@ -69,6 +69,7 @@ from . import (
     market,
     myroles,
     nearby,
+    notify,
     offers,
     options,
     outcomes,
@@ -3572,6 +3573,7 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
           "this window is open, and Ctrl+C stops it.", flush=True)
     stop = threading.Event()
     if not IS_EXAMPLE:
+        notify.remove_old_codes()
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()
         threading.Thread(target=_health_watch, args=(stop,), name="pyrite-health", daemon=True).start()
     if open_browser:

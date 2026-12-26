@@ -56,6 +56,8 @@ SCHEDULE_SECONDS = 300
 DISK_WARN = 1024 * 2**20
 DISK_FAIL = 256 * 2**20
 UNCHECKED = "unchecked"
+# A run going now. It hasn't yet put right a failure someone was told of, so that waits until it ends.
+GOING = "going"
 # For an alert: what's wrong, in a few words a lock screen can show.
 SAID = {"pan": {"overdue": "the board check is overdue", "failed": "the board check failed", "died": "the board check failed"},
         "run": {"overdue": "the daily run is overdue", "failed": "the daily run failed", "died": "the daily run failed"},
@@ -220,7 +222,7 @@ def _going(conn, check_id: str, label: str, run: dict[str, Any], now: datetime) 
         found = _found(check_id, label, WARN, f"Going now, since {since}. Another was to start {_when(_at(refused), now)} and "
                                               "didn't, since this one was going.", "refused")
     else:
-        found = _found(check_id, label, OK, f"Going now, since {since}.")
+        found = _found(check_id, label, OK, f"Going now, since {since}.", GOING)
     return {**found, "silent": silent[0]} if silent else found
 
 
@@ -494,7 +496,7 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             elif row["state"] != check["state"] or row["detail"] != check["detail"]:
                 conn.execute("UPDATE health_incidents SET state = ?, detail = ? WHERE id = ?",
                              (check["state"], check["detail"], row["id"]))
-        elif row is not None and check["cause"] != UNCHECKED:
+        elif row is not None and check["cause"] != UNCHECKED and not (check["cause"] == GOING and row["notified_at"]):
             conn.execute("UPDATE health_incidents SET resolved_at = ? WHERE id = ?", (ts, row["id"]))
             if row["notified_at"] and check["state"] == OK and check["cause"] != "set":  # Moved, it hasn't run again yet.
                 recovered.append(check)
@@ -536,7 +538,8 @@ def cant_open(run: str) -> None:
         cfg = {}
     try:
         if alerts_on(cfg):
-            notify.send("Pyrite needs a look", f"The {run} couldn't use Pyrite's database. {OPEN}")
+            said = f"The {run} couldn't use Pyrite's database."
+            notify.send("Pyrite needs a look", f"{said} {OPEN}", said)
     except Exception:
         pass
 
@@ -559,11 +562,12 @@ def alert(conn, cfg: dict[str, Any], changes: dict[str, list[dict[str, Any]]], t
     fresh = [c for c in changes["failed"] if c not in told]
     if fresh:
         text = _join([_said(c) for c in fresh])
-        if notify.send("Pyrite needs a look", f"{text[0].upper()}{text[1:]}. {OPEN}"):
+        text = f"{text[0].upper()}{text[1:]}."
+        if notify.send("Pyrite needs a look", f"{text} {OPEN}", text, about=[c["id"] for c in fresh]):
             _mark(conn, fresh, ts)
     if changes["recovered"]:
-        names = _join([c["label"] for c in changes["recovered"]])
-        notify.send("Pyrite is working again", f"{names}: back to normal.")
+        text = f"{_join([c['label'] for c in changes['recovered']])}: back to normal."
+        notify.send("Pyrite is working again", text, text, about=[c["id"] for c in changes["recovered"]])
 
 
 def watch(conn, cfg: dict[str, Any], now: datetime | None = None, root: Path | None = None) -> None:

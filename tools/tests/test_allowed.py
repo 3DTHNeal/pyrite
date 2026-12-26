@@ -388,7 +388,7 @@ class Shown(Panel):
             page.wait_for_function("() => [...document.querySelectorAll('#drawer .code-prompt .error')].some((el) => el.textContent)")
             self.assertTrue(page.locator("#drawer .reason-form > .row .primary").is_disabled())
             self.assertEqual(box.count(), 1)
-        with mock.patch("pyrite.workspace.setting_up", return_value=False), mock.patch.object(notify, "send", return_value=True):
+        with mock.patch("pyrite.workspace.setting_up", return_value=False), mock.patch.object(notify, "send_code", return_value=True):
             confirm._pending = None
             confirm._asked.clear()
             self.panel(look)

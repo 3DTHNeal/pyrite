@@ -246,7 +246,7 @@ class Answering(Workspace):
         # Taking a line off Unsupported is loosening wherever the save comes from.
         facts = "".join(line for line in self.facts().splitlines(keepends=True) if "Safety certification" not in line)
         self.assertNotEqual(facts, self.facts())
-        with mock.patch.object(confirm.notify, "send", return_value=True), self.assertRaises(confirm.CodeNeeded):
+        with mock.patch.object(confirm.notify, "send_code", return_value=True), self.assertRaises(confirm.CodeNeeded):
             server._save_profile({"changes": {"facts": facts}, "based_on": profile.versions(), "step": "gaps", "answers": []})
         confirm._clear()
 

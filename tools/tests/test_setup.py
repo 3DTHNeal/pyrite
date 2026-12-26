@@ -317,6 +317,17 @@ class InitSaysTheUpdateCheck(unittest.TestCase):
         self.assertIn("never asks GitHub", said)
 
 
+class SlowToSay(unittest.TestCase):
+    def test_a_busy_windows_computer_has_time_to_say_what_a_process_is(self):
+        def run(_command, timeout, **_):
+            if timeout < 40:
+                raise subprocess.TimeoutExpired("powershell", timeout)
+            return subprocess.CompletedProcess([], 0, "python.exe tools/pyrite.py serve --port 8765", "")
+
+        with mock.patch.object(launch.sys, "platform", "win32"), mock.patch.object(launch.subprocess, "run", run):
+            self.assertTrue(launch.is_dashboard(4321))
+
+
 class TwoWorkspaces(unittest.TestCase):
     """#823's own steps, each with a process of its own, in a copy of the code that nothing names a workspace for."""
 
@@ -329,7 +340,7 @@ class TwoWorkspaces(unittest.TestCase):
         for part in ("tools", "example"):
             shutil.copytree(support.CODE_ROOT / part, self.code / part, ignore=skip)
         self.env = {name: value for name, value in os.environ.items() if not name.startswith("PYRITE")}
-        self.env |= {"HOME": str(self.base), "USERPROFILE": str(self.base)}
+        self.env |= {"HOME": str(self.base), "USERPROFILE": str(self.base), notify.QUIET: "1"}
         # A dashboard of its own looks some things up, and nothing here may leave this computer.
         self.env |= {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}
         patcher = mock.patch.object(dashkey, "PATH", self.base / ".config" / "pyrite" / "dashboard-key")
@@ -399,7 +410,7 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             mock.patch.object(store, "ROOT", self.root),
             mock.patch.object(store, "IS_EXAMPLE", False),
             mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
-            mock.patch.object(notify, "send", lambda title, body: self.sent.append(body) or True),
+            mock.patch.object(notify, "send_code", lambda title, body, code_id: self.sent.append(body) or True),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)

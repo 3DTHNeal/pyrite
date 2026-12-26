@@ -73,9 +73,9 @@ def says(port: int, going: bool = False) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _output(command: list[str]) -> str:
+def _output(command: list[str], seconds: int = 15) -> str:
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW).stdout or ""
+        return subprocess.run(command, capture_output=True, text=True, timeout=seconds, creationflags=NO_WINDOW).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -103,8 +103,9 @@ def listener(port: int) -> int | None:
 def command_line(pid: int) -> str:
     """How a process was started, or "" if that can't be read."""
     if sys.platform == "win32":
+        # On a busy computer this can take longer than the others. No answer would read as another program on the port.
         return _output(["powershell", "-NoProfile", "-Command",
-                        f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"]).strip()
+                        f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"], 60).strip()
     proc = Path(f"/proc/{int(pid)}/cmdline")
     try:
         return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
