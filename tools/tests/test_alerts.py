@@ -74,8 +74,8 @@ class OnWindows(unittest.TestCase):
         self.addCleanup(notify._removals.clear)
         self.addCleanup(lambda: [timer.cancel() for timer in notify._removals.values()])
 
-    def tell(self, line, kind="", title="Pyrite needs a look"):
-        return notify.send(title, f"{line} Open Pyrite to see why.", line, kind)
+    def tell(self, line, about=(), adds=False, title="Pyrite needs a look"):
+        return notify.send(title, f"{line} Open Pyrite to see why.", line, about, adds)
 
     def removed(self):
         """Wait for the threads that take a code off the screen, but for one waiting until a code expires."""
@@ -114,15 +114,24 @@ class OneAlert(OnWindows):
             self.tell("The daily run failed.")
         self.assertEqual(self.screen.titles(), ["Pyrite needs a look"])
         for _ in range(2):
-            self.tell("1 possible reply in your mail.", "mail")
+            self.tell("1 possible reply in mail.", adds=True)
         self.assertEqual(self.screen.titles(), ["Pyrite: 3 alerts"])
 
     def test_a_newer_closing_soon_replaces_the_older(self):
-        self.tell("2 jobs close within two days.", "closing")
+        self.tell("2 jobs close within two days.", ["closing"])
         self.tell("Disk space is low.")
-        self.tell("1 job closes within two days.", "closing")
+        self.tell("1 job closes within two days.", ["closing"])
         self.assertEqual(self.screen.titles(), ["Pyrite: 2 alerts"])
         self.assertNotIn("2 jobs", self.screen.up[0]["body"])
+
+    def test_whats_put_right_takes_the_place_of_what_was_wrong(self):
+        self.tell("Backups are behind.", ["backup"])
+        self.tell("Disk space is low and calls to Claude keep failing.", ["disk", "claude"])
+        self.tell("Disk: back to normal.", ["disk"])  # Claude isn't, so that line stays.
+        self.assertIn("Claude keep failing", self.screen.up[0]["body"])
+        self.tell("Claude and Disk: back to normal.", ["claude", "disk"])
+        self.assertEqual(self.screen.up[0]["body"].split("\n"),
+                         ["Claude and Disk: back to normal.", "Backups are behind.", "Open Pyrite to see them."])
 
     def test_more_than_fit_are_counted_never_cut_off(self):
         for number in range(5):
@@ -173,7 +182,8 @@ class OneAlert(OnWindows):
         self.assertIn("Pyrite: 2 alerts", self.screen.titles())
 
     def test_a_note_that_holds_anything_else_is_put_right(self):
-        for held in ("{", "[1]", "{}", '[{"title": "x"}]', '[{"title": 1, "body": "", "line": "", "kind": ""}]', None, "[]"):
+        for held in ("{", "[1]", "{}", '[{"title": "x"}]', '[{"title": 1, "body": "", "line": "", "about": []}]',
+                     '[{"title": "", "body": "", "line": "", "about": [1]}]', None, "[]"):
             with self.subTest(held):
                 self.screen.up.clear()
                 self.tell("The daily run failed.")
@@ -224,10 +234,13 @@ class WhatEachSays(support.Base):
             health.cant_open("daily run")
             check = {"id": "disk", "label": "Disk space", "cause": "low"}
             health.alert(self.conn, {}, {"failed": [check], "recovered": [check]}, store.now())
-        self.assertEqual([(*call.args[2:], "")[:2] for call in sent.call_args_list],
-                         [("The daily run didn't finish.", ""), ("The daily run finished: 0 drafts ready to send, 0 blocked.", ""),
-                          ("1 possible reply in your mail.", "mail"), ("The daily run couldn't use Pyrite's database.", ""),
-                          ("Disk space is low.", ""), ("Disk space: back to normal.", "")])
+        def said(title, body, line, about=(), adds=False):
+            return line, *about, *(["adds"] if adds else [])
+
+        self.assertEqual([said(*call.args, **call.kwargs) for call in sent.call_args_list],
+                         [("The daily run didn't finish.", "run"), ("The daily run finished: 0 drafts ready to send, 0 blocked.", "run"),
+                          ("1 possible reply in mail.", "adds"), ("The daily run couldn't use Pyrite's database.",),
+                          ("Disk space is low.", "disk"), ("Disk space: back to normal.", "disk")])
 
 
 class OneCode(OnWindows):

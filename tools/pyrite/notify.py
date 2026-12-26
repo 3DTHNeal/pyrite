@@ -83,10 +83,10 @@ $history = [Windows.UI.Notifications.ToastNotificationManager]::History
 if ($env:PYRITE_NOTIFY_TAG) { $history.Remove($env:PYRITE_NOTIFY_TAG, $env:PYRITE_NOTIFY_GROUP, $env:PYRITE_NOTIFY_APP) }
 else { $history.RemoveGroup($env:PYRITE_NOTIFY_GROUP, $env:PYRITE_NOTIFY_APP) }
 """
-# A toast shows four rows under its title and cuts off the rest. A row holds 50 characters or more of ordinary words, and
-# fewer of capitals, so this leaves some room.
+# A toast shows four rows under its title and cuts off the rest. A row holds at least this many characters of ordinary
+# words, as measured on Windows 11.
 WINDOWS_ROWS = 4
-WINDOWS_ROW = 44
+WINDOWS_ROW = 50
 OPEN = "Open Pyrite to see them."
 # How long an alert waits for another one being shown, which takes a second or three. It comes out of TIMEOUT_SECONDS, so
 # a caller holding the database holds it no longer for this.
@@ -99,6 +99,9 @@ MAC_READ = 'printf %s "$PYRITE_NOTIFY_{}"'
 MAC_SCRIPT = "display notification (do shell script \"{}\") with title (do shell script \"{}\")".format(
     MAC_READ.format("BODY").replace('"', '\\"'), MAC_READ.format("TITLE").replace('"', '\\"'))
 
+
+# An alert: its title, body and line, and the `about` and `adds` that `send` was given.
+Alert = dict[str, Any]
 
 _code_lock = threading.Lock()
 _code_sent = False  # By this process.
@@ -164,16 +167,17 @@ def note_path() -> Path:
     return Path(tempfile.gettempdir()) / f"pyrite-{_group('alerts')}.db"
 
 
-def _together(new: dict[str, str], earlier: Sequence[dict[str, str]]) -> list[dict[str, str]]:
-    """The new alert and the unread ones it takes in, newest first. The same line is there once, but for mail, where each
-    check counts what's new. How many jobs close soon goes stale, so a newer count replaces the older."""
-    def stays(old: dict[str, str]) -> bool:
-        return old["kind"] != "closing" if new["kind"] == "closing" else new["kind"] == "mail" or old["line"] != new["line"]
+def _together(new: Alert, earlier: Sequence[Alert]) -> list[Alert]:
+    """The new alert and the unread ones it takes in, newest first. One goes when the new one tells of everything it was
+    about, as a recovery does of the failure before it, or says the same line again, unless each is news of its own."""
+    def stays(old: Alert) -> bool:
+        told = bool(old["about"]) and set(old["about"]) <= set(new["about"])
+        return not told and (new["adds"] or old["line"] != new["line"])
 
     return [new, *(old for old in earlier if stays(old))]
 
 
-def _text(alerts: list[dict[str, str]]) -> dict[str, str]:
+def _text(alerts: list[Alert]) -> dict[str, str]:
     """What a notification of these says. As many lines as fit, newest first, and how many more there are."""
     if len(alerts) == 1:
         return {"title": alerts[0]["title"], "body": alerts[0]["body"], "close": WINDOWS_CLOSE_LABEL}
@@ -189,24 +193,25 @@ def _text(alerts: list[dict[str, str]]) -> dict[str, str]:
             "body": "\n".join([*shown, f"And {more} more. {OPEN}" if more else OPEN])}
 
 
-def _noted(text: Any) -> list[dict[str, str]]:
+def _noted(text: Any) -> list[Alert]:
     """The alerts a note holds, or none when it holds anything else."""
     try:
         alerts = json.loads(text)
     except (TypeError, ValueError):
         return []
-    parts = ("title", "body", "line", "kind")
-    good = isinstance(alerts, list) and all(isinstance(a, dict) and all(isinstance(a.get(part), str) for part in parts) for a in alerts)
+    good = isinstance(alerts, list) and all(isinstance(a, dict) and all(isinstance(a.get(part), str) for part in ("title", "body", "line"))
+                                            and isinstance(a.get("about"), list) and all(isinstance(x, str) for x in a["about"])
+                                            for a in alerts)
     return alerts if good else []
 
 
-def _collect(new: dict[str, str]) -> bool:
+def _collect(new: Alert) -> bool:
     """Show an alert in place of the one before, holding what that held if it's still unread. The note of what it held is
     locked meanwhile, so two at the same moment, from the dashboard and a run, both end up in one. When the note can't be
     used, the alert is shown by itself, and whatever is there is left."""
     begun = monotonic()
 
-    def show(last: str = "", earlier: Sequence[dict[str, str]] = ()) -> tuple[str, list[dict[str, str]]] | None:
+    def show(last: str = "", earlier: Sequence[Alert] = ()) -> tuple[str, list[Alert]] | None:
         """Show it, with the earlier ones if `last`, which held them, is still unread. Its tag and what it holds."""
         tag, both = secrets.token_hex(8), _together(new, earlier)
         said = _run(_windows(WINDOWS_SCRIPT, group=_group("alerts"), tag=tag, last=last, **_text([new]),
@@ -238,13 +243,14 @@ def _collect(new: dict[str, str]) -> bool:
     return shown is not None or show() is not None
 
 
-def send(title: str, body: str, line: str, kind: str = "") -> bool:
+def send(title: str, body: str, line: str, about: Sequence[str] = (), adds: bool = False) -> bool:
     """Show an alert. True if the system took it, which doesn't promise anyone saw it. `line` says it in one sentence, for
-    when it's one of several. `kind` is "mail" or "closing", which `_together` treats in ways of their own."""
+    when it's one of several. `about` names what it gives the latest on, so that it takes the place of an unread one about
+    the same, and `adds` says that the same line again is more news, not the same."""
     if os.environ.get(QUIET):
         return False
     if sys.platform == "win32":
-        return _collect({"title": title, "body": body, "line": line, "kind": kind})
+        return _collect({"title": title, "body": body, "line": line, "about": list(about), "adds": adds})
     return _run(_command(title, body)) is not None
 
 

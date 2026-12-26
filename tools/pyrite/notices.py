@@ -8,7 +8,7 @@ Windows' toast can't open the page when clicked, so each says to open Pyrite. A 
 it never fails the run it reports on.
 """
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any, TypeVar
 
@@ -41,8 +41,8 @@ def enabled(cfg: dict[str, Any], what: str) -> bool:
     return not store.IS_EXAMPLE and (cfg.get("dashboard") or {}).get(f"notify_{what}") is True
 
 
-def _send(title: str, body: str, line: str, kind: str = "") -> None:
-    notify.send(title, body, line, kind)
+def _send(title: str, body: str, line: str, about: Sequence[str] = (), adds: bool = False) -> None:
+    notify.send(title, body, line, about, adds)
 
 
 def _count(number: int, one: str, many: str) -> str:
@@ -56,9 +56,11 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
         return
     from .tasks import CLAUDE, LABELS, SWEEP, TAILOR
 
+    # As the health check names them, so its "back to normal" takes the place of the failure told here.
+    about = {CLAUDE: ("run",), SWEEP: ("pan",)}.get(kind, ())
     if not ok:
         name = "daily run" if kind == CLAUDE else LABELS.get(kind, "run")
-        _send(f"Pyrite: the {name} didn't finish", "It failed or stopped. Open Pyrite to see why.", f"The {name} didn't finish.")
+        _send(f"Pyrite: the {name} didn't finish", "It failed or stopped. Open Pyrite to see why.", f"The {name} didn't finish.", about)
         return
     if kind == SWEEP:
         return  # What the pan finds is told by mail_found and closing.
@@ -67,7 +69,7 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
         blocked = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'needs_fix' AND posting_closed_at IS NULL").fetchone()[0]
         name = "daily run" if kind == CLAUDE else "tailoring batch"
         counts = f"{_count(ready, 'draft', 'drafts')} ready to send, {blocked} blocked."
-        _send(f"Pyrite: the {name} finished", f"{counts} {OPEN if ready or blocked else ''}".strip(), f"The {name} finished: {counts}")
+        _send(f"Pyrite: the {name} finished", f"{counts} {OPEN if ready or blocked else ''}".strip(), f"The {name} finished: {counts}", about)
 
 
 @_quietly
@@ -83,7 +85,7 @@ def mail_found(cfg: dict[str, Any], result: dict[str, Any]) -> None:
         + ([_count(scams, "possible scam", "possible scams")] if scams else [])
     part = "" if result.get("state") == "ok" else ", though only part of it could be read"
     text = f"{' and '.join(parts)} in your mail{part}."
-    _send("Pyrite: mail to look at", f"{text} {OPEN}", text, "mail")
+    _send("Pyrite: mail to look at", f"{text} {OPEN}", f"{' and '.join(parts)} in mail{part}.", adds=True)
 
 
 @_quietly
@@ -110,4 +112,4 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
     store.set_meta(conn, CLOSING_META, today.isoformat())
     conn.commit()
     text = f"{_count(soon, 'job closes', 'jobs close')} within two days."
-    _send("Pyrite: closing soon", f"{text} {OPEN}", text, "closing")
+    _send("Pyrite: closing soon", f"{text} {OPEN}", text, about=("closing",))

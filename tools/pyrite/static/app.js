@@ -589,9 +589,9 @@ function codePrompt(first, send, cancelled) {
     placeholder: "000 000" });
   const error = h("p", { class: "error", role: "alert" });
   const ok = h("button", { class: "btn primary", type: "button", disabled: true }, "Confirm");
-  // Windows labels the notification with the app that shows it, Windows PowerShell, so say so, and where it goes.
+  // Windows labels the notification with the app that shows it, Windows PowerShell, so say so. Once closed, it's gone.
   const where = /Windows/.test(navigator.userAgent)
-    ? " It pops up in the corner of the screen, from Windows PowerShell. If it's gone, Windows key + N shows it again."
+    ? " It pops up in the corner of the screen, from Windows PowerShell. If you've closed it, choose Send a new code."
     : "";
   const label = h("label", { class: "code-label", for: id });
   const show = (fresh) => {

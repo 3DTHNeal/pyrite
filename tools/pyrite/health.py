@@ -561,11 +561,11 @@ def alert(conn, cfg: dict[str, Any], changes: dict[str, list[dict[str, Any]]], t
     if fresh:
         text = _join([_said(c) for c in fresh])
         text = f"{text[0].upper()}{text[1:]}."
-        if notify.send("Pyrite needs a look", f"{text} {OPEN}", text):
+        if notify.send("Pyrite needs a look", f"{text} {OPEN}", text, about=[c["id"] for c in fresh]):
             _mark(conn, fresh, ts)
     if changes["recovered"]:
         text = f"{_join([c['label'] for c in changes['recovered']])}: back to normal."
-        notify.send("Pyrite is working again", text, text)
+        notify.send("Pyrite is working again", text, text, about=[c["id"] for c in changes["recovered"]])
 
 
 def watch(conn, cfg: dict[str, Any], now: datetime | None = None, root: Path | None = None) -> None:

@@ -270,9 +270,8 @@ class Codes(Workspace):
         # The title carries the code. The text says where to type it and what it confirms, and that closing decides
         # nothing, since the notification itself has no way to accept or refuse.
         self.assertRegex(self.titles[0], r"^Pyrite code: \d{3} \d{3}$")
-        self.assertEqual(self.sent[0], "Type it into the Pyrite dashboard, where it's asking for a code, to approve "
-                                       "“Kubernetes” for every draft. It works once and expires in 2 minutes. "
-                                       "Didn't ask for it? Close this, and nothing changes.")
+        self.assertEqual(self.sent[0], "Didn't ask for it? Close this, and nothing changes. Otherwise, type it into the "
+                                       "Pyrite dashboard within 2 minutes to approve “Kubernetes” for every draft.")
         self.assertEqual(confirm.waiting()["code"], self.code())
         confirm.require(self.change, self.current, self.based_on, request_id, self.code())
         self.assertIsNone(confirm.waiting())
@@ -383,8 +382,7 @@ class Codes(Workspace):
 
     def test_a_change_with_several_parts_names_the_first_and_counts_the_rest(self):
         self.ask({"terms": self.terms + "Kubernetes\nRust\nZigbee\n"})
-        self.assertIn("to approve “Kubernetes” for every draft, and make 2 more changes to what drafts may say. "
-                      "It works once", self.sent[0])
+        self.assertIn("to approve “Kubernetes” for every draft, and make 2 more changes to what drafts may say.", self.sent[0])
 
     def test_pyrite_code_with_nothing_waiting(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
