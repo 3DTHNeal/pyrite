@@ -495,7 +495,11 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "Coached a student team which won the 2022 Robotics Hackathon.",
                      "Mentored two students who later won the 2022 Robotics Hackathon.",
                      "Mentoring the team that took the 2022 Robotics Hackathon was a joy.",
+                     "Advised a group of students who went on to win the 2022 Robotics Hackathon.",
+                     "I also taught the interns who won the 2022 Robotics Hackathon.",
+                     "I've coached the robotics group that won the 2022 Robotics Hackathon in Madison.",
                      "Hosted the 2022 Robotics Hackathon awards.",
+                     "I hosted the 2022 Robotics Hackathon awards for 200 guests.",
                      "Hosting the 2022 Robotics Hackathon awards was a joy."):
             with self.subTest(line):
                 self.assertEqual(self.found(f"- {line}", self.BOTH), [])
@@ -507,13 +511,36 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "Was mentored on the team that won the 2022 Robotics Hackathon.",
                      "Hosted the team that won the 2022 Robotics Hackathon awards.",
                      "Hosted and won the 2022 Robotics Hackathon awards.",
+                     # A thing you made won it, or people you were one of. In doubt, it blocks.
+                     "Supervised the project that won the 2022 Robotics Hackathon.",
+                     "Supervised the team that won the 2022 Robotics Hackathon.",
+                     "Trained the robot that won the 2022 Robotics Hackathon.",
+                     "Trained the network which took the 2022 Robotics Hackathon.",
+                     "Mentored a startup that won the 2022 Robotics Hackathon.",
+                     "Led and mentored the team that won the 2022 Robotics Hackathon.",
+                     "Built and coached the team that won the 2022 Robotics Hackathon.",
+                     "Led, then mentored, then coached the team that won the 2022 Robotics Hackathon.",
+                     "Captained/mentored the team that won the 2022 Robotics Hackathon.",
+                     "As captain, I mentored the team that won the 2022 Robotics Hackathon.",
+                     "I led the build and I mentored the team that won the 2022 Robotics Hackathon.",
+                     "Mentored the team that won the 2022 Robotics Hackathon with me.",
+                     "Mentored the team that won the 2022 Robotics Hackathon as its driver.",
+                     "Coached the group that won the 2022 Robotics Hackathon for us.",
+                     "Mentored students on the team that won the 2022 Robotics Hackathon.",
+                     "Trained alongside the team that won the 2022 Robotics Hackathon.",
+                     "Hosted a demo earning 2022 Robotics Hackathon awards.",
+                     "Hosted a booth winning 2022 Robotics Hackathon awards.",
+                     "Hosted the demo to take the 2022 Robotics Hackathon awards.",
+                     "Hosted the site behind the 2022 Robotics Hackathon awards.",
+                     "Hosted the 2022 Robotics Hackathon awards we earned.",
+                     "Earned and hosted the 2022 Robotics Hackathon awards.",
                      "Hosted the 2022 Robotics Hackathon awards and took first place."):
             with self.subTest(line):
                 self.assertEqual(len(self.found(f"- {line}", self.BOTH)), 1)
 
     def test_those_readings_take_linear_time(self):
         for piece in ("Mentored the team that won the 2022 Robotics Hackathon, ", "Won silver, first at the 2022 Robotics Hackathon, ",
-                      "mentored the team the team "):
+                      "mentored the team the team ", "I mentored the team that won; ", "hosted the 2022 Robotics "):
             with self.subTest(piece):
                 assert_linear(self, lambda n, piece=piece: self.found("- " + piece * n, self.BOTH), 200)
 

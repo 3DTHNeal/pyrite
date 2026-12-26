@@ -6480,14 +6480,30 @@ _CAME_LOWER = re.compile(r"placed|came|finished|ranked", re.I)
 FIRST_AT = re.compile(rf"(?<=[,;])(\s+(?:and\s+|then\s+)?(?:first|1st))(?=\s+(?:at|in)\s+(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}"
                       r"(?![^.;]{0,80}\b(?:then|later|again|next)\b))", re.I)
 _PLACED = re.compile(rf"{WIN.pattern}|{LOWER_PLACE.pattern}|\b(?:gold|silver|bronze)\b", re.I)
-# A win by people you taught, which isn't said to be yours: "Mentored the team that won the 2022 hackathon". "My team" is
-# one you may have been on, and "mentored and led" says you were.
-THEIR_WIN = re.compile(r"(?<!was )(?<!were )\b((?:mentor|coach|advis|tutor|teach|train|supervis)(?:ed|ing|s|es)?|taught)(\s+(?!my\b|our\b)"
-                       r"(?:(?!and\b|or\b|as\b|I\b|we\b|on\b|with\b)[\w'’-]+\s+){1,5}?(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)"
-                       r"(?:won|win|took|take)\b", re.I)
-# Nor are the awards at an evening you hosted.
-HOSTED_AWARDS = re.compile(r"\b(host(?:ed|ing)\s+(?:the|an?)\s+(?:(?!(?:and|or|that|who|which|won|took|for|with)\b)[\w'’-]+\s+){0,7}?)"
-                           r"(?:awards|prizes)\b", re.I)
+# A win by people you taught, which isn't said to be yours (#734). Only people, never a thing you made, "trained the robot that
+# won", nor a team you ran, "supervised the team"; and only where teaching them is all the clause says, not "led and mentored".
+_CLAUSE_IS = r"(^\W*(?:Also\s+)?|[;:]\s+|\bI(?:['’]ve|\s+have)?\s+(?:(?:also|later|then)\s+)?)"
+THEIR_WIN = re.compile(rf"{_CLAUSE_IS}((?:mentor|coach|advis|tutor|teach|train)(?:ed|ing)|taught)(\s+(?:(?!(?:and|or|as|I|we|me|my|our|us|on|with|by|for|at|in|"
+                       r"from|to|into|against|alongside|beside|behind|that|who|which)\b)[\w'’-]+\s+){0,5}?(?:teams?|students?|groups?|interns?)\s+"
+                       r"(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)(?:won|win|took|take)\b(?![^.;]{0,160}\bas\b(?!\s+well))", re.I)
+# Nor are the awards at an evening you hosted: straight after the event's own name, which has no verb in it, "a demo earning
+# 2022 hackathon awards".
+HOSTED_AWARDS = re.compile(rf"{_CLAUSE_IS}(host(?:ed|ing)\s+the\s+)((?:(?!(?:Win|Won|Earn)\w*\s)(?:\d[\w'’-]*|(?-i:[A-Z])[\w'’-]*|annual|hackathon|"
+                           r"competition|contest|challenge|tournament|championship|olympiad|cup|league)\s+){1,8})awards\b"
+                           r"(?=\s*(?:$|[.,;:!?)]|(?:evening|night|ceremony|dinner|show|gala|in|at|for|on|and|was|were)\b))", re.I)
+# What, anywhere else in the sentence, may say you were in it yourself. In doubt, the win is read as claimed.
+_IN_IT = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
+                    r"wrote|programmed|drove|member|joined|played|competed|entered|earned|received|got|took)\b", re.I)
+
+
+def _wins_of_others_aside(sentence: str) -> str:
+    """The sentence with a win that isn't said to be yours set aside, unless the rest of it may say you were in it."""
+    for pattern, instead in ((THEIR_WIN, r"\1\2\3competed for"), (HOSTED_AWARDS, r"\1\2\3evening")):
+        if pattern.search(sentence) and not _IN_IT.search(pattern.sub(" ", sentence)):
+            sentence = pattern.sub(instead, sentence)
+    return sentence
+
+
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -6644,7 +6660,7 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                 continue  # It says the lesser honour, as the record does, or names both.
             # A contest that "came second" keeps a verb of its own, so no "won" before it is said of it: "Won Best Paper; the
             # hackathon came second".
-            whole, sentence = sentence, HOSTED_AWARDS.sub(r"\1evening", THEIR_WIN.sub(r"\1\2competed for", sentence))
+            whole, sentence = sentence, _wins_of_others_aside(sentence)
             placed = _PLACED.search(sentence)
             if placed:
                 sentence = sentence[:placed.end()] + FIRST_AT.sub(r"\1 place", sentence[placed.end():])
