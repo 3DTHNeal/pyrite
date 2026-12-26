@@ -4534,7 +4534,12 @@ async function undoApplied(job) {
     title.tabIndex = -1;
     title.focus();
   };
-  await tryAct(job.id, { action: "undo" }, "Couldn't undo that", [], { shown, landed: () => toast(said) });
+  try {
+    await act(job.id, { action: "undo" }, [], { shown, landed: () => toast(said) });
+  } catch (err) {
+    if (err.status) await showWhatChanged(job.id);  // The server won't take it now, so the panel doesn't go on offering it.
+    panelRefused("Couldn't undo that", err.message, job.id);
+  }
 }
 
 async function removeJob(job) {

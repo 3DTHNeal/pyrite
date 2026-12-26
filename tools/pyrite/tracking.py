@@ -495,21 +495,28 @@ def _drop_rounds(conn, job_id: int, kept: dict[str, Any]) -> None:
         store.set_meta(conn, f"round_step:{job_id}", kept["round_step"])
 
 
+def _instead(job) -> str:
+    """The button that moves a job Undo won't, said after why, or nothing for one that has neither."""
+    if job["status"] in AFTER_REPLY:
+        return " Use Back a stage to move it."
+    return "" if job["status"] in (*store.ACTIVE, "passed") else " Use Reopen to move it."
+
+
 def undo(conn, job_id: int) -> str:
     """Take back the last status button's change, if nothing has moved the job since and it was a few minutes ago at
     most. Answers the status it went back to. Undo of I applied commits, since only then can its copies go."""
     job = get_job(conn, job_id)
     kept = _kept(job)
     if kept is None:
-        raise ValueError("Nothing to undo on this job. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"Nothing to undo on this job.{_instead(job)}")
     # A round added with the move that has notes or another time by now holds words of yours, so it isn't taken off.
     added = kept.get("rounds") or []
     if _moved_since(job, kept) or any(row not in interviews.rounds(conn, job_id) for row in added):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
-        raise ValueError("This job has changed since, so that can't be undone. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"This job has changed since, so that can't be undone.{_instead(job)}")
     if _too_long_ago(kept):
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
-        raise ValueError("That was too long ago to undo. Use Back a stage or Reopen to move it.")
+        raise ValueError(f"That was too long ago to undo.{_instead(job)}")
     fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
     if job["applied_at"] and not fields["applied_at"] and _met(conn, job_id):
         raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")

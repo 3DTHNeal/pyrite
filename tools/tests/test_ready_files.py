@@ -148,6 +148,26 @@ class UndoIApplied(test_announce.InTheBrowser):
         self.assertEqual((store.get_job(self.conn, job)["status"], store.get_job(self.conn, job)["applied_at"]), ("ready", None))
         self.assertFalse((self.folder / store.SENT_FOLDER).exists())
 
+    def test_a_refusal_names_only_a_button_the_job_has_and_the_panel_drops_it(self):
+        job = self.applied()
+
+        def look(page):
+            self.open_panel(page, "Overview")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            self.aged(job, tracking.UNDO_MINUTES + 1)
+            page.click("#drawer .more-menu button:text-is('Undo I applied')")
+            page.wait_for_selector("#refresh-error .callout")
+            support.settled(page)
+            return page.inner_text("#refresh-error p"), page.locator("#drawer button:text-is('Undo I applied')").count()
+        self.assertEqual(self.browse(look, f"#job-{job}"), ("That was too long ago to undo.", 0))
+        for status, names in (("applied", ""), ("responded", " Use Back a stage to move it."), ("offer", " Use Back a stage to move it."),
+                              ("rejected", " Use Reopen to move it."), ("ghosted", " Use Reopen to move it."), ("ready", "")):
+            with self.subTest(status):
+                self.conn.execute("UPDATE jobs SET status = ?, undo = NULL WHERE id = ?", (status, job))
+                with self.assertRaises(ValueError) as refused:
+                    tracking.undo(self.conn, job)
+                self.assertEqual(str(refused.exception), f"Nothing to undo on this job.{names}")
+
     def test_its_offered_only_while_the_server_takes_it(self):
         job = self.applied()
         self.assertTrue(self.offered(job))
