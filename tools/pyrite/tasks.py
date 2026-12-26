@@ -704,7 +704,7 @@ def _why(err: BaseException) -> str:
     return f"{err}" if str(err) else type(err).__name__
 
 
-def run_claimed(conn, read_settings: Callable[[], dict[str, Any]], task_id: int) -> bool:
+def run_claimed(conn, read_settings: Callable[[], dict[str, Any]], task_id: int, by_itself: bool = False) -> bool:
     """`run`, with your settings read first. The run is claimed by then, so settings that can't be read end it, saying
     why, rather than leave it looking as if it were going (#671)."""
     try:
@@ -715,13 +715,16 @@ def run_claimed(conn, read_settings: Callable[[], dict[str, Any]], task_id: int)
         notices.after_task(conn, {}, kind, ok=False)
         _watch(conn, {})
         return False
-    return run(conn, cfg, task_id)
+    return run(conn, cfg, task_id, by_itself)
 
 
-def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
+def run(conn, cfg: dict[str, Any], task_id: int, by_itself: bool = False) -> bool:
     """Do the work of a claimed run, in this process. Returns whether it worked. Raises Unrecorded for one that failed
-    and couldn't say so in its row."""
-    row = conn.execute("SELECT kind, args FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    and couldn't say so in its row. One nobody pressed a button for, `by_itself`, opens the page to sign in to Claude when
+    that's what it wanted for."""
+    from . import signin  # Here, since it asks what's going, and through that this module.
+
+    row = conn.execute("SELECT kind, args, started_at FROM tasks WHERE id = ?", (task_id,)).fetchone()
     kind = row["kind"]
     try:
         # So it's told from one that died, and from a process that took its id after.
@@ -760,7 +763,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         said = _why(err)
         try:
             _finish(conn, task_id, False, said, problem if isinstance(problem, dict) else None)
-            notices.after_task(conn, cfg, kind, ok=False)
+            signed_out = isinstance(problem, dict) and problem.get("cause") == "signin"
+            told = by_itself and signin.by_itself(conn, cfg, row["started_at"], signed_out)
+            if not (told and signed_out):
+                notices.after_task(conn, cfg, kind, ok=False)
             _watch(conn, cfg)
         except sqlite3.OperationalError as again:
             if not (store.busy(again) or store.disk_full(again)):
@@ -779,6 +785,8 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             with suppress(sqlite3.OperationalError):  # Busy, it goes unsaid. The run itself is on record as done.
                 _finish(conn, task_id, True, f"{said.rstrip()} {tidied}".strip())
     notices.after_task(conn, cfg, kind, ok=True)
+    if by_itself:
+        signin.by_itself(conn, cfg, row["started_at"], False)  # A board check that couldn't read mail for it is done all the same.
     if kind == SWEEP:
         _after_pan(conn, cfg)
     elif kind != RECHECK:  # An update may be waiting for this one to end.

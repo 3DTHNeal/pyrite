@@ -159,6 +159,6 @@ The computer must be on at the time. A run missed while it was asleep starts whe
 
 **It says a document couldn't be replaced.** On Windows, a PDF or Word document you have open can't be written over. Close it, then press **Check again** on the draft. Until then the documents from before stay as they were, and the draft isn't ready.
 
-**The daily run says Claude Code isn't signed in.** Run `claude auth login` once in a terminal, as you. **Settings › Claude** says whether it's signed in now.
+**The daily run says Claude Code isn't signed in.** Press **Sign in to Claude** under Act now on To do, and approve the page that opens. [Signing in to Claude](schedule.md#signing-in-to-claude) says what happens then. If the page doesn't open, run `claude auth login` once in a terminal, as you.
 
 **Reply detection stopped.** The Sources tab names **Email replies** as failing, with why. For IMAP, an app password revoked or changed is the usual cause, and [Reply detection](mail.md) has the fix for each way of reading.

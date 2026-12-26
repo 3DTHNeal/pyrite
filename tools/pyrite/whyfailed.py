@@ -16,7 +16,8 @@ KIND = "claude_failed"  # A failed run's `problem` in its `tasks` row, as claude
 # "usage limit", isn't enough, since an error can quote what Claude was reading.
 _FAMILIES = (
     ("signin", r"not logged in|isn't signed in|auth login|run /login|authentication_error|API Error:? 401\b|"
-               r"invalid api key|oauth token (?:has )?(?:expired|revoked)"),
+               r"invalid api key|oauth (?:token|session) (?:has )?(?:expired|revoked)|\blogin (?:has )?(?:expired|reached its time limit)|"
+               r"sign in again to continue|sign-in was not accepted"),
     ("credit", r"credit balance is too low"),
     ("limit", r"\b(?:usage|session|weekly|\d+-hour|opus|sonnet) limit (?:was )?reached|"
               r"\byou['’]ve (?:hit|reached) your (?:[\w-]+ ){0,2}limit\b|\bout of (?:extra )?usage\b"),
@@ -37,6 +38,8 @@ RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
 # such as a busy or unreachable Claude, can clear in minutes. A call that stopped for one of these never reached the model.
 STOPS = ("signin", "limit", "credit", "model", "missing")
 ONE_MODELS = re.compile(r"\b(?:opus|sonnet) limit\b|\byour (?:opus|sonnet) limit\b", re.I)
+SIGNED_OUT = "Claude Code isn't signed in"
+SIGN_IN_AT = "Sign in to Claude, under Act now on To do"  # Where the dashboard has its button (signin.py).
 NO_USE = "Claude answered, but not with what was asked for. Run it again."
 AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
 
@@ -68,9 +71,7 @@ def _resets(message: str) -> str:
 def _said(name: str, message: str) -> tuple[str, str]:
     """The cause in a few words, and the step that fits it."""
     if name == "signin":
-        command = message.partition("in a terminal: ")[2].strip()
-        return "Claude Code isn't signed in", ("Sign in, then run it again. Run this once in a terminal: "
-                                               f"{command or 'claude auth login'}")
+        return SIGNED_OUT, f"{SIGN_IN_AT}, then run it again."
     if name == "limit":
         when = _resets(message)
         return "your Claude plan's limit was reached", (
@@ -98,9 +99,14 @@ def one_call(message: str) -> str:
     return f"{why}. {'Run it again later.' if cause(message) == 'other' else following.replace(NEXT_RUN, '')}"
 
 
+def begins(name: str) -> str:
+    """How one_call() begins for a cause, to tell a call that failed for it among the ones kept."""
+    return f"{_said(name, '')[0]}. "
+
+
 def unasked() -> tuple[str, ...]:
-    """How one_call() begins for each cause that keeps a call from the model, to tell those calls among the ones kept."""
-    return tuple(f"{_said(name, '')[0]}. " for name in STOPS)
+    """How one_call() begins for each cause that keeps a call from the model."""
+    return tuple(map(begins, STOPS))
 
 
 def outcome(message: str, at: datetime, worked: bool = False, name: str = "The run") -> dict[str, Any]:

@@ -588,7 +588,7 @@ The first **Tab** on the page offers **Skip to main content**, past the rail. Cl
 | **Cities and industries** | The places and industries to see first. [Preferred cities and industries](prospects.md#preferred-cities-and-industries) covers it | `[promote]` |
 | **Dealbreakers** | What you'd rather not apply to: places, employers, words, possible ghost jobs, old postings, low pay, contract roles and flags. A job with one isn't judged or tailored unless you pick it. [Dealbreakers](prospects.md#dealbreakers) covers it | `[dealbreakers]` |
 
-Claude and Mail open with a **Connection** panel: whether Claude Code is on this computer and signed in, and where replies are read from, whether the last read worked and when. **Check again** asks Claude Code afresh, which takes a second or two.
+Claude and Mail open with a **Connection** panel: whether Claude Code is on this computer and signed in, and where replies are read from, whether the last read worked and when. **Check again** asks Claude Code afresh, which takes a second or two. Where Claude is signed out, or soon will be, **Sign in to Claude** is there too ([Signing in to Claude](schedule.md#signing-in-to-claude)).
 
 Claude has a **Claude usage** panel under its Connection: the last 7 days' and all time's Claude calls, time and tokens, and **Open the table on Sources** for each kind of run ([Claude usage](schedule.md#claude-usage)).
 
@@ -623,7 +623,7 @@ The board check and the daily run happen with no window, so what they find waits
 - **When a run finishes or fails**: after the daily run or a tailoring batch, how many drafts are ready to send and how many are blocked, and after any run that failed or stopped, that it did.
 - **When mail looks like a reply or a scam**: after a mail check that finds one, how many of each.
 - **When a job closes within two days**: once a day, after the board check, how many jobs you've shortlisted, drafted or are fixing close that soon.
-- **When Pyrite itself needs a look**: when a scheduled run is overdue or failed, calls to Claude keep failing, no job board can be read or the disk is nearly full, once when it starts and once when it's fixed. It names only the part of Pyrite, so it's on until you turn it off. [Pyrite's own health](upkeep.md#pyrites-own-health) has the checks.
+- **When Pyrite itself needs a look**: when a scheduled run is overdue or failed, calls to Claude keep failing, no job board can be read or the disk is nearly full, once when it starts and once when it's fixed. When a scheduled run finds Claude signed out, it also opens [the sign-in page](schedule.md#signing-in-to-claude), once. It names only the part of Pyrite, so it's on until you turn it off. [Pyrite's own health](upkeep.md#pyrites-own-health) has the checks.
 
 Each says how many and never which employer or why, so nothing about your search shows on a lock screen. A click doesn't open the page, so open Pyrite yourself. They're shown the way the confirmation code is: a toast on Windows, Notification Center on a Mac, and `notify-send` on Linux, which the Profile tab's **Tools** check looks for. On Windows an alert stays up until you close it, and they don't pile up: a new one takes in what you haven't closed, such as **Pyrite: 3 alerts**, and **Close all** closes them together. Closing one settles nothing: what it told of is still in Pyrite. The demo never sends one.
 

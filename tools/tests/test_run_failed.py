@@ -57,10 +57,10 @@ class Causes(unittest.TestCase):
         self.assertIn("next run", found["next"])
         self.assertNotIn("sign", found["next"].lower())
 
-    def test_a_signed_out_claude_says_to_sign_in_with_the_command(self):
+    def test_a_signed_out_claude_says_where_to_sign_in(self):
         found = whyfailed.outcome(claude_code.sign_in_help("/opt/claude"), SEVEN)
         self.assertEqual(found["line"], "The run failed at 7:00 AM: Claude Code isn't signed in. Nothing was lost.")
-        self.assertIn("/opt/claude auth login", found["next"])
+        self.assertEqual(found["next"], "Sign in to Claude, under Act now on To do, then run it again.")
 
     def test_a_plans_limit_says_when_it_lifts_if_claude_did(self):
         for said, when in (("You've hit your limit · resets 3pm (America/Chicago)", "resets 3pm (America/Chicago)."),
@@ -154,12 +154,16 @@ class FieldReport(FailedRun):
         self.claude_says(SIGNED_OUT)
         ok, last = self.run_it()
         self.assertFalse(ok)
-        failed = self.state()["briefing"]["failed"]
+        # Whether or not this computer has a Claude Code of its own to ask.
+        with mock.patch.object(claude_code, "find_claude", return_value="claude"), mock.patch.object(claude_code, "login", return_value=None):
+            failed = self.state()["briefing"]["failed"]
+        with mock.patch.object(claude_code, "find_claude", return_value=None):
+            self.assertIn("then run it again", self.state()["briefing"]["failed"]["next"])
         self.assertRegex(failed["line"], r"^The run failed at .*M: Claude Code isn't signed in\. Nothing was lost\.$")
-        self.assertIn("claude auth login", failed["next"])
+        self.assertEqual(failed["next"], "Sign in to Claude, under Act now on To do, and it runs again by itself.")
         self.assertIn("1 posting to judge waits for the next run.", failed["detail"])
         self.assertIn("1 posting couldn't be judged", failed["detail"])
-        self.assertIn("auth login", last["detail"])
+        self.assertIn("Sign in to Claude, under Act now on To do", last["detail"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claude_runs").fetchone()[0], 1)  # It stopped at the first.
 
     def test_signed_out_partway_keeps_and_counts_what_it_did(self):
@@ -375,7 +379,7 @@ class HealthHint(FailedRun):
                 (self.OVERLOADED, "The last 3 calls to Claude failed: Claude was overloaded. Run it again later.", "signed in"),
                 ("Unable to connect to API (ENOTFOUND)", "Claude couldn't be reached. Check your internet connection", "signed in"),
                 ("5-hour limit reached ∙ resets 3pm", "Claude says it resets 3pm. Run it again after that.", "next run"),
-                (SIGNED_OUT, "isn't signed in. Sign in, then run it again.", "overloaded"),
+                (SIGNED_OUT, "isn't signed in. Sign in to Claude, under Act now on To do, then run it again.", "overloaded"),
                 ("Something odd", "Claude stopped with an error.", "signed in")):
             with self.subTest(said):
                 self.conn.execute("DELETE FROM claude_runs")
