@@ -623,9 +623,10 @@ class Worker(SignIn):
         self.assertEqual(self.view()["state"], "done")
 
     def test_a_wait_that_ran_out_offers_another(self):
-        self.patch(signin, "LIMIT", timedelta(0))
         self.mail_failed(ago=5)
-        self.begin().join(20)
+        worker = self.begin()
+        self.patch(signin, "LIMIT", timedelta(0))  # Only once the page is open, which takes a busy computer a while.
+        worker.join(20)
         self.patch(signin, "LIMIT", timedelta(hours=24))
         self.assertEqual((self.view()["state"], self.view()["said"], self.view()["stopped"]), ("failed", signin.STOPPED, True))
 
