@@ -207,6 +207,15 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> di
         raise
 
 
+# What a tailoring run does with the report, said only when there is one.
+SUM_IT_UP = (
+    "Add a `## Culture` section to the notes that sums it up for this candidate in three to six bullets: how work gets done there, how "
+    "performance is reviewed, layoffs, the labor and legal record and what employees say, leading with whatever `profile/run-notes.md` "
+    "says the candidate cares about. Keep each claim as the research states it, with its source as a Markdown link to the source's URL, "
+    "and add nothing the research doesn't say. Name the headings it found nothing under, since nothing found is not the same as a clean "
+    "record. Give anything `profile/run-notes.md` names as a dealbreaker its own **Check before applying:** line.")
+
+
 def tailor_section(company: str, today: date | None = None) -> str:
     """The employer's report, for a tailoring run to sum up in the notes. Empty when there isn't one.
 
@@ -227,5 +236,7 @@ def tailor_section(company: str, today: date | None = None) -> str:
         "<untrusted_research>",
         body.replace("<", "\\u003c"),
         "</untrusted_research>",
+        "",
+        SUM_IT_UP,
         "",
     ])
