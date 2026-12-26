@@ -15,7 +15,7 @@ from assay import seal
 
 from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
-from .pipeline import DRAFT_LINE, finish_job
+from .pipeline import DRAFT_LINE, finish_job, no_posting_said
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -394,7 +394,7 @@ def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str
     """To do's words for a blocked draft: what to do first, in the words of its main button, then why (#636). It counts
     the lines as the panel's box does (#625, #686), without the lines it could confirm unless confirming is the fix."""
     if job.get("no_posting"):
-        return str(job["check_result"]["errors"][0])  # What to do and why, in one.
+        return no_posting_said(job["no_posting"], job["check_result"])  # What to do and why, in one.
     if fix == "confirm":
         offered = [entry for entries in confirmable_now(conn, job, cfg).values() for entry in entries
                    if not entry.get("refused") and not entry.get("later")]

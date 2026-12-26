@@ -1,6 +1,7 @@
 """The workflow both front ends drive: what a run works on next, a verdict on a posting, a job's folder, and building
 and checking its documents. The command line and the dashboard call these; neither holds any of it.
 """
+import codecs
 import itertools
 import json
 import re
@@ -152,17 +153,34 @@ def _would_judge(job: dict[str, Any]) -> bool:
 # What to do about a posting that holds no job, whichever way it was found.
 _PASTE_IT = "with Edit, under More, then ask again."
 NO_TEXT_SAID = f"This posting has no text to tailor to. Paste it in {_PASTE_IT}"
+TEXT_CHANGED_SAID = "The posting's text has changed since this draft was written. Tailor this one first writes it again."
 
 
 def no_posting(row) -> str:
-    """Why no run writes a draft for a job, or "": "text", its posting has none, or "posting", the notes of its last draft
-    said there's no job in it, and it's the same posting still."""
-    folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-    if not (row["description"] or "").strip() and not (folder and checks.saved_posting(folder)):
+    """Why a job's draft has no job to send it to, or "": "text", its posting has no text; "posting", the draft's notes say
+    there's no job in it; or "changed", they said that of a text it no longer has, so only a new draft can say. No run
+    writes one for the first two."""
+    text = _posting_text(row)
+    if not text:
         return "text"
-    verdict = json.loads(row["check_result"] or "{}") if row["status"] == "needs_fix" else {}
-    same = verdict.get(NO_POSTING) == "posting" and (verdict.get(JUDGED_ON) or {}).get("posting") == posting_digest(row)
-    return "posting" if same else ""
+    said = json.loads(row["check_result"] or "{}").get(NO_JOB) if row["status"] == "needs_fix" else None
+    return "" if not said else "posting" if said["text"] == seal.value_digest(text) else "changed"
+
+
+def no_posting_said(why: str, verdict: dict[str, Any]) -> str:
+    """What to say of a draft for want of a job, `why` as no_posting() has it now, which may not be how `verdict`, its last
+    check, found it."""
+    if why != "posting":
+        return NO_TEXT_SAID if why == "text" else TEXT_CHANGED_SAID
+    found = verdict[NO_JOB]["said"]
+    said = f"Claude found no job in this posting{f': {shorten(found, NO_JOB_SAID)}' if found else ''}".rstrip(".")
+    return f"{said}. Paste the posting's text in {_PASTE_IT}"
+
+
+def _posting_text(row) -> str:
+    """The text a job's draft is written to: its posting's, or the copy in its folder when that's the only one."""
+    text = (row["description"] or "").strip()
+    return text or (checks.saved_posting(store.ROOT / row["app_folder"]) if row["app_folder"] else "")
 
 
 def yours_to_judge(job: dict[str, Any]) -> bool:
@@ -322,7 +340,7 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
     for job in jobs:
         if job["id"] in edited:
             left[job["id"]] = "edited"
-        elif job.get("no_posting") == "text" or (job.get("no_posting") and not (job["priority"] and not tries.get(job["id"], 0))):
+        elif job.get("no_posting") == "text" or (job.get("no_posting") == "posting" and not (job["priority"] and not tries.get(job["id"], 0))):
             left[job["id"]] = job["no_posting"]
         elif job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
             left[job["id"]] = "stuck"
@@ -789,23 +807,41 @@ JUDGED_BY = ("company", "title", "description", "source_key", "source_id", "app_
 JUDGED_ON = "judged_on"
 
 
-# In a block for want of a job to tailor to, which of no_posting()'s two reasons it was.
+# In a block for want of a job to tailor to, which of no_posting()'s reasons it was.
 NO_POSTING = "no_posting"
+# And, when the draft's notes say there's none, what they say and a hash of the text they say it of.
+NO_JOB = "no_job"
 
 
-def _no_job_in(job, folder: Path) -> dict[str, Any] | None:
+def _no_job_in(job, folder: Path, wrote: bool = False) -> dict[str, Any] | None:
     """The verdict on a draft whose posting holds no job, by its text or by what the draft's own notes say of it, or None.
-    Whatever else the draft says, there's nothing to send it to, so nothing more is checked or built."""
+    Whatever else the draft says, there's nothing to send it to, so nothing more is checked or built. What the notes said at
+    the last check is still about the text it was then, unless a run has just written the draft (`wrote`)."""
     notes = folder / "notes.md"
     found = deadline.no_job(notes.read_text(encoding="utf-8", errors="replace")) if notes.is_file() else None
-    if no_posting(job) == "text":
-        why, said = "text", NO_TEXT_SAID
-    elif found is not None:
-        why, said = "posting", (f"Claude found no job in this posting{f': {shorten(found, NO_JOB_SAID)}' if found else ''}".rstrip(".")
-                                + f". Paste the posting's text in {_PASTE_IT}")
-    else:
+    text = _posting_text(job)
+    if text and found is None:
         return None
-    return {"ok": False, "errors": [said], "warnings": [], "overlap": None, NO_POSTING: why}
+    report: dict[str, Any] = {"ok": False, "errors": [], "warnings": [], "overlap": None, NO_POSTING: "text"}
+    if found is not None:
+        now = seal.value_digest(text)
+        before = json.loads(job["check_result"] or "{}").get(NO_JOB) or {}
+        report[NO_JOB] = before if before.get("said") == found and not wrote else {"text": now, "said": found}
+        if text:
+            report[NO_POSTING] = "posting" if report[NO_JOB]["text"] == now else "changed"
+    report["errors"] = [no_posting_said(report[NO_POSTING], report)]
+    return report
+
+
+def note_no_job(folder: Path, report: dict[str, Any]) -> None:
+    """Open a draft's notes with what a rewrite that's been thrown away found, that its posting holds no job, so every later
+    check of the draft that's back reads it. The rest of the notes stays as it is."""
+    path = folder / "notes.md"
+    notes = (path.read_bytes() if path.exists() else b"").removeprefix(codecs.BOM_UTF8)
+    if deadline.no_job(notes.decode("utf-8", errors="replace")) is None:
+        end = b"\r\n" if b"\r\n" in notes else b"\n"
+        line = f"- **No job in this posting:** {report[NO_JOB]['said']}".rstrip().encode("utf-8")
+        util.write_bytes_atomic(path, line + end + (end + notes if notes else b""))
 
 
 def posting_digest(job) -> str:
@@ -843,7 +879,8 @@ def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any
     folder = store.ROOT / job["app_folder"]
     report = json.loads(was["check_result"] or "{}")
     if (not job["applied_at"] and report.get("checked_sources") and all(job[key] == was[key] for key in JUDGED_BY)
-            and not checks.not_covered(folder, cfg, report, job) and not checks.old_names(folder, cfg, job["company"])):
+            and not checks.not_covered(folder, cfg, report, job) and not checks.old_names(folder, cfg, job["company"])
+            and not _no_job_in(job, folder)):
         return report if _keep_verdict(conn, job_id, folder, report) else _frozen(get_job(conn, job_id))
     return finish_job(conn, cfg, job_id, count_try=False)
 
@@ -871,12 +908,13 @@ def collect_files(folder: Path) -> list[str]:
 
 
 def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True,
-               passed: str = TAILORED, undecided: bool = False) -> dict[str, Any]:
+               passed: str = TAILORED, undecided: bool = False, wrote: bool = False) -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
     a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
     as when you confirm one of its lines as honest: that's no attempt at the draft. `passed` is what the timeline says of
     a pass that makes the draft ready. `undecided` is a try at a draft whose run hasn't ended: it tries again or puts back
-    the draft that passed, so one that's ready stays so, with its pass, if the try fails. The caller holds the draft
+    the draft that passed, so one that's ready stays so, with its pass, if the try fails. `wrote` is a draft a run has just
+    written, notes and all, from the posting as it is now. The caller holds the draft
     (drafthold), so nothing else writes it or keeps it as sent while it's built (#645)."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
@@ -888,7 +926,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
     judged = _judged_on(cfg, job)
-    report = _no_job_in(job, folder) or checks.check_application(
+    report = _no_job_in(job, folder, wrote) or checks.check_application(
         folder, cfg, job["company"], job["title"], job["description"], job["source_key"], job["source_id"], rebuilding=True, sent=False,
         location=store.places_listed(conn, job))
     if report["ok"]:
@@ -923,6 +961,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                                                                    job["source_key"], job["source_id"], sent=False, location=store.places_listed(conn, job)))
         # The build may have written the documents again, and those are its own, not an edit of yours.
         judged["files"] = {name: found for name, found in judged["files"].items() if name in checks.DRAFT_LABELS} | _files_now(folder, drafts=False)
+    count_try = count_try and report.get(NO_POSTING) != "changed"  # Nothing has been tried on the text as it is.
     if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed, cfg=cfg, undecided=undecided):
         return _frozen(get_job(conn, job_id))
     return report

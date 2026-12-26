@@ -119,6 +119,7 @@ from .pipeline import (
     judge_skip,
     near_places,
     no_posting,
+    no_posting_said,
     place_now,
     read_first,
     ready_to_send,
@@ -360,6 +361,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
     job["no_posting"] = no_posting(row) if job["status"] in NOT_SENT else ""
+    if job["no_posting"] in ("posting", "changed"):  # The last check may have been of another text than it has now.
+        job["check_result"] = {**job["check_result"], "errors": [no_posting_said(job["no_posting"], job["check_result"])]}
     job["no_text"] = not (row["description"] or "").strip()
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.

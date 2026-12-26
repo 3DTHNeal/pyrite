@@ -289,6 +289,10 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
             changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
                            flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job_id))
+    if changes.get("description") and job["app_folder"] and not job["applied_at"] and (store.ROOT / job["app_folder"]).is_dir():
+        from . import pipeline  # Here, since it works through this module.
+        # A run writes from the copy in the job's folder, so it's of the text as it is now.
+        pipeline.write_posting(store.ROOT / job["app_folder"], get_job(conn, job_id))
     for field, label in EDITABLE.items():
         if field not in changes:
             continue
