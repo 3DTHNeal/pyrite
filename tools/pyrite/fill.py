@@ -282,6 +282,9 @@ def compose(paste: str, resume: str, folder: Path, company: str, title: str, url
     ]
     if url:
         out.append(f"- **Posting:** {url}")
+    if by_kind:  # Two drafts for one employer have files of one name, which a browser saves under others.
+        where = folder.relative_to(store.ROOT).as_posix() if folder.is_relative_to(store.ROOT) else str(folder)
+        out.append(f"- **Files to attach:** in `{where}/`")
     explained = False
     for stem in by_kind:
         kind = "cover letter" if is_letter(stem) else "resume"

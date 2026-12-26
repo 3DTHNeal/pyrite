@@ -62,6 +62,8 @@ class FillSheet(ClaudeRun):
         self.assertIn("- **Posting:** https://x.example/1", lines)
         resume_line = next(i for i, line in enumerate(lines) if line.startswith("- **Attach as resume:** `Alex_Rivera_Resume_Acme.docx` (or `Alex_Rivera_Resume_Acme.pdf`"))
         self.assertIn("line wraps as line breaks", lines[resume_line])
+        # A download may go by a longer name, and one with this name may be another job's, so it says whose folder has it.
+        self.assertEqual(lines[resume_line - 1], f"- **Files to attach:** in `{self.rel}/`")
         self.assertLess(resume_line, lines.index("- **Attach as cover letter:** `Alex_Rivera_Cover_Letter_Acme.pdf`"))
         # A blank on the sheet is named with its section, since "From" alone could be any education entry.
         self.assertEqual(report["blanks"], ["Certifications: Certified ScrumMaster", "Legally authorized to work in the United States"])

@@ -13,7 +13,7 @@ from typing import Any
 
 from assay import seal
 
-from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
+from . import aiusage, allowed, blocked, checks, confirmed, drafthold, handedit, keepdraft, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, SENT_FOLDER, UnreadableFile, get_job, log_event, places_listed, sent_copies, shorten
@@ -38,16 +38,16 @@ def shown(job) -> dict[str, str | None]:
     may have changed after (#687). With no copy on record, the folder's are all there is."""
     if job["applied_at"] and job["app_folder"] and sent_copies(ROOT / job["app_folder"]):
         return _read(ROOT / job["app_folder"] / SENT_FOLDER)
-    return texts(job)
+    kept = keepdraft.standing(job)
+    return {**texts(job), **{kind: _text(kept[name]) for kind, name in FILES.items() if name in kept}}
+
+
+def _text(data: bytes | None) -> str | None:
+    return None if data is None else data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _read(folder: Path) -> dict[str, str | None]:
-    found: dict[str, str | None] = {kind: None for kind in FILES}
-    for kind, name in FILES.items():
-        path = folder / name
-        if path.exists():
-            found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
-    return found
+    return {kind: _text((folder / name).read_bytes() if (folder / name).exists() else None) for kind, name in FILES.items()}
 
 
 def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> dict[str, list[dict[str, Any] | None]]:
