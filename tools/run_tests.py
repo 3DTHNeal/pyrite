@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tools" / "tests"
 # Modules far longer than the rest, and how many processes share each. A run can't be shorter than its longest process.
 SPLIT = {"test_assay_gaps": 8, "test_title_corpus": 4, "test_autofill": 4, "test_confirm_line": 3, "test_job_panel": 3,
-         "test_announce": 2}
+         "test_announce": 2, "test_update_trial": 3}
 # support.py stops a test that hangs. This is for a process that hangs outside one, and is under CI's limit for the job.
 WORKER_LIMIT_SECONDS = 20 * 60
 # For every second try together, so a run with many failures still ends inside that limit.
