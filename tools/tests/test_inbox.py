@@ -1529,14 +1529,14 @@ class GhostedByTheBoardCheck(InboxBase):
     def test_it_still_shows_once_the_posting_returns(self):
         for name, read_first in (("read while ghosted", True), ("read after", False)):
             with self.subTest(name):
-                job = self.gone()
+                job, note = self.gone(), self.invited(0, 1)
                 self.board_check()
                 if read_first:
-                    self.board_check(self.invited(0, 1))
+                    self.board_check(note)
                 discover._reopen_if_closed(self.conn, store.get_job(self.conn, job), store.now())
                 self.conn.execute("UPDATE jobs SET posting_closed_at = NULL WHERE id = ?", (job,))
                 self.assertEqual(self.status(job), "applied")
-                self.board_check(self.invited(0, 1))
+                self.board_check(note)
                 self.assertEqual(self.shown(job), "response")
                 self.assertEqual(len(self.replies(job)), 1)
                 self.put_away(job)
@@ -1581,8 +1581,9 @@ class GhostedByTheBoardCheck(InboxBase):
     def test_with_every_application_there_ghosted_each_shows_it(self):
         jobs = [self.gone(applied=130, down=60), self.gone(applied=90, down=50)]
         self.assertEqual(self.board_check()["ghosted"], 2)
+        note = self.invited(0, 1)  # Made once: another second would make it another email.
         for _check in range(2):
-            self.board_check(self.invited(0, 1))
+            self.board_check(note)
             self.assertEqual([len(self.replies(job)) for job in jobs], [1, 1])
 
     def test_a_live_application_elsewhere_takes_nothing_from_a_ghosted_one(self):
