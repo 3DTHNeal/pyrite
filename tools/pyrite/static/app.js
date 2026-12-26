@@ -6018,6 +6018,9 @@ function refreshButtons(job) {
   return [askEl, job.letter_blocks ? null : button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
 }
 
+// What a run said, a paragraph a line.
+const detailLines = (detail) => (detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+
 function refreshBlock(job) {
   const result = job.refresh;
   // Sent, there's nothing left to read through before you send it.
@@ -6028,7 +6031,7 @@ function refreshBlock(job) {
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad refresh-failed", tabindex: "-1" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), detailLines(result.detail));
   }
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
   // Under a verdict that says it passed, one line does (#710). What the run said of it is in the timeline.
@@ -6300,7 +6303,7 @@ const briefsOpen = new Set();
 // opens it here.
 function prepBlock(job) {
   const result = job.prep;
-  const detail = (result && result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+  const detail = detailLines(result && result.detail);
   const run = !result ? null : result.state === "running"
     ? h("div", { class: "callout prep-going", tabindex: "-1" }, h("strong", {}, "Claude is writing your interview prep"),
       h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))

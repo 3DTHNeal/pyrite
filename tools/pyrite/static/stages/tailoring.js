@@ -337,7 +337,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     said = (used + then).trim();
   }
   const refreshFailed = job.refresh && job.refresh.state === "failed"
-    ? h("p", { class: "callout bad" }, `${rewriteOf(job).label} failed ${ago(job.refresh.at)}: ${job.refresh.detail}`) : null;
+    ? h("div", { class: "callout bad" }, detailLines(`${rewriteOf(job).label} failed ${ago(job.refresh.at)}: ${job.refresh.detail}`)) : null;
 
   // Each line once, with every reason after it, then the findings about no one line. Until its record is in, the findings
   // as they are.

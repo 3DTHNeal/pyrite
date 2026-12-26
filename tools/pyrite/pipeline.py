@@ -807,11 +807,12 @@ def collect_files(folder: Path) -> list[str]:
 
 
 def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True,
-               passed: str = TAILORED) -> dict[str, Any]:
+               passed: str = TAILORED, undecided: bool = False) -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
     a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
     as when you confirm one of its lines as honest: that's no attempt at the draft. `passed` is what the timeline says of
-    a pass that makes the draft ready. The caller holds the draft
+    a pass that makes the draft ready. `undecided` is a try at a draft whose run hasn't ended: it tries again or puts back
+    the draft that passed, so one that's ready stays so, with its pass, if the try fails. The caller holds the draft
     (drafthold), so nothing else writes it or keeps it as sent while it's built (#645)."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
@@ -857,7 +858,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                                                                    job["source_key"], job["source_id"], sent=False, location=store.places_listed(conn, job)))
         # The build may have written the documents again, and those are its own, not an edit of yours.
         judged["files"] = {name: found for name, found in judged["files"].items() if name in checks.DRAFT_LABELS} | _files_now(folder, drafts=False)
-    if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed, cfg=cfg):
+    if not _keep_verdict(conn, job_id, folder, report, count_try, judged=judged, passed=passed, cfg=cfg, undecided=undecided):
         return _frozen(get_job(conn, job_id))
     return report
 
@@ -881,7 +882,7 @@ def _frozen(job) -> dict[str, Any]:
 
 def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count_try: bool = True,
                   still: Callable[[Any], bool] = lambda job: True, judged: dict[str, Any] | None = None,
-                  passed: str = TAILORED, cfg: dict[str, Any] | None = None) -> bool:
+                  passed: str = TAILORED, cfg: dict[str, Any] | None = None, undecided: bool = False) -> bool:
     """Record a check's verdict, with when it was made, and move the job to match: a pass makes a draft ready, and a
     draft that was ready and no longer passes isn't. A blocked draft that fails again logs one more failed try
     (store.fix_attempts), unless `count_try` is False. A block keeps what it was given on, `judged`, so an update to the
@@ -889,7 +890,8 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
 
     The job is read again first, since a build takes most of a minute with Word: one recorded as sent meanwhile isn't
     moved and keeps the verdict it was sent with (#645), and nor is one `still` says no to. `cfg` is given for a check just
-    made, not for a verdict put back. Returns whether it was kept."""
+    made, not for a verdict put back. Of an `undecided` block of a ready draft (finish_job), only the terms are logged.
+    Returns whether it was kept."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -897,6 +899,10 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
         conn.rollback()
         return False
     status = job["status"]
+    if undecided and status == "ready" and not report["ok"]:
+        blocked.record(conn, job_id, report)
+        conn.commit()
+        return True
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
     report["checked_at"] = report.get("checked_at") or store.now()
