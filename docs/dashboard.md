@@ -151,7 +151,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Blocked** | The draft failed the assay. It says what to do first, then why, and opens the job at Documents. [A blocked draft](#a-blocked-draft-on-to-do) has the rest |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
 | **Judge** | Prospects has postings a Claude run would judge, as one item counting them. With more than a run takes, it says how many it judges and which go first: near deadlines and jobs in your area, so not quite the order of Prospects, which it opens. **Run Claude now** beside it starts a run as the status line's button does, asking first, since it uses your Claude plan. [While a run is going](#judge-while-a-run-is-going) it stays where it was |
-| **Your call** | A prospect Claude can't judge: it has no text, or Claude answered twice without one clear verdict. Runs leave it to you, so it takes no other posting's place. Paste its text in with **Edit**, under **More**, which scores it again, or read it yourself and use **Tailor a resume next** or **Pass** |
+| **Your call** | A prospect Claude can't judge: it has no text, or Claude answered twice without one clear verdict. Runs leave it to you, so it takes no other posting's place. With no text, paste it in with **Edit**, under **More**, which scores it again, or **Pass**: there's nothing to tailor to until then. With text, read it yourself and use **Tailor a resume next** or **Pass** |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out. Or you imported a resume and haven't yet drafted fact lines from it, written them by hand or said **Not now** ([Starting from the resume you have](documents.md#starting-from-the-resume-you-have)): it opens Import facts with the resume in its box |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`). Not while an interview is ahead: it's back once that has passed with nothing written of it |
@@ -166,7 +166,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 
 ### The order to send them
 
-In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then postings that look live, before any marked **Possible ghost** or not seen by the last full board check, then strong fits before good and stretch, then by Priority. One closing later than that waits its turn, and its line gives the date.
+In every list of them, a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first, soonest first, then postings that look live, before any marked **Possible ghost** or not seen by the last full board check, then strong fits before good and stretch, then by Priority. A draft Claude never judged goes with the good fits. One closing later than that waits its turn, and its line gives the date.
 
 A draft whose place your settings read as closed to you, such as “Remote - TX” when you live in Wisconsin, goes after all of those, however soon it closes. The place is read afresh each time, so this holds for a draft written before the posting or your settings changed. Any draft outside your area, that one or one you'd move for, is marked **Outside your area** on To do, on its card, in Ready to send and in its panel, with the place as the posting gives it. With **I'll relocate for an onsite role** on under Where you'll work, the mark shows and the order doesn't change.
 
@@ -247,6 +247,8 @@ It lists what Claude writes next.
 
 **In line** numbers the jobs in the order the daily run takes them: your picks, then postings you added, then any closing within `decide_days`, then strong fits before good, then by Priority. One outside your area goes ahead for its deadline only of others outside it. Stretch fits and postings that score under `tailor_min_score` go after all of those, and each says so. A job is in line as soon as Claude judges it worth a try, with nothing for you to press.
 
+One whose posting has no text isn't, even when you picked it, and nor is one whose last draft found no job in the posting, such as a saved careers page with only its menus: its draft is blocked, not ready. Paste the posting's text in with **Edit**, under **More**, then ask for it again.
+
 **In line** groups them by the run that would reach each, **Next run** first, with its day and time once the daily run is scheduled, as things stand now: postings the run judges that morning join the line by the same rules. Under the line, a note says how many prospects your dealbreakers keep from being judged.
 
 **Failed the fact check** has each draft the assay blocked, with each line it blocked and what for, how many of its `fix_attempts` it has used, **Refresh resume** (**Refresh cover letter** when only the letter is blocked, and neither when both are), **Edit the draft** (or, when the PDF converter failed, what to do about that instead) and **Check again**. Its place **In line** has no buttons of its own.
@@ -263,7 +265,7 @@ A posting that may close before its turn is named at the top, and its pill says 
 
 A desk for applying one draft at a time on the employer's own site, with every draft at the stage listed beside it.
 
-**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. Any whose place is closed to you go last.
+**In line** numbers the drafts that can go, in the order to send them: those closing within `decide_days` first, soonest first, then postings that look live, then strong fits before good and stretch, then by priority, then by score. One Claude never judged goes with the good fits. Any whose place is closed to you go last.
 
 A draft whose resume is being refreshed waits at the end until its new verdict is in. The column on the Pipeline board, the **Send** items on To do and the field report's "send first" go by the same order.
 

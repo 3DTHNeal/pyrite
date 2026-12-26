@@ -312,9 +312,9 @@ def panel_fix(job) -> str | None:
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
     true; "edit" when the fix is a rewrite but none can run here, or the draft was edited by hand since Claude wrote it,
     which a rewrite would throw away (#569), or its letter is blocked too, which Refresh resume
-    leaves as it is, so its three tries would all fail (#725, #734); None for a draft that isn't blocked, or that has nothing to fix with, which
-    keeps Tailor this one first."""
-    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+    leaves as it is, so its three tries would all fail (#725, #734); None for a draft that isn't blocked, that has nothing to fix
+    with, or whose posting holds no job (pipeline.no_posting), which keeps Tailor this one first."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"] or job.get("no_posting"):
         return None
     errors = {error.replace(checks.ELSEWHERE, "") for error in (job["check_result"] or {}).get("errors") or []}
     offered = [entry for lines in (job.get("confirmable") or {}).values() for entry in lines
@@ -393,6 +393,8 @@ def _box_why(box: dict[str, Any], facts: dict[tuple[str, int], str]) -> str:
 def step_now(conn, job, cfg: dict[str, Any], fix: str | None, facts: str) -> str:
     """To do's words for a blocked draft: what to do first, in the words of its main button, then why (#636). It counts
     the lines as the panel's box does (#625, #686), without the lines it could confirm unless confirming is the fix."""
+    if job.get("no_posting"):
+        return str(job["check_result"]["errors"][0])  # What to do and why, in one.
     if fix == "confirm":
         offered = [entry for entries in confirmable_now(conn, job, cfg).values() for entry in entries
                    if not entry.get("refused") and not entry.get("later")]

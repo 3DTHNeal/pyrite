@@ -25,20 +25,23 @@ WEB = "It searches the web, so its searches and the pages it opens go to search 
 SKILLS = "With skill ages on, the skill names new postings ask years of go to a web search too"
 
 # A daily run's two kinds of call: judging each posting, with no tools, and writing each draft.
-JUDGE = ("each new posting it judges, with Pyrite's notes on it (its deadline and pay, whether it's rare near you, "
-         "where it is by the places, home and moves you set, and whether that employer turned you down before), your fact bank, your run notes and how "
+MARKINGS = ("Pyrite's notes on it (its deadline and pay, whether it's rare near you, where it is by the places, home and "
+            "moves you set, and whether that employer turned you down before)")
+JUDGE = (f"each new posting it judges, with {MARKINGS}, your fact bank, your run notes and how "
          "your recent applications went (employer, title, the answer and any gaps their notes named)")
-DRAFT = (f"for each draft it writes, the posting, {_PROFILE}, this job's drafts so far, any employer research you ran, "
+# What every run that writes a job's draft is given with the posting (known.py).
+_KNOWN = f"with {MARKINGS} and your other applications to that employer, sent or waiting (title, day sent and answer)"
+DRAFT = (f"for each draft it writes, the posting, {_KNOWN}, {_PROFILE}, this job's drafts so far, any employer research you ran, "
          f"and {_AI}. That draft's run can also open the other files in its job's own folder")
 
 # By the key spend.py and the dashboard know each run by.
 SENDS: dict[str, str] = {
-    "claude": f"{JUDGE}; then, {DRAFT}",
+    "claude": f"{JUDGE}; then, {DRAFT.replace(MARKINGS, 'the same notes on it')}",
     "tailor": DRAFT,
-    "refresh": f"the posting, {_PROFILE}, this job's resume and notes, the line you typed for it if any, and {_AI}",
-    "refresh_letter": (f"the posting, {_PROFILE}, this job's resume, cover letter and notes, the line you typed for it "
+    "refresh": f"the posting, {_KNOWN}, {_PROFILE}, this job's resume and notes, the line you typed for it if any, and {_AI}",
+    "refresh_letter": (f"the posting, {_KNOWN}, {_PROFILE}, this job's resume, cover letter and notes, the line you typed for it "
                        f"if any, and {_AI}"),
-    "redraft": f"the posting, {_PROFILE}, the line you typed for it if any, {_AI}, and, as it retries, the drafts it wrote",
+    "redraft": f"the posting, {_KNOWN}, {_PROFILE}, the line you typed for it if any, {_AI}, and, as it retries, the drafts it wrote",
     "prep": ("the posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and "
              "your notes from earlier interview rounds at this employer"),
     "answers": f"the questions you pasted, the posting, {_PROFILE}, this job's resume, cover letter and notes, and {_AI}",

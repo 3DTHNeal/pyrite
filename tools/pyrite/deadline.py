@@ -403,6 +403,11 @@ DECIDE_DAYS = 5  # A deadline this close puts the tailor-or-pass decision on the
 
 _DEADLINE_LINE = re.compile(r"\*\*deadline\b", re.I)
 _CHECK_LINE = re.compile(r"\*\*check before applying:?\*\*:?\s*(.*)", re.I)
+# What a drafting run writes when the posting holds no job (drafting_rules.md, nojob), and the heading older notes gave the
+# same thing, only where it's exactly that. A line that says there's nothing to say isn't it.
+_NO_JOB = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*check before applying:?\*\*:?\s*)?"
+                     r"\*\*(?:no job in this posting(?:[:.]\s*(?:\*\*)?|\*\*:?)|(?-i:No actual posting\.)\*\*)\s*(.*?)[\s*]*$", re.I)
+_NOTHING_SAID = re.compile(r"(?:none|no|n/?a|not applicable)[.!]?", re.I)
 _BEFORE = re.compile(r"before (?:applying|you apply)|needs a decision", re.I)
 _BEFORE_HEADING = re.compile(r"^#{2,4}\s.*before you apply", re.I)
 _ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.*)")
@@ -1086,6 +1091,15 @@ def from_notes(text: str) -> tuple[str | None, list[str]]:
     """The deadline and the things to settle before applying, from a job's notes.md."""
     deadline, _, blockers = _read(text)
     return deadline, [whole for _label, whole in blockers]
+
+
+def no_job(text: str) -> str | None:
+    """What a job's notes say the posting holds in place of a job, "" when they say only that it holds none, or None when
+    they don't say so."""
+    for line in text.splitlines():
+        if (found := _NO_JOB.match(line)) and not _NOTHING_SAID.fullmatch(found[1]):
+            return found[1]
+    return None
 
 
 def _read(text: str, days_first: bool = False) -> tuple[str | None, bool, list[tuple[str, str]]]:

@@ -24,6 +24,14 @@ BLOCKED_ON = {
     "a title put together": "Never put a new title together from true words",
     "a term nothing approves": "Don't name a skill, tool or product that",
 }
+# What the assay doesn't block, or only warns of, so the prompt is all that holds a draft to it.
+UNCHECKED = {
+    "a claim only the model resume makes": "`profile/facts.md` wins over the model documents, which show format and wording",
+    "a term only the model resume has": "that neither `profile/facts.md` nor `profile/approved-terms.txt` uses, even one the model resume has",
+    "a career's length told as one skill's": "A length of time covers all the work in it, so never tie it to one skill, product or field",
+    "a label over bullets that don't bear it out": "A group label (`~`) is a claim too",
+    "a result without its basis": "Numbers stay exactly as measured, with the basis the facts give",
+}
 LETTER = {"a gap that isn't denied": "Word a gap so the sentence plainly denies it",
           "a negative nobody confirmed": "Never state a negative just because the record is silent"}
 DRAFTING = ("tailor.md", "generic.md", "refresh_resume.md", "refresh_letter.md", "answer_questions.md", "daily_run.md")
@@ -42,9 +50,9 @@ def built() -> dict[str, str]:
 
 
 class SharedRules(support.Base):
-    def test_every_drafting_prompt_says_each_thing_the_assay_blocks(self):
+    def test_every_drafting_prompt_says_each_thing_a_draft_is_held_to(self):
         for name, text in built().items():
-            for what, words in BLOCKED_ON.items():
+            for what, words in (BLOCKED_ON | UNCHECKED).items():
                 with self.subTest(prompt=name, blocks=what):
                     self.assertIn(words, text)
 
@@ -64,13 +72,18 @@ class SharedRules(support.Base):
     def test_no_prompt_words_a_shared_rule_for_itself(self):
         for name in DRAFTING[:-1]:
             text = (prompts.HERE / name).read_text(encoding="utf-8")
-            for what, words in (BLOCKED_ON | LETTER).items():
+            for what, words in (BLOCKED_ON | UNCHECKED | LETTER).items():
                 with self.subTest(prompt=name, rule=what):
                     self.assertNotIn(words, text)
 
     def test_every_shared_rule_is_used(self):
         used = {name for file in DRAFTING[:-1] for name in prompts.BLANK.findall((prompts.HERE / file).read_text(encoding="utf-8"))}
         self.assertEqual(set(prompts.rules()) - used, set())
+
+    def test_the_jobs_own_title_is_the_one_exception_to_the_titles_rule(self):
+        text = built()["the daily run's draft"]
+        self.assertLess(text.index("Never put a new title together from true words"),
+                        text.index("The one exception: the job's own title, as the posting writes it, may head the resume."))
 
     def test_letters_turned_off_leave_no_letter_section(self):
         text = daily.tailor_prompt(JOB, FOLDER, {"run": {"cover_letters": False}})

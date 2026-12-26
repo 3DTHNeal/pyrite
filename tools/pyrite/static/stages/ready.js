@@ -29,7 +29,7 @@ function readyGroups(jobs) {
 // In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
 // "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
 // them, so a deadline is never lost behind a better fit. Then postings that look live before those that may not be open, then
-// strong fits before good before stretch, then priority. One whose place is closed to you goes after them all.
+// strong fits before good or unjudged ones before stretch, then priority. One whose place is closed to you goes after them all.
 const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
 const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 

@@ -10242,8 +10242,8 @@ def stale_names(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
 
 def unfixable(report: dict[str, Any]) -> bool:
     """Whether what a check found is something no rewrite of the drafts can fix, so that asking Claude again would only
-    use up tries: a build that failed, or a document left under an older name."""
-    return bool(report.get("old_names")) or any(error.startswith("Build failed") for error in report.get("errors") or [])
+    use up tries: a build that failed, a document left under an older name, or a posting with no job in it."""
+    return bool(report.get("old_names") or report.get("no_posting")) or any(error.startswith("Build failed") for error in report.get("errors") or [])
 
 
 # The label each draft's findings use, by file name.

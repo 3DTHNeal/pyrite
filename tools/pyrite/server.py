@@ -107,6 +107,7 @@ from . import score as scoring
 from .discover import ghost_after_days, ghosting, last_full_sweep, waiting_on_gone
 from .pipeline import (
     JUDGE_SAID,
+    NO_TEXT_SAID,
     PLACE_SAID,
     build_trouble,
     changed_said,
@@ -117,6 +118,7 @@ from .pipeline import (
     fit_disagreement,
     judge_skip,
     near_places,
+    no_posting,
     place_now,
     read_first,
     ready_to_send,
@@ -357,6 +359,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
         job["places"] = nearby.places_named(job["location"] or "")
     # Whether it manages people, a product or program, or neither, which its track doesn't say.
     job["manages"] = manages.read(row["title"], row["description"])
+    job["no_posting"] = no_posting(row) if job["status"] in NOT_SENT else ""
     job["no_text"] = not (row["description"] or "").strip()
     job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
@@ -699,7 +702,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "text": name, "drawer": "documents",
                            "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
-    # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
+    # deadline is never cut off the end of the list, then strong fits before good or unjudged ones before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     before_ready = len(orders)
@@ -1231,7 +1234,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
             job["blocked_step"] = drafts.step_now(conn, job, cfg, job["blocked_fix"], facts)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order, with why one goes after the rest: "score" or "stretch". A job with no
-    # place says why: "edited", "stuck", "expired", "build", "dealbreaker" or "check".
+    # place says why: "edited", "stuck", "expired", "build", "dealbreaker", "text", "posting" or "check".
     in_line = [j for j in live if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
     edited = edited_by_hand(conn, in_line)
     line, left = tailor_line(in_line, cfg, tries, edited=edited, unchecked=recheck.waiting(conn, cfg))
@@ -1601,7 +1604,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["people"] = interviews.people(conn, job_id)
     job["round_kinds"], job["person_roles"] = interviews.KINDS, interviews.ROLES
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
-    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
+    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"] and not job["no_posting"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
     job["draft_text"] = drafts.shown(job)
@@ -1933,6 +1936,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
+        if no_posting(job) == "text":
+            raise ValueError(NO_TEXT_SAID)  # Nothing to tailor to, so a run would write a draft you can't send.
         conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
@@ -2085,6 +2090,8 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
             skipped.append({"id": job_id, "why": "it isn't tracked any more"})
             continue
         why = tracking.why_not(job, action) if action != "undo" else None
+        if not why and action == "tailor" and no_posting(job) == "text":
+            why = "it has no text to tailor to"
         if why:
             skipped.append({"id": job_id, "why": why})
             continue

@@ -83,7 +83,7 @@ function tailoringRunWhen(k, next) {
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
 // Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back, you
-// edited its draft by hand, or its documents couldn't be built. A sent job is never rewritten, whatever its status says.
+// edited its draft by hand, or its documents couldn't be built, or its posting holds no job. A sent job is never rewritten, whatever its status says.
 function tailoringLeftWhy(job) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
@@ -94,6 +94,8 @@ function tailoringLeftWhy(job) {
     return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or tailor it anyway.`;
   }
   if (job.queue_skip === "edited") return "You edited this one, so the daily run leaves it to you.";
+  if (job.queue_skip === "text") return "Its posting has no text to tailor to. Paste it in with Edit, under More.";
+  if (job.queue_skip === "posting") return "No run tries it again until the posting's text changes or you ask.";
   if (job.queue_skip === "check") return "The fact check was updated, so the daily run leaves it until it's been checked again.";
   if (job.queue_skip === "build") {
     return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you, even if you picked it. "
@@ -112,8 +114,8 @@ function tailoringLastWhy(job, settings) {
 }
 
 // Whether a job has Tailor this one first, or Tailor it anyway: not the first in line, nor a pick of yours that has no
-// place in it, which has been asked for. One a later pick went ahead of does.
-const tailoringCanGoFirst = (job) => !firstInLine(job) && (!job.priority || Boolean(job.queue_place));
+// place in it, which has been asked for, nor one with no text to write from. One a later pick went ahead of does.
+const tailoringCanGoFirst = (job) => job.queue_skip !== "text" && !firstInLine(job) && (!job.priority || Boolean(job.queue_place));
 
 // The line as the daily run would work through it if nothing new came: which run writes each job, and what it leaves.
 // runs: [{ jobs }], one for each run from the next, or a single { jobs, whole } without the day's limit. left: jobs the
@@ -302,7 +304,7 @@ function tailoringToggle(set, id, kind, label) {
 }
 
 // A blocked draft no run will touch, since it's stopped retrying, or the draft is yours to finish.
-const tailoringYours = (job) => ["stuck", "edited", "build"].includes(job.queue_skip);
+const tailoringYours = (job) => ["stuck", "edited", "build", "text", "posting"].includes(job.queue_skip);
 
 function tailoringFixCard(job, ctx, line, settings, next) {
   const detail = stageDetail(job);
@@ -399,7 +401,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     h("div", { class: "row" }, edited
       ? [tailoringEdit(job, detail), tailoringRecheck(job, detail), tailoringPass(job), tailoringRefresh(job, detail)]
       : [tailoringRefresh(job, detail), tailoringEdit(job, detail), tailoringRecheck(job, detail),
-        stuck || job.queue_skip === "build" || tailoringCanGoFirst(job) ? tailoringFirst(job) : null, tailoringPass(job)]));
+        stuck || ["build", "posting"].includes(job.queue_skip) || tailoringCanGoFirst(job) ? tailoringFirst(job) : null, tailoringPass(job)]));
 }
 
 // Edit the draft, in the job's panel with focus in its editor. The record is read afresh, so the edit starts from the

@@ -8,6 +8,10 @@ Write the application documents for one job, in `{folder}/`. "The candidate" bel
 2. {claims} A posting asking for a skill is never evidence that the candidate has it, even if it's in the title. A reviewed note is the candidate's own reason for a gap or for a line under Unsupported: use it to word that gap honestly in the notes and the letter. A gap's note can open with how big they say the gap is, which "Gaps to prepare for" below explains.
 3. **Only write {files}.** Nothing else. You can't run anything or fetch anything, and you don't need to.
 
+{nojob} Take the line out of an earlier draft's notes if it no longer holds.
+
+With no job, write no other file.
+
 ## What you have
 
 Every file you need is included in full under "The files" at the end of these instructions, so don't spend turns reading them again:
@@ -44,7 +48,7 @@ Section headings stay as the model has them (Summary, Skills, Experience, Educat
 Start from the model resume. Screening in 2026 is a ranking tool that reads the parsed sections and a recruiter who reads the top third for a few seconds, so:
 
 - **Keep exactly:** the name and contact lines, and every `###` and `####` heading (employers, titles, places, dates).
-- **The top third decides.** {headline} The job's own title may head the resume. Name the company being applied to only in the letter's greeting, opening and closing, never on the resume. The summary is two or three lines: who they are, one scope statement (team, sites, launches, systems) and one hard number. The posting's three to five must-haves appear above the fold, in its own words where they're true, because the tools that rank resumes can't be relied on to infer them.
+- **The top third decides.** {headline} The one exception: the job's own title, as the posting writes it, may head the resume. Name the company being applied to only in the letter's greeting, opening and closing, never on the resume. The summary is two or three lines: who they are, one scope statement (team, sites, launches, systems) and one hard number. The posting's three to five must-haves appear above the fold, in its own words where they're true, because the tools that rank resumes can't be relied on to infer them.
 - **Reorder and rewrite for the role:** the skills and the choice and order of bullets. Take the posting's requirements in the order it gives them and lead with the evidence for those.
 - **Skills: 8 to 15 items,** each backed by a bullet below. A block that mirrors the posting is itself a signal of machine writing.
 - **Keep a `Scope:` bullet under each leadership role:** reports, sites, hiring, promotions, and whether the team was inherited or built.
@@ -61,8 +65,6 @@ Start from the model resume. Screening in 2026 is a ranking tool that reads the 
 Follow the model notes: the posting link, the role in brief, a table mapping what the company wants to the evidence and its strength, every gap to prepare for, including any that rest only on the record being silent (mark those so the candidate can correct them), and claims to word carefully in an interview. Be candid: this file is for the candidate alone. Mention anything odd in the posting.
 
 {gaps}
-
-When "What the web says about the employer" is included below, add a `## Culture` section to the notes that sums it up for this candidate in three to six bullets: how work gets done there, how performance is reviewed, layoffs, the labor and legal record and what employees say, leading with whatever `profile/run-notes.md` says the candidate cares about. Keep each claim as the research states it, with its source as a Markdown link to the source's URL, and add nothing the research doesn't say. Name the headings it found nothing under, since nothing found is not the same as a clean record. Give anything `profile/run-notes.md` names as a dealbreaker its own **Check before applying:** line. When the research isn't included, leave the section out.
 
 ## When you're done
 
