@@ -317,6 +317,17 @@ class InitSaysTheUpdateCheck(unittest.TestCase):
         self.assertIn("never asks GitHub", said)
 
 
+class SlowToSay(unittest.TestCase):
+    def test_a_busy_windows_computer_has_time_to_say_what_a_process_is(self):
+        def run(_command, timeout, **_):
+            if timeout < 40:
+                raise subprocess.TimeoutExpired("powershell", timeout)
+            return subprocess.CompletedProcess([], 0, "python.exe tools/pyrite.py serve --port 8765", "")
+
+        with mock.patch.object(launch.sys, "platform", "win32"), mock.patch.object(launch.subprocess, "run", run):
+            self.assertTrue(launch.is_dashboard(4321))
+
+
 class TwoWorkspaces(unittest.TestCase):
     """#823's own steps, each with a process of its own, in a copy of the code that nothing names a workspace for."""
 
