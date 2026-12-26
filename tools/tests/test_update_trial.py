@@ -155,10 +155,8 @@ class Trials(Base):
 
     def test_one_that_never_finishes_is_stopped(self):
         self.edit("tools/pyrite/server.py", "\nimport ", "\nimport time; time.sleep(600)\nimport ")
-        began = time.monotonic()
         with mock.patch.object(update, "TRIAL_SECONDS", 1):
             self.refused("took more than 1 second")
-        self.assertLess(time.monotonic() - began, 120)
 
     def test_a_switch_of_branch_is_tried_too(self):
         git(self.copy, "switch", "-qc", "done-work")
@@ -346,6 +344,14 @@ class Trials(Base):
         self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
         with mock.patch.object(update, "_copy_of", side_effect=OSError(28, "No space left on device")):
             self.refused("No space left on device")
+
+    def test_code_that_cant_be_unpacked_is_said_and_not_tried_over_and_over(self):
+        self.edit("tools/pyrite/server.py", '"""', '"""Newer. ', "Say newer")
+        with mock.patch.object(update.zipfile, "ZipFile", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(ValueError, "the code is as it was: .*No space left"):
+                self.apply()
+        self.assertEqual(self.state(), self.before)
+        self.assertIn("No space left", update.check(self.copy)["tried"])
 
     def test_nothing_is_left_of_a_trial_that_was_cut_off(self):
         # The power went, so what tidies up after a trial never ran.

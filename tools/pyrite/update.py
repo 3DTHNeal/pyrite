@@ -328,6 +328,7 @@ def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python:
     branch it was on, and what was done about the packages, if they changed."""
     if not _updating.acquire(blocking=False):
         raise ValueError("An update is already going. Try again in a moment.")
+    target = ""
     try:
         with _lock:
             _offered(repo, demo, switch, fresh=True)
@@ -359,7 +360,10 @@ def apply(repo: Path = CODE_ROOT, home: Path = ROOT, demo: bool = False, python:
                                         if missing else f"{REQUIREMENTS} changed, so the packages were brought up to date.")
                 return done
     except (GitError, OSError, zipfile.BadZipFile) as err:
-        raise ValueError(f"The update didn't go through, and the code is as it was: {err}") from err
+        said = f"The update didn't go through, and the code is as it was: {err}"
+        if target:
+            _failed[str(repo)] = (target, said, time.monotonic())
+        raise ValueError(said) from err
     finally:
         _updating.release()
 
@@ -420,7 +424,8 @@ def _unpacked(repo: Path, commit: str) -> Iterator[Path]:
     folder = Path(tempfile.mkdtemp(prefix=UNPACKED))
     try:
         packed, code = folder / "code.zip", folder / "code"
-        _git(repo, "archive", "--format=zip", f"--output={packed}", commit)
+        # Without the tests, which are most of it and nothing the code reads.
+        _git(repo, "archive", "--format=zip", f"--output={packed}", commit, "--", ".", ":(exclude)tools/tests")
         with zipfile.ZipFile(packed) as archive:
             archive.extractall(code)
         packed.unlink()
