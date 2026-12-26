@@ -857,14 +857,9 @@ _ID_BE_THERE = re.compile(
     r"\s+is\s+(?:(?:the|a)\s+(?:site|office|plant|location|place|town|city)|where)\s+(?:that\s+)?I(?:['’](?:d|ll)|\s+(?:would|could|can|will))\s+"
     rf"{_OFTEN}(?:(?:like|love|prefer|want|choose|be\s+(?:happy|glad|able|willing|ready))\s+to\s+)?"
     r"(?:work\s+(?:from|at|in)|be\s+based(?:\s+(?:in|at|from))?|live(?:\s+in)?|move(?:\s+to)?|relocate(?:\s+to)?|commute\s+to)" + _ENDS_THERE.pattern, re.I)
-# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there", or "I managed its
-# plant", where only work done of a site counts, since "its" and "that" say much else.
+# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there."
 _DONE_THERE = re.compile(r"\b(?:there(?!\s+(?:is|are|was|were)\b)|local(?:ly)?|"
-                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region)|"
-                         r"I(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:managed|ran|run|led|headed|directed|supervised|oversaw|overseen|operated|owned|opened|"
-                         r"launched|started|founded|commissioned|designed|built|staffed|maintained|worked\s+(?:in|at|for))\s+(?!my\b)"
-                         r"(?:(?:its|that|this)\s+(?:[\w-]+\s+){0,2}?(?:plant|office|site|campus|lab|factory|facility|mill|branch|warehouse|shop|hospital|"
-                         r"school|clinic|port|airport|operations?)|[^.,;:!?\n]{0,60}?\bhere))\b")
+                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region))\b")
 _BE_THERE = re.compile(rf"\b(?:{_GO}|be|am|live|lived|stay)\s+there\b", re.I)
 
 
