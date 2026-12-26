@@ -104,6 +104,9 @@ def same_item(check: str, waived: str, found: str) -> bool:
     """Whether a waiver's item names what a check found: the same digits for a figure, the same words otherwise."""
     if check == "numbers":
         digits = figure_digits(waived)
+        if not digits and not figure_digits(found):
+            # A figure in words, as "half of", is named by its words.
+            return bool(squeeze(waived)) and squeeze(waived) == squeeze(found)
         return bool(digits) and digits == figure_digits(found)
     return squeeze(waived) == squeeze(found)
 

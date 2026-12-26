@@ -48,9 +48,47 @@ CONNECTORS = re.compile(r"^(?:and|&)\s+", re.I)
 STOPWORDS = frozenset({"a", "an", "the", "of", "in", "on", "for", "to", "and", "or", "with", "at", "by", "from", "as", "is",
                        "are", "its", "their", "how", "why", "what", "that", "this", "vs", "versus", "into", "over", "under",
                        "about"})
-PLACEHOLDER = re.compile(r"just a moment|enable javascript|checking your browser|captcha|access denied|are you a robot|"
-                         r"cookies to continue|verify you are human", re.I)
+# What a placeholder page says, a bot check or a request for JavaScript or cookies, read in a short page's text for a
+# warning that the stored text may not be the work. A page of work may well say "captcha" or "access denied", so this
+# only warns: `challenge` alone says a page is a bot check sent in its place.
+PLACEHOLDER = re.compile(r"just a moment|enable javascript|javascript is (?:disabled|required)|checking your browser|captcha|"
+                         r"access denied|are you a robot|cookies to continue|verify(?:ing)? (?:that )?you are (?:a )?human|"
+                         r"client challenge|attention required|ddos protection by|pardon our interruption", re.I)
 PLACEHOLDER_CHARS = 2000
+# The words a bot check, a challenge a site sends a client it doesn't trust in the page's place, opens with: the
+# well-known titles and first lines of those pages, never a word ("captcha", "access denied", "enable JavaScript") a
+# page of work may say in passing.
+CHALLENGE = (r"(?:just a moment|checking (?:your browser|if the site connection is secure)|client challenge|"
+             r"attention required|verify(?:ing)? (?:that )?you are (?:a )?human|are you a robot|pardon our interruption|"
+             r"ddos protection by)")
+# A title that is a challenge's and nothing else, but for the site's name after a bar: "Just a moment...",
+# "Attention Required! | Cloudflare", not "Just a moment of history".
+CHALLENGE_TITLE = re.compile(rf"\s*{CHALLENGE}[\s.!?…:]*(?:[|\-–—]\s*[^|]*)?", re.I)
+# "Request Access" is a bot check's title only alone or after a site's name and a double colon, as "Federal Register ::
+# Request Access", and only on a very short page (`CHALLENGE_CHARS`): a page of work may be called "Request Access |
+# Example Journal" or open with the words.
+REQUEST_ACCESS = re.compile(r"\s*(?:[^|:]+\s::\s*)?request access\s*", re.I)
+CHALLENGE_TEXT = re.compile(rf"\s*{CHALLENGE}\b", re.I)
+# How short a page that opens with a challenge's words must be to be one.
+CHALLENGE_CHARS = 500
+
+
+def placeholder(text: str, title: str = "") -> bool:
+    """Whether a page's text, with its title, may be a placeholder a site sent in the page's place (`PLACEHOLDER`): a
+    short page that speaks of checking for bots, or needs JavaScript or cookies. It's a reason to warn, not to drop."""
+    return len(text) < PLACEHOLDER_CHARS and bool(PLACEHOLDER.search(f"{title}\n{text}"))
+
+
+def challenge(text: str, title: str = "") -> bool:
+    """Whether a page is a bot check a site sent in its place: a short page whose title is a challenge's, or a very short
+    one that opens with a challenge's words (`CHALLENGE`). A page that only mentions a captcha is a page."""
+    if len(text) >= PLACEHOLDER_CHARS:
+        return False
+    very_short = len(text) < CHALLENGE_CHARS
+    return (bool(CHALLENGE_TITLE.fullmatch(title)) or (very_short and bool(REQUEST_ACCESS.fullmatch(title)))
+            or (very_short and bool(CHALLENGE_TEXT.match(text))))
+
+
 QUOTED = re.compile(r"[\"“](?P<quoted>[^\"“”]+)[\"”]")
 STARRED = re.compile(r"(?<!\*)\*(?!\*)(?P<starred>[^*]+?)\*(?!\*)")
 
@@ -142,7 +180,156 @@ def surnames(author: str) -> list[str]:
     return found
 
 
-def _title(title: str, text: str) -> Finding | None:
+# How many words a source's cover runs to, where a filing gives its form, its year and what it is.
+COVER = 80
+# How far a filing's cover runs to the registrant's name, after the form, the period and the file number.
+COVER_NAME = 160
+# A title that describes a filing by its form, "Annual Report on Form 10-K for the Fiscal Year Ended ...", rather than
+# giving a title the filing itself has: its cover gives the same words in another order.
+FILING_FORM = re.compile(r"\bForm\s+(?:10-K|10-Q|20-F|40-F|8-K|6-K|S-1|F-1|DEF\s*14A)\b", re.I)
+# A translation an entry gives in brackets after a title in another script: "成立5年... [Revenue Tops ...]".
+TRANSLATION = re.compile(r"\s*\[[^\[\]]*\]\s*$")
+WORD_CHARACTER = re.compile(r"[^\W_]")
+# Han, kana and hangul, written without spaces between words, so a title in them is held to the text without any.
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+# How far into a source, in characters with no spaces, a title in those scripts is at its head.
+FRONT_CHARACTERS = 3000
+
+
+# The fewest characters in those scripts a title needs before it's held to the text without spaces: fewer ("报告",
+# a report) stand in almost any Chinese page.
+FEWEST_CJK = 4
+
+
+def _in_cjk(title: str) -> bool:
+    """Whether a title is written mostly in a script without spaces between words, and long enough to be found so."""
+    letters = WORD_CHARACTER.findall(title)
+    written = len(CJK.findall(title))
+    return written >= FEWEST_CJK and written * 2 >= len(letters)
+
+
+def _unspaced_at(title: str, text: str) -> tuple[int, bool] | None:
+    """Where a title stands in a text when both are read without spaces, in characters, and whether it stands only
+    inside a longer phrase in that script; None when it stands nowhere on its own or in such a phrase. A match whose
+    edge runs into a Latin word or a number ("Thai报告" for "AI 报告") isn't the title."""
+    needle = _unspaced(title)
+    if not needle:
+        return None
+    # Where a word starts in the text without spaces is a boundary, unless only spaces part it from the word before
+    # and both sides are in those scripts: a PDF's text spaces "半 年 度 报 告" a character apart.
+    read = assay_text.matchable(BROKEN.sub("", text)).casefold()
+    hay = ""
+    starts: set[int] = set()
+    last = 0
+    for match in WORD.finditer(read):
+        gap = read[last:match.start()]
+        if not (hay and gap and gap.strip(" \t\u3000") == "" and CJK.match(hay[-1]) and CJK.match(match.group())):
+            starts.add(len(hay))
+        hay += match.group()
+        last = match.end()
+    starts.add(len(hay))
+    best: tuple[int, bool] | None = None
+    at = hay.find(needle)
+    while at >= 0:
+        end = at + len(needle)
+        inside = False
+        bounded = True
+        for edge, outer, inner in ((at, at - 1, at), (end, end, end - 1)):
+            if edge in starts:
+                continue
+            if CJK.match(hay[outer]) and CJK.match(hay[inner]):
+                inside = True
+            elif not (CJK.match(hay[outer]) or CJK.match(hay[inner])):
+                bounded = False
+        if bounded:
+            if not inside:
+                return at, False
+            best = best or (at, True)
+        at = hay.find(needle, at + 1)
+    return best
+
+
+def _unspaced(text: str) -> str:
+    return "".join(words(text))
+
+
+# What a company's name ends in on a cover or in an entry, set aside when the two are compared.
+COVER_SUFFIXES = SUFFIXES | {"incorporated", "corporation", "company"}
+# The words a filing's title describes it by, whatever the company: what's left of a title names the company.
+FILING_WORDS = frozenset({"annual", "quarterly", "current", "report", "reports", "form", "10", "k", "q", "20", "f", "40", "8",
+                          "6", "s", "1", "def", "14a", "fiscal", "year", "years", "period", "quarter",
+                          "ended", "ending", "transition", "pursuant", "section", "13", "15", "d", "securities", "exchange",
+                          "act", "of", "1934", "registration", "statement", "proxy", "filed", "filing", "sec"})
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+          "december")
+# How many words after "ended" a cover's period runs to: "ended December 31, 2025".
+PERIOD_WORDS = 4
+
+
+def _period(after: list[str]) -> tuple[str, str, str] | None:
+    """The year, month and day the words after "ended" give, in either order, "" for a part they leave out; None
+    when they give no year."""
+    year = month = day = ""
+    for word in after[:PERIOD_WORDS]:
+        if word in MONTHS and not month:
+            month = word
+        elif re.fullmatch(r"(?:19|20)\d\d", word) and not year:
+            year = word
+            break
+        elif re.fullmatch(r"\d{1,2}", word) and not day:
+            day = word.lstrip("0")
+        elif word not in MONTHS:
+            break
+    return (year, month, day) if year else None
+
+
+def _cover_ends(cover: list[str], wanted: tuple[str, str, str]) -> bool:
+    """Whether a cover gives the period an entry's title ends on, as the cover's own "ended ..." phrase: the year, and
+    the month and day where the title gives them."""
+    for at, word in enumerate(cover):
+        if word == "ended":
+            found = _period(cover[at + 1:])
+            if found and all(not part or part == got for part, got in zip(wanted, found, strict=True)):
+                return True
+    return False
+
+
+def _company(name: list[str]) -> list[str]:
+    while len(name) > 1 and name[-1] in COVER_SUFFIXES:
+        name = name[:-1]
+    return name
+
+
+def _cover_names(author: str, title_words: list[str], head: str) -> bool:
+    """Whether a filing's cover names the company or person the entry gives as its author, or else the company its
+    title names (an entry citing the SEC as author names the filer in its title)."""
+    named = surnames(author)
+    if named and any(_find(words(surname), head) >= 0 for surname in named):
+        return True
+    organisation = _company(words(re.sub(r"\([^)]*\)", " ", author)))
+    if organisation and _find(organisation, head) >= 0:
+        return True
+    rest = [word for word in title_words if word not in FILING_WORDS and word not in STOPWORDS and word not in MONTHS
+            and not word.isdigit()]
+    return bool(rest) and all(f" {word} " in head for word in rest)
+
+
+def _title(title: str, text: str, author: str = "") -> Finding | None:
+    original = title
+    bare = TRANSLATION.sub("", title)
+    if _in_cjk(bare):
+        # A PDF's text spaces a Chinese title as it's laid out ("2025 年年度报告"), and its words have no spaces between
+        # them, so it's held to the text with none; its translation in brackets isn't the source's.
+        title = bare
+        found_at = _unspaced_at(title, text)
+        if found_at is not None:
+            at, inside = found_at
+            if inside:
+                return Finding(WARN, "title", original, "the title is in the source only as part of a longer phrase (as "
+                               "\"年度报告\" stands in \"半年度报告\"): check that the address is this work's")
+            return None if at <= FRONT_CHARACTERS else Finding(
+                WARN, "title", original, "the title is in the source only far from its start, where a work it cites or "
+                "links to would be: check that the address is this work's")
     joined, apart = words(text), words(text, joined=False)
     hays = [" " + " ".join(joined) + " ", " " + " ".join(apart) + " "]
     wanted = words(title)
@@ -152,15 +339,25 @@ def _title(title: str, text: str) -> Finding | None:
     if found:
         if min(found) <= FRONT:
             return None
-        return Finding(WARN, "title", title, f"the title is in the source only far from its start (word {min(found)}), "
+        return Finding(WARN, "title", original, f"the title is in the source only far from its start (word {min(found)}), "
                        "where a work it cites or links to would be: check that the address is this work's")
     describing = list(dict.fromkeys(word for word in wanted if word not in STOPWORDS)) or list(dict.fromkeys(wanted))
     size = len(wanted) + SLACK
     together = max(_together(describing, joined, size), _together(describing, apart, size))
+    head = set(joined[:COVER]) | set(apart[:COVER])
+    cover = [" " + " ".join(hay_words[:COVER_NAME]) + " " for hay_words in (joined, apart)]
+    period = _period(wanted[wanted.index("ended") + 1:]) if "ended" in wanted else None
+    if (FILING_FORM.search(original) and len(describing) > 2 and all(word in head for word in describing)
+            and any(_cover_names(author, wanted, hay) for hay in cover)
+            and (period is None or any(_cover_ends(hay_words[:COVER_NAME], period) for hay_words in (joined, apart)))):
+        # A title that describes the work, as "Annual Report on Form 10-K for the Fiscal Year Ended ...", in words its
+        # cover gives in another order: on the cover of the company the entry names, for the period it ends.
+        return Finding(WARN, "title", original, f"the title isn't in the source as written, but all {len(describing)} of its "
+                       "describing words are on its cover, at its start: check it against the source's own title")
     if len(describing) > 2 and together / len(describing) >= MOST_WORDS:
-        return Finding(WARN, "title", title, f"the title isn't in the source as written, though {together} of its "
+        return Finding(WARN, "title", original, f"the title isn't in the source as written, though {together} of its "
                        f"{len(describing)} describing words stand together there: check it against the source's own title")
-    return Finding(FAIL, "title", title, "the title isn't in the source at this address: the entry may name another work, "
+    return Finding(FAIL, "title", original, "the title isn't in the source at this address: the entry may name another work, "
                    "or one that doesn't exist")
 
 
@@ -181,12 +378,12 @@ def title_absent(title: str, text: str) -> bool:
 def judge(author: str, year: str, title: str, text: str) -> list[Finding]:
     """What of an entry's author, year and title the source's text doesn't bear out. A part the entry doesn't give,
     or gives as "", isn't judged."""
-    if len(text) < PLACEHOLDER_CHARS and PLACEHOLDER.search(text):
+    if placeholder(text):
         return [Finding(WARN, "source", "", "the stored text reads as a placeholder (a bot check or a page asking for "
                         "JavaScript), not the work: gather the page's text by hand, or fetch it again")]
     hay = " " + " ".join(words(text)) + " "
     found: list[Finding] = []
-    wrong = _title(title, text)
+    wrong = _title(title, text, author)
     if wrong is not None:
         found.append(wrong)
     named = surnames(author)

@@ -84,8 +84,10 @@ def references(ws: Workspace, con: sqlite3.Connection) -> list[Reference]:
     sourcedb.record_sources(ws, con)
     found: list[Reference] = []
     for path in sourcedb.note_files(ws):
-        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            listed = sourcedb.KEY_LINE.match(line)
+        text = path.read_text(encoding="utf-8")
+        entries = dict(sourcedb.source_entries(text))
+        for line_no, line in enumerate(text.splitlines(), 1):
+            listed = sourcedb.KEY_LINE.match(line) if line_no in entries else None
             if not listed:
                 continue
             key = listed.group(1)

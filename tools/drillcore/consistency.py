@@ -71,6 +71,16 @@ def check(ws: Workspace) -> list[Disagreement]:
     return found
 
 
+SCALE_NAMES = {1.0: "units", 1e3: "thousands", 1e6: "millions", 1e9: "billions"}
+
+
+def shown(statement: Statement, scaled: bool) -> str:
+    """A figure as written, and with `scaled` the scale it's read at, as "412.6 (read as millions)"."""
+    if not scaled or statement.scale is None:
+        return statement.written
+    return f"{statement.written} (read as {SCALE_NAMES.get(statement.scale, f'x{statement.scale:g}')})"
+
+
 def run(ws: Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int:
     """Print each pair of statements that disagree. Exits 1 when there's one, or when a setting or a draft can't be
     read."""
@@ -81,8 +91,10 @@ def run(ws: Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int
         return 1
     for pair in found:
         first, second = pair.first, pair.second
-        print(f"{first.label!r} {first.period.shown()}: {first.written} at {first.where}:{first.line_no}, "
-              f"{second.written} at {second.where}:{second.line_no}")
+        # Two figures that look the same differ in the scale each is read at, which is then said.
+        same = first.value == second.value
+        print(f"{first.label!r} {first.period.shown()}: {shown(first, same)} at {first.where}:{first.line_no}, "
+              f"{shown(second, same)} at {second.where}:{second.line_no}")
     print(f"{len(found)} measure(s) stated differently in two places")
     print(f"wrote {ws.data / REPORT}")
     return 1 if found else 0

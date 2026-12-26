@@ -980,7 +980,8 @@ class Builder:
         raw = self.raw(r.note, r.line_no)
         worked = self.workings.get((r.note, r.line_no, squeeze(r.item)))
         claim = self.claim(r, working_place(raw, r.item, worked.stated if worked else ""))
-        if worked:
+        # A working on a row the notes don't say was worked out wasn't worked: its detail says so, and nothing more.
+        if worked and worked.status != "unmarked":
             claim.working = {"gives": worked.shown(), "stated": worked.stated, "working": worked.detail,
                              "inputs": [{"text": text, "claims": []} for text in worked.inputs], "traced": False}
             claim.suggestion = working_suggestion(raw, r.line_no, worked)
@@ -1025,7 +1026,8 @@ class Builder:
                 claim = self.claim(row_level, span, quantity.text, "supported", "")
             else:
                 claim = self.claim(row_level, span, quantity.text)
-            if claim.status in ("supported", "not_in_source", "not_near_label", "not_on_cited_page", "not_in_cited_section"):
+            if claim.status in ("supported", "not_in_source", "not_near_label", "share_in_words", "wrong_scale", "other_period", "not_on_cited_page",
+                                "not_in_cited_section"):
                 claim.views = [figure_view(self.texts, self.ids[url], url, quantity.text, pins.get(url), stems)
                                for url in urls if url in self.ids]
             elif urls:

@@ -2,5 +2,5 @@
 # A test checks that the files still match the digest below, so an edit made here fails: carry it upstream instead.
 # It was mirrored with the tools/assay beside it, whose digest is on the assay line.
 version 0.1.0
-sha256 a28aa769748c9d4673c77f1576e682499260e0b92b88ac73f4066fa62549ee28
-assay 562ffa35265eb10b45279e0ea1b79a06a3b1978a73cd592bc736abef5bf98e43
+sha256 4f36a5306b8583594ca945745fc9f0c3e3a4efe7574a52f0656db8517cea9d75
+assay 0275dc655f429e304855459de7471ca515cafbabc98207e7808519aa70978ace

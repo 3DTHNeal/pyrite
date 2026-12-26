@@ -8,7 +8,12 @@ two can be compared.
 - A period is read from words such as "Q3 2025", "3Q25", "nine months ended September 30, 2025", "FY2025", "H1 2025",
   "fiscal 2025", "calendar 2025" or a bare year, and as economic data names one, "October 2025", "Oct-25", "2025Q3" or
   "2025M10". It has a length in months where the words give one, which quarter, half or month where they say, whether
-  a year is fiscal or calendar where they say, and a year. A date, such as "September 30, 2025", isn't a month.
+  a year is fiscal or calendar where they say, and a year. A date, such as "September 30, 2025", isn't a month. A year
+  to a month, "the year to October 2025" or "the 12 months to September 2025", as statistics offices state an annual
+  rate, says the month it ends in. For a rate alone it isn't told apart from that month, or a quarter or half ending in
+  it, by its length: the annual rate at a month is the change over the year to it. An amount over the year isn't the
+  month's, and a fiscal or financial year to a month is a reporting period whatever its figure. A split year, "2024/25",
+  is named by either of its years, and a span of years, "the three years to March 2025", is as many years long.
 - A label is the words that name the line: a table row's first cell, or in prose the clause the figure stands in. A
   qualifier tells apart two lines that share a noun: gross, operating or net; basic or diluted; restated or as reported;
   adjusted or not; before or after tax; and in economic data, real or nominal; core or headline; seasonally adjusted
@@ -25,7 +30,7 @@ This module reads text only. It needs nothing installed and imports nothing else
 import functools
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 YEAR = r"(?P<year>(?:19|20)\d{2})(?![\d,.]\d)"
 # A year written after a quarter, a half or a length of months: "Q3 2025", "Q3 FY2025", "Q3 of fiscal 2025", "3Q25".
@@ -43,9 +48,31 @@ MONTH = re.compile(
     r"\b(?=(?-i:[A-Z]))(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
     r"|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
     r"(?:\s+|\s*[-'’]\s*)(?:(?P<year>(?:19|20)\d{2})(?![\d,.]\d)|(?<=[-'’])(?P<yy>\d{2})(?![\d.,%]))", re.I)
+# A year to a month with no day, "the year to October 2025", "the 12 months ending in September", "the twelve months to
+# the September 2025 quarter": an annual rate, as statistics offices state one. A year ended on a date, "the year ended
+# 31 March 2025", is a reporting period, and is read with the other years below.
+YEAR_TO_MONTH = re.compile(
+    r"\b(?:(?:12|twelve)[\s-]+months?|(?:(?P<fy>fiscal|financial)\s+)?years?)\s+(?:to|ended|ending|through)\s+(?:in\s+)?"
+    r"(?:the\s+)?(?:end\s+of\s+)?(?=(?-i:[A-Z]))(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+    r"|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?(?!\s*\d{1,2}(?:st|nd|rd|th)?\b)"
+    r"(?:\s+(?P<year>(?:19|20)\d{2})(?![\d,.]\d))?", re.I)
+# A year written across two that follow each other, "2024/25", "2024-25" or "FY2024/25", as a UK March year-end names
+# its year: a year a note may name by either. Only a second part of two figures makes one: "2019-2020" or "2024/2025"
+# may be a range as well, and a range of years, "2021-2025" or "2024-26", is no one year, so each is read as nothing. A
+# year and two figures that can't be a range's end, "2025-10", are a date or a citation, and are read as before.
+SPLIT_YEAR_PERIOD = re.compile(r"(?<![\d.,$£€¥#/-])(?:(?P<fy>FY)\s*)?(?P<first>(?:19|20)\d{2})\s*[/–-]\s*"
+                               r"(?P<second>(?:19|20)\d{2}|\d{2})(?![\d%]|[/–-]\d)", re.I)
+YEARS_WORD = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+# A span of years to an end, "the three years to March 2025", "the five years through 2025": as many years long, never a
+# year to a month. "The three years ended December 31, 2025" is read as each a year, as a filing heads three years side
+# by side; in prose it may be a span, but that reading would warn of each year's figure in such a table.
+YEARS_TO = re.compile(r"(?<![\d.,$£€¥])\b(?P<n>two|three|four|five|six|seven|eight|nine|ten|\d{1,2}(?:\.\d)?)[\s-]+years?\s+"
+                      r"(?P<to>to|ended|ending|through)\b(?!\s+date)(?:[^.;|\n]{0,30}?(?:(?P<fy>\bFY|\bfiscal|\bfinancial)\s*"
+                      r"(?:year\s+)?)?(?<!\d)(?P<year>(?:19|20)\d{2})(?![\d,.]\d))?", re.I)
 # What the words for a period look like, most particular first. Each match is taken out of the text before the next
 # pattern reads it, so "Q3 2025" is one period, not a quarter and a year.
 PERIODS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("split", SPLIT_YEAR_PERIOD),
     # The year first, as statistics offices write a quarter or a month: "2026Q3", "2026:Q3", "2026 Q3", "2026M10".
     ("quarter", re.compile(r"(?<![\d.,$£€¥#/])(?:(?P<fy>FY)\s*)?(?P<year>(?:19|20)\d{2})\s?[:-]?\s?Q(?P<n>[1-4])\b", re.I)),
     ("month", re.compile(r"(?<![\d.,$£€¥#/])(?P<year>(?:19|20)\d{2})-?M(?P<number>0?[1-9]|1[0-2])\b", re.I)),
@@ -53,7 +80,9 @@ PERIODS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("quarter", re.compile(rf"\b(?P<word>first|second|third|fourth)\s+(?:fiscal\s+)?quarter\b{YEAR_AFTER}", re.I)),
     ("half", re.compile(rf"\b(?:H(?P<n>[12])|(?P<m>[12])H)(?=[\s'’]|\d{{2}}|\b){YEAR_AFTER}", re.I)),
     ("half", re.compile(rf"\b(?P<word>first|second)\s+half\b{YEAR_AFTER}", re.I)),
-    ("months", re.compile(r"\b(?P<n>3|6|9|12|three|six|nine|twelve)(?:\s*M(?=\b|\d)|[\s-]+months?\b)"
+    ("years", YEARS_TO),
+    ("year to", YEAR_TO_MONTH),
+    ("months", re.compile(r"(?<![\d.,$£€¥])\b(?P<n>3|6|9|12|three|six|nine|twelve)(?:\s*M(?=\b|\d)|[\s-]+months?\b)"
                           r"(?:[^.;|\n]{0,30}?\b(?P<year>(?:19|20)\d{2})(?![\d,.]\d)|['’]?(?P<yy>\d{2})(?![\d.,%]))?", re.I)),
     ("year", re.compile(r"\b(?P<fy>fiscal|financial)?\s*years?\s+(?:ended|ending|to(?!\s+date))\b"
                         r"(?:[^.;|\n]{0,30}?\b(?P<year>(?:19|20)\d{2})(?![\d,.]\d))?", re.I)),
@@ -74,10 +103,17 @@ class Period:
     part: str = ""        # Q1 to Q4, H1 or H2, or a month as M1 to M12
     basis: str = ""       # fiscal or calendar
     year: int | None = None
+    ends: int | None = None  # for a year to a month, "the year to October 2025", the month it ends in, 1 to 12
+    split: int | None = None  # for a split year, "2024/25", the later year; `year` is then None
 
     def shown(self) -> str:
-        """The period as a person writes it: "Q3 2025", "9M 2025", "FY2025", "Oct 2025", "2025"."""
-        if self.part.startswith("M"):
+        """The period as a person writes it: "Q3 2025", "9M 2025", "FY2025", "Oct 2025", "year to Oct 2025", "2025",
+        "2024/25"."""
+        if self.split:
+            return f"{'FY' if self.basis == 'fiscal' else ''}{self.split - 1}/{self.split % 100:02d}"
+        if self.ends:
+            head = f"year to {MONTH_NAMES[self.ends - 1][:3]}"
+        elif self.part.startswith("M"):
             head = MONTH_NAMES[int(self.part[1:]) - 1][:3]
         elif self.part:
             head = self.part
@@ -100,15 +136,45 @@ class Period:
         """This period with what it doesn't say taken from another that doesn't contradict it."""
         if differ(self, other):
             return self
-        return Period(self.months or other.months, self.part or other.part, self.basis or other.basis, self.year or other.year)
+        return Period(self.months or other.months, self.part or other.part, self.basis or other.basis, self.year or other.year,
+                      self.ends or other.ends, None if (self.year or other.year) else self.split or other.split)
 
 
-def differ(a: Period, b: Period) -> str:
-    """How two periods differ, as a few words, or "" when nothing either says contradicts the other."""
-    if a.year and b.year and a.year != b.year:
+def end_month(period: Period) -> int | None:
+    """The month a period ends in, where its words say: a year to a month's, or a month's, quarter's or half's last."""
+    if period.ends:
+        return period.ends
+    if period.part:
+        return int(period.part[1:]) * {"M": 1, "Q": 3, "H": 6}[period.part[0]]
+    return None
+
+
+def _rate_to(year_to: Period, other: Period) -> bool:
+    """Whether a year to a month and a shorter period ending in that month may give one rate: the annual rate at a
+    month, a quarter or a half is the change over the year to its end. Not a fiscal or financial year, a reporting
+    period whatever its figure."""
+    return bool(year_to.ends) and year_to.months == 12 and year_to.basis != "fiscal" and end_month(other) == year_to.ends
+
+
+def _years(period: Period) -> set[int]:
+    """The years a period may be named by: its year, or either of a split year's."""
+    if period.year:
+        return {period.year}
+    return {period.split - 1, period.split} if period.split else set()
+
+
+def differ(a: Period, b: Period, rate: bool = False) -> str:
+    """How two periods differ, as a few words, or "" when nothing either says contradicts the other. `rate` says the
+    figure is a rate, so a year to a month may give the same figure as that month, or a quarter or half ending in it
+    (`_rate_to`)."""
+    if a.split and b.split and a.split != b.split:
         return "year"
-    if a.months and b.months and a.months != b.months:
+    if _years(a) and _years(b) and not _years(a) & _years(b):
+        return "year"
+    if a.months and b.months and a.months != b.months and not (rate and (_rate_to(a, b) or _rate_to(b, a))):
         return "length"
+    if a.ends and b.ends and a.ends != b.ends:
+        return "month it ends in"
     if a.part and b.part and a.part != b.part:
         return "part of the year"
     if a.basis and b.basis and a.basis != b.basis:
@@ -125,9 +191,25 @@ def _year(match: re.Match[str]) -> int | None:
     return None
 
 
-def _period(kind: str, match: re.Match[str]) -> Period:
+def _period(kind: str, match: re.Match[str]) -> Period | None:
+    """The period a pattern's match names, or None when the match isn't one after all and its words are left to the
+    patterns after it."""
     found = match.groupdict()
     fiscal = "fiscal" if found.get("fy") else ""
+    if kind == "split":
+        first, second = int(found["first"]), int(found["second"])
+        if second >= 1900:
+            return Period() if second > first else None
+        later = first - first % 100 + second + (100 if second <= first % 100 else 0)
+        if later == first + 1:
+            return Period(None, "", fiscal, None, split=later)
+        # A range's end is a few years on; "2025-10" is no range to 2110, but a month or a citation.
+        return Period() if later <= first + 10 else None
+    if kind == "years":
+        if found["to"].lower().startswith("end"):
+            return Period(12, "", fiscal, _year(match))
+        written = found["n"].lower()
+        return Period(round(12 * float(YEARS_WORD.get(written, written))), "", fiscal, _year(match))
     if kind in ("quarter", "half"):
         number = found.get("n") or found.get("m") or str(WORD_NUMBER[found["word"].lower()])
         months = 3 if kind == "quarter" else 6
@@ -135,6 +217,8 @@ def _period(kind: str, match: re.Match[str]) -> Period:
     if kind == "month":
         number = int(found["number"]) if found.get("number") else MONTH_NUMBER[found["month"][:3].lower()]
         return Period(1, f"M{number}", "", _year(match))
+    if kind == "year to":
+        return Period(12, "", fiscal, _year(match), MONTH_NUMBER[found["month"][:3].lower()])
     if kind == "months":
         written = found["n"].lower()
         return Period(int(WORD_NUMBER.get(written, written)), "", "", _year(match))
@@ -155,11 +239,16 @@ def period_spans(text: str) -> tuple[tuple[int, int, Period], ...]:
     found: list[tuple[int, int, Period]] = []
     rest = text
     for kind, pattern in PERIODS:
+        taken: list[tuple[int, int]] = []
         for match in pattern.finditer(rest):
             period = _period(kind, match)
+            if period is None:
+                continue
             if period != Period():
                 found.append((match.start(), match.end(), period))
-        rest = pattern.sub(lambda m: " " * len(m.group(0)), rest)
+            taken.append(match.span())
+        for low, high in taken:
+            rest = rest[:low] + " " * (high - low) + rest[high:]
     return tuple(sorted(found, key=lambda item: item[0]))
 
 
@@ -205,6 +294,8 @@ SAME_WORD = {"sale": "revenue", "turnover": "revenue", "revenu": "revenue", "inc
              "employee": "staff", "headcount": "staff", "people": "staff", "workforce": "staff", "personnel": "staff",
              "underlying": "adjusted", "statutory": "unadjusted", "gaap": "unadjusted", "ifrs": "unadjusted",
              "projection": "forecast", "projected": "forecast", "forecasted": "forecast", "outturn": "actual"}
+# What a change is measured against: the year, the quarter or the month before.
+CHANGES = frozenset({"yoy", "qoq", "mom"})
 # Each group holds qualifiers that tell apart lines sharing a noun. A label with one, beside a label with another of the
 # same group and not its own, names a different line.
 QUALIFIERS = (
@@ -217,7 +308,7 @@ QUALIFIERS = (
     frozenset({"real", "nominal"}),
     frozenset({"core", "headline"}),
     frozenset({"seasadj", "notseasadj"}),
-    frozenset({"yoy", "qoq", "mom"}),
+    CHANGES,
     frozenset({"forecast", "actual"}),
 )
 # A note can say a figure is a forecast in more ways than a source is taken to: "the IMF expects", "sees growth at".
@@ -235,7 +326,8 @@ thousand mn bn m k of on or over rose same stood the their this to total totalle
 which with year years quarter quarters month months half fiscal calendar full annual period q h fy cy reached around
 roughly some nearly almost per cent percent pct eur gbp jpy rmb cny chf hkd
 """
-GENERIC = frozenset(_GENERIC_WORDS.split())
+# A month's name says when, not which line: "October 2025: 3.4" names no line that "CPI" doesn't (#79).
+GENERIC = frozenset(_GENERIC_WORDS.split()) | {name.lower() for name in MONTH_NAMES} | set(MONTH_NUMBER) | {"sept"}
 WORD = re.compile(r"[a-z][a-z&]*")
 
 
@@ -284,15 +376,112 @@ def unit_stated(text: str) -> str:
     return word.lower() if word else UNIT_WORD[stated.group("letter").lower()]
 
 
+# A table's heading cell that names a year and nothing else: "2025", "FY2025", "fiscal 2025", "December 31, 2025",
+# "2024 (restated)". "Change from 2024", "January 3, 2026" or "2024/25" isn't one.
+YEAR_CELL = re.compile(r"\s*(?:(?P<fy>FY|fiscal(?:\s+year)?)\s*)?(?:(?:Dec(?:ember)?\.?\s+31,?|31\s+Dec(?:ember)?\.?,?)\s*)?"
+                       r"(?P<year>(?:19|20)\d{2})(?:\s*\((?:restated|audited|unaudited)\)|\s+(?:restated|as reported))?\s*", re.I)
+# Words in a table's heading or lead-in that say its columns aren't each a whole year as the calendar names it: a part
+# of a year, or a year ending in another month than December.
+NOT_WHOLE_YEARS = re.compile(r"\b(?:months?|weeks?|quarters?|half|halves|period|ytd|year[\s-]to[\s-]date|Jan(?:uary)?"
+                             r"|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?"
+                             r"|Oct(?:ober)?|Nov(?:ember)?)\b", re.I)
+
+
+def year_cell(cell: str) -> Period | None:
+    """The year a table's heading cell names, when it names one and nothing else (`YEAR_CELL`); None otherwise."""
+    found = YEAR_CELL.fullmatch(cell)
+    if not found:
+        return None
+    return Period(None, "", "fiscal" if found.group("fy") else "", int(found.group("year")))
+
+
+def _heading_cell(cell: str) -> bool:
+    """Whether a table's cell reads as a heading's: no digit in it but those of the periods it names."""
+    rest = cell
+    for low, high, _ in period_spans(cell):
+        rest = rest[:low] + " " * (high - low) + rest[high:]
+    return not re.search(r"\d", rest)
+
+
+def _heading_row(text: str, start: int) -> tuple[list[str], list[str], int, str, bool] | None:
+    """For a figure in a source's table, (the heading row's cells, the figure's row's cells, the figure's column, the
+    line leading into the table, whether another heading row stands above it). The heading is the nearest row above
+    with no figure in it but the periods it names, every row between having as many cells; the lead-in is the line
+    above the heading, when that line isn't a table's. None outside a table, or when no such heading can be found."""
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", start)
+    line_end = len(text) if line_end < 0 else line_end
+    row = text[line_start:line_end]
+    if "|" not in row:
+        return None
+    cells = row.split("|")
+    column = row.count("|", 0, start - line_start)
+    lines = text[max(0, line_start - 4000):line_start].split("\n")[:-1]
+    for at in range(len(lines) - 1, -1, -1):
+        above = lines[at]
+        if "|" not in above:
+            return None
+        heads = above.split("|")
+        if len(heads) != len(cells):
+            return None
+        if all(_heading_cell(cell) for cell in heads):
+            stacked = at > 0 and "|" in lines[at - 1]
+            return heads, cells, column, "" if stacked or at == 0 else lines[at - 1], stacked
+    return None
+
+
+def table_year(text: str, start: int) -> Period | None:
+    """The one whole year a source's table gives the figure at `start`, read only where it can't be read two ways: its
+    column's heading names a year and nothing else (`year_cell`), the heading is the table's first row (no heading
+    above it, such as "Three months ended"), the row's own label names no date or number, and neither the heading nor
+    the line leading into the table speaks of months, weeks, quarters, halves or a year ending in another month than
+    December. None otherwise."""
+    found = _heading_row(text, start)
+    if found is None:
+        return None
+    heads, cells, column, lead, stacked = found
+    if stacked:
+        return None
+    label = next((cell for cell in cells[:column] if cell.strip()), "")
+    if not label or re.search(r"\d", label) or NOT_WHOLE_YEARS.search(label) or NOT_WHOLE_YEARS.search(" ".join([*heads, lead])):
+        return None
+    return year_cell(heads[column]) if column < len(heads) else None
+
+
+def source_unit(text: str, start: int) -> tuple[str, str]:
+    """The unit a source's table states for a bare figure in it at `start`, and the words that state it: read from the
+    table's heading row, its first cell or the figure's column, or from the line leading into the table, as "(in
+    thousands, except per share amounts)" leads into a filing's statement. ("", "") outside a table, or for a table that
+    states none or whose heading can't be found."""
+    found = _heading_row(text, start)
+    if found is None:
+        return "", ""
+    heads, _, column, lead, _ = found
+    first = next((cell for cell in heads if cell.strip()), "")
+    for words in (first, heads[column] if column < len(heads) else "", lead):
+        unit = unit_stated(words)
+        if unit:
+            return unit, words.strip()
+    return "", ""
+
+
 # ---------------------------------------------------------------- a figure's surroundings
 
 @dataclass(frozen=True)
 class Context:
     """What the words around a figure say it measures. `label` is "" and `periods` empty when they can't be read.
-    `row` says the label is a table row's own, a clear name for the line rather than the words of a sentence."""
+    `row` says the label is a table row's own, a clear name for the line rather than the words of a sentence. In a
+    note, `titled` says its period is the one the note's title names, not its own words'; in a source, `comparative`
+    says it stands in a comparative in brackets, "(2024: £572.5m)", and `before` names the year of such a comparative
+    directly after it, which it isn't (`before_comparative`). `rate` says the figure is a rate: a per cent, a percentage
+    point or a basis point, or a figure its words or a heading over it say is one."""
     label: str = ""
     periods: tuple[Period, ...] = ()
     row: bool = False
+    titled: bool = False
+    comparative: bool = False
+    rate: bool = False
+    before: Period | None = None
 
 
 # Where a clause ends, so the period a figure is read with is the one in its own clause: at a semicolon, at a comma
@@ -311,6 +500,40 @@ def comparatives(text: str) -> list[tuple[int, int]]:
             if periods(found.group("head")) and re.search(r"\d", found.group("body"))]
 
 
+# A comparative in brackets for a bare year, directly after a figure and its unit: "£58.4m (2024: £51.7m)".
+BEFORE_COMPARATIVE = re.compile(r"\s?(?:%|pp|bps?|bn|mn|[kmbpc]|cents?|pence|thousands?|millions?|billions?)?\s*"
+                                r"\(\s*(?P<year>(?:19|20)\d{2})\s*:\s*(?P<body>[^()\n]{1,60})\)", re.I)
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def before_comparative(text: str, start: int, end: int) -> Period | None:
+    """The year of a comparative in brackets directly after a figure, "£58.4m (2024: £51.7m)", which the figure, whatever
+    its own period, isn't: the brackets give that year another. Read only where it can't be read two ways: the brackets
+    name a bare calendar year (not "30 June 2025", "FY24" or "2024 restated") and nothing but a figure other than this
+    one (not "£51.7m at constant currency", which may be the same year's other measure), the figure's clause names no
+    period of its own, and its sentence says nothing of "respectively", an opening balance, a part of a year or a month
+    other than December. None otherwise (#79)."""
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    line = text[line_start:len(text) if line_end < 0 else line_end]
+    at, until = start - line_start, end - line_start
+    found = BEFORE_COMPARATIVE.match(line, until)
+    if not found or any(left < at and until < right for left, right in comparatives(line)):
+        return None
+    own, other = NUMBER.search(line, at, until), NUMBER.search(found.group("body"))
+    if (not own or not other or not FIGURE_CELL.fullmatch(found.group("body"))
+            or own.group(0).replace(",", "") == other.group(0).replace(",", "")):
+        return None
+    low, high = clause(line, at, until)
+    sentence_low = line.rfind(". ", 0, at) + 1
+    sentence_high = line.find(". ", found.end())
+    sentence = line[sentence_low:len(line) if sentence_high < 0 else sentence_high]
+    if (period_spans(line[low:high]) or re.search(r"respectively", sentence, re.I) or OPENING.search(sentence)
+            or NOT_WHOLE_YEARS.search(sentence)):
+        return None
+    return Period(None, "", "", int(found.group("year")))
+
+
 def clause(text: str, start: int, end: int) -> tuple[int, int]:
     """The bounds of the clause around a span of text. A comparative in brackets is a clause of its own: its period is
     the figure's inside it, and never the one's before it."""
@@ -324,12 +547,20 @@ def clause(text: str, start: int, end: int) -> tuple[int, int]:
     return max(begins, default=0), min(ends, default=len(text))
 
 
-def nearest_period(text: str, start: int, end: int) -> tuple[Period, ...]:
+# Words before a year in a source's sentence that make it a base or a bound, not the figure's own: "7% above 2024",
+# "higher than in 2024", "up 7% on 2024", "since 2021" (#79). "Over" and "on" only directly before it: "over the twelve
+# months to September 2025" is the figure's own period.
+BASE_BEFORE = re.compile(r"(?:\b(?:above|below|than|since|from|against|versus|vs|beyond|behind|ahead\s+of"
+                         r"|compared\s+(?:with|to)|relative\s+to)\W+(?:\w+\W+)?|\b(?:over|on)\W+)$", re.I)
+
+
+def nearest_period(text: str, start: int, end: int, bases: bool = False) -> tuple[Period, ...]:
     """The period named in the clause around a figure. When the clause names more than one, the one nearest the figure,
-    if one is clearly nearer; otherwise none."""
+    if one is clearly nearer; otherwise none. With `bases`, as a source is read, a period a base or a bound's words
+    come before (`BASE_BEFORE`) is left out."""
     low, high = clause(text, start, end)
     spans = [(max(s - end, start - e, 0), period) for s, e, period in period_spans(text[low:high])
-             for s, e in [(s + low, e + low)]]
+             for s, e in [(s + low, e + low)] if not (bases and BASE_BEFORE.search(text, low, s))]
     distinct = {period for _, period in spans}
     if len(distinct) <= 1:
         return tuple(distinct)
@@ -348,6 +579,14 @@ def _cell_at(row: str, offset: int) -> int:
 
 
 NUMERIC_CELL = re.compile(r"\s*[$€£¥]?\s*\(?-?[$€£¥]?\d[\d,]*(?:\.\d+)?\)?\s*%?\s*")
+# A cell that holds a figure, with its sign, currency and unit: "1,757", "(12.4)", "£58.4m", "41.2%", "62 cents".
+FIGURE_CELL = re.compile(r"\s*[-–(]?\s*(?:US\$|[$€£¥])?\s*[-–(]?\s*\d[\d,]*(?:\.\d+)?\s*(?:%|pp|bps?|[kmbpc]|bn|mn"
+                         r"|cents?|pence|thousands?|millions?|billions?)?\s*\)?\s*", re.I)
+
+
+def figure_row(line: str) -> bool:
+    """Whether a table's row holds a figure, as a heading row doesn't: a cell that is a number and names no period."""
+    return any(FIGURE_CELL.fullmatch(cell) and not periods(cell) for cell in _split(line))
 
 
 def column_period(header: str, row: str, column: int) -> Period | None:
@@ -369,8 +608,12 @@ def column_period(header: str, row: str, column: int) -> Period | None:
 
 def table_context(lines: list[str], at: int, offset: int) -> Context:
     """What a figure in a table row measures: the row's label, the first cell before the figure with words in it, and
-    the period its column's heading gives, read from the nearest row above that names one. A heading that gives only
-    a year takes the length or quarter that the rows above it, or the line before the table, name, when they name one."""
+    the period its column's heading gives, read from the nearest row above that names one and holds no figure: a row of
+    figures, "Annual dividend, cents | 62 | 58", is no heading, whatever its label says. A heading that gives only a
+    year takes the length or quarter that the rows above it, or the line before the table, name, when they name one.
+    With no such heading, the row's own label gives its period. The figure is a rate when its label names one
+    (`RATE_WORDS`), or when its label, its column's heading, the table's first heading or a short line before the
+    table writes a per cent (`RATE_HEAD`)."""
     row = lines[at]
     column = _cell_at(row, offset)
     cells = _split(row)
@@ -379,7 +622,7 @@ def table_context(lines: list[str], at: int, offset: int) -> Context:
     found: Period | None = None
     above = at - 1
     while above >= 0 and "|" in lines[above]:
-        if periods(lines[above]):
+        if periods(lines[above]) and not figure_row(lines[above]):
             found = column_period(lines[above], row, column)
             break
         above -= 1
@@ -390,16 +633,36 @@ def table_context(lines: list[str], at: int, offset: int) -> Context:
     # The heading row itself may give the length in a cell of its own: "Year ended December 31 | 2025 | 2024".
     kinds = [period for line in lines[max(top, 0):max(above, 0) + 1] for period in periods(line)]
     kinds += periods(lines[top]) if top >= 0 else []
+    heads = _split(lines[above]) if found else []
+    # The line before the table counts as a caption, "CPI 12-month rates (%)", when it's short: not a paragraph.
+    lead = lines[top] if top >= 0 and len(lines[top]) <= 100 else ""
+    said = [label, *(heads[index] for index in {0, column} if index < len(heads)), lead]
+    rate = bool(RATE_WORDS.search(label)) or any(RATE_HEAD.search(words) for words in said)
     if found:
-        lengths = one(Period(p.months, p.part, p.basis) for p in kinds if p.months)
+        lengths = one(Period(p.months, p.part, p.basis) for p in kinds if p.months and p.months <= 12)
         if lengths:
             found = found.filled_from(lengths)
-        return Context(label, (found,), True)
-    return Context(label, tuple(own), True)
+        return Context(label, (found,), True, rate=rate)
+    return Context(label, tuple(own), True, rate=rate)
+
+
+# What says a figure is a rate, written after it.
+RATE_AFTER = re.compile(r"\s?(?:%|per\s?cent\b|percent\b|pp\b|percentage[\s-]points?\b|bps?\b|basis[\s-]points?\b)", re.I)
+# The words of a label that name a rate: "wage growth", "the inflation rate", "CPI 12-month rate" (#79).
+RATE_WORDS = re.compile(r"\b(?:rates?|growth|inflation)\b", re.I)
+# A per cent written in a heading, over a table's column or as its unit: "(%)", "% y/y", "Per cent".
+RATE_HEAD = re.compile(r"%|\bper\s?cent\b|\bpercent(?:age)?s?\b|\bpct\b", re.I)
 
 
 def source_context(text: str, start: int, end: int) -> Context:
-    """What a figure found in a source's text, between `start` and `end`, measures, as the words around it say."""
+    """What a figure found in a source's text, between `start` and `end`, measures, as the words around it say. It's a
+    rate when a per cent or a point follows it, when its label names one (`RATE_WORDS`), or in a table when a heading
+    over it writes a per cent (`RATE_HEAD`)."""
+    found = _source_context(text, start, end)
+    return replace(found, rate=True) if RATE_AFTER.match(text, end) else found
+
+
+def _source_context(text: str, start: int, end: int) -> Context:
     line_start = text.rfind("\n", 0, start) + 1
     line_end = text.find("\n", end)
     line_end = len(text) if line_end < 0 else line_end
@@ -416,13 +679,86 @@ def source_context(text: str, start: int, end: int) -> Context:
     # A clause never runs past a line's end, so only the line is read.
     at, until = start - line_start, end - line_start
     low, high = clause(line, at, until)
-    return Context(line[low:high].strip(), nearest_period(line, at, until), False)
+    inside = any(left < at and until < right for left, right in comparatives(line))
+    label = line[low:high].strip()
+    return Context(label, nearest_period(line, at, until, bases=True), False, comparative=inside,
+                   rate=bool(RATE_WORDS.search(label)), before=before_comparative(line, at, until))
 
 
-def note_context(row: str, start: int, end: int, header: list[str], heading: str) -> Context:
+# Words that set a note's figure at another time than its title's year, or at a part of it: a comparison, a span, an
+# earlier or later year, a plan, or a quarter, half, month or week.
+ANOTHER_TIME = re.compile(
+    r"\b(?:earlier|prior|previous(?:ly)?|preceding|last|ago|before|after|since|until|till|from|against|compared|versus|vs"
+    r"|than|between|over|through|respectively|changes?|changed|growth|grew|grown|rose|risen|fell|fallen|increase[ds]?"
+    r"|decrease[ds]?|up|down|forecast\w*|guidance|outlook|expect\w*|target\w*|plan\w*|budget\w*|next|following"
+    r"|comparatives?|restated|ytd|to date|weeks?|months?|quarters?|quarterly|half|halves|interim|monthly|weekly"
+    r"|ambitions?|aims?|goals?|medium[\s-]term|long[\s-]term|future|projected|pro[\s-]forma|cumulative"
+    r"|above|below|higher|lower|beat(?:s|ing)?|exceed\w*|surpass\w*|outperform\w*|ahead|behind|base\w*|began|begun"
+    r"|begin\w*|start\w*|opening|initial|original\w*"
+    r"|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?"
+    r"|Nov(?:ember)?|Dec(?:ember)?)\b", re.I)
+# Words that make a figure a balance at a year's start, which a source may give as the year before's end: "opening net
+# debt for 2025" is net debt at the end of 2024 too, so the year it names can't be compared.
+OPENING = re.compile(r"\b(?:opening|beginning|start\s+of|brought forward|b/f|bfwd|commencement|going into"
+                     r"|when the (?:financial |fiscal )?year (?:began|started|opened)|(?:began|started) the year)\b"
+                     r"|\bJan(?:uary)?\.?\s+1\b|\b1(?:st)?\s+Jan(?:uary)?\b", re.I)
+
+
+# A year written across two, "2024/25" or "2024-2025": a fiscal year that may be named by either, or a range.
+SPLIT_YEAR = re.compile(r"(?:19|20)\d{2}\s*[/–-]\s*(?:(?:19|20)\d{2}|\d{2})\b")
+# The words of a title that say its year is a year's results: "2025 results", "annual report 2025", "full year 2025".
+TITLE_RESULTS = re.compile(r"\b(?:results?|annual\s+(?:report|review|accounts)|full[\s-]year|accounts|financial\s+statements"
+                           r"|year[\s-]end(?:ed|ing)?|years?\s+(?:ended|ending))\b", re.I)
+# The words of a title that say its year is something else's: a part of it, an event in it, a plan for it, or the year
+# a company began.
+TITLE_NOT_RESULTS = re.compile(r"\b(?:half|halves|interim|quarter\w*|months?|weeks?|ytd|to[\s-]date|trading|updates?"
+                               r"|AGM|EGM|meeting|founded|established|incorporated|since|outlook|guidance|forecasts?"
+                               r"|budgets?|plans?|preview|targets?|H[12]|[12]H|Q[1-4]|[1-4]Q)\b", re.I)
+
+
+def title_period(note: str) -> Period | None:
+    """The one whole year a note's title names, "# Northbridge Robotics: 2025 results", for its lines that name no period:
+    read only where it can't be read two ways. The title, the note's first heading, names one period and no other, a
+    year as a whole (not a quarter, a half, a month, a year to a month or a split year such as "2024/25") and not a
+    fiscal one, which a company may name by the year it starts or the year it ends in; it says the year is a year's
+    results (`TITLE_RESULTS`) and nothing of a part of it or an event in it (`TITLE_NOT_RESULTS`), as "2025 interim
+    results", "2025 AGM" or "(founded 2011)" do; and no other heading names another period. None otherwise."""
+    headings = [line.strip() for line in note.splitlines() if line.startswith("#")]
+    if not headings or not re.match(r"#\s", headings[0]) or SPLIT_YEAR.search(headings[0]):
+        return None
+    if not TITLE_RESULTS.search(headings[0]) or TITLE_NOT_RESULTS.search(headings[0]):
+        return None
+    named = periods(headings[0])
+    if len(named) != 1 or not _whole_year(named[0]) or named[0].basis == "fiscal":
+        return None
+    title = named[0]
+    if any(not _whole_year(period) or period.year != title.year or differ(period, title)
+           for heading in headings[1:] for period in periods(heading)):
+        return None
+    return title
+
+
+def _whole_year(period: Period) -> bool:
+    return bool(period.year) and not period.part and not period.ends and period.months in (None, 12)
+
+
+def _as_a_whole(period: Period) -> bool:
+    """Whether a period is a year as a whole, whatever it says of its basis: "2025", "FY2025", "2024/25"."""
+    return bool(period.year or period.split) and not period.part and not period.ends and period.months in (None, 12)
+
+
+def note_context(row: str, start: int, end: int, header: list[str], heading: str, title: Period | None = None) -> Context:
     """What a figure in a note measures. In a table row: the row's first cell, and the period its column's heading
     names, or failing that its row or the table's first heading. Elsewhere: the clause it stands in, with the period
-    that clause names. A period that says only a year takes the length or quarter its section's heading names."""
+    that clause names. Failing both, its section's heading's period, but a heading's year as a whole only for a line
+    that says nothing of another time (`ANOTHER_TIME`). A period that says only a year takes the length or quarter its
+    section's heading names. A figure whose words and heading name no period takes the year the note's title names
+    (`title_period`), unless its words or its heading set it at another time (`ANOTHER_TIME`), to be held against a
+    source's comparatives in brackets alone (`compare`). A line directly under the title, a heading of the first level, takes nothing from the title's words
+    but that: its title is no section's heading. A figure followed by a per cent or a point is a rate (`RATE_AFTER`),
+    as is one whose label speaks of a change on the year, the quarter or the month, whose line up to it names a rate
+    (`RATE_WORDS`), or whose section's heading, table's first heading or column's heading writes a per cent
+    (`RATE_HEAD`)."""
     if row.startswith("|"):
         column = _cell_at(row, start) - 1
         cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
@@ -434,12 +770,29 @@ def note_context(row: str, start: int, end: int, header: list[str], heading: str
         low, high = clause(row, start, end)
         label = row[low:high].strip(" -*")
         found = list(nearest_period(row, start, end))
+    under_title = bool(re.match(r"#\s", heading))
+    section = "" if under_title else heading
+    said = label if not row.startswith("|") else " ".join([row, *header])
     if not found:
-        found = periods(heading)
-    lengths = one(Period(p.months, p.part, p.basis) for p in periods(heading) if p.months)
+        given = periods(section)
+        # A section's heading that names a year as a whole, "## 2025 results", gives it as a title does: not to a line
+        # set at another time, "Net debt fell from £139.5m to £122.7m" (#79).
+        if not (given and all(_as_a_whole(period) for period in given) and ANOTHER_TIME.search(said)):
+            found = given
+    titled = not found and bool(title) and not ANOTHER_TIME.search(said) and not ANOTHER_TIME.search(section)
+    if titled and title:
+        found = [title]
+    lengths = one(Period(p.months, p.part, p.basis) for p in periods(section) if p.months and p.months <= 12)
     if lengths:
         found = [period.filled_from(lengths) for period in found]
-    return Context(label, tuple(dict.fromkeys(found)), row.startswith("|"))
+    if row.startswith("|"):
+        named, headed = label, [label, header[0] if header else "", header[column] if 0 <= column < len(header) else ""]
+    else:
+        # The line up to the figure's clause's end: "CPI 12-month rate, October 2025: 3.4" names a rate before its clause.
+        named, headed = row[:clause(row, start, end)[1]], []
+    rate = (bool(RATE_AFTER.match(row, end)) or bool(label_words(label) & CHANGES) or bool(RATE_WORDS.search(named))
+            or any(RATE_HEAD.search(words) for words in [*headed, section]))
+    return Context(label, tuple(dict.fromkeys(found)), row.startswith("|"), titled, rate=rate)
 
 
 # ---------------------------------------------------------------- comparing them
@@ -449,16 +802,33 @@ AGREES, OTHER_PERIOD, OTHER_LABEL, UNREAD = "agrees", "other_period", "other_lab
 
 def compare(note: Context, source: Context) -> tuple[str, str]:
     """Whether the words around a figure in a source say it measures what the note says it does: (AGREES or
-    OTHER_PERIOD or OTHER_LABEL, why), or (UNREAD, "") when neither the period nor the label can be compared."""
+    OTHER_PERIOD or OTHER_LABEL, why), or (UNREAD, "") when neither the period nor the label can be compared. A
+    period the note takes from its title is compared only with a comparative in brackets, which says plainly that its
+    figure is another period's: elsewhere, a year beside a figure may be a base or a bound ("7% above 2024", "since
+    2021"), and a note's own words would say which. A figure directly before a comparative for a bare year isn't that
+    year's (`before_comparative`), so a note's one calendar year that is it is another period. A balance at a year's
+    start (`OPENING`) has no period compared. A year to a month is held to that month, or a quarter or half ending in
+    it, only for a rate (`differ`): a per cent or a point after the figure in the note or the source, a change on the
+    year, the quarter or the month in a label, or a rate its words or headings name (`Context.rate`)."""
     read = False
-    if note.periods and source.periods:
+    said_words, there_words = label_words(note.label), label_words(source.label)
+    rate = note.rate or source.rate or bool((said_words | there_words) & CHANGES)
+    if note.periods and source.periods and (source.comparative or not note.titled) and not OPENING.search(note.label):
         read = True
-        if not any(not differ(a, b) for a in note.periods for b in source.periods):
+        if not any(not differ(a, b, rate) for a in note.periods for b in source.periods):
             there = ", ".join(p.shown() for p in source.periods)
             said = ", ".join(p.shown() for p in note.periods)
-            why = differ(note.periods[0], source.periods[0])
+            why = differ(note.periods[0], source.periods[0], rate)
             return OTHER_PERIOD, f"beside {there} in the source where the note says {said} ({why})"
-    said_words, there_words = label_words(note.label), label_words(source.label)
+    own = one(note.periods)
+    if (source.before and own and _whole_year(own) and own.basis != "fiscal" and own.year == source.before.year
+            and not OPENING.search(note.label)):
+        # "£58.4m (2024: £51.7m)": whatever 58.4 is, the source gives 2024 another figure (#79).
+        return OTHER_PERIOD, (f"before a comparative for {source.before.shown()} in the source, which gives that year "
+                              f"another figure, where the note says {own.shown()} (year)")
+    if rate and any(p.ends and p.basis != "fiscal" for p in source.periods) and not there_words & CHANGES:
+        # A change over the year to a month is a change on the year, whether or not the source says "annual".
+        there_words |= {"yoy"}
     clash = qualifier_clash(said_words, there_words)
     if clash:
         return OTHER_LABEL, f"beside {source.label[:60]!r}: {clash}"

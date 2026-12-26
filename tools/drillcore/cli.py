@@ -5,7 +5,9 @@ import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 from . import (
     __version__,
@@ -37,6 +39,7 @@ from . import (
     waivers,
     workspace,
 )
+from . import status as workspace_status
 
 
 def plural(count: int, word: str) -> str:
@@ -49,9 +52,23 @@ def figure(value: float) -> str:
     return f"{value:f}".rstrip("0").rstrip(".")
 
 
+# A status a count reads wrong beside, as a person reads it: "1 with inputs traced", not "1 inputs traced".
+SAID = {"inputs_traced": "with inputs traced", "own_measure": "own measurements, not judged"}
+# A status counted as a noun, which takes the count's number: "1 own measurement", "2 own measurements".
+COUNTED = {"own_measure": ("own measurement", ", not judged")}
+
+
 def said(status: str) -> str:
     """A status as the database and the reports write it, such as not_in_source, as a person reads it."""
-    return status.replace("_", " ")
+    return SAID.get(status, status.replace("_", " "))
+
+
+def counted(count: int, status: str) -> str:
+    """A count of a status, as "3 not in source" or "1 own measurement, not judged"."""
+    if status in COUNTED:
+        noun, after = COUNTED[status]
+        return plural(count, noun) + after
+    return f"{count} {said(status)}"
 
 
 def cmd_where(args: argparse.Namespace) -> int:
@@ -60,29 +77,49 @@ def cmd_where(args: argparse.Namespace) -> int:
     print(found.root)
     if found.is_example and not found.origin:
         print(f"This is the example that ships with {identity.NAME}. Nothing names a workspace of your own: set "
-              f"{identity.HOME_VARIABLE}, or run `{identity.SLUG} init <folder> --use`.", file=sys.stderr)
+              f"{identity.HOME_VARIABLE}, run `{identity.SLUG} init <folder> --use` to make one, or `{identity.SLUG} use <folder>` "
+              f"for one that's already there.", file=sys.stderr)
     elif found.origin:
         print(f"Named by {found.origin}.", file=sys.stderr)
     return 0
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """Make a new workspace, and with --use point this clone at it."""
+    """Make a new workspace, and with --use point this clone at it. A folder that's a workspace already is left as it
+    is: --use points this clone at it, and without it, what to do to use it is said."""
+    folder = Path(args.folder).expanduser().resolve()
+    if folder.is_dir() and not workspace.inside_code(folder) and workspace.is_workspace(folder):
+        if not args.use:
+            print(f"{folder} is already a workspace, so nothing was made. To use it, run `{identity.SLUG} use {folder}`, "
+                  f"which points this clone at it and changes nothing in it, or set {identity.HOME_VARIABLE} to its path "
+                  f"for one shell.", file=sys.stderr)
+            return 1
+        pointer = workspace.point_at(folder)
+        print(f"{folder} is already a workspace, so nothing in it was changed"
+              + (", its name included" if args.name else "") + ".")
+        print(f"{pointer.name} now names it, so every command here uses it.")
+        return 0
     made = workspace.create(Path(args.folder), args.name or "")
     print(f"Made a workspace at {made.root}")
     print(f"Put your notes, as Markdown files, in {made.root / 'research'}, then run `{identity.SLUG} sources` and "
-          f"`{identity.SLUG} fetch`.")
+          f"`{identity.SLUG} fetch`. Each line with a figure or a quotation cites its source with {citations.FORMAT}.")
     if args.use:
         pointer = workspace.point_at(made.root)
         print(f"{pointer.name} now names it, so every command here uses it.")
     else:
-        print(f"To use it, set {identity.HOME_VARIABLE} to that path, or run this again on a new folder with --use.")
+        print(f"To use it, run `{identity.SLUG} use {made.root}`, or set {identity.HOME_VARIABLE} to that path.")
     return 0
+
+
+# The workspace `run` checked once, for its steps to use without saying its settings' warnings again.
+_running: workspace.Workspace | None = None
 
 
 def checked_workspace() -> workspace.Workspace:
     """The workspace in use, its settings checked first: each key that isn't a setting is a warning, and a value of the
     wrong kind stops the command, since reading it as something else would pass what it was set to catch."""
+    if _running is not None:
+        return _running
     found = workspace.find()
     warned, wrong = settings.review(found.config())
     for warning in warned:
@@ -148,18 +185,45 @@ def json_not_read(ws: workspace.Workspace, con: sqlite3.Connection) -> None:
 def cmd_fetch(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int:
     dropped = lambda count: f", dropped the text of {count} whose JSON is no longer listed to be read" if count else ""
     if args.reread:
-        read = sourcedb.reread(ws, con)
+        marked: list[tuple[str, str]] = []
+        read = sourcedb.reread(ws, con, marked)
+        for url, said in marked:
+            print(f"blocked {sourcedb.shown(url[:110])} ({sourcedb.shown(said)}: recorded as a refusal, and its text no longer "
+                  f"held; open it in a browser, save the page, and run `{identity.SLUG} import-text {sourcedb.shown(url[:110])} PAGE`)")
         by_hand = f" ({read['by_hand']} of them gathered by hand)" if read.get("by_hand") else ""
         print(f"read the text of {plural(read['read'], 'page')} again from its copy, kept {read['kept']} as it was{by_hand}"
-              + dropped(read.get("dropped", 0)))
+              + dropped(read.get("dropped", 0))
+              + (f", and recorded {plural(read['blocked'], 'page')} as a bot check sent in the page's place, a refusal: "
+                 f"save each from your browser and load it with `{identity.SLUG} import-text URL PAGE`" if read.get("blocked") else ""))
         json_not_read(ws, con)
         return 0
     counts = sourcedb.fetch(ws, con, retry_failed=args.retry_failed)
-    print(f"fetched {counts['ok']}, failed {counts['failed']}, already had {counts['skipped']}"
+    earlier, refused_before = counts.get("failed_earlier", 0), counts.get("refused_earlier", 0)
+    print(f"fetched {counts['ok']}, failed {counts['failed']}" + (f", refused {counts['refused']}" if counts.get("refused") else "")
+          + (f", made up {counts.get('reserved', 0) + counts.get('reserved_earlier', 0)}"
+             if counts.get("reserved") or counts.get("reserved_earlier") else "")
+          + f", already had {counts['skipped']}"
           + (f", local files to import {counts['local']}" if counts.get("local") else "")
           + (f", read {plural(counts['json_read'], 'JSON source')} from the copy kept" if counts.get("json_read") else "")
-          + dropped(counts.get("json_dropped", 0)))
+          + dropped(counts.get("json_dropped", 0))
+          + (f"; {earlier} failed earlier (--retry-failed tries {'it' if earlier == 1 else 'them'} again)" if earlier else "")
+          + (f"; {refused_before} refused earlier, not asked again" if refused_before else ""))
     json_not_read(ws, con)
+    made_up = len([url for (url,) in con.execute(
+        "SELECT url FROM fetches WHERE error LIKE ? AND url NOT IN (SELECT url FROM documents)", (sourcedb.RESERVED_SAID + "%",))])
+    if made_up:
+        one = made_up == 1
+        print(f"{made_up} address{'' if one else 'es'} {'is' if one else 'are'} on a name kept for examples, such as "
+              f"example.com, where nothing is, so {'it was' if one else 'they were'} never fetched: save "
+              f"{'its page' if one else 'each page'} and load it with `{identity.SLUG} import-text URL FILE`"
+              + (", or load the example's with `import-text captures/northbridge.jsonl`." if ws.is_example else "."),
+              file=sys.stderr)
+    if counts.get("refused") or refused_before:
+        print(f"A site that refuses this client isn't asked again: open each refused page yourself, save its text, and load "
+              f"it with `{identity.SLUG} import-text`.", file=sys.stderr)
+    elif (counts["failed"] or earlier) and not (counts["ok"] or counts["skipped"]):
+        print(f"Nothing has been fetched yet. Run `{identity.SLUG} fetch --retry-failed` later to try again, or save each "
+              f"page's text by hand and load it with `{identity.SLUG} import-text`.", file=sys.stderr)
     return 0
 
 
@@ -211,15 +275,23 @@ def cmd_figures(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse
             shown += f"\n    {waivers.lapsed_message(decision)}"
         findings.append(history.Finding(known, shown, "figure not confirmed"))
     changes = history.compare(con, "figures", findings, accepted)
-    history.report(changes, findings, args.all)
+    # Every finding here is a figure not confirmed, which the last line counts.
+    history.report(changes, findings, args.all, kinds_said=False)
     if waived:
         print(f"Waived ({len(waived)}):")
     for line in waived:
         print(line)
     print(f"{plural(len(findings), 'figure')} not confirmed, {len(waived)} waived; {changes.summary()}")
     if any(status == "source_text_unavailable" for _, status in counts):
-        print(f"Some figures cite a source with no text yet. Run `{identity.SLUG} fetch`, or `{identity.SLUG} import-text` "
-              "for pages gathered by hand.", file=sys.stderr)
+        # What to do follows what stands between each source and its text: fetching one fetched already does nothing.
+        unread = research.unread_sources(ws, con, failing=True)
+        if unread:
+            print("Some figures cite a source with no text held, so they weren't looked for. Each cited source with none, "
+                  "and what to do about it:", file=sys.stderr)
+            say_unread(unread, sys.stderr)
+        else:
+            print(f"Some figures cite a source with no text yet. `{identity.SLUG} citations` says what stands between each "
+                  "source and its text.", file=sys.stderr)
     print(f"wrote {ws.data / 'figures_not_found.csv'}")
     return 0
 
@@ -260,6 +332,18 @@ def cmd_claims(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.
     return 1 if con.execute("SELECT 1 FROM xbrl_claims WHERE status = 'MISMATCH'").fetchone() else 0
 
 
+# The most cited sources with no text held that `check` and `figures` list; `citations` lists every one.
+UNREAD_SHOWN = 10
+
+
+def say_unread(unread: list[tuple[str, str, str]], file: TextIO) -> None:
+    """List cited sources with no text held, each with what stands between it and its text, the first few only."""
+    for _, kind, message in unread[:UNREAD_SHOWN]:
+        print(f"  {said(kind)}: {sourcedb.shown(message)}", file=file)
+    if len(unread) > UNREAD_SHOWN:
+        print(f"  and {len(unread) - UNREAD_SHOWN} more: `{identity.SLUG} citations` lists each", file=file)
+
+
 def cmd_check(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int:
     results = research.run(ws, con)
     counts = research.tally(results)
@@ -267,7 +351,7 @@ def cmd_check(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.N
     checks = (*research.CHECKS, *(extra for extra in ("sections", "waivers") if any(r.check == extra for r in results)))
     for check in checks:
         found = [(verdict, status, n) for (name, verdict, status), n in sorted(counts.items()) if name == check]
-        print(f"{check:<11} " + ", ".join(f"{n} {said(status)}" + (" (waived)" if verdict == research.WAIVED else "")
+        print(f"{check:<11} " + ", ".join(counted(n, status) + (" (waived)" if verdict == research.WAIVED else "")
                                           for verdict, status, n in found) if found else f"{check:<11} nothing to check")
 
     def at(r: research.Result) -> str:
@@ -293,7 +377,11 @@ def cmd_check(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.N
             warning_lines.append(f"  WARNING sections {r.detail}")
         elif r.verdict == research.WARN:
             warning_lines.append(f"  WARNING {r.check} {at(r)} [{','.join(r.keys) or '-'}] {r.item[:90]!r}: {r.detail}")
-    for heading, lines in (("Waived", waived_lines), ("Warnings", warning_lines)):
+    # A working on a row not marked as worked out isn't recomputed. It's a notice, never a failure, so it's named here
+    # with what to do, as `arithmetic` names it, and not among the warnings.
+    notices = [f"  NOT RECOMPUTED {r.check} {at(r)} {r.item[:90]!r}: {r.detail.removeprefix('not recomputed: ')}"
+               for r in results if r.status == "not_recomputed"]
+    for heading, lines in (("Waived", waived_lines), ("Warnings", warning_lines), ("Not recomputed", notices)):
         if lines:
             print(f"{heading} ({len(lines)}):")
             for line in lines:
@@ -302,23 +390,45 @@ def cmd_check(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.N
     # Not judged is neither a pass nor a failure, so a strict run, where only a pass or a waiver will do, lists each.
     left_open = [r for r in results if r.verdict == research.NOT_JUDGED and r.status not in research.DECLARED]
     if strict and left_open:
-        print(f"Not judged ({len(left_open)}):")
+        # Every check's, citations too, where the count held to a source below is of quotations and figures only.
+        by_check = Counter(r.check for r in left_open)
+        print(f"Not judged ({len(left_open)}: " + ", ".join(f"{by_check[check]} of {check}" for check in checks if by_check[check])
+              + "):")
         for r in left_open:
             print(f"  NOT JUDGED {r.check} {at(r)} [{','.join(r.keys) or '-'}] {(r.item or r.row_text)[:90]!r}: "
                   f"{r.detail or said(r.status)}")
+    # The notes' own measurements are theirs to give, and judged against nothing: a strict run names each, so a marker
+    # can't pass a figure unseen.
+    owned = [r for r in results if r.status == research.OWN_MEASURE]
+    if strict and owned:
+        print(f"Own measurements, not judged against a source ({len(owned)}):")
+        for r in owned:
+            print(f"  OWN MEASUREMENT {r.check} {at(r)} {r.row_text[:90]!r}")
     waived = sum(r.verdict == research.WAIVED for r in results)
     warned = sum(r.verdict == research.WARN for r in results)
     # How much of the notes was held to a source at all. "0 failed" means little when little was judged.
-    against = [r for r in results if r.check in research.AGAINST_SOURCES and r.status not in research.DECLARED]
+    against = [r for r in results if research.against_sources(r)]
     unjudged = Counter(r.status for r in against if r.verdict == research.NOT_JUDGED)
     judged = len(against) - sum(unjudged.values())
     # Quotations are judged as well as figures, so a reader who sees only "judged" would call them all figures.
     quoted = sum(r.check == "quotations" and r.verdict != research.NOT_JUDGED for r in against)
+    # And the lines that gave the checks nothing to judge, such as prose, which a reader must hold to its sources. They
+    # count lines, not results, so they stand apart from the results not judged, whose total a run keeps.
+    bare = research.nothing_judged(ws, list(sourcedb.note_lines(ws, con)), results)
     print(f"held to a source: {judged} judged" + (f" ({plural(quoted, 'quotation')}, {plural(judged - quoted, 'check')} of "
                                                    "figures)" if judged else "")
-          + (", not judged: " + ", ".join(f"{n} {said(status)}" for status, n in sorted(unjudged.items())) if unjudged else ""))
+          + (", not judged: " + ", ".join(counted(n, status) for status, n in sorted(unjudged.items())) if unjudged else "")
+          + (f"; {plural(bare, 'line')} with nothing the checks judge against a source" if bare else ""))
+    # Each cited source with no text held, and what to do about it: what's waiting on it can't be judged until then.
+    unread = research.unread_sources(ws, con)
+    if unread:
+        print(f"No text is held for {plural(len(unread), 'cited source')}, so nothing that cites only "
+              f"{'it' if len(unread) == 1 else 'them'} was judged:")
+        say_unread(unread, sys.stdout)
     # Kept for `proof`, which holds a draft's account of this run to it (`record`), with what the counts are made of.
-    record.keep(con, ws, "check", record.counts(judged, Counter((r.verdict, r.status) for r in results)) | record.parts(results))
+    code_failed = research.failed_against_code(results, sourcedb.cited_keys(ws, con)) if failed else 0
+    record.keep(con, ws, "check", record.counts(judged, Counter((r.verdict, r.status) for r in results)) | record.parts(results)
+                | ({research.CODE_FAILED: code_failed} if code_failed else {}))
     print(f"{len(failed)} failed" + (f", {waived} waived" if waived else "") + (f", {plural(warned, 'warning')}" if warned else "")
           + f"; {changes.summary()}")
     print(f"wrote {ws.data / research.REPORT}")
@@ -328,9 +438,44 @@ def cmd_check(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.N
               f"files, or name another folder with [notes] folder in {ws.config_path}.", file=sys.stderr)
         return 1
     if not judged:
-        print(f"Nothing in the notes was judged against a source, so this run shows nothing about them. Cite a source on "
-              f"each row, then run `{identity.SLUG} fetch`.", file=sys.stderr)
+        # What to do follows what kept each line from being judged, as the counts above give it.
+        advice = []
+        if unjudged["source_text_unavailable"] or unjudged["input_not_judged"]:
+            gone = any(r.status == "source_gone" and r.verdict == research.FAIL for r in results)
+            advice.append("What cites a source waits on its text: each cited source with none is listed above, with what to "
+                          "do about it." if unread else "What cites a source waits on its text, and nothing is at the "
+                          "addresses its sources give: each failure above says so." if gone else
+                          f"What cites a source waits on its text: `{identity.SLUG} citations` says what stands between each "
+                          "source and its text.")
+        # A row that writes a key cites no source when the key's Sources entry gives no address, or there's none: its
+        # citation is unresolved.
+        unaddressed = {(r.note, r.line_no) for r in results if r.check == "citations" and r.status == "unresolved"}
+        keyed = sum((r.note, r.line_no) in unaddressed for r in against if r.status == "no_source_key")
+        if keyed:
+            advice.append(f"{keyed} cite{'s' if keyed == 1 else ''} a key that no Sources entry gives an address for: give "
+                          "each such key an entry with its address under a Sources heading in its note, as `## Sources` "
+                          "then `- **S1.** Title. https://...`, or cite the page with a link instead.")
+        if unjudged["no_source_key"] - keyed:
+            uncited = unjudged["no_source_key"] - keyed
+            advice.append(f"{uncited} cite{'s' if uncited == 1 else ''} no source: cite one on each row with a figure and "
+                          f"for each quotation, with {citations.FORMAT}.")
+        untraced = sum(r.status in research.NOT_HELD for r in results)
+        if untraced:
+            advice.append(f"{plural(untraced, 'input')} of a worked-out figure {'is' if untraced == 1 else 'are'} traced "
+                          "to no row of the notes and no source: write each in a row citing the source that gives it.")
+        own = sum(r.status == research.OWN_MEASURE for r in results)
+        if own:
+            advice.append(f"{plural(own, 'row')} give{'s' if own == 1 else ''} the notes' own measurements (MEASURED), "
+                          "which aren't judged against a source.")
+        if not advice:
+            advice.append("The notes hold no figure in a row and no quotation for the checks to judge against a source"
+                          + (", so each line is for a reader to hold to its sources." if bare else "."))
+        print("Nothing in the notes was judged against a source, so this run shows nothing about them. " + " ".join(advice),
+              file=sys.stderr)
         return 1
+    if code_failed:
+        print(f"{plural(code_failed, 'figure')} failed against a code repository's page alone: {research.OWN_ADVICE}.",
+              file=sys.stderr)
     if strict and (warned or left_open):
         print(f"Strict: {plural(warned, 'warning')} and {len(left_open)} not judged. Each must pass, or be accepted in "
               f"{waivers.FILE.as_posix()}.", file=sys.stderr)
@@ -389,12 +534,164 @@ def cmd_import_file(ws: workspace.Workspace, con: sqlite3.Connection, args: argp
 
 
 def cmd_import_text(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int:
-    capture = ws.data / "raw" / "browser_capture.jsonl"
-    if not capture.is_file():
-        print(f"Nothing to load: {capture} doesn't exist.", file=sys.stderr)
+    if len(args.file) > 2 or (len(args.file) == 2 and not sourcedb.URL.match(args.file[0])):
+        print(f"Give a JSON Lines file, or an address the notes cite and the page saved from it: "
+              f"`{identity.SLUG} import-text URL FILE`.", file=sys.stderr)
+        return 2
+    if len(args.file) == 1 and sourcedb.URL.match(args.file[0]):
+        print(f"Give the saved page after the address: `{identity.SLUG} import-text {args.file[0]} PAGE`, with PAGE the "
+              "page saved from your browser (HTML, PDF or text).", file=sys.stderr)
+        return 2
+    if args.captured_at:
+        try:
+            datetime.fromisoformat(args.captured_at)
+        except ValueError:
+            print(f"--captured-at takes a date, as 2026-12-01, or a date and time; not {args.captured_at!r}.", file=sys.stderr)
+            return 2
+    if len(args.file) == 2:
+        return import_saved_page(ws, con, args)
+    if args.title or args.captured_at:
+        print("--title and --captured-at go with a saved page, `import-text URL FILE`; a JSON Lines file gives them on "
+              "each line.", file=sys.stderr)
+        return 2
+    args.file = args.file[0] if args.file else None
+    tried = [sourcedb.capture_file(ws)]
+    if args.file:
+        # A name as given, from the starting folder; failing that, from the workspace, as `captures/x.jsonl` is.
+        given = Path(args.file).expanduser()
+        tried = [given.resolve()] + ([] if given.is_absolute() else [(ws.root / given).resolve()])
+    capture = next((path for path in tried if path.exists()), None)
+    if capture is None:
+        exist = "doesn't exist" if len(tried) == 1 else "don't exist"
+        print(f"Nothing to load: {' and '.join(str(path) for path in tried)} {exist}."
+              f" Name a JSON Lines file of the text gathered, as `{identity.SLUG} import-text FILE`, or an address "
+              f"and the page saved from it, as `{identity.SLUG} import-text URL PAGE`.", file=sys.stderr)
         return 1
-    print(f"loaded {sourcedb.import_text(ws, con)} page(s) gathered by hand")
+    if capture.suffix.lower() in (".html", ".htm", ".pdf", ".txt"):
+        print(f"{capture.name} looks like a saved page. Give the address it's the text of first: "
+              f"`{identity.SLUG} import-text URL {args.file}`.", file=sys.stderr)
+        return 1
+    if not capture.is_file():
+        print(f"{capture} is a folder. Name a JSON Lines file in it, as `{identity.SLUG} import-text FILE`.", file=sys.stderr)
+        return 1
+    uncited: list[str] = []
+    warnings: list[str] = []
+    try:
+        print(f"loaded {sourcedb.import_text(ws, con, capture, uncited, warnings)} page(s) gathered by hand")
+    except sourcedb.CaptureError as problem:
+        print(problem, file=sys.stderr)
+        return 1
+    for warning in warnings:
+        print(warning, file=sys.stderr)
+    for url in uncited:
+        print(f"{sourcedb.shown(url)} was loaded, but no note cites it: check it's written as the Sources entry writes "
+              f"it, or run `{identity.SLUG} sources` if a note was just changed.", file=sys.stderr)
     return 0
+
+
+def import_saved_page(ws: workspace.Workspace, con: sqlite3.Connection, args: argparse.Namespace) -> int:
+    """Load a page saved from a browser as the text of an address the notes cite."""
+    url, page = args.file[0], Path(args.file[1]).expanduser()
+    if not page.is_file():
+        missing = "is a folder" if page.is_dir() else "doesn't exist"
+        print(f"Nothing to load: {page.resolve()} {missing}.", file=sys.stderr)
+        return 1
+    warnings: list[str] = []
+    try:
+        size = sourcedb.import_page(ws, con, url, page, args.title or "", args.captured_at or "", warnings)
+    except sourcedb.CaptureError as problem:
+        print(problem, file=sys.stderr)
+        return 1
+    print(f"loaded {size:,} characters from {page.name} as the text of {sourcedb.shown(sourcedb.clean_url(url))}")
+    for warning in warnings:
+        print(warning, file=sys.stderr)
+    return 0
+
+
+def cmd_use(args: argparse.Namespace) -> int:
+    """Point this clone at a workspace that's already there, or with --example back at the example. Nothing in the
+    workspace is changed."""
+    if args.example and args.folder:
+        print("Name a workspace or --example, not both.", file=sys.stderr)
+        return 2
+    if not (args.example or args.folder):
+        print(f"Name a workspace, as `{identity.SLUG} use <folder>`, or go back to the example with "
+              f"`{identity.SLUG} use --example`.", file=sys.stderr)
+        return 2
+    folder = workspace.EXAMPLE_ROOT if args.example else Path(args.folder).expanduser().resolve()
+    if folder == workspace.EXAMPLE_ROOT:
+        workspace.HOME_POINTER.unlink(missing_ok=True)
+        print(f"{workspace.EXAMPLE_ROOT}\nThis clone uses the example again.")
+    else:
+        if folder.exists() and not folder.is_dir():
+            print(f"{folder} isn't a folder. Name the workspace's folder, the one holding {identity.CONFIG}.", file=sys.stderr)
+            return 1
+        problem = workspace.unusable(folder, "the folder named")
+        if problem:
+            print(problem, file=sys.stderr)
+            return 1
+        workspace.point_at(folder)
+        print(f"{folder}\n{workspace.HOME_POINTER.name} in this clone now names it, so every command run from this clone "
+              "uses it. Nothing in it was changed.")
+    choice = workspace.named()
+    if choice and choice[1] == identity.HOME_VARIABLE:
+        print(f"{identity.HOME_VARIABLE} is set in this shell to {choice[0]}, and it wins over "
+              f"{workspace.HOME_POINTER.name}: unset it for this to take effect here.", file=sys.stderr)
+    return 0
+
+
+# The day-to-day pass `run` does, in order: the notes' steps (consistency reads the notes too), then the draft checks
+# when there are drafts.
+NOTE_STEPS = ("sources", "fetch", "index", "check", "consistency")
+DRAFT_STEPS = ("assay", "proof")
+# What each step that can fail writes, for the summary to point to.
+WRITES = {"check": "research_checks.csv", "consistency": "consistency.csv", "assay": "assay.csv", "proof": "proof.csv"}
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """Run the day-to-day pass, each step once and in order, by the commands that exist and their own rules, and
+    end with a line for each. Exits 1 when any step did. A step that crashes is reported and the rest still run."""
+    global _running
+    found = checked_workspace()
+    steps = list(NOTE_STEPS)
+    if not args.notes_only and overlap.draft_files(found):
+        steps += DRAFT_STEPS
+    parser = build_parser()
+    results: list[tuple[str, str]] = []
+    _running = found  # The settings were checked, and said, once above.
+    try:
+        for step in steps:
+            if step == "fetch" and args.offline:
+                results.append((step, "skipped (--offline)"))
+                continue
+            print(f"\n== {identity.SLUG} {step}" + (" --all" if args.all and step in ("check", "assay") else ""), flush=True)
+            sys.stderr.flush()
+            try:
+                parsed = parser.parse_args([step] + (["--all"] if args.all and step in ("check", "assay") else []))
+                code = int(parsed.run(parsed))
+            except Exception as problem:  # A crash is reported, and the rest still run.
+                print(f"{step}: {type(problem).__name__}: {problem}", file=sys.stderr)
+                code = 1
+            sys.stdout.flush()
+            sys.stderr.flush()
+            wrote = f"; see {found.data / WRITES[step]}" if step in WRITES and code else ""
+            results.append((step, "ok" if code == 0 else f"failed (exit {code}){wrote}"))
+            if step == "sources" and not sourcedb.note_files(found):
+                results[-1] = (step, "failed: no notes to check")
+                break
+    finally:
+        _running = None
+    width = max(len(step) for step, _ in results)
+    print("\nSummary")
+    for step, said_ in results:
+        print(f"  {step:<{width}}  {said_}")
+    failed = [step for step, said_ in results if said_.startswith("failed")]
+    if any(step in ("check", "assay") for step in failed) and not args.all:
+        print("A failure listed in an earlier run isn't listed again here; --all lists every one.")
+    next_ = workspace_status.next_step(found)
+    if next_:
+        print(f"Next: {next_}")
+    return 1 if failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -412,20 +709,49 @@ def build_parser() -> argparse.ArgumentParser:
 
     where = commands.add_parser("where", help="print the workspace in use", description="Print the workspace in use, and what named it.")
     where.set_defaults(run=cmd_where)
+    states = commands.add_parser("status", help="say what's out of date in the workspace and what to run next",
+                                 description="Say what's out of date in the workspace and the command to run next: the "
+                                 "sources the notes cite and how each stands, the index, the last check and assay, and the "
+                                 "tools PDF sources need. Reads and writes nothing of the workspace's.")
+    states.set_defaults(run=lambda args: workspace_status.run(args, checked_workspace()))
 
-    init = commands.add_parser("init", help="make a new workspace", description="Make a new workspace in a new or empty folder.")
-    init.add_argument("folder", help="a new or empty folder outside the code repository")
+    init = commands.add_parser("init", help="make a new workspace", description="Make a new workspace in a new or empty folder. "
+                               "Given a workspace that's there already, --use points this clone at it and changes nothing in it.")
+    init.add_argument("folder", help="a new or empty folder outside the code repository, or a workspace already there")
     init.add_argument("--name", help="what to call it; the folder's name if left out")
     init.add_argument("--use", action="store_true", help=f"write {identity.HOME_POINTER} so this clone uses it")
     init.set_defaults(run=cmd_init)
+
+    used = commands.add_parser("use", help="point this clone at a workspace that's already there",
+                               description=f"Point this clone at a workspace that's already there, by writing "
+                               f"{identity.HOME_POINTER}. Nothing in the workspace is changed.")
+    used.add_argument("folder", nargs="?", help="a workspace: a folder holding a workspace.toml")
+    used.add_argument("--example", action="store_true", help="go back to the example that ships with the code")
+    used.set_defaults(run=cmd_use)
+
+    passed = commands.add_parser("run", help="the day-to-day pass: sources, fetch, index, check, consistency, then the draft checks",
+                                 description="Run sources, fetch, index, check and consistency, then assay and proof "
+                                 "when there are drafts: each once, in order, by its own rules, with a line for each at "
+                                 "the end. Exits 1 when any step did.")
+    passed.add_argument("--offline", action="store_true", help="fetch nothing; check what's held")
+    passed.add_argument("--notes-only", action="store_true", help="check the notes only, not the drafts")
+    passed.add_argument("--all", action="store_true", help="have check and assay list every failure, not only new ones")
+    passed.set_defaults(run=cmd_run)
 
     database_command("sources", cmd_sources, "read the notes and record every URL they cite")
     fetch = database_command("fetch", cmd_fetch, "download each cited source once and extract its text", NOTES)
     fetch.add_argument("--retry-failed", action="store_true", help="try again the URLs that failed last time")
     fetch.add_argument("--reread", action="store_true",
                        help="fetch nothing; read the text again from the copy kept of every page, as this version reads a page")
-    database_command("import-text", cmd_import_text, "load page text gathered by hand, for a site that refuses a fetch or a "
-                     "page the fetch reads no text from")
+    gathered = database_command("import-text", cmd_import_text, "load page text gathered by hand, for a site that refuses "
+                                "a fetch or a page the fetch reads no text from")
+    gathered.add_argument("file", nargs="*", metavar="[URL] FILE",
+                          help="a JSON Lines file: one object a line, with \"url\" and \"text\", and optionally \"title\", "
+                          "\"captured_at\" and \"method\"; data/raw/browser_capture.jsonl if left out, and a relative "
+                          "name is looked for in the workspace too. Or an address the notes cite and a page saved from it "
+                          "(.html, .pdf or .txt), read as a fetch of it would be")
+    gathered.add_argument("--title", help="with URL FILE: the page's title, if not the one the file gives")
+    gathered.add_argument("--captured-at", help="with URL FILE: when the page was saved; today if left out")
     local = database_command("import-file", cmd_import_file, "keep a local file, such as a PDF from a data room or an email, "
                              "as the source behind a key, and read its text")
     local.add_argument("path", help="the file; it's copied into the workspace, read, and never run")
@@ -457,8 +783,8 @@ def build_parser() -> argparse.ArgumentParser:
     shared = database_command("overlap", overlap.run, "find passages a draft shares word for word with a fetched source")
     shared.add_argument("--min-words", type=int,
                         help="the shortest shared run to report; 12 unless workspace.toml's [drafts] min_words says otherwise")
-    judged = database_command("assay", cmd_assay, "judge each draft against the notes: numbers, titles, links, confidential names, unsupported claims, "
-                              "unattributed judgments and dated plans")
+    judged = database_command("assay", cmd_assay, "judge each draft against the notes: numbers, quotations, titles, links, confidential names, "
+                              "unsupported claims, unattributed judgments and dated plans")
     judged.add_argument("drafts", nargs="*", help="drafts to judge, as paths or file names in the drafts folder; every draft there if none")
     judged.add_argument("--all", action="store_true", help="list every finding, not only the ones new since the draft was last judged")
     traced =database_command("trace", trace.run, "show where a figure came from: the draft line, the note row, the source and the passage")

@@ -161,9 +161,12 @@ class Book:
         Raises NotStated or Ambiguous, saying what it found."""
         target = wanted.period or (period if in_period else None)
         if wanted.prior:
-            if target is None or target.year is None:
+            if target is not None and target.split:
+                target = replace(target, split=target.split - 1)  # A split year, "2025/26", counts back to "2024/25".
+            elif target is not None and target.year:
+                target = replace(target, year=target.year - 1)
+            else:
                 raise Undefined(f"{{{wanted.text}}} names the period before, and there's no period to count back from")
-            target = replace(target, year=target.year - 1)
         candidates = self.by_words.get(wanted.words, [])
         if target is not None:
             pool = [entry for entry in candidates if entry.period == target]
