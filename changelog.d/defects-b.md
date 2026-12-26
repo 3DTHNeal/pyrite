@@ -1,7 +1,7 @@
 ### Fixed
 
 - A posting for your town by name alone is left out when its text says another state in words, in brackets or with no comma, as "Portland, Oregon", "Columbus (GA)" and "Columbus GA" do for Portland, ME, and Columbus, OH. A link on a British site counts against it too, unless the pay is in dollars or the text names your own state.
-- A town in your own area with no state, such as "Westerville" near Columbus, OH, is kept as a place Pyrite isn't sure of, not dropped as far away. So is one that's better known abroad, such as "Dublin" there, unless the posting pays in other money, links to a site abroad or names the country. Any other town alone still is.
+- A town in your own area with no state, such as "Westerville" near Columbus, OH, is kept as a place Pyrite isn't sure of, not dropped as far away. So is one that's better known abroad, such as "Dublin" there, unless the posting pays in other money, links to a site abroad or names the country. A list that also names a country abroad and no place in the US, as "Ottawa | Canada | Toronto" does for Ottawa, OH, is read as abroad. Any other town alone still is.
 - An industry kept anywhere no longer keeps a job abroad when the board gives only the town, such as "Haifa", "Hamburg" or "Lyon". One in a town the US has too, such as "Dublin" or "Paris", is now kept, and marked **May be abroad**, and so is one in "United States, Hamburg" or "NY - Hamburg", unmarked.
 - "Connecticut, Remote", "US, WI, Remote" and "Remote in CT" are read as "Remote, CT" is: closed to you unless it's your state.
 - "Remote, up to 10% travel", "Remote - no relocation" and "Remote; not hybrid" are read as remote, "Remote? No" as on site, and "Onsite with remote flexibility" as hybrid.
