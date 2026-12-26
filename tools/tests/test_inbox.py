@@ -476,6 +476,27 @@ class ReplyMatching(InboxBase):
                 self.assertEqual([len(self.replies(job)) for job in jobs], expected)
                 self.assertEqual(self.replies(shut), [])
 
+    def test_a_closed_title_that_holds_a_live_one_is_the_one_named(self):
+        # "Principal Test Engineer" was read as naming the Test Engineer job still going, in the text and in the subject.
+        no = "Thank you for applying for the {} position. Unfortunately, we decided not to move forward with your application."
+        invited = "You applied as {}. I'd like to set up a call about another role."
+        for closed, live in (("Principal Test Engineer", "Test Engineer"), ("Senior Systems Engineer", "Systems Engineer")):
+            for name, subject, body, expected in (
+                    ("a no in the text", "Update on your application", no.format(closed), 0),
+                    ("a no to both", "Update on your application", no.format(f"{closed} or {live}"), 1),
+                    ("a no to the live one", "Update on your application", no.format(live), 1),
+                    ("text that isn't a no", "Your application", invited.format(closed), 1),
+                    ("the subject", f"Your application: {closed}", no.format("role"), 0),
+                    ("the subject of an invitation", f"Interview for {closed}", "We'd like to set up a call with you.", 0),
+                    ("both in the subject", f"Your applications: {closed}, {live}", no.format("role"), 1),
+                    ("the live one in the subject", f"Your application: {live}", no.format("role"), 1)):
+                with self.subTest(name, closed=closed):
+                    for table in ("events", "reply_mail", "jobs", "meta"):
+                        self.conn.execute(f"DELETE FROM {table}")
+                    shut, job = self.applied(title=closed, status="withdrawn"), self.applied(title=live)
+                    self.scan(mail("Contoso <jobs@contoso.com>", subject, body=body))
+                    self.assertEqual((len(self.replies(job)), self.replies(shut)), (expected, []))
+
     def test_an_employers_hyphen_counts_in_its_address(self):
         # The name lost its hyphen before the two were compared, and the address kept it.
         for company, sender, kind in (
@@ -500,7 +521,9 @@ class ReplyMatching(InboxBase):
 
     def test_a_hyphen_that_isnt_in_the_name_or_more_after_it_is_no_match(self):
         for company, sender in (("Marlow Reed", "Marlow Reed <ana@marlow-reed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed-careers.com>"),
-                                ("Marlow-Reed", "Marlow-Reed <hr@marl-owreed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed.evil.example>")):
+                                ("Marlow-Reed", "Marlow-Reed <hr@marl-owreed.com>"), ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed.evil.example>"),
+                                # At an ending anyone registers for a few cents, and a dash between two parts of a name.
+                                ("Marlow-Reed", "Marlow-Reed <hr@marlow-reed.top>"), ("Halcyon - Careers", "Halcyon - Careers <hr@halcyon-careers.com>")):
             with self.subTest(sender=sender):
                 job = self.applied(company, title="Systems Engineer")
                 self.scan(mail(sender, "Your interview"))
@@ -693,6 +716,21 @@ class ThroughAService(InboxBase):
                 for table in ("events", "reply_mail", "jobs"):
                     self.conn.execute(f"DELETE FROM {table}")
 
+    def test_a_services_newsletter_is_shown_only_when_its_about_your_application(self):
+        for sender, subject, listed in (
+                ("HackerEarth <news@hackerearth.com>", "Quill Robotics Hiring Challenge is live: register now", False),
+                ("DocuSign <news@docusign.com>", "Customer story: Quill Robotics and the end of the paper agreement", False),
+                ("HackerRank <hello@hackerrank.com>", "New challenge from Quill Robotics: win $500", False),
+                ("HackerRank <hello@hackerrank.com>", "Your application to Quill Robotics: coding test", True),
+                ("Quill Robotics <no-reply@modernloop.io>", "Your interview is confirmed", True)):
+            for bulk in (True, False):
+                with self.subTest(subject=subject, bulk=bulk):
+                    job = self.applied("Quill Robotics", title="Staff Engineer")
+                    self.scan(mail(sender, subject, body="Hello", extra=LIST if bulk else ""))
+                    self.assertEqual(len(self.replies(job)), int(listed or not bulk))
+                    for table in ("events", "reply_mail", "jobs"):
+                        self.conn.execute(f"DELETE FROM {table}")
+
     def test_a_name_that_is_a_word_of_the_subject_doesnt_make_it_about_you(self):
         # The employer's own name is left out before its subject is read for an interview, a test or an offer.
         job = self.applied("Interview Kickstart", title="Staff Engineer")
@@ -714,6 +752,18 @@ class ThroughAService(InboxBase):
         job = self.applied("Quill Robotics", title="Staff Engineer")
         result = self.gmail(reply_to="ana@quillrobotics.com")
         self.assertEqual((len(self.replies(job)), len(result["alerts"])), (1, 1))
+
+    def test_over_gmail_an_offer_answered_to_someone_else_is_a_warning_alone(self):
+        # Anyone can have DocuSign send an offer in an employer's name, with the answers coming to them.
+        for reply_to, listed, warned in (
+                ("hr@quill-robotics-careers.com", 0, 1), ("hr@quillrobotics.top", 0, 1), ("hr@agency.example", 0, 1), ("quill@" + "gmx.com", 0, 1),
+                ("ana@quillrobotics.com", 1, 1), ("ana@mail.quillrobotics.com", 1, 1), ("reply@eumail.docusign.net", 1, 1), ("quill@myworkday.com", 1, 1), ("", 1, 1)):
+            with self.subTest(reply_to=reply_to):
+                for table in ("events", "reply_mail", "mail_alerts", "jobs"):
+                    self.conn.execute(f"DELETE FROM {table}")
+                job = self.applied("Quill Robotics", title="Staff Engineer")
+                result = self.gmail(reply_to=reply_to, body="Sign within 24 hours.")
+                self.assertEqual((len(self.replies(job)), len(result["alerts"])), (listed, warned))
 
     def test_over_gmail_a_strong_one_does(self):
         job = self.applied("Quill Robotics", title="Staff Engineer")
@@ -2191,6 +2241,55 @@ class MailExport(MailBase):
         self.assertEqual(mailcheck.parse_export("```\n[]\n```"), [])
 
 
+# What an address alone says of mail about an interview at an employer: a strong sign of a scam, a weak one or none. First as
+# it was before a hyphen in a name counted, then as it is now, which is never gentler.
+JUDGED_ADDRESSES = (
+    ("Marlow-Reed", "marlow-reed.top", "strong", "strong"), ("Marlow-Reed", "marlow-reed.xyz", "strong", "strong"),
+    ("Marlow-Reed", "mail.marlow-reed.shop", "strong", "strong"), ("Marlow-Reed", "marlowreed.top", "strong", "strong"),
+    ("Marlow-Reed", "marlow-reed-careers.com", "strong", "strong"), ("Marlow-Reed", "marlowreed-careers.com", "strong", "strong"),
+    ("Marlow-Reed", "careers-marlow-reed.com", "strong", "strong"), ("Marlow-Reed", "mar-lowreed.com", "strong", "strong"),
+    ("Marlow-Reed", "marlow--reed.com", "strong", "strong"), ("Marlow-Reed", "mar1ow-reed.com", "strong", "strong"),
+    ("Marlow-Reed", "marlow-reeds.com", "strong", "strong"), ("Marlow-Reed", "marlow-reed.com.hr-verify.example", "weak", "strong"),
+    ("Marlow-Reed", "marlow-reed.zendesk.com", "weak", "weak"), ("Marlow-Reed", "marlowreed.com", "", ""),
+    ("Marlow-Reed Robotics", "marlow-reed.top", "strong", "strong"), ("Marlow-Reed Robotics", "marlow-reed.xyz", "strong", "strong"),
+    ("Marlow-Reed Robotics", "marlow-reed.online", "strong", "strong"), ("Marlow-Reed Robotics", "mail.marlow-reed.site", "strong", "strong"),
+    ("Marlow-Reed Robotics", "marlowreed.top", "weak", "weak"), ("Marlow-Reed Robotics", "marlow-reedrobotics.top", "strong", "strong"),
+    ("Marlow-Reed Robotics", "marlow-reed-robotics.com", "strong", "strong"), ("Marlow-Reed Robotics", "marlow-reed-careers.com", "strong", "strong"),
+    ("Marlow-Reed Robotics", "marlow-robotics.com", "strong", "strong"), ("Marlow-Reed Robotics", "marlow-jobs.com", "strong", "strong"),
+    ("Marlow-Reed Robotics", "mar-lowreed.com", "weak", "weak"), ("Marlow-Reed Robotics", "marlow--reed.com", "strong", "strong"),
+    ("Marlow-Reed Robotics", "marlow-reed.com.hr-verify.example", "weak", "weak"), ("Marlow-Reed Robotics", "marlowreedrobotics.com", "", ""),
+    ("Marlow-Reed Robotics", "marlowreed.com", "weak", "weak"),
+    ("The Marlow-Reed Group", "marlow-reed.top", "weak", "weak"), ("The Marlow-Reed Group", "marlow-reed.xyz", "weak", "weak"),
+    ("The Marlow-Reed Group", "the-marlow-reed.com", "weak", "weak"), ("The Marlow-Reed Group", "themarlow-reed.click", "weak", "weak"),
+    ("The Marlow-Reed Group", "marlow-reed-group.com", "weak", "weak"),
+    ("Marlow Reed", "marlow-reed.com", "strong", "strong"), ("Marlow Reed", "marlow-reed.top", "strong", "strong"),
+    ("Marlow Reed", "marlow-reed-jobs.com", "strong", "strong"),
+    ("Halcyon - Careers", "halcyon-careers.com", "strong", "strong"), ("Halcyon - Careers", "halcyon-careers.top", "strong", "strong"),
+    ("Halcyon - Careers", "halcyoncareers.com", "", ""), ("Halcyon - Careers", "halcyon-jobs.com", "strong", "strong"),
+    ("Halcyon- Careers", "halcyon-careers.com", "strong", "strong"),
+    ("Halcyon -Careers", "halcyon-careers.com", "strong", "strong"),
+    ("Halcyon--Careers", "halcyon--careers.com", "strong", "strong"), ("Halcyon--Careers", "halcyon-careers.com", "strong", "strong"),
+    ("Halcyon \u2011 Careers", "halcyon-careers.com", "strong", "strong"),
+    ("Halcyon - Careers Group", "halcyon-careers.com", "strong", "strong"),
+    ("Halcyon - Careers Group", "halcyon-careersgroup.com", "strong", "strong"),
+    ("Brightwater - Robotics", "brightwater-robotics.com", "strong", "strong"),
+    ("Contoso - US", "contoso-us.com", "strong", "strong"), ("Contoso - US", "contoso.com", "weak", "weak"),
+    ("Al-Noor Robotics", "al-noor.top", "weak", "weak"), ("Al-Noor Robotics", "al-noor-robotics.com", "strong", "strong"),
+    ("Al-Noor Robotics", "al-noor-careers.com", "weak", "weak"),
+    ("Contoso", "contoso-careers.com", "strong", "strong"), ("Contoso", "contoso.top", "strong", "strong"),
+    ("Contoso", "con-toso.com", "strong", "strong"), ("Contoso", "contoso.com", "", ""),
+)
+# The one kind of address that's judged more gently: the name itself, or its first words, with the hyphen the name has, at
+# an ending a company uses. All of these were called lookalikes.
+OWN_HYPHEN_ADDRESSES = (
+    ("Marlow-Reed", "marlow-reed.com", "strong", ""), ("Marlow-Reed", "mail.marlow-reed.com", "strong", ""),
+    ("Marlow-Reed", "marlow-reed.co.uk", "strong", ""),
+    ("Marlow\u2011Reed", "marlow-reed.com", "strong", ""),
+    ("Marlow-Reed AI", "marlow-reed.ai", "strong", ""),
+    ("Marlow-Reed Robotics", "marlow-reed.com", "strong", "weak"), ("Marlow-Reed Robotics", "marlow-reedrobotics.com", "strong", ""),
+)
+
+
 class ScamRules(unittest.TestCase):
     """The rules alone, on the kinds of mail job seekers get."""
 
@@ -2288,6 +2387,27 @@ class ScamRules(unittest.TestCase):
                 self.assertEqual(bool(reasons), warned, reasons)
         self.assertTrue(mailcheck.assess(self.item(from_address="ana@halcyon-instruments.com", subject="Interview with Halcyon Instruments"),
                                          {"Halcyon Instruments": set()}))
+
+    def test_an_address_is_judged_no_more_gently_for_a_hyphen(self):
+        rank = {"": 0, "weak": 1, "strong": 2}
+        for company, address, before, now in JUDGED_ADDRESSES:
+            with self.subTest(company=company, address=address):
+                self.assertEqual(self.sign(company, address), now)
+                self.assertGreaterEqual(rank[now], rank[before])
+        for company, address, before, now in OWN_HYPHEN_ADDRESSES:
+            with self.subTest(company=company, address=address):
+                self.assertEqual((self.sign(company, address), before), (now, "strong"))
+
+    def sign(self, company, address):
+        """The stronger kind of sign an address alone gives, in mail about an interview there."""
+        strong, weak = mailcheck._signs(self.item(from_address=f"ana@{address}", subject=f"Interview with {company}"), {company: set()})
+        return "strong" if strong else "weak" if weak else ""
+
+    def test_a_dash_between_two_parts_of_a_name_earns_a_lookalike_no_trust(self):
+        strong, _ = mailcheck._signs(self.item(from_address="ana@halcyon-careers.com", subject="Interview with Halcyon - Careers",
+                                               body="Please buy the equipment first, then write to us on Telegram."), {"Halcyon - Careers": set()})
+        self.assertEqual([reason.split(",")[0].split(":")[0] for reason in strong],
+                         ["Sent from halcyon-careers.com", "Wants to talk over Telegram", "Mentions buy the equipment"])
 
     def test_the_first_word_of_a_longer_name_beside_a_hiring_word_is_a_lookalike(self):
         reasons = self.reasons(from_address="talent@hooli-careers.example", from_name="Hooli Autonomy Talent", subject="Hooli Autonomy interview")
