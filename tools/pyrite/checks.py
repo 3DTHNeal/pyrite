@@ -6495,15 +6495,15 @@ HOSTED_AWARDS = re.compile(rf"{_CLAUSE_IS}(host(?:ed|ing)\s+the\s+)((?:(?!(?:Win
                            r"competition|contest|challenge|tournament|championship|olympiad|cup|league)\s+){1,8})awards\b"
                            r"(?=\s*(?:$|[.,;:!?)]|(?:evening|night|ceremony|dinner|show|gala|in|at|for|on|and|was|were)\b))", re.I)
 # What, anywhere else in the sentence, may say you were in it yourself. In doubt, the win is read as claimed.
-_IN_IT = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
-                    r"wrote|programmed|drove|flew|piloted|operated|member|joined|played|competed|entered|earned|received|got|took|"
-                    r"and\s+(?:\w+\s+){1,2}(?:its|their))\b", re.I)
+_TOOK_PART = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
+                        r"wrote|programmed|drove|flew|piloted|operated|member|joined|played|competed|entered|earned|received|got|took|"
+                        r"and\s+(?:\w+\s+){1,2}(?:its|their))\b", re.I)
 
 
 def _wins_of_others_aside(sentence: str) -> str:
     """The sentence with a win that isn't said to be yours set aside, unless the rest of it may say you were in it."""
     for pattern, instead in ((THEIR_WIN, r"\1\2\3competed for"), (HOSTED_AWARDS, r"\1\2\3evening")):
-        if pattern.search(sentence) and not _IN_IT.search(pattern.sub(" ", sentence)):
+        if pattern.search(sentence) and not _TOOK_PART.search(pattern.sub(" ", sentence)):
             sentence = pattern.sub(instead, sentence)
     return sentence
 
@@ -7450,7 +7450,8 @@ def overdue_warnings(text: str, label: str, today: date) -> list[str]:
         study = bool(_STUDY.search(row))
         if row.startswith("#"):
             level = len(row) - len(row.lstrip("#"))
-            headings = {**{above: named for above, named in headings.items() if above < level}, level: study and level > 1}  # The first is your name, "Alex Rivera, M.S."
+            # The first is your name, "Alex Rivera, M.S."
+            headings = {**{above: named for above, named in headings.items() if above < level}, level: study and level > 1}
         if not study and not any(headings.values()):
             continue
         for found in OVERDUE.finditer(row):
