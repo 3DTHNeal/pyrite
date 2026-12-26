@@ -135,10 +135,11 @@ class SaysItsLoading(OnProfile):
                 marked: (document.querySelector('.profile-rail .current') || {}).textContent,
                 loading: document.querySelector('#profile-view').textContent.includes('Loading…'),
                 form: Boolean(document.querySelector('.profile-work'))})""")
+            left = lambda what: page.get_by_text(what, exact=True).last.bounding_box()["x"]
             held = support.Held(page, "**/api/profile")
             page.evaluate("() => { location.hash = '#profile/skills'; }")
             held.out()
-            before = shown()
+            before = {**shown(), "in line": left("Loading…") == left(shown()["name"])}
             held.go()
             page.wait_for_selector(".profile-work")
             after = shown()
@@ -152,9 +153,23 @@ class SaysItsLoading(OnProfile):
 
         before, after, hub, _ = self.browse(look)
         self.assertIn(after["name"], before["marked"])
-        self.assertEqual({**before, "marked": ""}, {"name": after["name"], "marked": "", "loading": True, "form": False})
+        self.assertEqual({**before, "marked": ""}, {"name": after["name"], "marked": "", "loading": True, "form": False, "in line": True})
         self.assertEqual((after["loading"], after["form"]), (False, True))
         self.assertEqual((hub["loading"], hub["form"]), (True, False))
+
+    def test_so_does_the_first_look_at_profile(self):
+        def look(page, go):
+            go("basics")
+            page.evaluate("() => { location.hash = '#todo'; }")
+            page.reload()
+            page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
+            held = support.Held(page, "**/api/profile")
+            page.evaluate("() => { location.hash = '#profile'; }")
+            held.out()
+            said = page.inner_text("#profile-view")
+            held.go()
+            return said
+        self.assertEqual(self.browse(look), "Loading…")
 
 
 if __name__ == "__main__":

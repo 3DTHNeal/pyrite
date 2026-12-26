@@ -821,7 +821,7 @@ function profileShow(at) {
   // Lines sent here from a job are for the next drawing, so those are drawn now.
   if (!moved && (profileSending || (profileTyping() && !profileFactsToAdd.length))) return profileAt;
   if (!profilePending) {
-    if (moved) profileOpens();
+    if (moved || !$("profile-view").childElementCount) profileOpens();
     loadProfile();
   } else renderProfile();
   if (moved) window.scrollTo(0, 0);
@@ -829,15 +829,17 @@ function profileShow(at) {
 }
 
 // What's shown from the press until the profile is read: the section you're going to, marked in the list and saying it's
-// loading, rather than the one you've left. Without a profile yet, the page says so itself.
+// loading, rather than the one you've left. Before the first read of it, the page says only that it's loading.
 function profileOpens() {
   const root = $("profile-view");
-  if (!root || !profileData) return;
+  if (!root) return;
   profileForget();
-  const step = profileSection(profileAt);
+  const step = profileData ? profileSection(profileAt) : null;
   const loading = h("p", { class: "muted" }, "Loading…");
-  if (step) profileFrame(root, step, loading);
-  else fill(root, loading);
+  if (step) {
+    profileFrame(root, step);
+    root.querySelector(".profile-stage-head").append(loading);
+  } else fill(root, loading);
 }
 
 // The section an address names, by its id or by the name people would guess, as #profile/name for Name and contact.
