@@ -1,6 +1,7 @@
 """What Pyrite says of a board is what came of reading it: how many postings that fit couldn't be read (#758), a board that
 has gone quiet (#772), and one broken posting that no longer costs the rest (#819). Sources, Companies to watch and the
 health report all go by the same verdict (#821)."""
+import io
 import json
 import sqlite3
 import unittest
@@ -18,10 +19,6 @@ from pyrite.sections import companies
 DESC = "firmware embedded c++ python robot hardware"
 FITS = "Principal Firmware Engineer"
 KEY = "greenhouse:acme"
-
-
-def failure(code):
-    return urllib.error.HTTPError("https://x.test", code, "No", None, None)
 
 
 def companies_status(case):
@@ -42,6 +39,12 @@ class Boards(Base):
                         mock.patch.object(sources, "greenhouse_detail", side_effect=self.detail)):
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def failure(self, code):
+        """A site's answer that's an error, closed once the test is over, since these are raised more than once."""
+        error = urllib.error.HTTPError("https://x.test", code, "No", {}, io.BytesIO())  # type: ignore[arg-type]
+        self.addCleanup(error.close)
+        return error
 
     def feed(self, board, company):
         if isinstance(self.listed, Exception):
@@ -69,7 +72,7 @@ class Boards(Base):
 class Unread(Boards):
     def test_a_board_none_of_whose_texts_can_be_read_is_failing_with_the_count(self):
         self.listed = [self.post(n) for n in range(30)]
-        self.texts = {str(n): failure(403) for n in range(30)}
+        self.texts = {str(n): self.failure(403) for n in range(30)}
         stats = self.check()
         row = self.row()
         self.assertEqual((row["state"], row["state_said"]), ("failing", "Failing"))
@@ -89,7 +92,7 @@ class Unread(Boards):
 
     def test_a_board_some_of_whose_texts_can_be_read_is_working_and_names_the_rest(self):
         self.listed = [self.post(n) for n in range(4)]
-        self.texts = {"1": failure(429), "3": failure(500)}
+        self.texts = {"1": self.failure(429), "3": self.failure(500)}
         stats = self.check()
         row = self.row()
         self.assertEqual((row["state"], row["state_said"], row["last_error"], stats["failed"], stats["new"]), ("working", "Working", "", 0, 2))
@@ -100,7 +103,7 @@ class Unread(Boards):
 
     def test_a_board_some_of_whose_texts_were_ever_read_is_working_with_the_count_of_all_that_fit(self):
         self.listed = [self.post(n) for n in range(4)] + [self.post(9, title="Head Gardener")]
-        self.texts = {"1": failure(500), "3": failure(500)}
+        self.texts = {"1": self.failure(500), "3": self.failure(500)}
         for _ in range(3):  # The same two each day, with the other two saved.
             stats = self.check()
             row = self.row()
@@ -119,7 +122,7 @@ class Unread(Boards):
         self.listed, self.texts = [self.post(n) for n in range(100, 140)], {}
         self.check()
         self.listed.append(self.post(200))
-        self.texts = {"200": failure(500)}
+        self.texts = {"200": self.failure(500)}
         self.check()
         self.assertEqual(self.row()["state"], "working")
         self.assertIn("1 of 41 postings that fit", self.row()["about"])
@@ -130,7 +133,7 @@ class Unread(Boards):
         self.assertIn("1 of 1 posting that fits", self.row()["about"])
 
     def test_a_board_that_gives_no_text_for_days_was_still_read(self):
-        self.listed, self.texts = [self.post(n) for n in range(3)], {str(n): failure(403) for n in range(3)}
+        self.listed, self.texts = [self.post(n) for n in range(3)], {str(n): self.failure(403) for n in range(3)}
         for day in range(5):
             self.check(0.9)  # The fourth is 2.7 days on and the fifth 3.6, so a slow computer can't move either past 3.
             with mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(discover, "unread_boards", return_value=[]):
@@ -140,7 +143,7 @@ class Unread(Boards):
                 self.assertEqual(found["state"], health.OK if day < 4 else health.FAIL)
         self.assertEqual(found["detail"], "1 of 1 job boards gave no text for any posting that fits in the last 3 days. The Sources tab says why.")
         # And one whose address then goes away answered before.
-        self.listed = failure(404)
+        self.listed = self.failure(404)
         self.check()
         self.assertIn("though one did before", companies_status(self)["gone"])
 
@@ -160,37 +163,37 @@ class Unread(Boards):
         self.assertIn("time limit", row["about"])
 
     def test_one_that_came_down_between_the_two_calls_is_quiet(self):
-        for gone in (failure(404), failure(410), ValueError("Oracle's answer had no posting in it")):
+        for gone in (self.failure(404), self.failure(410), ValueError("Oracle's answer had no posting in it")):
             with self.subTest(gone=gone):
                 self.listed = [self.post(1)]
                 self.texts = {"1": gone}
                 self.assertEqual(self.check()["failed"], 0)
                 self.assertEqual((self.row()["state"], self.row()["about"]), ("working", ""))
         # Two at once are no coincidence.
-        self.listed, self.texts = [self.post(1), self.post(2)], {"1": failure(404), "2": failure(404)}
+        self.listed, self.texts = [self.post(1), self.post(2)], {"1": self.failure(404), "2": self.failure(404)}
         self.check()
         self.assertEqual(self.row()["state"], "failing")
 
     def test_a_board_whose_texts_fail_still_closes_what_came_down_and_keeps_what_is_up(self):
         self.listed = [self.post(1), self.post(2)]
         self.check()
-        self.listed, self.texts = [self.post(1), self.post(3)], {"3": failure(403)}
+        self.listed, self.texts = [self.post(1), self.post(3)], {"3": self.failure(403)}
         self.check()
         up = {row["source_id"]: row["posting_closed_at"] is None for row in self.conn.execute("SELECT * FROM jobs")}
         self.assertEqual(up, {"1": True, "2": False})
         self.assertEqual((self.row()["state"], self.row()["last_error"]), ("working", ""))
         self.assertIn("1 of 2 postings that fit", self.row()["about"])
         # A board that then can't be read at all says only that.
-        self.listed = failure(503)
+        self.listed = self.failure(503)
         self.check()
         self.assertEqual((self.row()["state"], self.row()["about"]), ("failing", ""))
 
     def test_workday_says_the_same(self):
         self.cfg = {**self.cfg, "watch": {"workday": {"contoso": {"name": "Contoso", "wd": "wd1", "site": "Ext"}}}}
         hits = {f"/job/{n}": {"title": FITS, "locationsText": "Madison, WI"} for n in range(20)}
-        taken_down = failure(403)
+        taken_down = self.failure(403)
         taken_down.read = lambda *_: json.dumps({"errorCode": sources.WORKDAY_TAKEN_DOWN}).encode()
-        for broken, state in ({path: failure(429) for path in hits}, "failing"), ({"/job/3": taken_down}, "working"):
+        for broken, state in ({path: self.failure(429) for path in hits}, "failing"), ({"/job/3": taken_down}, "working"):
             def detail(spec, company, path, broken=broken):
                 if path in broken:
                     raise broken[path]
@@ -206,7 +209,7 @@ class Unread(Boards):
 
     def test_the_board_checks_summary_says_it(self):
         self.listed = [self.post(n) for n in range(3)]
-        self.texts = {"1": failure(403)}
+        self.texts = {"1": self.failure(403)}
         task = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at) VALUES (?, ?, ?)", (tasks.SWEEP, store.now(), store.now())).lastrowid
         with mock.patch.object(tasks.mail, "check", return_value={}), mock.patch.object(tasks.mail, "summary", return_value=""), \
                 mock.patch.object(tasks, "notices"):
@@ -396,7 +399,7 @@ class Nothing(Boards):
         with mock.patch.object(store, "IS_EXAMPLE", False):
             self.assertEqual(pipeline.queue(self.conn, self.cfg)["failing"], [])
         # A failure in between isn't nothing listed, and doesn't start the count again.
-        self.listed = failure(503)
+        self.listed = self.failure(503)
         self.check()
         self.assertEqual(self.row()["state"], "failing")
         self.listed = []
