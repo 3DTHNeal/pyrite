@@ -708,6 +708,7 @@ async function signIn() {
   signingIn = true;
   try {
     state.sign_in = (await api("/api/sign-in", {})).sign_in;
+    if (!$("toast").hidden && $("toast").querySelector(".sign-in")) toast(signInOpened());
   } catch (err) {
     toast(err.message);
   } finally {
@@ -730,24 +731,39 @@ function signInButton(label = "Sign in to Claude") {
     onclick: signIn }, label);
 }
 
+const signInOpened = () => (onThisComputer() ? "Approve the page that opened in your browser." : "Approve the page that opened on the computer Pyrite runs on.");
+
 // How a sign-in that ended without you signed in is said.
 const signInFailed = (now) => (now.stopped ? now.said : `Claude wasn't signed in${now.said ? `: ${now.said}` : ""}.`);
 
 function signInControl(now, command = true) {
   if (now.state === "waiting") {
-    return h("div", { class: "sign-in-box" }, h("span", {}, onThisComputer() ? "Approve it in your browser." : "Approve it in the browser on the computer Pyrite runs on."),
+    return h("div", { class: "sign-in-box says" }, h("span", {}, signInOpened()),
       signInButton("Open the page again"));
   }
   if (now.state !== "failed") return h("div", { class: "sign-in-box" }, signInButton());
-  return h("div", { class: "sign-in-box" }, h("span", {}, signInFailed(now)), signInButton(),
+  return h("div", { class: "sign-in-box says" }, h("span", {}, signInFailed(now)), signInButton(),
     command && !now.stopped ? h("span", { class: "muted" }, "Or run this in a terminal: ", h("code", {}, now.command)) : null);
 }
 
-// A button was refused since Claude is signed out: the way to sign in, there and then.
+// A button was refused since Claude is signed out: the way to sign in, there and then. toast() gives it the button.
+const SIGNED_OUT_SAID = "Claude is signed out.";
+const saysSignedOut = (text) => String(text || "").includes(SIGNED_OUT_SAID);
+let signedOutMet = false;
 function signedOutHere() {
-  if ($("key-needed")) return;
-  toast("Claude is signed out.");
-  $("toast").append(signInButton());
+  signedOutMet = true;
+  toast(SIGNED_OUT_SAID);
+}
+
+// Once Claude is signed in, by whichever way, what buttons said of it before goes.
+function signedOutOver() {
+  if (keptAt || (signInNow() && signInNow().out)) return;
+  signedOutMet = false;
+  if (saysSignedOut(runError)) runError = "";
+  if (saysSignedOut(claudeRefused)) claudeRefused = "";
+  const refused = $("refresh-error");  // In the job's panel, while one is open.
+  if (refused && saysSignedOut(refused.textContent)) fill(refused);
+  if (!$("toast").hidden && $("toast").querySelector(".sign-in")) toastDone();
 }
 
 // Says how a sign-in ended, once, by the look that first sees it, and has Settings › Claude ask again.
@@ -2467,8 +2483,9 @@ function drawSettingsStatus(status, error) {
     const [tone, label] = found.ok === true ? ["good", "Working"] : found.ok === false ? ["bad", "Needs you"] : ["", "Not set up"];
     fillKeepingSignIn(box,
       h("p", { class: "what" }, pill(tone, label), h("span", {}, found.what)),
-      found.fix ? h("p", { class: "fix muted" }, withCode(found.fix)) : null,
+      found.sign_in && found.sign_in.ends_said ? h("p", { class: "caution" }, `${found.sign_in.ends_said}.`) : null,
       found.sign_in && (found.sign_in.out || found.sign_in.ends || found.sign_in.state === "waiting") ? signInControl(found.sign_in, false) : null,
+      found.fix ? h("p", { class: "fix muted" }, withCode(found.fix)) : null,
       found.last_ok ? h("p", { class: "muted hint" }, `Mail was last read without trouble ${ago(found.last_ok)}.`) : null,
       outsideLink(found.link), again);
   }
@@ -3343,7 +3360,8 @@ const runFailedSaid = (kind, task) => `${RUNS[kind].name} ${task.stopped ? "was 
 function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
-  const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
+  // Claude being signed out has its own line under these, with the button.
+  const lines = runError && !saysSignedOut(runError) ? [h("span", { class: "alert" }, runError)] : [];
   if (runHeld("claude")) lines.push(h("span", {}, runHeld("claude")));
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
@@ -3464,7 +3482,7 @@ async function startRun(kind) {
     runsStarted[kind] = (await api("/api/run", { kind })).id;
   } catch (err) {
     runError = err.message;
-    if (kind === "claude") claudeRefused = err.message;
+    if (kind === "claude") claudeRefused = saysSignedOut(err.message) ? SIGNED_OUT_SAID : err.message;
   }
   await refresh();
   // A run pressed from To do or Profile that couldn't start says why there, not only behind the status line.
@@ -3490,7 +3508,7 @@ function renderHealth() {
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   // A fold's contents may be a control you're about to press, so it's drawn again only when what it says has changed.
-  const out = signInNow() && signInNow().out && signInNow().used ? signInNow() : null;
+  const out = signInNow() && signInNow().out && (signInNow().used || signedOutMet) ? signInNow() : null;
   const says = JSON.stringify([out, lines.map((line) => line.textContent)]);
   if ($("health").dataset.said === says) return;
   $("health").dataset.said = says;
@@ -3727,6 +3745,7 @@ function render(byItself = false) {
   renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
+  signedOutOver();
   renderTitle();
   renderSweep();
   renderRuns();
@@ -4854,7 +4873,7 @@ function toast(text, undo, heard = true) {
       title.focus();
     } else if (typeof back === "function" && back()) return;
     else if (before && before.isConnected && before !== document.body) before.focus();
-  } }, "Undo") : null);
+  } }, "Undo") : saysSignedOut(text) ? signInButton() : null);
   box.hidden = false;
   toastClear();
   requestAnimationFrame(toastClear);

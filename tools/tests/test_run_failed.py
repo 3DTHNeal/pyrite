@@ -156,7 +156,7 @@ class FieldReport(FailedRun):
         self.assertFalse(ok)
         failed = self.state()["briefing"]["failed"]
         self.assertRegex(failed["line"], r"^The run failed at .*M: Claude Code isn't signed in\. Nothing was lost\.$")
-        self.assertEqual(failed["next"], "Sign in to Claude, under Act now on To do, then run it again.")
+        self.assertEqual(failed["next"], "Sign in to Claude, under Act now on To do, and it runs again by itself.")
         self.assertIn("1 posting to judge waits for the next run.", failed["detail"])
         self.assertIn("1 posting couldn't be judged", failed["detail"])
         self.assertIn("Sign in to Claude, under Act now on To do", last["detail"])

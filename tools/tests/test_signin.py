@@ -47,7 +47,7 @@ class SignIn(ClaudeRun):
 
         def login(claude):
             self.asked += 1
-            claude_code._login_seen = (time.monotonic(), self.says)
+            claude_code._login_seen = (time.monotonic(), self.says, store.now())
             return self.says
         for target, name, value in ((claude_code, "login", login), (claude_code, "_login_seen", None),
                                     (claude_code, "find_claude", lambda: "/opt/claude"), (store, "IS_EXAMPLE", False),
@@ -159,7 +159,7 @@ class SignedOut(SignIn):
         self.assertTrue(self.out())
         self.says = status(until=ends(days=28))
         self.assertTrue(self.out(), "Asked again only once a minute.")
-        claude_code._login_seen = (time.monotonic() - signin.ASK_SECONDS - 1, status(False))
+        claude_code._login_seen = (time.monotonic() - signin.ASK_SECONDS - 1, status(False), store.now())
         self.assertFalse(self.out())
 
     def test_an_api_key_offers_no_sign_in(self):
@@ -177,6 +177,34 @@ class SignedOut(SignIn):
             self.assertFalse(self.by_itself())
         self.assertEqual((self.workers, self.sent), ([], []))
 
+
+    def test_a_sign_in_here_is_seen_at_once_whatever_was_heard_before(self):
+        # The dashboard's own last answer, up to a minute old, had To do go on saying it for that long.
+        self.says = status(False)
+        self.mail_failed(ago=5)
+        self.assertTrue(self.out())
+        self.says = status(until=ends(days=28))
+        store.set_meta(self.conn, signin.SIGNED_AT, store.now())
+        self.assertFalse(self.out())
+
+    def test_renewing_early_takes_the_offer_away(self):
+        self.call(True, ago=60)
+        self.says = status(until=ends(days=1))
+        signin.look(self.conn, fresh=True)
+        self.assertTrue(signin.orders(signin.view(self.conn, GMAIL)))
+        self.says = status(until=ends(days=28))
+        store.set_meta(self.conn, signin.SIGNED_AT, store.now())
+        self.assertIsNone(signin.view(self.conn, GMAIL))
+
+    def test_a_run_that_asked_first_and_was_told_no_is_believed_over_an_older_answer(self):
+        self.call(True, ago=60)
+        store.set_meta(self.conn, signin.SIGNED_AT, iso(minutes=1))
+        claude_code._login_seen = (time.monotonic(), status(until=ends(days=28)), iso(seconds=30))
+        self.says = status(False)
+        self.run_failed(said=claude_code.sign_in_help("/opt/claude"))
+        self.assertTrue(self.out())
+        state = server.build_state(self.conn, GMAIL)
+        self.assertEqual(state["tasks"][tasks.CLAUDE]["problem"]["next"], "Sign in to Claude, under Act now on To do, and it runs again by itself.")
 
     def test_a_failure_that_says_nothing_of_the_sign_in_changes_nothing(self):
         self.call(False, SIGNED_OUT, ago=5)
@@ -210,6 +238,9 @@ class SignedOut(SignIn):
         signin.look(self.conn, fresh=True)
         found = signin.view(self.conn, GMAIL)
         self.assertEqual((found["out"], found["used"], signin.orders(found)), (True, False, []))
+        signin.start(self.conn)
+        signin._put(self.conn, self.token(), state=signin.DIDNT, said="Denied")
+        self.assertTrue(signin.orders(signin.view(self.conn, GMAIL)), "Once you've pressed the button, To do keeps it for you.")
 
     def test_claude_code_thats_gone_offers_no_sign_in(self):
         self.mail_failed(ago=5)
@@ -233,17 +264,17 @@ class BeforeItEnds(SignIn):
         self.call(True)
         for days, offered in ((20, False), (6.5, False), (1, True), (5.5, True)):
             with self.subTest(days):
-                claude_code._login_seen = (time.monotonic(), status(until=ends(days=days)))
+                claude_code._login_seen = (time.monotonic(), status(until=ends(days=days)), store.now())
                 found = signin.orders(signin.view(self.conn, GMAIL))
                 self.assertEqual(bool(found), offered)
         first = (datetime.now(UTC) + timedelta(days=5.5) - signin.EARLY).astimezone()
         self.assertEqual(found[0]["text"], f"Claude's sign-in may end {first:%A, %b} {first.day}")
-        claude_code._login_seen = (time.monotonic(), status(until=ends(days=1)))
+        claude_code._login_seen = (time.monotonic(), status(until=ends(days=1)), store.now())
         self.assertEqual(signin.orders(signin.view(self.conn, GMAIL))[0]["text"], "Claude's sign-in may end any day now")
 
     def test_it_opens_no_page_by_itself(self):
         self.call(True)
-        claude_code._login_seen = (time.monotonic(), status(until=ends(days=1)))
+        claude_code._login_seen = (time.monotonic(), status(until=ends(days=1)), store.now())
         self.assertFalse(self.by_itself())
         self.assertEqual(self.workers, [])
 
@@ -474,7 +505,7 @@ class Worker(SignIn):
 
     def ask(self, claude):
         found = json.loads(subprocess.run([claude, "auth", "status"], capture_output=True, text=True).stdout)
-        claude_code._login_seen = (time.monotonic(), found)
+        claude_code._login_seen = (time.monotonic(), found, store.now())
         return found
 
     def answer(self, said=""):
@@ -517,7 +548,7 @@ class Worker(SignIn):
         self.answer("Couldn't log in: No authorization code received")
         worker.join(20)
         found = self.view()
-        self.assertEqual((found["out"], found["state"], found["said"]), (True, "failed", "No authorization code received"))
+        self.assertEqual((found["out"], found["state"], found["said"]), (True, "failed", "the page wasn't approved"))
         self.assertTrue(found["command"].endswith("auth login"))
 
     def test_a_second_press_ends_the_first_wait(self):
@@ -641,7 +672,7 @@ class OnTheDashboard(OnThePage, SignIn):
             page.wait_for_selector(item)
             said = page.text_content(item)
             page.click(f"{item} button.sign-in")
-            page.wait_for_selector(f"{item} >> text=Approve it in your browser.")
+            page.wait_for_selector(f"{item} >> text=Approve the page that opened in your browser.")
             again = page.text_content(f"{item} button.sign-in")
             self.says = status(until=ends(days=28))
             claude_code._login_seen = None
@@ -650,7 +681,7 @@ class OnTheDashboard(OnThePage, SignIn):
             page.wait_for_selector("#toast:has-text('Signed in to Claude. Checking mail again.')")
             return said, again, page.locator(item).count()
         said, again, left = self.on_page(look, cfg=GMAIL)
-        self.assertIn("Pyrite can't read mail through Claude, judge postings or write drafts until you sign in.", said)
+        self.assertIn("Sign in, so Pyrite can read mail, judge postings and write drafts.", said)
         self.assertNotIn("auth login", said)
         self.assertEqual((again, left), ("Open the page again", 0))
 
@@ -690,8 +721,8 @@ class OnTheDashboard(OnThePage, SignIn):
                 page.wait_for_selector(f"{where} button.sign-in:text-is('Sign in to Claude')")
                 page.focus(f"{where} button.sign-in")
                 page.keyboard.press("Enter")
-                page.wait_for_selector(f"{where} >> text=Approve it in your browser.")
-                page.wait_for_timeout(300)
+                page.wait_for_selector(f"{where} >> text=Approve the page that opened in your browser.")
+                page.evaluate("refresh()")  # Once more, so the place is kept through a redraw as well.
                 on[where] = page.evaluate("(where) => document.activeElement.matches(where + ' button.sign-in')", where)
             press("#orders")
             page.click("#status")
@@ -705,6 +736,43 @@ class OnTheDashboard(OnThePage, SignIn):
         with mock.patch.object(options, "_claude_seen", None):
             on = self.on_page(look, cfg=GMAIL)
         self.assertEqual([where for where, kept in on.items() if not kept], [], on)
+
+    def test_what_a_refused_run_said_goes_once_youre_signed_in(self):
+        self.says = status(False)
+        self.call(True, ago=60)
+        self.call(False, SIGNED_OUT, ago=5)
+
+        def look(page, dialogs):
+            page.wait_for_selector("#orders button.sign-in")
+            page.evaluate("""() => { document.body.append(h("div", { id: "refresh-error" })); claudeRefused = "Claude is signed out."; panelRefused("Couldn't start it", "Claude is signed out. Sign in to Claude, then try again.");
+                              toast("Acme: Claude is signed out. Sign in to Claude, then try again."); return refresh(); }""")
+            button = page.locator("#toast button.sign-in").count()
+            said = page.text_content("#refresh-error")
+            self.says = status(until=ends(days=28))
+            store.set_meta(self.conn, signin.SIGNED_AT, store.now())
+            self.conn.commit()
+            page.evaluate("refresh()")
+            page.wait_for_function("() => !claudeRefused")
+            return button, said, page.text_content("#refresh-error"), page.locator("#toast:visible").count()
+        button, said, after, toast = self.on_page(look, cfg=GMAIL)
+        self.assertEqual((button, bool(said), after, toast), (1, True, "", 0))
+
+    def test_the_item_keeps_its_width_beside_a_long_reason(self):
+        self.says = status(False)
+        self.mail_failed(ago=5)
+        signin.start(self.conn)
+        signin._put(self.conn, self.token(), state=signin.DIDNT, said="Authorization was denied " * 6)
+
+        def look(page, dialogs):
+            item = "#orders li:has(button.sign-in)"
+            page.wait_for_selector(item)
+            sizes = {}
+            for width in (1280, 800, 390):
+                page.set_viewport_size({"width": width, "height": 800})
+                sizes[width] = page.evaluate("(item) => document.querySelector(item + ' .what').getBoundingClientRect().width", item)
+            return sizes
+        for width, room in self.on_page(look, cfg=GMAIL).items():
+            self.assertGreater(room, 150, width)
 
     def test_a_button_thats_refused_offers_it_there(self):
         def look(page, dialogs):

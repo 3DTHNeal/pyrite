@@ -1348,10 +1348,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
     # in the order doctor gives them, and the drafts to send in the order to send them.
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
-    stopped = [run["problem"] for run in runs.values() if (run.get("problem") or {}).get("cause") == "signin"]
-    if stopped and (step := signin.next_step(conn, sign_in)):
-        for problem in stopped:
-            problem["next"] = step
+    for kind, run in runs.items():
+        if (run.get("problem") or {}).get("cause") == "signin" and (step := signin.next_step(conn, sign_in, kind == tasks.CLAUDE)):
+            run["problem"]["next"] = step
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, live)), in_line=len(line),
@@ -1374,7 +1373,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
                 briefing[part] = found
-                if found.get("cause") == "signin" and (step := signin.next_step(conn, sign_in)):
+                if found.get("cause") == "signin" and (step := signin.next_step(conn, sign_in, True)):
                     found["next"] = step
         _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to

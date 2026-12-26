@@ -503,6 +503,6 @@ def status(cfg: dict[str, Any], fresh: bool = False) -> dict[str, Any]:
             sign_in = signin.view(conn, cfg)
     except (sqlite3.Error, store.Unusable):  # What's asked here doesn't rest on the database.
         sign_in = None
-    if sign_in and sign_in["out"] and claude["ok"]:  # Claude Code goes on saying it's signed in with one that's refused.
-        claude = {"ok": False, "what": "Claude is signed out", "fix": f"Or run once: {sign_in['command']}"}
+    if sign_in and sign_in["out"]:  # Which Claude Code itself may not say: it goes on showing one that's refused as good.
+        claude = {"ok": False, "what": "Claude is signed out", "fix": f"Or run this in a terminal: {sign_in['command']}"}
     return {"claude": {**claude, "sign_in": sign_in}, "mail": {**doctor.mail_check(cfg), "last_ok": doctor.last_mail_check(source)[0]}}

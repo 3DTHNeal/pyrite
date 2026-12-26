@@ -56,7 +56,7 @@ WAITING, WORKED, DIDNT = "waiting", "done", "failed"
 @dataclass(frozen=True)
 class Login:
     """What's known of the sign-in: whether it's `out`, whether signing in again would mend it, whether Pyrite has ever
-    used it or needed to, the first day it may end when that's near, and whose it is, when Claude Code says."""
+    used it, needed to or been asked to sign in, the first day it may end when that's near, and whose it is, when Claude Code says."""
     out: bool
     mends: bool
     used: bool
@@ -91,6 +91,11 @@ def _mail_stopped(conn) -> str | None:
     return row["last_run"] if row and (row["last_error"] or "").startswith(whyfailed.SIGNED_OUT) else None
 
 
+def _run_stopped(conn) -> str | None:
+    """When a run last failed for want of a sign-in. One that asked Claude Code first never got as far as a call."""
+    return conn.execute("SELECT MAX(finished_at) FROM tasks WHERE ok = 0 AND json_extract(problem, '$.cause') = 'signin'").fetchone()[0]
+
+
 def _last_worked(conn) -> str:
     return conn.execute("SELECT MAX(ts) FROM claude_runs WHERE ok = 1").fetchone()[0] or ""
 
@@ -108,7 +113,7 @@ def _signed_in_since(conn, refused: str, call: bool, found: dict[str, Any] | Non
     if found is None or not claude_code.login_good(found):
         return False
     if not call:
-        return True  # The mail check asks first, so it stopped because Claude Code itself said no.
+        return True  # The mail check and a run ask first, so it stopped because Claude Code itself said no.
     try:
         before = json.loads(get_meta(conn, claude_code.REFUSED_LOGIN) or "null")
     except ValueError:
@@ -124,20 +129,21 @@ def mends(found: dict[str, Any] | None) -> bool:
 def look(conn, fresh: bool = False) -> Login:
     """The one answer to whether Claude is signed out. Claude Code is asked only when something says it may be, and then
     at most once a minute, or now with `fresh`."""
-    call, mail, worked = _refused_call(conn), _mail_stopped(conn), _last_worked(conn)
-    if mail and mail < worked:
-        mail = None
+    call, worked = _refused_call(conn), _last_worked(conn)
+    mail, run = (at if at and at >= worked else None for at in (_mail_stopped(conn), _run_stopped(conn)))
+    # What was asked before any of these, or before you signed in here, may no longer be so.
+    since = max(call or "", mail or "", run or "", get_meta(conn, SIGNED_AT) or "")
     found = claude_code.login_seen()
-    if fresh or call or mail or (found is not None and not claude_code.login_good(found)):
+    if fresh or call or mail or run or claude_code.login_older(since) or (found is not None and not claude_code.login_good(found)):
         claude = claude_code.find_claude()
-        found = claude_code.login_lately(claude, 0 if fresh else ASK_SECONDS) if claude else None
+        found = claude_code.login_lately(claude, 0 if fresh else ASK_SECONDS, since) if claude else None
     out = bool(found is not None and not claude_code.login_good(found))
-    for refused in filter(None, (call, mail)):
+    for refused in filter(None, (call, mail, run)):
         out = out or not _signed_in_since(conn, refused, refused == call, found)
     ends = claude_code.login_ends(found) if found and not out and found.get("authMethod") == "claude.ai" else None
     ends = ends - EARLY if ends else None
     near = ends if ends and ends - datetime.now(UTC) <= OFFER else None
-    return Login(out, mends(found), bool(call or mail or worked), near, str((found or {}).get("email") or ""))
+    return Login(out, mends(found), bool(call or mail or run or worked or get_meta(conn, WAIT)), near, str((found or {}).get("email") or ""))
 
 
 # ---- the sign-in going ----
@@ -256,6 +262,8 @@ def _undo(conn) -> None:
 def _reason(said: str) -> str:
     """Why Claude Code couldn't sign in, in its words, without the address it printed or its prompt."""
     line = next((line for line in reversed(said.splitlines()) if line.strip()), "").rpartition("prompted >")[2].strip()
+    if "no authorization code" in line.lower():
+        return "the page wasn't approved"
     line = line.partition(": ")[2] if line.lower().startswith(("couldn't log in:", "login failed:")) else line
     return "" if "http" in line else line[:200].rstrip(". ")
 
@@ -399,13 +407,26 @@ def view(conn, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if not claude or not login.mends or not (login.out or login.ends or state in (WAITING, WORKED)):
         return None
     return {"out": login.out, "used": login.used, "ends": login.ends.astimezone().date().isoformat() if login.ends else None,
+            "ends_said": _ends_said(login.ends) if login.ends else "",
             "state": state, "at": wait.get("at"), "said": said, "again": wait.get("again") or [], "account": wait.get("account") or "",
             "stopped": said == STOPPED, "command": claude_code.sign_in_command(claude),
             "mail": str((cfg.get("inbox") or {}).get("source", "imap")) == "gmail"}
 
 
-def next_step(conn, found: dict[str, Any] | None) -> str:
-    """What follows a run the sign-out stopped, where that's no longer to sign in: `found` is `view`. Empty when it is."""
+def _ends_said(ends: datetime) -> str:
+    day = ends.astimezone()
+    return f"Claude's sign-in may end {'any day now' if day.date() <= datetime.now().date() else f'{day:%A, %b} {day.day}'}"
+
+
+def next_step(conn, found: dict[str, Any] | None, daily: bool) -> str:
+    """What follows a run the sign-out stopped, as things are now: `found` is `view`, and `daily` says it was the daily
+    run. Empty where it's still what the run said."""
+    from . import tasks
+
+    if daily and (tasks.latest(conn).get(tasks.CLAUDE) or {}).get("state") == "running":
+        return "It's running again now."
+    if look(conn).out and found and daily and "run" in stopped(conn):
+        return f"{whyfailed.SIGN_IN_AT}, and it runs again by itself."
     if not look(conn).out:
         return "You've signed in since. Run it again, or leave it: the next run picks up what's waiting."
     return "" if found else "Check the API key or provider Claude Code uses on this computer, then run it again."
@@ -418,11 +439,7 @@ def orders(found: dict[str, Any] | None) -> list[dict[str, Any]]:
         return []
     item = {"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "action": "sign-in"}
     if found["out"]:
-        reads = "read mail through Claude, " if found["mail"] else ""
-        return [{**item, "text": "Claude is signed out", "detail": f"Pyrite can't {reads}judge postings or write drafts until you sign in."
-                 if reads else "Pyrite can't judge postings or write drafts until you sign in."}]
-    day = datetime.fromisoformat(found["ends"])
-    if day.date() <= datetime.now().date():
-        return [{**item, "text": "Claude's sign-in may end any day now", "detail": "Sign in again and no run is missed."}]
-    return [{**item, "text": f"Claude's sign-in may end {day:%A, %b} {day.day}", "detail": "Sign in again before then and no run is missed."}]
+        return [{**item, "text": "Claude is signed out",
+                 "detail": f"Sign in, so Pyrite can {'read mail, ' if found['mail'] else ''}judge postings and write drafts."}]
+    return [{**item, "text": found["ends_said"], "detail": "Sign in again first and no run is missed."}]
 

@@ -152,14 +152,16 @@ def require_ready(cant: str) -> str:
     return claude
 
 
-# What Claude Code last said of its sign-in to this process, None for no answer, and when by the clock that only goes
-# forward. Kept so that the page, which asks every few seconds, needn't start Claude Code each time.
-_login_seen: tuple[float, dict[str, Any] | None] | None = None
+# What Claude Code last said of its sign-in to this process, None for no answer, and when it was asked: by the clock that
+# only goes forward, and as the database has times. Kept so that the page, which asks every few seconds, needn't start
+# Claude Code each time.
+_login_seen: tuple[float, dict[str, Any] | None, str] | None = None
 
 
 def login(claude: str) -> dict[str, Any] | None:
     """What Claude Code says of its own sign-in (`auth status`), or None when it can't be asked. Takes up to a second or two."""
     global _login_seen
+    asked = now()  # Before the answer, so whatever happens while it's awaited is after it.
     try:
         out = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                              timeout=30, creationflags=NO_WINDOW)
@@ -168,7 +170,7 @@ def login(claude: str) -> dict[str, Any] | None:
         found = None
     if not isinstance(found, dict):
         found = None
-    _login_seen = (time.monotonic(), found)
+    _login_seen = (time.monotonic(), found, asked)
     return found
 
 
@@ -177,10 +179,15 @@ def login_seen() -> dict[str, Any] | None:
     return _login_seen[1] if _login_seen else None
 
 
-def login_lately(claude: str, within: float) -> dict[str, Any] | None:
-    """`login`, asked again only when the last time was over `within` seconds ago, whether or not it was answered."""
+def login_older(than: str) -> bool:
+    """Whether `login` was last asked no later than a time in the database, so that what happened then may have changed it."""
+    return bool(_login_seen and _login_seen[2] <= than)
+
+
+def login_lately(claude: str, within: float, since: str = "") -> dict[str, Any] | None:
+    """`login`, asked again only when the last time was over `within` seconds ago, answered or not, or no later than `since`."""
     seen = _login_seen
-    return seen[1] if seen and time.monotonic() - seen[0] <= within else login(claude)
+    return seen[1] if seen and time.monotonic() - seen[0] <= within and not login_older(since) else login(claude)
 
 
 def login_ends(found: dict[str, Any]) -> datetime | None:
