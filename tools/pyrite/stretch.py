@@ -28,7 +28,7 @@ from assay.factbank import claimable, uncommented, unsupported_claims, without_c
 from . import checks
 from . import confirmed as confirmations
 from . import score as scoring
-from .store import ROOT, shorten
+from .store import ROOT, UnreadableFile, shorten, source_text
 
 FIELDS = ("gap", "unsupported", "lead_with", "worth")
 # A sentence or two each. Longer is a runaway reply, cut to fit.
@@ -87,11 +87,12 @@ def material(facts: str) -> dict[str, str]:
     return found
 
 
-def _facts() -> str:
+def _facts() -> str | None:
+    """facts.md as it is, or None while it's there and can't be read: held to an empty one, nothing would be yours (#767)."""
     try:
-        return (ROOT / checks.FACTS_FILE).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return ""
+        return source_text(ROOT / checks.FACTS_FILE)
+    except UnreadableFile:
+        return None
 
 
 def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[str, Any] | None:
@@ -110,11 +111,16 @@ def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[st
     if not kept:
         return None
     facts = _facts()
+    try:
+        sources = checks._read_sources(cfg)
+    except UnreadableFile:
+        return None  # Nothing can be held to them until they're readable, so nothing is shown.
+    if facts is None:
+        return None
     lines = material(facts)
     quotes = list(dict.fromkeys(lines[_key(line)] for line in kept["lead_with"] if _key(line) in lines))[:MOST_LINES]
     listed = {_key(line): line for line in unsupported_claims(facts)}
     unsupported = list(dict.fromkeys(listed[_key(line)] for line in kept["unsupported"] if _key(line) in listed))[:MOST_LINES]
-    sources = checks._read_sources(cfg)
     said = {}
     for name in ("gap", "worth"):
         text = kept[name]
@@ -163,7 +169,10 @@ def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
     bank doesn't hold anywhere it holds things as true, in the singular or the plural. A keyword whose pattern
     won't compile matches nothing."""
     body = f"{job.get('title') or ''}\n{job.get('description') or ''}"
-    held = claimable(without_contact(confirmations.without(uncommented(_facts()))))
+    facts = _facts()
+    if facts is None:
+        return set()
+    held = claimable(without_contact(confirmations.without(uncommented(facts))))
     words = set()
     for pattern, _ in cfg.get("scoring", {}).get("keywords", []):
         try:

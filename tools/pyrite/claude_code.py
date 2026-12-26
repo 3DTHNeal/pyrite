@@ -537,12 +537,11 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     found = {}
     for row in rows:
         state, detail = names[row["kind"]], row["detail"]
-        minutes = (datetime.now(UTC) - datetime.fromisoformat(row["ts"])).total_seconds() / 60
         if state == "running":
             # Its process says, so one that slept with the PC is still going when it wakes, and may yet write (#794). Only
             # a run whose process can't be told is taken to have died once its time is up.
             there = _process_there(conn, row)
-            if there is False or (there is None and minutes > stale_minutes):
+            if there is False or (there is None and util.time_is_up(row["ts"], stale_minutes)):
                 state, detail = "failed", stale_detail
         found[row["job_id"]] = {"state": state, "at": row["ts"], "detail": detail}
     return found
@@ -613,6 +612,7 @@ def start_run(conn, job_id: int, worker: str, *, refusal: Refusal, begin: Callab
     problem = refusal(conn, get_job(conn, job_id))
     if problem:
         raise ValueError(problem)
+    store.refuse_unread(store.load_config())  # Every one of these rests on your facts (#767).
     claude = find()
     if not claude:
         raise ValueError(f"Claude Code wasn't found on this PC, so {cannot}.")
@@ -843,17 +843,17 @@ class _Starting:
 
 
 starting = _Starting()
+# How long after Claude Code couldn't be started it's tried once more, as while it replaces itself with a newer version.
+START_AGAIN_SECONDS = 3.0
 
 
-def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
-                env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    """subprocess.run with a time limit, except that running out of time ends the whole process tree, not just its top.
-    `env` is added to this process's environment, not put in place of it. Raises OSError while none may start."""
+def _start(cmd: list[str], cwd: Path, env: dict[str, str] | None) -> subprocess.Popen[str]:
+    """One run started, and any stop asked for meanwhile held until run_process has it in hand. Raises OSError when it can't be."""
     if held_off:
         raise OSError(held_off)
     starting.begin()
     try:
-        process = subprocess.Popen(
+        return subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, encoding="utf-8",
             errors="replace", creationflags=NO_WINDOW | NEW_GROUP, start_new_session=sys.platform != "win32",
             env={**os.environ, **env} if env else None,
@@ -861,6 +861,20 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
     except BaseException:
         starting.done()
         raise
+
+
+def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
+                env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """subprocess.run with a time limit, except that running out of time ends the whole process tree, not just its top.
+    `env` is added to this process's environment, not put in place of it. Raises OSError while none may start, or when one
+    couldn't be started twice in a row (#906): once it has started, it's never run again here."""
+    try:
+        process = _start(cmd, cwd, env)
+    except OSError:
+        if held_off:
+            raise
+        time.sleep(START_AGAIN_SECONDS)
+        process = _start(cmd, cwd, env)
     with process:
         _calls[process] = getattr(_kind, "now", "")
         try:

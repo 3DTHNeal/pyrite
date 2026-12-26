@@ -5,10 +5,11 @@ import json
 import socket
 import unittest
 import unittest.mock as mock
+import urllib.error
 import urllib.request
 from pathlib import Path
 
-from support import Base
+from support import Base, assert_linear
 
 from pyrite import cli, link, net, sources, store
 
@@ -197,6 +198,95 @@ class Workday(unittest.TestCase):
     def test_other_links_never_reach_workday(self):
         self.assertEqual(link.read(" https://jobs.example.com/1 ", fetch=lambda url: page(POSTING), workday=self.fail)["title"],
                          "Firmware Engineer")
+
+
+class EmbeddedBoard(unittest.TestCase):
+    """A careers page that shows a job from a board it embeds: the board has the posting, the page only sells (#879)."""
+    ASHBY = "0a1b2c3d-1111-4222-8333-444455556666"
+    PITCH = ("<h1>Build the controls behind every factory floor</h1><p>" + "We care about careful work and good lunches. " * 20 + "</p>")
+    GREENHOUSE = {"id": 4412, "title": "Firmware Engineer", "location": {"name": "Madison, WI"}, "content": "&lt;p&gt;Writes C++.&lt;/p&gt;"}
+    ON_ASHBY = {"jobs": [
+        {"id": "ffffffff-1111-4222-8333-444455556666", "title": "Cook", "location": "Reno, NV", "descriptionHtml": "<p>Cooks.</p>"},
+        {"id": ASHBY, "title": "Controls Engineer", "location": "Madison, WI", "workplaceType": "Remote", "descriptionHtml": "<p>Tunes loops.</p>",
+         "compensation": {"compensationTierSummary": "$120K – $150K"}}]}
+
+    def read(self, query, embed, answers=None):
+        """What a link reads as, with each address asked for. `answers` is what each board's feed says, by its address."""
+        self.asked = []
+
+        def request(url, payload=None, retries=3):
+            self.asked.append(url)
+            for start, answer in (answers or {}).items():
+                if url.startswith(start):
+                    return answer
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+        with mock.patch.object(sources, "_request", request):
+            return link.read(f"https://kestrelcontrols.example/careers?{query}", fetch=lambda url: page(body=self.PITCH + embed))
+
+    def test_the_posting_is_read_from_the_board_the_page_names(self):
+        feed = "https://boards-api.greenhouse.io/v1/boards/kestrel/jobs/4412"
+        for embed in ('<script src="https://boards.greenhouse.io/embed/job_board/js?for=kestrel"></script>',
+                      '<iframe src="https://job-boards.greenhouse.io/embed/job_app?lang=en&amp;for=kestrel"></iframe>',
+                      '<a href="https://boards.greenhouse.io/kestrel/jobs/99">Another job</a>',
+                      '<script>var board = "https:\\/\\/boards-api.greenhouse.io\\/v1\\/boards\\/kestrel\\/jobs"</script>'):
+            with self.subTest(embed):
+                self.assertEqual(self.read("gh_jid=4412&utm=x", embed, {feed: self.GREENHOUSE}),
+                                 {"company": "", "title": "Firmware Engineer", "location": "Madison, WI", "description": "Writes C++."})
+                self.assertEqual(self.asked, [feed])
+
+    def test_an_ashby_job_is_found_on_its_board_with_its_place_and_pay(self):
+        feed = "https://api.ashbyhq.com/posting-api/job-board/Kestrel%20Controls?"
+        for embed in ('<script src="https://jobs.ashbyhq.com/Kestrel%20Controls/embed?version=2"></script>',
+                      '<a href="https://jobs.ashbyhq.com/Kestrel%20Controls">Jobs</a>'):
+            with self.subTest(embed):
+                self.assertEqual(self.read(f"ashby_jid={self.ASHBY.upper()}", embed, {feed: self.ON_ASHBY}),
+                                 {"company": "", "title": "Controls Engineer", "location": "Madison, WI | Remote",
+                                  "description": "Tunes loops.\n\nPay: $120K – $150K"})
+
+    def test_when_the_board_cant_be_read_the_page_isnt_taken_for_the_posting(self):
+        ashby = '<script src="https://jobs.ashbyhq.com/kestrel/embed"></script>'
+        greenhouse = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=kestrel"></script>'
+        feed = "https://api.ashbyhq.com/"
+        for name, query, embed, answers in (
+                ("no board named", "gh_jid=4412", "", {}),
+                ("another kind of board", "gh_jid=4412", ashby, {}),
+                ("a job that's gone", "gh_jid=4412", greenhouse, {}),
+                ("not on the board", f"ashby_jid={self.ASHBY}", ashby, {feed: {"jobs": self.ON_ASHBY["jobs"][:1]}}),
+                ("no text", "gh_jid=4412", greenhouse, {"https://boards-api": {**self.GREENHOUSE, "content": ""}}),
+                ("an odd answer", f"ashby_jid={self.ASHBY}", ashby, {feed: ["?"]})):
+            with self.subTest(name), self.assertRaises(link.Unreadable) as caught:
+                self.read(query, embed, answers)
+            self.assertIn("doesn't hold the posting itself", str(caught.exception))
+            self.assertIn("Paste the description in yourself", str(caught.exception))
+
+    def test_only_a_number_and_a_name_of_the_right_shape_reach_an_address(self):
+        named = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=kestrel"></script>'
+        for number in ("4412/../../x", "4412%3Fa=b", "x", "1" * 40, "%0d%0a"):
+            with self.subTest(number), self.assertRaises(link.Unreadable):
+                self.read(f"gh_jid={number}", named)
+            self.assertEqual(self.asked, [])
+        for embed in ('<a href="https://jobs.ashbyhq.com/..">x</a>', '<a href="https://jobs.ashbyhq.com/%2e%2e%2fkeys">x</a>',
+                      '<a href="https://jobs.ashbyhq.com.evil.example/kestrel">x</a>', '<a href="http://127.0.0.1/kestrel">x</a>'):
+            with self.subTest(embed), self.assertRaises(link.Unreadable):
+                self.read(f"ashby_jid={self.ASHBY}", embed)
+            self.assertEqual(self.asked, [])
+
+    def test_a_page_with_the_postings_own_data_gives_that_when_the_board_doesnt(self):
+        with mock.patch.object(sources, "_request", side_effect=OSError):
+            found = link.read("https://jobs.example.com/1?gh_jid=7", fetch=lambda url: page(POSTING, body=self.PITCH))
+            self.assertEqual(found["title"], "Firmware Engineer")
+            with self.assertRaises(link.Unreadable):  # Two could be any job's.
+                link.read("https://jobs.example.com/1?gh_jid=7", fetch=lambda url: page(POSTING, POSTING, body=self.PITCH))
+
+    def test_a_plain_careers_page_reads_as_it_did(self):
+        body = PlainPage.BODY + '<a href="https://boards.greenhouse.io/kestrel">All jobs</a>'
+        for query in ("", "?job=4412", "?gh_jid="):
+            with self.subTest(query), mock.patch.object(sources, "_request", side_effect=AssertionError("asked a board")):
+                found = link.read(f"https://jobs.example.com/1{query}", fetch=lambda url: page(body=body))
+                self.assertEqual(found["title"], "Test Technician")
+
+    def test_a_long_page_is_searched_once_through(self):
+        assert_linear(self, lambda n: link._boards_named("gh_jid", "boards.greenhouse.io/embed/job_board/js?a&" * n), 2_000)
 
 
 class AddCommand(Base):

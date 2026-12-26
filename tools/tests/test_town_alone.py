@@ -48,9 +48,32 @@ class TownAlone(unittest.TestCase):
             ("New York, NY", ("York", "New York Mills", "Albany, New York")),
         ), "out")
 
-    def test_a_town_better_known_abroad_stays_out(self):
-        self.table((("Dublin, OH", ("Dublin", "Dublin Office", "Greater Dublin")), ("London, KY", ("London", "London HQ")),
-                    ("Paris, TX", ("Paris",)), ("Melbourne, FL", ("Melbourne",)), ("Hamburg, NY", ("Hamburg",))), "out")
+    def test_a_town_better_known_abroad_is_kept_when_yours_has_the_name(self):
+        """"Dublin" was dropped for someone in Dublin, OH, whatever the posting said."""
+        self.table((("Dublin, OH", ("Dublin", "Dublin Office", "Greater Dublin", "Dublin | Austin, TX")), ("London, KY", ("London", "London HQ")),
+                    ("Paris, TX", ("Paris",)), ("Melbourne, FL", ("Melbourne",)), ("Hamburg, NY", ("Hamburg",))), "unknown")
+        self.table((("Boston, MA", ("Dublin", "London", "Paris Office")), ("Dublin, OH", ("Dublin, Ireland", "Remote - Dublin", "London", "Dublin | London", "Dublin | Galway, Ireland"))), "out")
+
+    def test_a_town_you_list_beside_places_abroad_is_out_only_when_its_better_known_there(self):
+        self.table((("Dublin, OH", ("Dublin | Ireland", "Cork | Ireland | Dublin | Galway")),), "out")
+        # An employer with an office here and one there, as many have.
+        self.table((("Boston, MA", ("Boston | London", "Boston | London | New York", "Boston | Dublin, Ireland", "Boston | New York, NY | Canada", "Boston | EMEA",
+                                    "Boston | Canada", "Boston | London | UK", "Boston | Austin | India", "Boston | Chicago | Mexico")),), "unknown")
+
+    def test_anything_abroad_in_the_posting_drops_it_unless_it_names_your_state(self):
+        near = ("", "Pay: $120,000 - $150,000 a year.", "Our Dublin, OH office.", "Our Dublin, Ohio office works with Cork, Ireland.", "Dublin, OH. Pay: $120,000, or \u20ac90,000 abroad.")
+        far = ("Pay: \u20ac60,000 a year.", "Pay: $120,000, or \u20ac90,000 abroad.", "Our office in Ireland.", "Based in Dublin, Ireland. $120,000 a year.", "Our Dublin, CA office.")
+        for want, rows in (("unknown", near), ("out", far)):
+            for said in rows:
+                with self.subTest(said):
+                    self.assertEqual(kind("Dublin", "Dublin, OH", said), want)
+        for link, want in (("https://careers.contoso.ie/1", "out"), ("https://careers.contoso.co.uk/1", "out"), ("https://boards.greenhouse.io/contoso/jobs/1", "unknown"),
+                           ("https://careers.contoso.com/1", "unknown")):
+            with self.subTest(link):
+                self.assertEqual(kind("Dublin", "Dublin, OH", link=link), want)
+                self.assertEqual(kind("Dublin", "Dublin, OH", "Our Dublin, OH office.", link), "unknown")
+        # A country's name is nothing against a town that isn't better known there.
+        self.assertEqual(kind("Boston", description="Teams in Ireland."), "unknown")
 
     def test_what_the_posting_says_decides_where_it_can(self):
         far = ("Pay: £55,000 - £65,000 a year.", "Salary CAD 90,000 a year.", "You'll work from our Boston, TX plant.",
@@ -66,6 +89,60 @@ class TownAlone(unittest.TestCase):
                 self.assertEqual(kind("Boston", description=description), "unknown")
         self.assertEqual(kind("Boston", link="https://careers.acme.de/jobs/1"), "out")
         self.assertEqual(kind("Boston", link="https://boards.greenhouse.io/acme/jobs/1"), "unknown")
+
+    # What a posting that gives your town alone says of its state, in a sentence, for Portland, ME, and Columbus, OH (#723, #851).
+    ANOTHER_STATE = (
+        ("Portland, ME", ("Our Portland, Oregon office.", "Our Portland, OR office.", "our Portland (OR) office", "our Portland (Oregon) office",
+                          "our Portland [OR] office", "our Portland OR office", "Based in Portland OR.", "in Portland Oregon", "Portland, Oregon, United States",
+                          "offices in Portland, Oregon and Seattle, Washington", "PORTLAND, OR", "Portland, Oregon, where it rains")),
+        ("Columbus, OH", ("You'll work in Columbus, Georgia.", "Columbus (GA)", "Columbus GA", "Columbus (Georgia)", "Columbus Georgia", "our Columbus, Indiana plant",
+                          "Columbus GA-based")),
+        ("Vancouver, WA", ("Our Vancouver, British Columbia office.", "Vancouver, BC", "Vancouver BC", "Vancouver (British Columbia)")),
+        ("Rochester, MN", ("Rochester (New York)", "Rochester, NY")),
+    )
+    # Words that only look like it, and a posting that names your own state somewhere.
+    NOT_SAID = (
+        ("Portland, ME", ("Portland or Boston.", "Portland, or Boston.", "PORTLAND OR BOSTON", "Portland OR Boston", "PORTLAND, ME OR BOSTON", "Portland, Maine and Portland, Oregon.",
+                          "Portland (ME) and Portland (OR)", "Portland ME, Portland OR")),
+        ("Boston, MA", ("Offices in Boston, Texas, and California.", "Boston, New York and Denver", "Boston, New York.", "Denver, Boston, Georgia.", "Boston ID: 4512",
+                        "Boston ID 4512", "Boston, Oregon, Texas and Ohio", "Boston Washington Street", "Boston Virginia Tech alumni", "Boston MS in Physics",
+                        "Boston MA in Economics", "BOSTON IN PERSON", "Boston Indiana University alumni", "Boston, ON-SITE", "boston or remote")),
+        ("Columbus, OH", ("the Columbus PA system", "Columbus PA systems", "our Columbus CO-OP", "Columbus CO-OP program")),
+        ("New York, NY", ("New York, Texas.", "New York, Oregon and Ohio", "New York (NY)")),
+    )
+
+    def test_its_state_is_read_in_words_in_brackets_and_with_no_comma(self):
+        for want, tables in (("out", self.ANOTHER_STATE), ("unknown", self.NOT_SAID)):
+            for town, rows in tables:
+                for said in rows:
+                    for answer in BOTH:
+                        with self.subTest(town=town, said=said, answer=tuple(answer(town))):
+                            self.assertEqual(kind(town.split(",")[0], town, f"About us. {said} Benefits.", answer=answer), want)
+
+    def test_a_link_abroad_counts_unless_the_posting_says_its_yours(self):
+        link = "https://careers.contoso.co.uk/jobs/1"
+        self.assertEqual(kind("Boston", link=link), "out")
+        for said in ("Pay: $120,000 - $150,000 a year.", "Our Boston, MA office.", "Our Boston, Massachusetts office."):
+            with self.subTest(said):
+                self.assertEqual(kind("Boston", description=said, link=link), "unknown")
+
+    def test_a_remote_role_isnt_maybe_yours_with_remote_off(self):
+        # #851: with relocation on it's kept as unclear, and it was compared with pay near you.
+        cfg = {"location": {"local": [], "local_exact": [], "places": ["Columbus, OH"], "accept_remote": False, "accept_relocation": True}}
+        for location, workplace, maybe in (("Columbus (Remote)", "", False), ("Columbus", "remote", False), ("Columbus", "Fully Remote", False),
+                                           ("Columbus", "", True), ("Columbus", "hybrid", True)):
+            with self.subTest(location=location, workplace=workplace):
+                found = score.classify_location(location, workplace, cfg)
+                self.assertEqual(found, "unknown")
+                self.assertIs(score.maybe_local(found, location, cfg, workplace=workplace), maybe)
+                self.assertIs(score.names_your_town(location, cfg["location"], workplace=workplace), maybe)
+
+    def test_your_state_alone_may_be_yours(self):
+        # #851: "Ohio" was compared with remote pay, when relocation kept it.
+        cfg = {"location": {"local": [], "local_exact": [], "places": ["Columbus, OH"], "accept_relocation": True}}
+        for location, maybe in (("Ohio", True), ("Ohio, United States", True), ("OH", True), ("Texas", False), ("Austin, TX", False), ("Germany", False)):
+            with self.subTest(location):
+                self.assertIs(score.maybe_local(score.classify_location(location, "", cfg), location, cfg), maybe)
 
     def test_only_a_town_you_named_with_its_state_counts(self):
         self.assertEqual(kind("Illinois", "Illinois"), "local")
@@ -89,7 +166,8 @@ class TownAlone(unittest.TestCase):
 
     def test_a_long_place_or_posting_is_read_quickly(self):
         # It runs on every posting left out for its place, whatever a board put there.
-        for place, line in (("Boston Office, Greater Boston ", ""), ("Boston", "Boston, Boston Boston , "), ("Boston", "Boston          ")):
+        for place, line in (("Boston Office, Greater Boston ", ""), ("Boston", "Boston, Boston Boston , "), ("Boston", "Boston          "),
+                            ("Boston", "Boston, Oregon and "), ("Boston", "Boston (")):
             def read(count, place=place, line=line):
                 kind(place * (count if not line else 1), description=line * count)
             with self.subTest(place=place, line=line):

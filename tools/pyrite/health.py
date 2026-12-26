@@ -23,7 +23,7 @@ from time import monotonic as time_now
 from typing import Any
 
 from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, store, tasks, whyfailed
-from .discover import BOARD_KINDS
+from .discover import unread_boards, watched_status
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
 STATES = (OK, WARN, FAIL, OFF)
@@ -137,13 +137,14 @@ _scheduled: dict[str, Any] = {}
 
 
 def _own_tasks() -> dict[str, Any] | None:
-    if _scheduled and time_now() - _scheduled["at"] < SCHEDULE_SECONDS:
+    asked = schedule.changes
+    if _scheduled and _scheduled["changes"] == asked and time_now() - _scheduled["at"] < SCHEDULE_SECONDS:
         return _scheduled["tasks"]
     try:
         found = schedule.own_tasks()
     except Exception:
         found = None  # A scheduler that can't be asked is one with nothing to say, so the run's history judges.
-    _scheduled.update(at=time_now(), tasks=found)
+    _scheduled.update(at=time_now(), tasks=found, changes=asked)
     return found
 
 
@@ -199,8 +200,8 @@ def _on_a_job(conn, now: datetime) -> dict[str, Any]:
     each, stuck = ("its", "it if it's") if len(runs) == 1 else ("their", "any that's")
     said = _join([f"{run.name}, going since {_since(run.since, now)} ({_to_end(run.pid)} in a terminal ends it)"
                   for run in runs])
-    return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, then start "
-                                          "it again.", "silent"),
+    return {**_found("jobs", label, WARN, f"Past {each} limit, and updates wait: {said}. End {stuck} stuck, or "
+                                          "restart the computer, then start it again.", "silent"),
             "silent": runs[0].mark}
 
 
@@ -249,18 +250,25 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
             return _found(check_id, label, FAIL, f"The last {name} failed {_when(ended, now)}.", cause, latest["detail"] or "")
     planned = own.get(check_id) if own is not None else None
     if planned is not None and planned.get("disabled"):
-        return _found(check_id, label, WARN, f"Its scheduled task is turned off, so it won't run by itself. Last ran "
-                                             f"{_when(last, now)}.", "disabled")
-    if last is None:
-        return _found(check_id, label, OFF, "Hasn't run yet.", "never")
+        ran = f"Last ran {_when(last, now)}." if last else "It hasn't run yet."
+        return _found(check_id, label, WARN, f"Its scheduled task is turned off, so it won't run by itself. {ran}", "disabled")
     # A run the pause held back counts as if it had started when the pause ended.
     resumed = _pause_ended(conn)
-    counted = max(last, resumed) if resumed and resumed <= now else last
+    counted = max((at for at in (last, resumed if resumed and resumed <= now else None) if at), default=None)
     if planned is not None:
-        due = _last_due(str(planned.get("time") or ""), now)
-        if due is not None and counted < due - EARLY:
-            return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it's set for "
-                                                 f"{planned['time']} each day.", "overdue")
+        at = str(planned.get("time") or "")
+        due = _last_due(at, now)
+        if due is not None and (counted is None or counted < due - EARLY):
+            # Nor does it count for a time that had passed before the run was set for it (#784).
+            since = _at(schedule.seen_since(conn, check_id, at))
+            if since is not None and since < due:
+                ran = f"Hasn't run since {_since(last, now)}" if last else "Hasn't run yet"
+                return _found(check_id, label, FAIL, f"{ran}, though it's set for {at} each day.", "overdue")
+            if last is not None:
+                return _found(check_id, label, OK, f"Set for {at} each day. Last ran {_when(last, now)}.", "set")
+    if last is None:
+        return _found(check_id, label, OFF, "Hasn't run yet.", "never")
+    if planned is not None:
         return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
     # Not one Pyrite set up, or no scheduler to ask: a run that has been starting most days is taken to be daily, as
     # one set up by hand or with cron would be.
@@ -269,9 +277,18 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     if len(week) < REGULAR_DAYS:
         return _found(check_id, label, OFF, f"Not on a daily schedule Pyrite can see. Settings › Daily run sets it up. "
                                             f"Last ran {_when(last, now)}.", "unscheduled")
-    if now - counted > timedelta(days=1) + GRACE:
+    if now - (counted or last) > timedelta(days=1) + GRACE:
         return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it had been running daily.", "overdue")
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
+
+
+def _timer(check_id: str, own: dict[str, Any] | None) -> dict[str, str]:
+    """The time a run is set for now, for `record` to note since when: "" for one that isn't set up or is turned off, so
+    one turned on again counts from then. Nothing when the scheduler can't say."""
+    if own is None:
+        return {}
+    planned = own.get(check_id) or {}
+    return {"timer": "" if planned.get("disabled") else str(planned.get("time") or "")}
 
 
 def _why_failing(conn, call: sqlite3.Row) -> tuple[str, int | None]:
@@ -309,22 +326,40 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
     return _found("claude", "Claude calls", OK, f"The last call worked, {_when(_at(rows[0]['ts']), now)}.")
 
 
-def _boards(conn, now: datetime) -> dict[str, Any]:
-    rows = [row for row in conn.execute("SELECT source_key, last_run, last_ok, last_error, tracked_since FROM source_status")
-            if row["source_key"].split(":", 1)[0] in BOARD_KINDS]
+def _boards(conn, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
+    if not cfg:  # A run whose search.toml couldn't be read watches with none, which is no word on the boards.
+        return _found("boards", "Job boards", OFF, "search.toml couldn't be read, so which boards you watch isn't known.", UNCHECKED)
+    rows = [row for row in watched_status(conn, cfg) if row.get("state")]  # Mail's row has none.
+    new = [] if store.IS_EXAMPLE else unread_boards(conn, cfg)
+    count = len(rows) + len(new)
     if not rows:
-        return _found("boards", "Job boards", OFF, "No job boards are watched yet.")
-    since = now - timedelta(days=BOARD_DAYS)
-    week = now - timedelta(days=7)
-    stuck = 0
+        return _found("boards", "Job boards", OFF, "The boards you watch haven't been read yet." if new else "No job boards are watched yet.")
+    since, week = now - timedelta(days=BOARD_DAYS), now - timedelta(days=7)
+    read = stuck = mute = 0
+    idle = len(new)
     for row in rows:
-        tried, last_ok = _at(row["last_run"]), _at(row["last_ok"]) or _at(row["tracked_since"])
-        stuck += bool((row["last_error"] or "").strip()) and tried is not None and tried >= week \
-            and (last_ok is None or last_ok < since)
-    if not stuck:
-        return _found("boards", "Job boards", OK, f"All {len(rows)} read in the last {BOARD_DAYS} days.")
-    detail = f"{stuck} of {len(rows)} job boards haven't been read for {BOARD_DAYS} days. The Sources tab says why."
-    return _found("boards", "Job boards", FAIL if stuck == len(rows) else WARN, detail, "unread")
+        tried, last_ok = _at(row["last_run"]), _at(row["last_ok"])
+        # One whose list was read, failing only since it gave none of its postings' texts (discover.board_verdict).
+        listed = row["state"] == "failing" and bool(row["missed"]) and tried is not None and tried >= since
+        read += listed or (last_ok is not None and last_ok >= since)
+        if last_ok is not None and last_ok >= since:
+            continue
+        if row["state"] != "failing" or tried is None or tried < week:
+            idle += 1
+        elif last_ok is not None or (first := _at(row["tracked_since"])) is None or first < since:
+            # One first read lately that has given no posting's text yet has a day or two, as any other.
+            mute += listed
+            stuck += not listed
+    if stuck or mute:
+        said = [f"{stuck} of {count} job boards haven't been read for {BOARD_DAYS} days." if stuck else "",
+                f"{mute} of {count} job boards gave no text for any posting that fits in the last {BOARD_DAYS} days." if mute else "",
+                "The Sources tab says why."]
+        return _found("boards", "Job boards", FAIL if stuck + mute == len(rows) else WARN, " ".join(filter(None, said)), "unread")
+    if not read:  # Nothing to judge by, as with no calls to Claude.
+        return _found("boards", "Job boards", OFF, f"No job board has been read in the last {BOARD_DAYS} days"
+                      f"{', or tried' if idle == count else ''}.", UNCHECKED)
+    return _found("boards", "Job boards", OK, f"{'All' if read == count else f'{read} of'} {count} read in the last {BOARD_DAYS} days."
+                  + (f" {idle} not tried in that time." if idle else ""))
 
 
 def _mail(conn, cfg: dict[str, Any], now: datetime, paused: dict[str, Any] | None) -> dict[str, Any]:
@@ -349,15 +384,21 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None, cfg: dict[
     failed = backup.daily_failed(root)
     if failed:
         return _found("backup", "Backups", WARN, f"The last daily backup failed: {failed}", "failed")
-    made = backup.latest(root)
-    if made is None:
+    made, ahead = backup.latest(root, now), backup.dated_ahead(root, now)
+    dated = datetime.fromisoformat(ahead["at"]) if ahead else None
+    if dated and dated - now <= backup.AHEAD:
+        made, dated = made or dated, None
+    if made is None and dated is None:
         return _found("backup", "Backups", WARN, "There's no backup yet. Back up now, in Profile › Workspace and backup, makes one.", "none")
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
-    if now - made > timedelta(days=days):
+    if made and now - made > timedelta(days=days):
         return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
     second = secondcopy.behind(root, cfg, now)
     if second:
         return _found("backup", "Backups", WARN, second, "second")
+    if ahead and dated:
+        return _found("backup", "Backups", WARN, f"data/backups has a copy dated {dated:%b} {dated.day}, {dated.year}, ahead of this "
+                      f"computer's clock: {ahead['name']}. If the clock is right, back up now, then move that copy to another folder.", "ahead")
     return _found("backup", "Backups", OK, f"The newest is from {_since(made, now)}.")
 
 
@@ -394,11 +435,11 @@ def report(conn, cfg: dict[str, Any], now: datetime | None = None, deep: bool = 
     paused = interviews.paused(conn)
     own = _own_tasks()
     makers: dict[str, Callable[[], dict[str, Any]]] = {
-        "pan": lambda: _run(conn, "pan", now, own, paused),
-        "run": lambda: _run(conn, "run", now, own, paused),
+        "pan": lambda: {**_run(conn, "pan", now, own, paused), **_timer("pan", own)},
+        "run": lambda: {**_run(conn, "run", now, own, paused), **_timer("run", own)},
         "jobs": lambda: _on_a_job(conn, now),
         "claude": lambda: _claude(conn, now),
-        "boards": lambda: _boards(conn, now),
+        "boards": lambda: _boards(conn, cfg, now),
         "mail": lambda: _mail(conn, cfg, now, paused),
         "backup": lambda: _backup(root, now, paused, cfg),
         "disk": lambda: _disk(root),
@@ -441,6 +482,10 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             key = f"{SILENT}:{check['id']}"
             if json.loads(store.get_meta(conn, key) or "{}").get("mark") != check["silent"]:
                 store.set_meta(conn, key, json.dumps({"mark": check["silent"], "at": ts}))
+        if "timer" in check:
+            since = schedule.seen_since(conn, check["id"], check["timer"])
+            if since is None or since > ts:  # Dated ahead, it was noted while the clock was wrong.
+                schedule.note_seen(conn, check["id"], check["timer"], ts)
         row = open_now.get(check["id"])
         if check["state"] in (WARN, FAIL):
             if row is None:
@@ -451,7 +496,7 @@ def record(conn, found: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                              (check["state"], check["detail"], row["id"]))
         elif row is not None and check["cause"] != UNCHECKED:
             conn.execute("UPDATE health_incidents SET resolved_at = ? WHERE id = ?", (ts, row["id"]))
-            if row["notified_at"] and check["state"] == OK:
+            if row["notified_at"] and check["state"] == OK and check["cause"] != "set":  # Moved, it hasn't run again yet.
                 recovered.append(check)
     # Each failure open and untold: a new one, one a warning turned into, and one a notification couldn't show
     # before. An overdue run waits until it has been overdue a while, since a computer that has just woken starts it.

@@ -389,8 +389,8 @@ class BlockedJob(ClaudeRun):
         self.assertEqual(self.detail()["blocked_fix"], "letter")
         self.assertEqual(self.todo()["detail"], "Refresh cover letter: 12 isn't in your facts.")
 
-    def test_a_contact_line_no_rewrite_can_reach_is_fixed_by_editing(self):
-        # Refresh resume leaves the letter as it is, so while the letter has the old contact line it can't pass (#725).
+    def test_a_block_in_each_document_is_fixed_by_editing(self):
+        # Refresh resume leaves the letter as it is, so while the letter is blocked too, it can't pass (#725, #734).
         def moved(text):
             return re.sub(r"^@ .*$", "@ Madison, WI | (555) 010-0143 | jordan.ellis@example.com", text, count=1, flags=re.M)
         number = "\n- Ran 12 services.\n"
@@ -399,7 +399,7 @@ class BlockedJob(ClaudeRun):
                 ("the letter's, and a number of the resume's", RESUME.rstrip("\n") + number, moved(support.LETTER), "edit", "Edit 2 lines the assay blocked."),
                 ("the letter's alone", RESUME, moved(support.LETTER), "letter", "Refresh cover letter: "),
                 ("the resume's alone", moved(RESUME), support.LETTER, "resume", "Refresh resume: "),
-                ("a number in each", RESUME.rstrip("\n") + number, support.LETTER.rstrip("\n") + "\n\nI ran 14 services.\n", "resume", "Refresh resume: ")):
+                ("a number in each", RESUME.rstrip("\n") + number, support.LETTER.rstrip("\n") + "\n\nI ran 14 services.\n", "edit", "Edit 2 lines your facts don't back.")):
             with self.subTest(name):
                 self.blocked(resume, letter)
                 self.assertEqual(self.detail()["blocked_fix"], fix)

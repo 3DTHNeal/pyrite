@@ -16,7 +16,7 @@ from pathlib import Path
 
 from support import CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, ClaudeRun
 
-from pyrite import checks, claude_code, daily, drafts, generic, pipeline, refresh, store, util
+from pyrite import checks, claude_code, daily, drafts, generic, keepdraft, pipeline, refresh, store, util
 
 LONG = "\n- Kept the lab running, day after day.\n"  # What makes the stand-in builder's resume three pages.
 DASHED = "\n- Cut the build — and the wait.\n"  # Passes with a warning that a polish pass can clear.
@@ -81,7 +81,7 @@ class Built(ClaudeRun):
         self.assertEqual(job["status"], "ready", (job["check_result"], self.said()))
         if text is not None:
             self.assertEqual(self.resume.read_text(encoding="utf-8"), text)
-        self.assertEqual(checks.not_covered(self.folder, CFG, job["check_result"]), "")
+        self.assertEqual(checks.not_covered(self.folder, CFG, job["check_result"], job), "")
         for path in self.folder.glob("*_Resume_*.pdf"):
             self.assertTrue(path.read_text(encoding="utf-8").endswith(self.resume.read_text(encoding="utf-8")))
 
@@ -197,7 +197,7 @@ class EditedDuringItsBuild(Built):
                 self.assertTrue(checks.unfixable(report))  # Nothing for Claude to rewrite.
                 self.assertEqual(pipeline.build_trouble(store.job_dict(self.row())), "document")
                 self.assertEqual(drafts.blocked_fix(store.job_dict(self.row())), "recheck")
-                self.assertTrue(checks.not_covered(self.folder, CFG, report))
+                self.assertTrue(checks.not_covered(self.folder, CFG, report, None))
                 self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
                 self.assertEqual(self.row()["status"], "ready")
 
@@ -306,6 +306,48 @@ class AFailedPolish(Built):
             self.assertFalse(self.refresh())
             self.assertEqual(held(), want)
             self.assertReady(self.draft)
+
+    def test_the_timeline_doesnt_say_a_draft_is_back_when_a_file_couldnt_be_put_back(self):
+        # #850: resume.md is open in another program once the pass to clear warnings has written it.
+        restore = pipeline._restore
+
+        def held(path, was):
+            if path.name == "resume.md":
+                raise PermissionError(13, "Permission denied")
+            restore(path, was)
+        for name, itself, passes in (("the daily run", True, True), ("a refresh", False, True), ("moved on", True, False)):
+            with self.subTest(name):
+                for folder in (keepdraft.KEPT, "set-aside"):
+                    shutil.rmtree(self.folder / folder, ignore_errors=True)
+                self.resume.write_text(self.draft, encoding="utf-8")
+                self.pass_it()
+                self.conn.execute("UPDATE jobs SET status = ? WHERE id = ?", ("shortlisted" if itself else "ready", self.job))
+                self.conn.commit()
+                texts = iter([self.draft + DASHED, self.draft + LONG])
+
+                def fake(cmd, input=None, texts=texts, itself=itself, passes=passes, **kw):
+                    text = next(texts)
+                    if itself:
+                        self.resume.write_text(text, encoding="utf-8")
+                    if text.endswith(LONG) and not passes:
+                        store.set_status(self.conn, self.job, "passed")
+                        self.conn.commit()
+                    return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="resume.md">\n{text}</document>\nDone.', stderr="")
+                with mock.patch.object(claude_code, "run_process", side_effect=fake), mock.patch.object(pipeline, "_restore", side_effect=held):
+                    self.tailor() if itself else self.refresh()
+                kind, line = [row for row in self.said() if row[0] == "polished"][-1]
+                self.assertNotIn(store.PUT_BACK, line)
+                self.assertNotIn("is back as it was", line)
+                self.assertIn("that passed isn't back as it was. resume.md couldn't be put back", line)
+
+    def test_nor_when_your_profile_changed_meanwhile(self):
+        self.resume.write_text(self.draft + LONG, encoding="utf-8")
+        files, kept = [self.resume], {self.resume: self.draft.encode()}
+        with mock.patch.object(claude_code, "profile_changes", return_value=["profile/facts.md"]), \
+                mock.patch.object(pipeline, "_restore", side_effect=PermissionError(13, "Permission denied")), \
+                self.assertRaises(daily.ProfileChanged):
+            daily._profile_unchanged(self.conn, self.job, {}, files, kept)
+        self.assertIn("isn't back as it was. resume.md couldn't be put back", self.said()[-1][1])
 
     def test_the_run_says_ready_only_for_a_draft_that_is(self):
         # The passing draft can't be made ready again, since its PDF is open and is the long one's.

@@ -33,6 +33,7 @@ let profileFactsFrom = null;
 let profileSaveAsks = () => true;
 // Goes to what a refused save needs, where the open section knows where that is, and says whether it did.
 let profileRefused = () => false;
+let profileRefusal = null; // Why the latest edits were refused, which the footer says too, since the review may be off the screen (#841).
 
 // For a section with boxes that make one thing between them, such as the achievement builder, whose text is no edit until
 // a button adds it (#887). `has()` says whether there's any, `what` names it and `go()` puts you in it. It counts as
@@ -77,10 +78,11 @@ let profileSending = null; // While a save is on its way, a promise of its being
 let profileEdits = () => ""; // The open section's latest edits, as text, to tell whether any came after a save's press.
 let profileRedraft = () => {}; // Works out again what the section's form would write.
 let profileFormData = null; // What the open section's form was made from, which profileData can have moved on from.
+let profileStays = () => ""; // Why Save and continue should stay on the open section once it has saved, or "" to go on.
 let profileLanded = () => {}; // What the open section does once its save is on file and its form stays on show.
 let profileAddBoxes = []; // The boxes on show that add to a list, as profileAdder() makes them.
 // The same, or text left in a box that adds to a list, which counts as an edit from the first letter.
-const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting());
+const profileTyping = () => profileDrafting() || profileHolding() || profileAddBoxes.some((each) => each.waiting() || each.stuck());
 // True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
 // of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
 let profileOpening = false;
@@ -119,10 +121,12 @@ function profileDrafter(ctx, show) {
         ...(ctx.memo.saved ? { saved: { versions: ctx.memo.saved.versions, count: ctx.memo.saved.count } } : {}) });
       good = true;
       if (mine !== sent || !current()) return;
+      profileRefusal = null;
       ctx.change(result.changes, result.count);
       show(result, null);
     } catch (err) {
       if (mine !== sent || !current()) return;
+      profileRefusal = err;
       ctx.change({}, 0);
       show(null, err);
     } finally {
@@ -180,6 +184,16 @@ async function profileWhileSaving(work, then) {
 
 // What the open section holds that isn't in the files: its edits, and what's in boxes that aren't edits yet.
 const profileHeld = () => JSON.stringify([profileEdits(), ...profileAddBoxes.map((each) => each.text()), ...profileTexts().map((area) => area.value)]);
+const profileStrings = (held) => (typeof held === "string" ? [held] : held && typeof held === "object" ? Object.values(held).flatMap(profileStrings) : []);
+// What you typed on Profile that isn't saved and may have no box on show: the open section's edits that its files don't
+// have, what Interview me and Import facts hold, and your side of the gaps chat.
+function profileWordsHeld() {
+  const files = new Set([profileFormData, profileData].flatMap(profileStrings));
+  const edits = profilePending || profileTyping() ? profileStrings([JSON.parse(profileEdits() || "null"), (profilePending || {}).extra]) : [];
+  const memos = Object.values(profileFactMemos).filter((memo) => memo.asking || memo.unasked);
+  const chat = gapChatHeld() ? [...gapChat.messages.filter((m) => m.from === "you").map((m) => m.text), gapChat.typed] : [];
+  return [...edits.filter((text) => !files.has(text)), ...memos.flatMap((memo) => [memo.pasted || "", ...Object.values(memo.answers)]), ...chat];
+}
 // Whether that's more than it was at `held`, taken as a save was pressed. A file open as text isn't in that save at all.
 const profileHeldSince = (held) => profileHeld() !== held || profileTexts().some((area) => area.value !== area.defaultValue);
 
@@ -193,13 +207,34 @@ document.addEventListener("pointerdown", () => { profilePressed = true; }, true)
 // Adding moves the page, so with the mouse it waits for the press to land, and comes before what was pressed acts on it.
 document.addEventListener("click", (e) => profileAddLeft(e.target), true);
 
-// Whether text is words and not a pattern, for a box that takes either.
-const profilePlainWords = (text) => !/[\\^$*+?()[\]{}|]/.test(text);
+// Whether text is words and not a pattern, for a box that takes either. "C++ intern" and "engineer (contract)" are words: a
+// + or a bracket is a pattern's only beside another of its signs (#724).
+const profilePlainWords = (text) => /[\p{L}\p{N}]/u.test(text) && !/[\\^$*?[\]{}|]|[.)]\+/.test(text);
+// The same words as a pattern for a list that's matched as whole words, with \b at each end, which a + or a bracket at
+// an end would never meet: what's past the last letter is looked for and not taken.
+const profileWordsPattern = (text) => {
+  if (!profilePlainWords(text) || !/[+()]/.test(text)) return text;
+  const [, head, words, tail] = text.match(/^([^\p{L}\p{N}_]*)(.*?)([^\p{L}\p{N}_]*)$/u);
+  const plain = (part) => part.replace(/[.+()]/g, "\\$&");
+  return `${head && `(?<=${plain(head)})`}${plain(words)}${tail && `(?=${plain(tail)})`}`;
+};
+// Such a pattern as the words it was made from, and any other as it is.
+const profilePatternWords = (pattern) => {
+  const words = pattern.replace(/^\(\?<=((?:\\.|[^\\)])+)\)/, "$1").replace(/\(\?=((?:\\.|[^\\)])+)\)$/, "$1").replace(/\\([.+()])/g, "$1");
+  return profileWordsPattern(words) === pattern ? words : pattern;
+};
 
 // Adds what's in every box but the one `target` is in.
 function profileAddLeft(target) {
   profileAddBoxes = profileAddBoxes.filter((each) => each.box.isConnected);
   profileAddBoxes.filter((each) => !target || !each.box.contains(target)).forEach((each) => each.left());
+}
+
+// Whether a pattern left in its box keeps you here, which it says beside the box (#724).
+function profilePatternLeft() {
+  const left = profileAddBoxes.find((each) => each.stuck());
+  if (left) left.show();
+  return Boolean(left);
 }
 
 function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} } = {}) {
@@ -218,13 +253,22 @@ function profileAdder(ctx, label, button, add, { whole = () => true, attrs = {} 
   const box = h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: go }, button));
   const waiting = () => box.isConnected && Boolean(field.value.trim()) && whole(field.value.trim());
   const left = () => { if (waiting()) put(); };
+  // What reads as a pattern isn't added by itself, so it would go with the page.
+  const stuck = () => box.isConnected && Boolean(field.value.trim()) && !whole(field.value.trim());
+  const show = () => {
+    for (let fold = field.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true;
+    if (lookOn) lookOpen(field);
+    field.scrollIntoView({ block: "center" });
+    field.focus({ preventScroll: true });
+    toast(`“${field.value.trim()}” reads as a pattern, so it isn't added until you press ${button}. Press it, or clear the box.`);
+  };
   field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
   field.addEventListener("input", () => ctx.typing());
   box.addEventListener("focusout", () => {
     // Its button is still in the box, and so is the box when another window comes to the front.
     if (!profilePressed) setTimeout(() => { if (!box.contains(document.activeElement)) left(); });
   });
-  profileAddBoxes.push({ box, waiting, left, text: () => (box.isConnected ? field.value.trim() : "") });
+  profileAddBoxes.push({ box, waiting, left, stuck, show, text: () => (box.isConnected ? field.value.trim() : "") });
   return box;
 }
 
@@ -501,8 +545,9 @@ const profileFactStatus = (memo) => h("p", { class: memo.said ? "error profile-a
 // the page reloads. After a save or Discard nothing is pending: lines now in facts.md leave the list, and the rest go
 // back to unkept.
 const profileFactMemos = {};
-// Whether Interview me or Import facts holds text Claude hasn't drafted from, which only the page has.
-const profileAnswersHeld = () => Object.values(profileFactMemos).some((memo) => memo.asking
+// Whether Interview me or Import facts holds text Claude hasn't drafted from, or a chat about your gaps isn't finished: only
+// the page has either.
+const profileAnswersHeld = () => gapChatHeld() || Object.values(profileFactMemos).some((memo) => memo.asking
   || (memo.unasked && [memo.pasted || "", ...Object.values(memo.answers)].some((text) => text.trim())));
 function profileFactMemo(ctx) {
   const memo = profileFactMemos[ctx.step.id] || (profileFactMemos[ctx.step.id] = { kept: {}, answers: {} });
@@ -592,7 +637,7 @@ function profileRescore() {
         go.disabled = false;
       }
     });
-    const moves = [due.changed ? `${due.changed} would score differently` : "", due.dropped ? `${due.dropped} would be dropped` : ""];
+    const moves = [due.changed ? `${due.changed} would score differently` : "", due.dropped ? `${due.dropped} would be left out` : ""];
     fill(box, said, h("div", { class: "callout info stack" },
       h("b", {}, `Your prospects were scored before your latest settings. Of ${profileCount(due.total, "prospect")}, ${moves.filter(Boolean).join(" and ")}.`),
       due.held ? h("p", {}, `${profileCount(due.held, "prospect")} you've acted on would be kept as ${due.held === 1 ? "it is" : "they are"}.`) : null,
@@ -684,13 +729,23 @@ const profileNext = (step) => {
 const profileCount = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const profileWhen = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+// Reads the profile and draws it. The section on show is drawn over once the answer's in, so nothing can be typed into it
+// until then, and of several reads only the last one draws: an earlier one's answer would leave a form to be drawn over too.
+let profileLoads = 0;
 async function loadProfile() {
+  const load = profileLoads += 1;
+  const shown = $("profile-view").querySelector(".profile-work"); // Not its heading, which Go to gives the focus.
+  if (shown) shown.inert = true;
+  let data = null;
+  let error = "";
   try {
-    profileTake(await api("/api/profile"));
-    profileError = "";
+    data = await api("/api/profile");
   } catch (err) {
-    profileError = err.message;
+    error = err.message;
   }
+  if (load !== profileLoads) return;
+  if (data) profileTake(data);
+  profileError = error;
   renderProfile();
 }
 
@@ -921,7 +976,7 @@ async function profileShowKept(entry, box, save) {
   const put = h("button", { class: "btn small", type: "button", disabled: !profileData.editable || kept.same }, `Put back ${entry.path}`);
   const actions = h("div", { class: "part-actions" }, put,
     kept.same ? h("span", { class: "muted" }, "The file is already the same as this copy.")
-      : h("span", { class: "muted" }, profileData.editable ? "Lines marked + come back and lines marked − go. The file as it is now is kept in History too."
+      : h("span", { class: "muted" }, profileData.editable ? `Lines marked + come back and lines marked − go.${kept.unread ? " What can't be read in the file now shows as \uFFFD." : ""} The file as it is now is kept in History too.`
         : "Putting back is off in the demo."));
   put.addEventListener("click", () => profilePutBack({ key: entry.key, stamp: entry.stamp }, entry.path, put, actions, error));
   const others = save.files.filter((file) => file.key !== entry.key);
@@ -1143,6 +1198,7 @@ function profileFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
+  const why = profileFootWhy();
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo("") }, "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
   const save = h("button", { class: "btn primary", type: "button" });
@@ -1161,6 +1217,7 @@ function profileFoot(step, built) {
     // Edits whose preview isn't back yet can be saved too: the save waits for it.
     // While one is out, only for what came since, which waits its turn.
     save.disabled = !(count || typing || from) || !profileData.editable || Boolean(profileSending && !typing);
+    why.update();
   };
   save.addEventListener("click", () => {
     const from = profileFrom(step);
@@ -1169,7 +1226,7 @@ function profileFoot(step, built) {
   });
   foot.update = update;
   update();
-  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, built ? save : null), error);
+  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, built ? save : null), why.box, error);
   return foot;
 }
 
@@ -1180,6 +1237,7 @@ function profileSetupFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
+  const why = profileFootWhy();
   const before = profileBefore(step);
   const after = profileNext(step);
   // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
@@ -1206,12 +1264,14 @@ function profileSetupFoot(step, built) {
       : skip ? "Skip for now" : after || step.status !== "set" ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
     go.disabled = (Boolean(count || typing) && !profileData.editable) || Boolean(profileSending && !typing);
+    why.update();
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
     const answered = await profileSettled();
     if (!foot.isConnected) return;
     update();
+    if (profilePatternLeft()) return;
     // The preview of the latest edits failed, and says why above: moving on would lose them without a word.
     if (!answered) {
       profileShowRefusal();
@@ -1225,8 +1285,28 @@ function profileSetupFoot(step, built) {
   foot.update = update;
   foot.onward = () => go.click();
   update();
-  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
+  fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), why.box, error);
   return foot;
+}
+
+// A file changed after the section opened, and the way to read it again.
+const profileConflict = (said) => h("div", { class: "callout profile-conflict" },
+  h("b", {}, said), " ",
+  h("button", { class: "btn small", type: "button", onclick: profileReload }, "Reload"));
+
+// Why the edits can't be saved as they are, in the footer. The review below the form reads it out, so this doesn't.
+function profileFootWhy() {
+  const box = h("div", { class: "profile-foot-why", hidden: true });
+  let said = null;
+  const update = () => {
+    if (profileRefusal === said) return;
+    said = profileRefusal;
+    box.hidden = !said;
+    // One a save was refused with says the same.
+    if (said && said.status === 409 && box.parentElement) box.parentElement.querySelectorAll(":scope > .profile-conflict").forEach((el) => el.remove());
+    fill(box, !said ? null : said.status === 409 ? profileConflict(said.message) : h("p", { class: "error" }, said.message));
+  };
+  return { box, update };
 }
 
 const PROFILE_SAVED = "Saved. The files as they were before are in History.";
@@ -1240,6 +1320,10 @@ async function profileSave(step, foot, button, error, then) {
   const answered = await profileSettled();
   while (profileSending) await profileSending;
   if (!foot.isConnected) return;
+  if (profilePatternLeft()) {
+    foot.update();
+    return;
+  }
   if (!answered || !profilePending) {
     foot.update();
     if (!answered || profileHolding()) profileShowRefusal();
@@ -1269,24 +1353,26 @@ async function profileSave(step, foot, button, error, then) {
     profilePending = null;
     // Gone to another view meanwhile, you stay there.
     const away = $("view-profile").hidden;
+    const stays = then ? profileStays() : "";
+    const onward = stays ? null : then;
     // The form was made from the files before this save, and what it holds is worked out from those (steps.draft). With
     // nothing more to save, it stays only while you're typing in it.
     const work = $("profile-view").querySelector(".profile-work");
-    if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !then))) {
+    if (work && profileMemo === memo && (rest || (typingIn(work) && !away && !from && !onward))) {
       memo.saved = { data: made.data, versions: { ...made.versions, ...data.written }, count: made.count + count };
       Object.assign(step, profileSection(step.id));
       profileLanded(extra);
       profileRailAgain();
       if (!profileSettling) profileRedraft();
       $("profile-view").querySelector(".profile-foot").update();
-      toast(rest ? PROFILE_SAVED_REST : PROFILE_SAVED);
+      toast(rest ? PROFILE_SAVED_REST : stays || PROFILE_SAVED);
       return;
     }
     // Going back to a job checks its draft, and says both once it has (#662).
-    if (!from || away) toast(PROFILE_SAVED);
+    if (!from || away) toast((!away && stays) || PROFILE_SAVED);
     if (away) renderProfile();
     else if (from) profileBackToJob(from, true);
-    else if (then) then();
+    else if (onward) onward();
     else renderProfile();
   };
   const send = async (more) => {
@@ -1330,9 +1416,7 @@ async function profileSave(step, foot, button, error, then) {
       // made while the code is being checked waits for the answer.
       foot.edited = () => { if (!profileSending) drop(); };
     } else if (err.status === 409) {
-      foot.append(h("div", { class: "callout profile-conflict" },
-        h("b", {}, err.message), " ",
-        h("button", { class: "btn small", type: "button", onclick: profileReload }, "Reload")));
+      foot.append(profileConflict(err.message));
     } else error.textContent = err.message;
   }
 }
@@ -1602,9 +1686,11 @@ function renderProfileStep(root, step) {
   profileAddBoxes = [];
   profileSaveAsks = () => true;
   profileRefused = () => false;
+  profileRefusal = null;
   profileEdits = () => "";
   profileRedraft = () => {};
   profileLanded = () => {};
+  profileStays = () => "";
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };

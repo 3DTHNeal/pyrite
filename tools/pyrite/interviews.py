@@ -18,7 +18,8 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, local_day, log_event, now, set_meta
+from .store import ACTIVE, ONE_NAME_FROM, TODO_DUE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, local_day, log_event, now, set_meta
+from .util import company_key
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -106,21 +107,45 @@ def _own_round(conn, job_id: int, round_id: int):
     return row
 
 
-def employer_key(name: str | None) -> str:
-    """An employer's name to match on: case and spacing don't matter."""
+def spelled(name: str | None) -> str:
+    """An employer's name as it's spelled, but for its case and spacing."""
     return " ".join((name or "").split()).casefold()
+
+
+def one_name_from(conn) -> str:
+    """The first day two spellings of an employer's name are one on the work search record (#769), or "" where every day is.
+    An earlier day stays as it was counted, since you may have certified its week to the state."""
+    return get_meta(conn, ONE_NAME_FROM) or ""
+
+
+def employer_key(name: str | None, day: str = "", since: str = "") -> str:
+    """An employer's name to match on, or with `day` and one_name_from() as `since`, to match on for the work search record
+    of that day: "Contoso, Inc." and "Contoso" are one employer, as in My companies. It groups, finds and asks, and never
+    joins two postings."""
+    return company_key(name) if day >= since and company_key(name) else spelled(name)
+
+
+def _day_rows(conn, round_id: int, day: str) -> list[Any]:
+    rows = conn.execute("SELECT r.id, r.created_at, substr(r.at, 1, 10) AS day, j.company FROM rounds AS r "
+                        "JOIN jobs AS j ON j.id = r.job_id WHERE substr(r.at, 1, 10) = ? OR r.id = ? ORDER BY r.id",
+                        (day, round_id)).fetchall()
+    since = one_name_from(conn)
+    employer = next((employer_key(row["company"], day, since) for row in rows if row["id"] == round_id), None)
+    return [row for row in rows if row["day"] == day and employer_key(row["company"], day, since) == employer]
 
 
 def day_rounds(conn, round_id: int, day: str) -> list[int]:
     """The rounds on `day` at the employer of round `round_id`'s job, whichever of its jobs they're for: one interview
     on the work search record, as `worksearch` counts it. Empty if that round is gone."""
-    row = conn.execute("SELECT j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE r.id = ?", (round_id,)).fetchone()
-    if row is None:
-        return []
-    employer = employer_key(row["company"])
-    return [found["id"] for found in conn.execute(
-        "SELECT r.id, j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE substr(r.at, 1, 10) = ? ORDER BY r.id",
-        (day,)) if employer_key(found["company"]) == employer]
+    return [row["id"] for row in _day_rows(conn, round_id, day)]
+
+
+def off_with(rows: list[Any], off: dict[int, str]) -> set[int]:
+    """Which of one interview's rounds are off the record, given those noted as taken off and when: each under the same
+    spelling of the employer's name, and each added since. One there already under another spelling was an interview of
+    its own when the note was made, and was left on, since taking a merged one off notes all its rounds."""
+    noted = [(spelled(row["company"]), off[row["id"]]) for row in rows if row["id"] in off]
+    return {row["id"] for row in rows for name, when in noted if spelled(row["company"]) == name or row["created_at"] >= when}
 
 
 def release_rounds(conn, round_ids: list[int]) -> None:
@@ -137,7 +162,7 @@ def release_rounds(conn, round_ids: list[int]) -> None:
         off = conn.execute("SELECT removed_at FROM work_search_off WHERE activity = ? AND day = ?",
                            (f"round-{round_id}", day)).fetchone()
         if off is not None:
-            for other in day_rounds(conn, round_id, day):
+            for other in off_with(_day_rows(conn, round_id, day), {round_id: off["removed_at"]}):
                 if other not in going:
                     conn.execute("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
                                  (f"round-{other}", day, off["removed_at"]))
@@ -161,6 +186,8 @@ def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> No
 REMOVED = "round_removed:"
 # How long Undo still takes it back. The page offers it for ten seconds; this allows for a slow answer.
 UNDO_MINUTES = 10
+# The day of the follow-up reminder a round's step took the place of, in `meta` by job, or empty if there was none.
+REMINDER = "round_reminder:"
 
 
 def _around(conn, job_id: int, round_ids: list[int], day: str) -> dict[str, Any]:
@@ -260,14 +287,15 @@ def label(row, clock: bool = True, day: bool = False) -> str:
 
 def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     """Make the next round to come the job's next step, unless you wrote one of your own. A step a round set, or the
-    follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared."""
+    follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared. With the last to come
+    `gone`, taken off, a job still waiting to hear has the reminder it gave way to again (#908)."""
     job = get_job(conn, job_id)
     if job["status"] not in ACTIVE:
         return  # A closed job has no next step.
     today = datetime.now().astimezone().date().isoformat()
     all_rounds = rounds(conn, job_id)
     # The step a round last set is remembered, since editing that round changes the words it would set now.
-    key = f"round_step:{job_id}"
+    key, reminder = f"round_step:{job_id}", f"{REMINDER}{job_id}"
     ours = {label(row) for row in all_rounds} | set(gone or []) | {get_meta(conn, key) or ""}
     ours.discard("")
     current = job["next_action"] or ""
@@ -276,17 +304,20 @@ def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     upcoming = [row for row in all_rounds if row["at"][:10] >= today]
     if upcoming:
         first = upcoming[0]
+        if current not in ours:
+            set_meta(conn, reminder, (job["next_action_date"] or "") if current else "")
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (label(first), first["at"][:10], job_id))
         set_meta(conn, key, label(first))
     elif current in ours:
-        conn.execute("UPDATE jobs SET next_action = '', next_action_date = NULL WHERE id = ?", (job_id,))
+        due = get_meta(conn, reminder) if gone and job["status"] == "applied" else ""
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", ("Follow up" if due else "", due or None, job_id))
 
 
 def earlier_rounds_text(conn, job) -> str:
     """Notes from rounds at the same employer, earliest first, for an interview prep brief. Empty when there are none."""
-    rows = conn.execute(
-        """SELECT r.*, j.title FROM rounds r JOIN jobs j ON j.id = r.job_id
-           WHERE lower(trim(j.company)) = lower(trim(?)) AND r.notes != '' ORDER BY r.at, r.id""", (job["company"],)).fetchall()
+    employer = employer_key(job["company"])
+    rows = [row for row in conn.execute("SELECT r.*, j.title, j.company FROM rounds r JOIN jobs j ON j.id = r.job_id "
+                                        "WHERE r.notes != '' ORDER BY r.at, r.id") if employer_key(row["company"]) == employer]
     if not rows:
         return ""
     lines = [f"- {row['at'][:10]}, {label(row)} ({row['title']}): {' '.join(row['notes'].split())}" for row in rows]
@@ -478,7 +509,7 @@ def round_steps(conn) -> set[int]:
 # ---- People ----
 
 def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
-    _sent(conn, job_id)
+    job = _sent(conn, job_id)
     name = _text(fields.get("name"), "The name", MAX_NAME)
     if not name:
         raise ValueError("Give the person's name.")
@@ -493,7 +524,8 @@ def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
 
         domain = email.rpartition("@")[2]
         # A shared sender, such as an applicant tracker's no-reply, would make every message from it look like a reply.
-        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS):
+        # Not where the employer is the one that makes it.
+        if inbox._within(domain, inbox.JOB_BOARDS) or inbox._within(domain, inbox.ATS_DOMAINS) and not inbox.own_part(job["company"], domain):
             raise ValueError(f"{email} is a job board's or an applicant tracker's address, which sends for many employers. "
                              "Give the person's own address, or leave it empty.")
     cursor = conn.execute("INSERT INTO people (job_id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)",

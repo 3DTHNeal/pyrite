@@ -14,7 +14,7 @@
 // down, one gone quiet, then a note to send in the first days. Each has its tag, its tone, how the heading's line counts
 // it, and what all of its group have in common, said once over them.
 const WAITING_KINDS = {
-  reply: { label: "Possible reply", tone: "warn", count: ["possible reply", "possible replies"],
+  reply: { label: "Possible reply", tone: "warn", count: ["with a possible reply", "with a possible reply"],
     cause: "Mail that may answer one of these. Read it, then log what it says, or Dismiss a wrong match. Only your buttons change a status." },
   due: { label: "Follow up", tone: "warn", count: ["follow-up due", "follow-ups due"],
     cause: "Their next step's date has come. For a follow-up, send a short note asking where things stand, then log it with I followed up, which moves the reminder on." },
@@ -251,10 +251,10 @@ function waitingReached(job, label, note, done, cls = "btn small") {
 function waitingReply(job) {
   const reply = job.possible_reply;
   const looks = REPLY_LOOKS[reply.kind];
-  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
+  const more = reply.count > 1 ? ` ${REPLY_MORE(reply)}` : "";
   return [h("p", { class: "waiting-says" }, h("strong", {}, looks ? `${capitalized(looks)}.` : "A possible reply."),
     ` An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
-  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail))];
+  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply)];
 }
 
 // The start of its text, under the buttons, so a long one never pushes them down.

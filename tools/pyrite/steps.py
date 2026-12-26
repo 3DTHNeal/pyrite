@@ -21,7 +21,7 @@ from typing import Any
 
 from assay.text import matchable
 
-from . import checks, confirm, doctor, factsdoc, forms, profile, store, tomledit, workspace
+from . import checks, confirm, doctor, factsdoc, forms, profile, store, tomledit
 
 # Parts of a contact line: "Madison, WI · (555) 010-0142 · alex@example.com".
 CONTACT_SEP = re.compile(r"(\s+[·|•]\s+)")
@@ -104,9 +104,13 @@ def _keep_end(old: str, text: str) -> str:
 def _config(text: str) -> dict[str, Any]:
     try:
         # A \b in double quotes reads as written, as store.parse_config reads it (#377).
-        return store.as_written(tomllib.loads(text)) if text.strip() else {}
+        cfg = store.as_written(tomllib.loads(text)) if text.strip() else {}
     except tomllib.TOMLDecodeError as err:
         raise ValueError(f"profile/search.toml can't be read ({err}), so nothing can be changed here until it's fixed.") from err
+    for wrong, fix, pattern in store.guard_problems(cfg):
+        if pattern:  # What a change would block or let through can't be told. A missing line can be added here.
+            raise ValueError(f"{wrong} {fix} Nothing can be changed here until it's fixed in the file.")
+    return cfg
 
 
 def _written(rel: str) -> bool:
@@ -271,7 +275,7 @@ def draft(step: str, edits, based_on, saved=None) -> dict[str, Any]:
         "count": max(count, 1) if changes else 0,
         "notes": result.notes,
         # A new workspace needs no code until it's set up, as confirm.require says.
-        "code": [] if workspace.setting_up() else
+        "code": [] if not confirm.asks() else
                 confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
         "preview": result.preview,
@@ -417,7 +421,7 @@ def import_review(resume: str, based_on, name: str = "") -> dict[str, Any]:
         "changes": changes,
         "count": len(changes),
         "notes": notes,
-        "code": [] if workspace.setting_up() else
+        "code": [] if not confirm.asks() else
                 confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
     }

@@ -156,16 +156,17 @@ function repliedNewMail(ctx, job) {
   if (!reply) return null;
   const mail = repliedMail(reply.detail);
   const looks = REPLY_LOOKS[reply.kind];
-  const more = reply.count > 1 ? ` One of ${reply.count} messages: Dismiss shows the next.` : "";
+  const more = reply.count > 1 ? ` ${REPLY_MORE(reply)}` : "";
   return h("div", { class: "callout replied-mail", "data-job": String(job.id) },
     h("strong", {}, `New mail since the reply${looks ? `, which ${looks}` : ""}`),
     h("p", { class: "reply-detail" }, mail.subject),
     mail.sender ? h("p", { class: "muted" }, `From ${mail.sender}`) : null,
     h("p", { class: "muted" }, `An automatic match${looks ? " on the sender and company" : ""}, which changes nothing by itself.${looks ? "" : " Check the address it's from."}${more}`),
+    replyAlso(reply),
     h("div", { class: "row" },
-      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary"), repliedEncouraged(job, "btn small")]
-        : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", note: "" }, {
-          cls: "btn small primary", done: `Logged the reply from ${job.company}.` }), repliedRejected(job, "Log the rejection", "btn small")] : null,
+      reply.kind === "rejection" ? [repliedRejected(job, "Log the rejection", "btn small primary", reply), repliedEncouraged(job, "btn small", reply)]
+        : !reply.kind && reply.interviewed ? [stageAct(job, "Log the reply", { action: "heard_back", kind: "reply", reply: reply.detail, note: "" }, {
+          cls: "btn small primary", done: `Logged the reply from ${stageNamed(job)}.` }), repliedRejected(job, "Log the rejection", "btn small", reply)] : null,
       replyDismiss(job)),
     reply.excerpt ? repliedFold(ctx.memo, `mail-${job.id}`, "replied-mail-text", "Read its text",
       h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)) : null);
@@ -328,11 +329,14 @@ function repliedPrep(ctx, job, detail) {
 
 // ---- What happened, and reaching out ----
 
-const repliedEncouraged = (job, cls) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, note: "" }, {
+// Beside an email, each names it, since it's dated by it.
+const repliedOver = (reply) => (reply ? { reply: reply.detail } : {});
+
+const repliedEncouraged = (job, cls, reply = null) => stageAct(job, ENCOURAGED_LABEL, { action: "heard_back", kind: "rejected", encouraged: true, ...repliedOver(reply), note: "" }, {
   cls, title: ENCOURAGED_MEANS, askNote: encouragedAsk(job),
   done: `Logged the rejection. ${stageNamed(job)} is under Interested in you on Companies.` });
 
-const repliedRejected = (job, label, cls) => stageAct(job, label, { action: "heard_back", kind: "rejected", note: "" }, {
+const repliedRejected = (job, label, cls, reply = null) => stageAct(job, label, { action: "heard_back", kind: "rejected", ...repliedOver(reply), note: "" }, {
   cls, ask: `Log that ${job.company} turned you down?\n\nIt moves to Closed, and still counts as hearing back.`,
   done: `${stageNamed(job)} moved to Closed as rejected.` });
 

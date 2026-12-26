@@ -231,7 +231,7 @@ class ANewerChecker(Ready):
             resume.write("\n")
         self.look()
         self.assertEqual(self.changed(), [[checks.CHECKER_KEY], []])
-        self.assertTrue(checks.not_covered(self.folder(self.jobs[0]), CFG, store.get_job(self.conn, self.jobs[0])["check_result"]))
+        self.assertTrue(checks.not_covered(self.folder(self.jobs[0]), CFG, store.get_job(self.conn, self.jobs[0])["check_result"], None))
 
     def test_after_an_edit_to_facts_every_draft_stays_marked(self):
         self.edit(FACT, "- Hired 5 engineers; 2 promoted")

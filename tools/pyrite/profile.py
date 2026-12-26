@@ -13,7 +13,7 @@ import re
 import sqlite3
 import tomllib
 from collections.abc import Collection
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -221,6 +221,26 @@ def read(key: str) -> str:
     return store.edited_text(_path(key))
 
 
+def held(key: str) -> tuple[str, bytes | None]:
+    """A profile file's text as read() gives it, and None. For one that isn't text all through, as far as it reads, each
+    part that doesn't as \ufffd, and its bytes as they are, so an earlier copy can be put back over it and it's still kept.
+    One that can't be opened raises store.UnreadableFile."""
+    try:
+        return read(key), None
+    except store.UnreadableFile:
+        raw = store.source_bytes(_path(key)) or b""
+        return raw.decode("utf-8", errors="replace").replace("\0", "\ufffd"), raw
+
+
+def held_versions() -> dict[str, str]:
+    """versions(), with those of the files held() can give only in part, and without any that can't be opened."""
+    found = {}
+    for key in FILES:
+        with suppress(store.UnreadableFile):
+            found[key] = version(held(key)[0])
+    return found
+
+
 def version(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -234,13 +254,10 @@ def known_titles(cfg: dict[str, Any], texts: dict[str, str] | None = None) -> tu
     "Postdoctoral Researcher, Robot Perception Lab" is one title where that resume heads a role with it. With `texts`,
     the profile's files as they will be once saved, where that resume is the master resume, its titles are those of
     texts["resume"], so a change read back before saving is read as it will be after (#567)."""
-    source = cfg.get("guard", {}).get("heading_source", "")
+    source = str(cfg.get("guard", {}).get("heading_source", "") or "")
     if texts is not None and source == FILES["resume"] and "resume" in texts:
         return titles_in(texts["resume"])
-    path = store.ROOT / source if source else None
-    if not path or not path.is_file():
-        return ()
-    return titles_in(path.read_text(encoding="utf-8"))
+    return titles_in(store.source_text(store.ROOT / source)) if source else ()
 
 
 def titles_in(text: str) -> tuple[str, ...]:
@@ -262,13 +279,36 @@ def _config(text: str) -> tuple[dict[str, Any] | None, str]:
     except store.ConfigError as err:
         return None, str(err)
     problems = store.config_problems(cfg)
-    return cfg, f"{FILES['config']}: {problems[0]}" if problems else ""
+    return store.settled(cfg), f"{FILES['config']}: {problems[0]}" if problems else ""
+
+
+def _unread_view(unread: list[dict[str, Any]], cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """What the Profile tab shows while one of its files can't be read: which, with what to do, and the sections that
+    read none of them, so a backup can still be put back (#767). Nothing here stands for what the others hold: they're
+    left out, not empty."""
+    works = {"tools": _tools_summary, "workspace": _workspace_summary}
+    steps = [{**step, "status": "set", "summary": works[step["id"]]()[1], "changed": None} for step in STEPS if step["id"] in works]
+    return {
+        "unread": True, "editable": not store.IS_EXAMPLE, "versions": held_versions(), "steps": steps,
+        "exists": {key: _path(key).exists() for key in FILES},
+        "needs": [{key: todo[key] for key in ("severity", "title", "detail")} | {"step": None} for todo in unread],
+        "setting_up": workspace.setting_up(), "guide": None, "by_itself": [], "work_search_on": worksearch.on(cfg or {}),
+    }
 
 
 def view() -> dict[str, Any]:
     """What the Profile tab shows: each file's version, and the parts of them it edits."""
-    texts = {key: read(key) for key in FILES}
+    try:
+        texts = {key: read(key) for key in FILES}
+    except store.UnreadableFile:
+        try:
+            parsed = _config(read("config"))[0]
+        except store.UnreadableFile:
+            parsed = None
+        return _unread_view(doctor.unread_todos(store.ROOT, parsed), parsed)
     parsed, unusable = _config(texts["config"])
+    if unreadable := doctor.unread_todos(store.ROOT, parsed or {}):  # An approved source that isn't one of FILES.
+        return _unread_view(unreadable, parsed)
     cfg = parsed or {}
     doc = factsdoc.Doc(texts["facts"])
     employers, labeled, unread = doc.timeline(known_titles(cfg))
@@ -632,11 +672,13 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
     if setting_up and all(step["status"] == "set" for step in steps if step["required"]):
         workspace.finish_setup()  # For good: from here on, loosening a check needs a code.
         setting_up = False
-    if setting_up:
+    # Setup goes on after an application is sent, but its changes need a code from then on (#788).
+    no_code = setting_up and not confirm.asks()
+    if no_code:
         waiting.append({"severity": "info", "title": "Your workspace is new, so changes need no code from this computer yet.",
                         "detail": "Once every required section is set, a change that lets drafts say more, such as "
                                   "approving a term, asks for a code sent to this computer's notifications.", "step": None})
-    return {"steps": steps, "needs": waiting, "setting_up": setting_up,
+    return {"steps": steps, "needs": waiting, "setting_up": no_code,
             "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up,
                            resume_written=not doctor.unwritten(texts.get("resume", ""))),
             "by_itself": by_itself(cfg, summaries), "work_search_on": worksearch.on(cfg or {})}
@@ -687,7 +729,7 @@ def progress() -> dict[str, Any] | None:
         at = workspace.setup_finished_at()
         return {"active": False, "finished": True, "finished_at": at} if at else None
     found = view()["guide"]
-    return found if found["active"] or found["finished"] else None
+    return found if found and (found["active"] or found["finished"]) else None
 
 
 def _clean(key: str, text) -> str:
@@ -725,12 +767,12 @@ def _stamp(keys: list[str]) -> str:
         now += timedelta(microseconds=1)
 
 
-def _keep(stamp: str, key: str, text: str, reason: str, step: str | None) -> None:
+def _keep(stamp: str, key: str, text: str | bytes, reason: str, step: str | None) -> None:
     """Keep the text a file had before a save, and note why it changed and which section changed it."""
     folder = _history_dir() / key
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{stamp}{Path(FILES[key]).suffix}"
-    util.write_atomic(folder / name, text)
+    util.write_bytes_atomic(folder / name, text if isinstance(text, bytes) else text.encode("utf-8"))
     with open(_history_dir() / "log.jsonl", "a", encoding="utf-8") as handle:
         entry = {"stamp": stamp, "key": key, "file": name, "reason": reason, **({"step": step} if step else {})}
         handle.write(json.dumps(entry) + "\n")
@@ -758,11 +800,14 @@ def refuse_stale(current: dict[str, str], based_on: dict[str, Any]) -> None:
                            "Reload to see the latest, then make your change again.")
 
 
-def write(changes: dict[str, Any], based_on: dict[str, Any], reason: str, step: str | None = None) -> dict[str, Any]:
+def write(changes: dict[str, Any], based_on: dict[str, Any], reason: str, step: str | None = None,
+          mends: bool = False) -> dict[str, Any]:
     """Write several profile files at once, each only if it hasn't changed since `based_on` says it was read.
 
     Every file's earlier text is kept in data/history first. If one write fails, the ones already made are put back,
-    so a save never leaves half its files changed. Returns the new versions of every file."""
+    so a save never leaves half its files changed. With `mends`, for an earlier copy put back, a file that can't be read
+    may be written over, and is kept as it was; anything else is refused while one can't. Returns the new versions of every
+    file."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed. "
                          "Point PYRITE_HOME at your own workspace to edit yours.")
@@ -773,16 +818,19 @@ def write(changes: dict[str, Any], based_on: dict[str, Any], reason: str, step: 
     reason = str(reason or "").strip()[:200] or "Changed on the Profile tab"
     step = step if step in STEP_IDS else None
     texts = {key: _clean(key, text) for key, text in changes.items()}
-    confirm.refuse_unreadable(texts)
+    if not mends:
+        confirm.refuse_unreadable(texts)
     with settings._lock:
-        current = {key: read(key) for key in texts}
+        before = {key: held(key) if mends else (read(key), None) for key in texts}
+        current = {key: text for key, (text, _raw) in before.items()}
         refuse_stale(current, based_on)
         changed = [key for key, text in texts.items() if text != current[key]]
         existed = {key: _path(key).exists() for key in changed}
         stamp = _stamp(changed)
         for key in changed:
             if existed[key]:
-                _keep(stamp, key, current[key], reason, step)
+                raw = before[key][1]
+                _keep(stamp, key, current[key] if raw is None else raw, reason, step)
         done: list[str] = []
         try:
             for key in changed:
@@ -791,12 +839,15 @@ def write(changes: dict[str, Any], based_on: dict[str, Any], reason: str, step: 
                 done.append(key)
         except Exception:
             for key in done:
-                if existed[key]:
+                raw = before[key][1]
+                if raw is not None:
+                    util.write_bytes_atomic(_path(key), raw)
+                elif existed[key]:
                     settings._write(_path(key), current[key])
                 else:
                     _path(key).unlink(missing_ok=True)
             raise
-    return versions()
+    return held_versions()
 
 
 def history(limit: int = 100) -> list[dict[str, Any]]:
@@ -820,9 +871,9 @@ def history(limit: int = 100) -> list[dict[str, Any]]:
 
 def compare(key: str, stamp: str) -> dict[str, Any]:
     """What putting back the copy kept at `stamp` would change in the file as it is now, as diff lines."""
-    old, now = kept(key, stamp), read(key)
+    old, (now, raw) = kept(key, stamp), held(key)
     lines = list(difflib.unified_diff(now.splitlines(), old.splitlines(), "now", "put back", n=2, lineterm=""))[2:]
-    return {"key": key, "path": FILES[key], "stamp": stamp, "same": old == now,
+    return {"key": key, "path": FILES[key], "stamp": stamp, "same": raw is None and old == now, "unread": raw is not None,
             "diff": lines[:DIFF_LINES], "cut": max(0, len(lines) - DIFF_LINES)}
 
 
@@ -856,5 +907,7 @@ def kept(key: str, stamp: str) -> str:
     path = _history_dir() / key / f"{stamp}{Path(FILES[key]).suffix}"
     if not path.is_file():
         raise ValueError("That copy is no longer kept.")
-    with open(path, encoding="utf-8", newline="") as handle:
-        return handle.read()
+    try:
+        return store.refuse_nuls(path, path.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as err:  # The file as it was when an earlier copy was put back over it.
+        raise store.unreadable(path, err) from None

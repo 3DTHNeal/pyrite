@@ -18,7 +18,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, secondcopy, store, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, drafthold, launch, mail, notices, secondcopy, store, util, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config, source_text
 
@@ -93,7 +93,7 @@ def _died(row) -> bool:
     started: gone, or another process at its id, means dead, even moments after its last word, and still there means
     still going, even after a laptop slept through an hour of it. A worker that couldn't record when it started, as
     under an older Pyrite, is dead once gone, or once it's been silent too long, since its id may be another's by then."""
-    if _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60) and not row["pid_started"]:
+    if not row["pid_started"] and util.time_is_up(row["updated_at"], STALE_MINUTES.get(row["kind"], 60)):
         return True
     if not row["pid"]:
         return False  # Not started yet.
@@ -183,8 +183,12 @@ def _scheduled_sweep_running(conn) -> bool:
     """A sweep with no row in `tasks` of its own, as `pyrite discover` starts. A row in `runs` started while the latest
     pan in `tasks` went is that pan's, so once that pan has ended, stopped or died, its row counts for nothing, even if
     it was left open."""
-    row = conn.execute("SELECT started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-    if not row or row["finished_at"] or _minutes_since(row["started_at"]) >= STALE_MINUTES[SWEEP]:
+    row = conn.execute("SELECT id, started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    if not row or row["finished_at"]:
+        return False
+    note = json.loads(store.get_meta(conn, discover.RUN_PROCESS) or "{}")
+    there = drafthold.there(note) if note.get("run") == row["id"] else None
+    if there is False or (there is None and util.time_is_up(row["started_at"], STALE_MINUTES[SWEEP])):
         return False
     pan = latest(conn).get(SWEEP)
     return not (pan and pan["state"] != "running"
@@ -239,6 +243,8 @@ def not_ready(kind: str) -> str | None:
     if kind in FROM_FACTS and "profile/facts.md" in doctor.still_blank(ROOT):
         return ("profile/facts.md is still blank, so Claude has nothing true to write from. Fill it in first: "
                 "`pyrite doctor` lists what else is left.")
+    if kind in FROM_FACTS and (unread := store.unread_sources(_config())):
+        return next(iter(unread.values()))  # Nothing is judged or written against half a fact bank (#767).
     if kind in FROM_FACTS:
         unwritten = doctor.not_written_yet(ROOT, _config())
         if unwritten:
@@ -635,7 +641,7 @@ def rescore(conn, cfg: dict[str, Any]) -> dict[str, Any]:
     with the copy as `backup`."""
     with _here(conn, RESCORE) as said:
         try:
-            copy = discover.copy_first(conn, "")
+            copy = discover.copy_first(conn)
         except (OSError, ValueError, sqlite3.Error) as err:
             why = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
             raise Refused(f"The database couldn't be copied first, so nothing was scored again: {why.rstrip('.')}.") from err
@@ -666,12 +672,16 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += " " + words.drafts_closed(stats["drafts_closed"])
     if stats.get("links_doubted"):
         said += " " + words.links_doubted(stats["links_doubted"])
+    if stats.get("missed"):
+        said += " " + words.boards_missed(stats["missed"])
     if stats.get("near_unread"):
         said += " " + words.near_unread(stats["near_unread"])
     if stats.get("unmeasured"):
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
-    if stats.get("rescored"):
-        said += " " + discover.rescore_summary(stats["rescored"])
+    if rescored := stats.get("rescored") and discover.rescore_summary(stats["rescored"]):
+        said += " " + rescored
+    if stats.get("rescore_put_off"):
+        said += f" {stats['rescore_put_off']}"
     gmail = cfg.get("inbox", {}).get("source", "imap") == mail.SOURCE
     progress(conn, task_id, "Checking mail for replies" + (", through Claude Code and your Gmail connector" if gmail else ""))
     try:

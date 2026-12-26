@@ -6,7 +6,9 @@ import re
 import stat
 import tempfile
 import time
-from datetime import datetime
+import unicodedata
+from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +26,63 @@ def version(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+# A start noted more than this many minutes ahead was noted while the clock was wrong. Less is two clocks a little apart.
+AHEAD_MINUTES = 5
+
+
+def time_is_up(started: str, minutes: float) -> bool:
+    """Whether a run that started then is over, for one that no process says is still there: longer ago than `minutes`, or so
+    far ahead that it would otherwise count as going until that day came (#906)."""
+    return not -AHEAD_MINUTES <= (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60 <= minutes
+
+
 def plural(count: int, one: str, many: str = "") -> str:
     """'1 source', '2 sources', or with `many`, '2 companies'."""
     return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+LEGAL_SUFFIXES = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "co", "company"}
+# The ones that are words too, as in "Co-Star Group" and "The Company Store".
+_WORDS_TOO = {"co", "company"}
+# The countries an employer names its own branch by, "Contoso Co. Canada", before which those are still a suffix.
+_BRANCHES = {"usa", "us", "uk", "canada", "mexico", "brazil", "ireland", "germany", "france", "italy", "spain", "netherlands", "poland", "india",
+             "china", "japan", "singapore", "australia"}
+_SPACED_DASH = re.compile("\\s[-\u2010-\u2015\u2212]+\\s")
+# A run of these that leads a word or joins two, and so isn't part of a name, as it is in "C++".
+_LOOSE_SIGNS = re.compile(r"(?<!\S)[+#]+|(?<![+#])[+#]++(?=\S)")
+
+
+@lru_cache(maxsize=20000)
+def company_key(name: str | None) -> str:
+    """An employer's name without its legal suffix, case, accents or punctuation, so "Acme, Inc." and "ACME" are one
+    employer, and so are "Nestlé" and "Nestle". Letters of every script count, or "北京科技 Group" and "上海集团 Group"
+    would both be "group", and so do the signs of "C++" and "C#". "Co" and "Company" are a suffix only at the end of the
+    name, or of what a comma, a bracket or a spaced dash sets apart, or before a country that ends it, as in "Acme Co.
+    Canada", and the others anywhere but first, as in "Acme Inc. USA". Empty only for a name with no letters or digits.
+
+    What you say about a company is stored under this (companies.py), so changing it needs a migration."""
+    # The accents of European scripts come off. Other scripts' marks, such as the one that makes カ into ガ, are letters'
+    # own, so they're put back together and kept.
+    bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", (name or "").casefold()))
+    letters = "".join(c if c.isalnum() or c in "+#" or unicodedata.category(c).startswith("M") else "\n" if c in ",;:|/()[]" else " "
+                      for c in _SPACED_DASH.sub(", ", unicodedata.normalize("NFKC", bare)))
+    parts = [part.split() for part in _LOOSE_SIGNS.sub(" ", letters).split("\n")]
+    words = [word for part in parts for word in part]
+    if LEGAL_SUFFIXES.issuperset(words):
+        return " ".join(words)
+    kept: list[str] = []
+    for part in parts:
+        end = len(part)
+        while end and part[end - 1] in LEGAL_SUFFIXES:
+            end -= 1
+        if end > 2 and part[end - 1] in _BRANCHES and part[end - 2] in _WORDS_TOO:
+            end -= 2
+        for at, word in enumerate(part):
+            if not kept or word not in LEGAL_SUFFIXES:
+                kept.append(word)
+            elif at < end and word in _WORDS_TOO:
+                kept.append("company")
+    return " ".join(kept)
 
 
 # What starts a formula in a spreadsheet, the full-width forms some versions of Excel read the same way included.

@@ -622,6 +622,18 @@ class Discovery(Base):
                 self.assertIsNone(tasks.going(self.conn))
                 self.assertIsNone(discover.last_full_sweep(self.conn))
 
+    def test_a_pan_notes_the_process_that_has_it(self):
+        stub_feed(None, [self.posting()])
+        seen = []
+
+        def look(*_args, **_kw):
+            self.conn.execute("UPDATE runs SET started_at = '2020-01-01T00:00:00+00:00' WHERE finished_at IS NULL")
+            seen.append(tasks.going(self.conn))
+            raise RuntimeError("Out of disk")
+        with mock.patch.object(discover, "_save_result", side_effect=look), self.assertRaises(RuntimeError):
+            self.sweep()
+        self.assertEqual(set(seen), {"board check"})
+
     def test_new_posting_stored_once_and_filtered_ones_counted(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Sales Lead"), self.posting("3", title="Principal Firmware Engineer", location="Berlin, Germany")])
         stats = self.sweep()
@@ -1130,7 +1142,7 @@ class DiscoveryMatching(Discovery):
         ids = {r["source_id"]: r["id"] for r in self.conn.execute("SELECT id, source_id FROM jobs")}
         store.set_status(self.conn, ids["2"], "applied")
         self.conn.execute("UPDATE jobs SET location = 'Berlin, Germany' WHERE id IN (?, ?)", (ids["1"], ids["2"]))
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0, "back": 0,
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 0, "dropped": 1, "held": 0, "back": 0, "moved": 0,
                                                                  "removed": ["Acme: Principal Firmware Engineer (location)"]})
         self.assertEqual(store.get_job(self.conn, ids["2"])["status"], "applied")
 
@@ -1141,7 +1153,7 @@ class DiscoveryMatching(Discovery):
         untitled = self.add(source_key="manual", source_id="m2", company="Initech", title="Test Technician", location="Madison, WI")
         sent = self.add(source_key="manual", source_id="m3", company="Initech", title="Firmware Lead", status="applied", score=0,
                         description="")
-        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "back": 0, "removed": []})
+        self.assertEqual(discover.rescore(self.conn, self.cfg), {"kept": 2, "dropped": 0, "held": 0, "back": 0, "moved": 2, "removed": []})
         row = store.get_job(self.conn, added)
         self.assertGreater(row["score"], 25)
         self.assertEqual((row["track"], row["location_kind"]), ("Embedded, controls and simulation", "elsewhere"))
@@ -1960,8 +1972,8 @@ class WorkdaySweep(Base):
         return answer
 
     def post(self, path, location="Madison, WI"):
-        return sources.Posting("workday:contoso", path, "Contoso", "Principal Firmware Engineer", location, "", "https://x.test" + path,
-                               "firmware embedded c++ python robot hardware")
+        return sources.Posting("workday:contoso", path, "Contoso", "Principal Firmware Engineer", location, "",
+                               f"https://contoso.wd1.myworkdayjobs.com/Ext{path}", "firmware embedded c++ python robot hardware")
 
     def sweep_with(self, *postings):
         self.listed = {p.source_id: p for p in postings}
@@ -1986,6 +1998,51 @@ class WorkdaySweep(Base):
         self.answers["/job/a"] = True
         self.assertEqual(self.sweep_with()["closed"], 1)
         self.assertEqual(self.job()["status"], "closed")
+
+    def test_changing_the_site_closes_nothing_found_under_the_old_one(self):
+        # One of them sent, which being marked down would count toward ghosted (#796).
+        paths = [f"/job/City-{n}/Role_R{n}" for n in range(20)]
+        self.listed = {path: sources.Posting("workday:contoso", path, "Contoso", f"Principal Firmware Engineer {path[-3:]}", "Madison, WI", "",
+                                             f"https://contoso.wd1.myworkdayjobs.com/{'en-US/' if n % 2 else ''}Ext{path}", f"firmware embedded c++ python robot hardware {path}")
+                       for n, path in enumerate(paths)}
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 20)
+        store.set_status(self.conn, 1, "applied")
+        self.conn.commit()
+        self.cfg["watch"]["workday"]["contoso"]["site"] = "Campus"
+        self.answers = dict.fromkeys(paths, True)  # The new site has none of them.
+        for _ in range(2):
+            self.assertEqual(self.sweep_with()["closed"], 0)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE posting_closed_at IS NULL AND status IN ('new', 'applied')").fetchone()[0], 20)
+        # Nor does another server, whose site by that name is another.
+        self.cfg["watch"]["workday"]["contoso"].update(site="Ext", wd="wd5")
+        self.assertEqual((self.sweep_with()["closed"], self.asked), (0, []))
+        # Put back, they're asked about again, and the site's name in other capitals is the same site.
+        self.cfg["watch"]["workday"]["contoso"].update(site="ext", wd="wd1")
+        self.assertEqual((self.sweep_with()["closed"], sorted(self.asked)), (20, sorted(paths)))
+
+    def test_one_both_sites_list_is_asked_about_on_the_new_one(self):
+        self.sweep_with(self.post("/job/a"))
+        self.cfg["watch"]["workday"]["contoso"]["site"] = "Campus"
+        self.sweep_with(self.post("/job/a"))
+        self.assertIn("/Campus/job/a", self.conn.execute("SELECT url FROM listings").fetchone()[0])
+        self.answers["/job/a"] = True
+        self.assertEqual((self.sweep_with()["closed"], self.asked), (1, ["/job/a"]))
+
+    def test_one_whose_link_isnt_known_isnt_closed_until_it_is(self):
+        self.sweep_with(self.post("/job/a"))
+        for link in (None, "https://careers.contoso.example/job/a"):
+            with self.subTest(link=link):
+                self.conn.execute("UPDATE listings SET url = ?", (link,))
+                self.conn.commit()
+                self.answers["/job/a"] = True
+                self.assertEqual(self.sweep_with()["closed"], 0)
+                self.answers["/job/a"] = False  # The site says it's up there, so its link is this site's from now on.
+                self.sweep_with()
+                self.assertEqual(self.conn.execute("SELECT url FROM listings").fetchone()[0], "https://contoso.wd1.myworkdayjobs.com/en-US/Ext/job/a")
+        self.answers["/job/a"] = True
+        self.assertEqual(self.sweep_with()["closed"], 1)
 
     def test_no_answer_or_a_dropped_connection_closes_nothing_and_the_sweep_finishes(self):
         self.sweep_with(self.post("/job/a"))

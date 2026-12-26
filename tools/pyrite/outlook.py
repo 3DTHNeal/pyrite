@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from . import claude_code, research
 from .claude_code import ClaudeFailed, find_claude
 from .store import IS_EXAMPLE, ROOT, now
+from .util import plural
 
 KIND = "outlook"
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -289,11 +290,13 @@ def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS,
     A source counts only if its whole address, give or take its scheme, a www., a fragment or a closing slash, is one
     the run opened or its searches listed: not a site's home page, a shortened address, or one a fetched page mentioned.
     Anything in the answer of the wrong shape is left out rather than trusted. Sections come in the order of
-    `headings`, and any other heading is dropped. `what` names the run in a failure, as `_json` says."""
+    `headings`, and any other heading is dropped. `what` names the run in a failure, as `_json` says.
+
+    Of the points dropped, `full` counts the ones whose sources did come up and which found no room, where there are any."""
     data = _json(answer, what)
     sources, unconfirmed = vetted_sources(data, seen)
     numbers: dict[int, int] = {}
-    sections, dropped = [], 0
+    sections, dropped, full = [], 0, 0
     by_heading = {s["heading"]: s for s in _list(data.get("sections")) if isinstance(s, dict) and isinstance(s.get("heading"), str)}
     for heading in headings:
         points: list[dict[str, Any]] = []
@@ -305,13 +308,22 @@ def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS,
             shown = number(cited, numbers) if text and len(points) < MAX_POINTS else []
             if not shown:
                 dropped += 1
+                full += bool(text and cited)
                 continue
             scope = raw.get("scope") if raw.get("scope") in SCOPES else ""
             points.append({"text": text, "scope": scope, "sources": shown})
         if points:
             sections.append({"heading": heading, "points": points})
     kept = [{"n": n, **sources[i]} for i, n in sorted(numbers.items(), key=lambda pair: pair[1])]
-    return sections, kept, {"points": dropped, "sources": unconfirmed}
+    return sections, kept, {"points": dropped, "sources": unconfirmed, **({"full": full} if full else {})}
+
+
+def dropped_said(dropped: dict[str, int]) -> str:
+    """What a run dropped, as vet() counts it, in words for the terminal."""
+    full = dropped.get("full", 0)
+    said = (f"Dropped {plural(dropped['points'] - full, 'point')} and {plural(dropped['sources'], 'source')} that this run's searches "
+            "never came across.")
+    return f"{said} Left out {plural(full, 'more point')}, as the report was full." if full else said
 
 
 def vetted_sources(data: dict[str, Any], seen: Iterable[str]) -> tuple[dict[int, dict[str, Any]], int]:
@@ -380,6 +392,7 @@ def run(conn, cfg: dict[str, Any], name: str, claude: str | None = None) -> dict
     industry = _industry(cfg, name)
     if _record(name).load().get("state") != "running":
         begin(name)
+    _record(name).mine()
     try:
         claude = claude or find_claude()
         if not claude:

@@ -218,6 +218,18 @@ class Settings(SettingsBase):
                     settings.save(self.body(**changes))
                 self.assertEqual(self.text(), SETTINGS_TOML)
 
+    def test_one_city_is_listed_once_however_its_state_is_written(self):
+        for pair in (("Chicago, IL", "Chicago, Illinois"), ("Chicago, Illinois", "chicago, il"), ("St. Louis, MO", "Saint Louis, Missouri"),
+                     ("Portland, OR", "Portland, Oregon"), ("Madison, WI", "Madison, WI, USA")):
+            with self.subTest(pair=pair):
+                with self.assertRaisesRegex(ValueError, f"'{re.escape(pair[0])}' and '{re.escape(pair[1])}' are the same city"):
+                    settings.save(self.body(cities=[{"name": name} for name in pair]))
+                self.assertEqual(self.text(), SETTINGS_TOML)
+        others = ["Portland, OR", "Portland, ME", "Chicago", "Chicago, IL", "Greater Chicago, IL", "Kansas City, MO", "Kansas City, KS",
+                  "London, ON", "London, UK"]
+        settings.save(self.body(cities=[{"name": name} for name in others]))
+        self.assertEqual([city["name"] for city in tomllib.loads(self.text())["promote"]["cities"]], others)
+
     def test_a_name_can_not_reach_another_section(self):
         name = "x\" ] [dashboard] allowed_hosts = ['evil.test'] #"
         settings.save(self.body(cities=[{"name": name}]))
@@ -314,7 +326,7 @@ class HowPyriteRuns(SettingsBase):
 
     def test_a_save_sets_the_keys_it_names_and_leaves_every_other_line_alone(self):
         self.save(claude__model="opus", claude__effort="high", run__tailor_per_day=3, dashboard__reach_out=False, inbox__source="gmail")
-        text, cfg = self.text(), store.load_config()
+        text, cfg = self.text(), store.read_config(store.CONFIG_PATH)  # As it's written, without the numbers that stand in for missing lines.
         for line in SETTINGS_TOML.splitlines():
             self.assertIn(line, text)
         self.assertEqual(cfg["claude"], {"model": "opus", "effort": "high"})

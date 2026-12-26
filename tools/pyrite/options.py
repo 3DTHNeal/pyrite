@@ -49,10 +49,16 @@ def _field(where: str, kind: str, label: str, hint: str = "", **more: Any) -> di
     """One setting: `where` is its table and key in search.toml, as "run.tailor_per_day".
 
     `kind` is "model", "choice", "number" or "switch". `default` is what Pyrite uses while the key isn't in the file,
-    and `unset` says that in words. A number with `required` can't be left empty, because Pyrite has no default for it.
+    and `unset` says that in words. A number with `required` can't be left empty on the page: the run's size and the
+    reminders are yours to choose, and store.RUN_DEFAULTS only stands in for a line that's missing from the file.
     """
     table, key = where.rsplit(".", 1)
     return {"id": where, "table": table, "key": key, "kind": kind, "label": label, "hint": hint, **more}
+
+
+def _of_run(key: str, label: str, hint: str = "", **more: Any) -> dict[str, Any]:
+    """One of [run]'s numbers that a missing line has a stand-in for."""
+    return _field(f"run.{key}", "number", label, hint, required=True, default=store.RUN_DEFAULTS[key], unset=str(store.RUN_DEFAULTS[key]), **more)
 
 
 def _model(where: str, label: str, hint: str, default: str) -> dict[str, Any]:
@@ -110,10 +116,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      "panels": (
          {"title": "Each morning", "hint": "",
           "fields": (
-              _field("run.triage_per_day", "number", "Postings judged", "The most Claude reads and judges in one run.",
-                     required=True, min=0, max=200),
-              _field("run.tailor_per_day", "number", "Resumes written", "The most it tailors in one run.",
-                     required=True, min=0, max=50),
+              _of_run("triage_per_day", "Postings judged", "The most Claude reads and judges in one run.", min=0, max=200),
+              _of_run("tailor_per_day", "Resumes written", "The most it tailors in one run.", min=0, max=50),
               _field("freshness.near_points", "number", "Points for a job in your area",
                      "Added to Priority. The run also judges the best of these early, up to half its postings. 0 turns both off.",
                      default=signals.NEAR_POINTS, unset=str(signals.NEAR_POINTS), min=0, max=100),
@@ -145,9 +149,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      "panels": (
          {"title": "Reminders", "hint": "",
           "fields": (
-              _field("run.follow_up_days", "number", "Follow up after", "Days after applying.", required=True, min=1, max=90),
-              _field("run.quiet_days", "number", "Probably ghosted after", "Days after applying with nothing heard.",
-                     required=True, min=1, max=365),
+              _of_run("follow_up_days", "Follow up after", "Days after applying.", min=1, max=90),
+              _of_run("quiet_days", "Probably ghosted after", "Days after applying with nothing heard.", min=1, max=365),
               _field("run.ghost_after_down_days", "number", "Ghosted once the posting is down",
                      "Days a sent job's posting has been taken down, with nothing heard, before it counts as ghosted. "
                      "0 turns it off.", default=discover.DEFAULT_GHOST_AFTER_DOWN_DAYS,
@@ -237,6 +240,42 @@ FIELDS[SECOND_FOLDER] = _field(SECOND_FOLDER, "folder", "Second folder")
 FIELDS["tidy.by_itself"] = _field("tidy.by_itself", "switch", "Tidy after each check", default=None)  # None until you say (tidy.settings).
 
 
+# How a switch that isn't true or false is read: as off, but for these two, which only `false` turns off, and these two,
+# which are on for anything but 0 or nothing.
+ONLY_FALSE = ("dashboard.notify_health", "dashboard.letter_keys")
+ANY_VALUE = ("run.cover_letters", "dashboard.reach_out")
+
+
+def read_as(field: dict[str, Any], value: Any) -> bool:
+    """Whether a switch is on for a value in the file, which may not be true or false."""
+    if isinstance(value, bool):
+        return value
+    return field["id"] in ONLY_FALSE or (field["id"] in ANY_VALUE and bool(value))
+
+
+# The numbers whose readers take anything under 0 for 0, which is off, or not set.
+NEVER_UNDER_0 = ("run.max_calls", "run.max_calls_week", "freshness.near_points", "relocation.current_pay")
+
+
+def warning(field: dict[str, Any], value: Any) -> str:
+    """What a setting's value needs to be, when it isn't that and Pyrite goes on all the same, or "". It finishes "… is 7,
+    which needs to be ", for store.config_warnings."""
+    kind = field["kind"]
+    if kind == "switch" and not isinstance(value, bool):
+        return f"true or false, written without quotes. Until then it counts as {'on' if read_as(field, value) else 'off'}."
+    if kind == "number":
+        low, high = field["min"], field["max"]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            meanwhile = "it counts as 0" if field["id"] in NEVER_UNDER_0 and store._is_number(value) and value < 0 else "Pyrite uses it as written"
+            return f"a whole number from {low} to {high}, written without quotes." + (
+                "" if store._unusable(field["table"], field["key"], value) else f" Until then {meanwhile}.")
+    if kind == "choice" and value not in (values := [choice for choice, _label in field["choices"]]):
+        return f"one of {', '.join(values)}. Until then Pyrite uses {field.get('default', CLAUDE_DEFAULT)}."
+    if kind == "model" and not (isinstance(value, str) and store.MODEL_NAME.fullmatch(value)):
+        return "a model's name, such as \"sonnet\" or \"claude-sonnet-5-5\". Until then each run that uses it fails."
+    return ""
+
+
 def _held(cfg: dict[str, Any], field: dict[str, Any]) -> Any:
     """What the file holds for a setting, or None if the key isn't there."""
     table = cfg.get(field["table"])
@@ -260,6 +299,8 @@ def view() -> dict[str, Any]:
     def shown(field: dict[str, Any]) -> dict[str, Any]:
         # A switch or a list to pick from always shows a value, so it shows the default while the key is unset.
         value = _held(cfg, field) if field["kind"] in ("model", "number") or "default" not in field else _in_use(cfg, field)
+        if field["kind"] == "switch" and value is not None:
+            value = read_as(field, value)  # "false" in quotes shows as Pyrite reads it, not as a ticked box.
         return {**{k: v for k, v in field.items() if k not in ("table", "key")}, "value": value}
 
     return {"version": _version(cfg), "editable": not store.IS_EXAMPLE,

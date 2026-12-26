@@ -14,7 +14,7 @@ from typing import Any
 
 from assay.factbank import claimable
 
-from . import confirmed, score, store, util
+from . import confirmed, nearby, score, store, util
 
 MAX_NAME = 80
 MAX_PATTERN = 300
@@ -33,7 +33,10 @@ class Conflict(ValueError):
 
 
 def _read() -> str:
-    return util.read_edited(store.CONFIG_PATH)
+    try:
+        return util.read_edited(store.CONFIG_PATH)
+    except UnicodeDecodeError as err:
+        raise store.unreadable(store.CONFIG_PATH, err) from None
 
 
 def _version(promote: dict[str, Any] | None) -> str:
@@ -42,15 +45,15 @@ def _version(promote: dict[str, Any] | None) -> str:
 
 def _claimable_facts() -> str:
     """facts.md without the sections that list what must not be claimed."""
-    path = store.CONFIG_PATH.with_name("facts.md")
-    if not path.exists():
-        return ""
-    return claimable(confirmed.without(path.read_text(encoding="utf-8")))
+    return claimable(confirmed.without(store.source_text(store.CONFIG_PATH.with_name("facts.md"))))
 
 
 def skills(promote: dict[str, Any]) -> dict[str, Any]:
-    """For each industry, which of the skills it wants appear in the fact bank."""
-    facts = _claimable_facts()
+    """For each industry, which of the skills it wants appear in the fact bank. None are said while it can't be read."""
+    try:
+        facts = _claimable_facts()
+    except store.UnreadableFile:
+        return {}
     result = {}
     for industry in promote.get("industry", []):
         have: list[str] = []
@@ -66,8 +69,9 @@ def skills(promote: dict[str, Any]) -> dict[str, Any]:
 
 
 def view() -> dict[str, Any]:
-    promote = tomllib.loads(_read()).get("promote") or {}
-    return {"version": _version(promote), "promote": promote, "skills": skills(promote),
+    cfg = tomllib.loads(_read())
+    promote = store.promote_read(cfg)[0]
+    return {"version": _version(cfg.get("promote")), "promote": promote, "skills": skills(promote),
             # So the page can tell a city with its state from one that could be any of that name.
             "states": score.US_STATES}
 
@@ -131,6 +135,21 @@ def _unique(names: list[str], what: str) -> None:
             raise ValueError(f"{what}: '{name}' is listed twice.")
 
 
+def _unique_cities(names: list[str]) -> None:
+    """The same for cities, which are one by town and state: "Chicago, IL" and "Chicago, Illinois" are, and "Portland, OR"
+    and "Portland, ME" aren't."""
+    _unique(names, "Cities")
+    first: dict[tuple[str, str], str] = {}
+    for name in names:
+        found = nearby.city(re.sub(r",\s*[a-z]{2}$", lambda state: state[0].upper(), name, flags=re.I))
+        # One with a word of its own first, as "Greater Chicago, IL", isn't the town alone.
+        if not found or not nearby.normalize(name).startswith(nearby.normalize(found[0])):
+            continue
+        other = first.setdefault((nearby.normalize(found[0]), found[1]), name)
+        if other != name:
+            raise ValueError(f"Cities: '{other}' and '{name}' are the same city. Keep one.")
+
+
 def _named_item(raw, what: str, with_points: bool = False) -> dict[str, Any]:
     """A city or a wanted skill: a name, with a pattern and points if they were given."""
     if not isinstance(raw, dict):
@@ -156,7 +175,7 @@ def validate(raw) -> dict[str, Any]:
     if promote["mentions_needed"] < 1:
         raise ValueError("Mentions needed must be at least 1.")
     promote["cities"] = [_named_item(c, "City", with_points=True) for c in _list(raw.get("cities"), "Cities")]
-    _unique([c["name"] for c in promote["cities"]], "Cities")
+    _unique_cities([c["name"] for c in promote["cities"]])
 
     promote["industry"] = []
     for entry in _list(raw.get("industry"), "Industries"):
@@ -338,6 +357,10 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"[promote] in search.toml has {_and(lost)}, which this tab can't show, so saving here would "
                              f"remove {them}. Nothing was saved. Change {them} in profile/search.toml itself, or take {them} "
                              "out and save again.")
+        left = [said for id, said in store.promote_read(current)[1] if id != "promote.points"]
+        if left:
+            raise ValueError(f"{left[0]} Saving here would take it out, so nothing was saved. Change it in profile/search.toml, then "
+                             "reload Settings.")
         promote = validate(body.get("promote"))
         updated = _replace_section(text, render(promote))
         parsed = tomllib.loads(updated)

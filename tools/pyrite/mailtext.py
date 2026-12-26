@@ -37,6 +37,11 @@ QUOTED_HISTORY = re.compile(
 # The line over a forwarded message, which Gmail's preview runs on into who wrote it and what they said. That may be your own
 # letter, so a preview is read up to there.
 FORWARD_MARK = re.compile(r"-{2,20}[ \t]*Forwarded message[ \t]*-{2,20}|Begin forwarded message:", re.I)
+# Where the history begins in a preview, which has it all on one line: a forward's mark, a reply's "On Nov 2, 2026, Sam wrote:",
+# or the headers Outlook puts over either.
+PREVIEW_HISTORY = re.compile(
+    rf"{FORWARD_MARK.pattern}|-{{2,20}}[ \t]*Original Message[ \t]*-{{2,20}}|\bOn (?=[^\n]{{0,60}}?\d)[^\n]{{6,200}}?\bwrote:"
+    r"|\bFrom:[^\n]{1,200}?\b(?:Sent|Date):[^\n]{1,200}?\b(?:To|Subject):", re.I)
 # A forwarded message's own headers, after the line that says it's one where there is such a line. Outlook writes the same
 # block over a reply's history, so without that line only the mail's subject tells the two apart.
 FORWARDED = re.compile(

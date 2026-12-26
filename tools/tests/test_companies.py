@@ -252,9 +252,24 @@ class WhatsThere(Companies):
 
     def test_a_name_is_one_company_however_its_written_and_never_two(self):
         same = [("Acme, Inc.", "ACME"), ("Nestlé", "Nestle"), ("Société Générale", "Societe Generale"), ("Straße AG", "Strasse AG"),
-                ("AT&T", "at&t corp"), ("Ａｃｍｅ", "Acme"), ("The Co", "the co.")]
+                ("AT&T", "at&t corp"), ("Ａｃｍｅ", "Acme"), ("The Co", "the co."),
+                # A suffix at the end, whatever follows it there, and one that no name has as a word of its own.
+                ("Contoso Co., Ltd.", "Contoso"), ("Contoso Company, LLC", "Contoso Co"), ("Contoso, Inc. (US)", "Contoso (US)"),
+                ("Contoso Co. (Remote)", "Contoso Company, Remote"), ("Contoso Inc. USA", "Contoso USA"), ("Contoso & Co.", "Contoso & Company"),
+                ("Contoso Corp. of America", "Contoso Corporation of America"), ("Contoso Co. of Ohio", "Contoso Company of Ohio"),
+                # A dash with a space each side is read as a comma is.
+                ("Procter & Gamble Co. - US", "Procter & Gamble - US"), ("Contoso Company – Parks", "Contoso, Parks"),
+                ("Contoso Inc. — Ternbase", "Contoso — Ternbase"), ("Contoso - Tern", "Contoso-Tern"),
+                # A country of the employer's own after it.
+                ("Ford Motor Co. Canada", "Ford Motor Canada"), ("Ford Motor Company Canada, Ltd.", "Ford Motor Canada"),
+                ("Contoso Co. USA (Remote)", "Contoso USA (Remote)"), ("Contoso & Company Germany", "Contoso Germany"),
+                # A plus or a hash that joins two words, or leads one, says nothing.
+                ("Quill + Tern", "Quill & Tern"), ("Quill+Tern", "Quill-Tern"), ("#1 Tern", "1 Tern"), ("C＋＋ Labs", "C++ Labs")]
         apart = [("株式会社青空", "Яндекс"), ("北京科技 Group", "上海集团 Group"), ("Éclair", "Clair Inc"), ("Zoë Labs", "Zo Labs"),
-                 ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme")]
+                 ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme"),
+                 ("Co-Star Group", "Star Group"), ("The Company Store", "The Store"), ("Inc Magazine", "Magazine Inc"), ("Tern Co-op", "Tern Op"),
+                 ("Star Company Group", "Star Group"), ("Company Canada", "Canada"), ("Tern Co Canada Parks", "Tern Canada Parks"),
+                 ("C++ Inc", "C# LLC"), ("C++ Inc", "C Inc"), ("C# LLC", "C LLC"), ("Tern+", "Tern")]
         for one, other in same:
             with self.subTest(same=(one, other)):
                 self.assertEqual(outcomes.company_key(one), outcomes.company_key(other))
@@ -262,6 +277,14 @@ class WhatsThere(Companies):
             with self.subTest(apart=(one, other)):
                 self.assertNotEqual(outcomes.company_key(one), outcomes.company_key(other))
         self.assertEqual(outcomes.company_key(" ., "), "")
+
+    def test_a_name_of_symbols_alone_is_a_company_too(self):
+        """It has no key to match on, so its jobs were under no company, not even All (#742)."""
+        dots, dashes = self.sent("...", "1"), self.add(company="- -", source_id="2")
+        found = self.view()
+        self.assertEqual({name: (c["jobs"], c["sent"]) for name, c in found.items()}, {"...": (1, 1), "- -": (1, 0)})
+        self.assertEqual([self.job(dots)["company_key"], self.job(dashes)["company_key"]], [found["..."]["key"], found["- -"]["key"]])
+        self.assertEqual((self.job(dots)["they_want"], self.job(dots)["over_limit"]), (False, False))
 
     def test_every_way_its_postings_write_a_name_is_kept_for_the_search(self):
         for n, name in enumerate(("Nimbus", "Nimbus", "Nimbus, Inc.")):
@@ -611,6 +634,35 @@ class OnThePage(Browser):
         rows = self.page(look)
         self.assertEqual(len(rows), 1)
         self.assertIn("Orbital", rows[0])
+
+    def test_closed_filters_by_an_encouraging_rejection(self):
+        """Its search found them, and its filter didn't have them (#742). One is still among the rejected."""
+        encouraging, _plain = (self.add(company=company, source_id=company, status="rejected", applied_at=store.now(), closed_out_at=store.now())
+                               for company in ("Pemberton Rail", "Alder Robotics"))
+        companies.act(self.conn, {"action": "sign", "company": "Pemberton Rail", "kind": "encouraged", "job": encouraging})
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#archive'")
+            found = {}
+            for label in ("Rejected", "Rejected, but encouraged", "Withdrew"):
+                page.select_option("#archive-outcome", label=label, timeout=2000)
+                found[label] = sorted(page.locator("#archive tbody tr[data-id] td:nth-child(2)").all_inner_texts())
+            return found
+        self.assertEqual(self.page(look), {"Rejected": ["Abc", "Abc", "Abc", "Alder Robotics", "Pemberton Rail"],
+                                           "Rejected, but encouraged": ["Pemberton Rail"], "Withdrew": []})
+
+    def test_a_company_of_symbols_opens_and_offers_nothing_it_cant_keep(self):
+        self.add(company="...", source_id="dots", status="applied", applied_at=store.now())
+        self.conn.commit()
+
+        def look(page, dialogs):
+            page.evaluate("location.hash = '#companies'")
+            page.click("#company-lens button[data-lens=all]")
+            page.click("#company-list .company-row:has-text('...')")
+            page.wait_for_selector("#company-page h3:text-is('...')")
+            return page.locator("#company-page .company-job").count(), page.locator("#company-page .company-interest").count()
+        self.assertEqual(self.page(look), (1, 0))
 
     def test_the_stage_pages_offer_it_too(self):
         sent = self.add(company="Orbital", source_id="o", status="applied", applied_at=local_noon(date.today() - timedelta(days=2)))

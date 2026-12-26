@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import unittest
 import unittest.mock as mock
-from datetime import date
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -177,6 +177,24 @@ class Accepting(Offered):
         self.assertEqual((row["next_action"], row["next_action_date"]), (offers.ANSWER_STEP, "2026-12-14"))
         self.assertIsNone(server.build_state(self.conn, CFG)["taken"])
 
+    def test_one_that_closed_as_an_offer_reopens_at_offer(self):
+        """Declined, or withdrawn by its employer, it went back to Waiting to hear (#908)."""
+        for number, status in enumerate(("withdrawn", "rejected", "ghosted")):
+            with self.subTest(status):
+                job = self.offer(source_id=f"closed-{number}")
+                self.act(job, action="offer_terms", terms=TERMS)
+                store.set_status(self.conn, job, status)
+                self.act(job, action="reopen")
+                row = store.get_job(self.conn, job)
+                self.assertEqual((row["status"], row["next_action"], row["next_action_date"]), ("offer", offers.ANSWER_STEP, "2026-12-14"))
+
+    def test_one_that_was_no_offer_when_it_closed_reopens_to_waiting(self):
+        job = self.offer()
+        self.act(job, action="back_a_stage")
+        self.act(job, action="status", status="withdrawn")
+        self.act(job, action="reopen")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
     def test_set_by_hand_it_still_counts_as_an_offer_heard_back(self):
         job = self.add()
         store.set_status(self.conn, job, "applied")
@@ -289,7 +307,8 @@ class Shown(unittest.TestCase):
         page = (server.STATIC / "index.html").read_text(encoding="utf-8")
         filters = set(re.findall(r'<option value="(\w+)">', re.search(r'<select id="archive-outcome".*?</select>', page, re.S).group(0)))
         self.assertEqual(labels, set(server.CLOSED_STATUSES))
-        self.assertEqual(filters, {*server.CLOSED_STATUSES, "left_out"})  # A reason for being passed on, which gets a filter of its own.
+        # Two aren't statuses: a reason for being passed on, and a rejection that came with encouragement.
+        self.assertEqual(filters, {*server.CLOSED_STATUSES, "left_out", "encouraged"})
         self.assertEqual(icons, set(store.STATUSES))
 
 
@@ -358,6 +377,26 @@ class OfferPage(Base):
         free, own, other = self.browse(look)
         self.assertEqual((free, own), (["Accept", "Withdraw or decline"],) * 2)
         self.assertEqual(other, ["Withdraw or decline"])
+
+    def test_the_answer_day_isnt_called_the_day_of_a_later_step(self):
+        """With a round after it as the next step, the page said that step was tomorrow (#908)."""
+        tomorrow, later = ((date.today() + timedelta(days=days)).isoformat() for days in (1, 5))
+        job = self.add(company="Quillmesh", status="offer", applied_at=store.now(), offer_at=store.now(),
+                       offer_terms=json.dumps({"answer_by": tomorrow}), next_action="Technical, 9:00 AM", next_action_date=later)
+
+        def look(browser, base):
+            page = browser.new_page()
+            said = []
+            for step, day in (("Technical, 9:00 AM", later), (offers.ANSWER_STEP, tomorrow), ("Technical, 9:00 AM", tomorrow)):
+                self.conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (step, day, job))
+                self.conn.commit()
+                page.goto("about:blank")
+                page.goto(f"{base}/#pipeline/offer")
+                page.wait_for_function("(day) => state && !keptAt && state.jobs[0].next_action_date === day && document.querySelector('#stage-page .stage-lede')", arg=day)
+                said.append(page.inner_text("#stage-page .stage-lede").split(". ")[0])
+            return said
+        self.assertEqual(self.browse(look), ["An offer from Quillmesh, with your answer due tomorrow"]
+                         + ["An offer from Quillmesh, with its next step tomorrow"] * 2)
 
     def test_two_offers_are_compared_and_taking_one_wraps_up_the_rest(self):
         demo.load(self.conn, CFG)

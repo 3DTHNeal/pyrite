@@ -1,9 +1,11 @@
 """A copy of each backup in a second folder you name, such as one on another drive (#253)."""
+import ast
 import contextlib
 import errno
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -18,8 +20,8 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, health, options, secondcopy, settings, store, tasks
-from test_upkeep import Workspace
+from pyrite import allowed, backup, cli, gaps, health, options, secondcopy, settings, store, tasks, unenforced
+from test_upkeep import EAST, WEST, Workspace, clock_at, zone
 
 
 class Second(Workspace):
@@ -85,6 +87,63 @@ class Copied(Second):
             mine = [copy["name"] for copy in backup.copies(self.root)]
         self.assertEqual(self.there(), sorted(mine))
         self.assertIn(daily["name"], self.there())
+
+    def test_the_copy_just_made_is_the_one_that_goes_whatever_the_dates_say(self):
+        """#799: after one dated next year, after a move west, and with the clock behind."""
+        now = datetime.now(UTC)
+        for before, after in (((WEST, now + timedelta(days=365)), (WEST, now)), ((EAST, now), (WEST, now + timedelta(minutes=5))),
+                              ((WEST, now), (WEST, datetime(2020, 1, 1, tzinfo=UTC)))):
+            for handed in (True, False):
+                with self.subTest(before=before, after=after, handed=handed):
+                    with zone(before[0]), clock_at(before[1]):
+                        backup.make(self.root)
+                        self.send()
+                    with zone(after[0]), clock_at(after[1]):
+                        made = backup.make(self.root)
+                        found = self.send(made=made) if handed else self.send()
+                    self.assertEqual(found["state"], "copied")
+                    self.assertIn(made["name"], self.there())
+                    self.assertEqual(self.about()["at"], made["at"])
+
+    def test_back_up_in_a_terminal_sends_the_copy_it_made(self):
+        # The clock was put back a second between the two, so by its date the first is the newer.
+        self.name_it()
+        now = datetime.now(UTC)
+        with clock_at(now):
+            backup.make(self.root)
+        with clock_at(now - timedelta(seconds=1)), redirect_stdout(io.StringIO()) as said:
+            cli.cmd_backup(None)
+        (made,) = re.findall(r"pyrite-\S+\.db", said.getvalue().split("Copied it")[0].split("data/backups/")[1])
+        self.assertIn(made, self.there())
+
+    def test_older_copies_there_go_by_their_time_and_never_the_one_just_sent(self):
+        backup.make(self.root)
+        self.send()
+        place = next(path for path in self.drive.iterdir() if path.is_dir())
+        with mock.patch.object(backup, "KEEP", 2):
+            # Named before, in local time: by its text it's the older of the two, and it was made an hour after.
+            with zone(WEST), clock_at(datetime(2026, 7, 4, 12, 30, tzinfo=UTC)):
+                newer = f"pyrite-{datetime(2026, 7, 4, 12, tzinfo=UTC).astimezone():%Y%m%d-%H%M%S}-000000.db"  # 05:00 there.
+                for path in place.glob("pyrite-*.db"):
+                    path.rename(place / newer)
+                older = "pyrite-20260704-110000-000000Z.db"
+                (place / older).write_bytes((place / newer).read_bytes())
+                made = backup.make(self.root)
+                self.send(made=made)
+                self.assertEqual(set(self.there()), {newer, made["name"]})
+            with clock_at(datetime(2020, 1, 1, tzinfo=UTC)):
+                made = backup.make(self.root)
+                self.send(made=made)
+                self.assertIn(made["name"], self.there())
+
+    def test_a_newest_copy_dated_ahead_doesnt_keep_health_quiet(self):
+        now = datetime.now(UTC)
+        with clock_at(now + timedelta(days=365)):
+            self.send(made=backup.make(self.root), now=now)
+        self.assertRegex(secondcopy.behind(self.root, self.cfg(), now), "ahead of this computer's clock")
+        backup.make(self.root)
+        self.send()
+        self.assertEqual(secondcopy.behind(self.root, self.cfg(), now + timedelta(days=1)), "")
 
     def test_what_pyrite_copies_before_a_change_stays_here(self):
         mine = backup.make(self.root)
@@ -280,6 +339,124 @@ class Files(Second):
         self.send()
         with zipfile.ZipFile(self.zips()[0]) as found:
             self.assertEqual(sorted(found.namelist()), ["applications/2026-12-acme/resume.md", "profile/facts.md", "profile/search.toml"])
+
+    def decide(self):
+        """One of each thing you decide on the dashboard that's kept in data/ and not in the database."""
+        allowed.allow(1, "It runs long.", "fine for this one")
+        gaps._save_answers([{"id": "robotics", "answer": "dismissed", "keys": [["robotics"]], "at": store.now()}])
+        unenforced._path().write_text(json.dumps({"whitelisted": [{"line": "No sales work", "reason": "rarely asked", "at": store.now()}]}), encoding="utf-8")
+        kept = self.root / "data" / "history" / "facts" / "20261201T070000000000Z.md"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("# Facts, before\n", encoding="utf-8")
+
+    def test_what_you_decided_is_in_it_and_comes_back_in_a_new_workspace(self):
+        """#793."""
+        self.decide()
+        for name in ("confirm-code.json", "second-backup.json", "browser/Cookies", "market/wages.csv", "imap.env", "history/.env"):
+            path = self.root / "data" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("stays here", encoding="utf-8")
+        backup.make(self.root)
+        self.assertEqual(self.send()["state"], "copied")
+        self.assertEqual({name for name in self.inside(self.zips()[0]) if name.startswith("data/")},
+                         {"data/allowed-findings.json", "data/gap-answers.json", "data/unenforced-reviewed.json",
+                          "data/history/facts/20261201T070000000000Z.md"})
+        new = self.drive.parent / "new-workspace"
+        with zipfile.ZipFile(self.zips()[0]) as found:
+            found.extractall(new)
+        with mock.patch.object(store, "ROOT", new):
+            self.assertEqual(allowed.sort_out({"warnings": ["It runs long."]}, 1)["warnings"], [])
+            self.assertEqual([(row["id"], row["answer"]) for row in gaps.answers()], [("robotics", "dismissed")])
+            self.assertEqual([row["line"] for row in unenforced.whitelisted()], ["No sales work"])
+
+    def test_a_decision_that_cant_be_read_is_named(self):
+        self.decide()
+        real = Path.read_bytes
+
+        def locked(path):
+            if path.name == "allowed-findings.json":
+                raise PermissionError(errno.EACCES, "in use")
+            return real(path)
+        backup.make(self.root)
+        with mock.patch.object(Path, "read_bytes", locked):
+            self.assertIn("missing data/allowed-findings.json, which couldn't be read", self.send()["said"])
+
+    def test_a_zip_with_decisions_and_one_without_take_each_others_place(self):
+        """An older Pyrite's zip has none, and neither has one from a workspace where none is made yet."""
+        backup.make(self.root)
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                if gone:
+                    for name in ("allowed-findings.json", "gap-answers.json", "unenforced-reviewed.json"):
+                        (self.root / "data" / name).unlink()
+                else:
+                    self.send()
+                    self.decide()
+                self.name_it()  # Forgets which zip was whole, so the same backup's is made again.
+                self.assertEqual(self.send()["state"], "copied")
+                (path,) = self.zips()
+                self.assertEqual("data/allowed-findings.json" in self.inside(path), not gone)
+
+    # What else Pyrite writes in data/, and why the zip hasn't got it. The browser profile and the code never go in.
+    STAYS = {
+        "pyrite.db": "it's beside the zip, copied whole", "backups": "copies of the database",
+        "daily-backup-failed.txt": "this computer's own", "second-backup.json": "this computer's own",
+        "browser": "your sign-ins to Workday sites", "confirm-code.json": "a code that lasts minutes",
+        "moving-draft.json": "a tidy that's under way", "resume-offer.json": "a question you haven't answered yet",
+        "setting-up.json": "a setup that's under way", "setup-done.json": "worked out again from the profile",
+        "market": "downloaded or looked up again", "places": "downloaded again", "prices": "downloaded again",
+        "culture": "looked up again", "local-taxes.json": "looked up again", "skill-ages.json": "looked up again",
+        "work-search-rules.json": "looked up again",
+    }
+
+    def test_everything_written_in_data_is_in_the_zip_or_listed_as_left_out(self):
+        found = {}
+        for source in sorted((store.CODE_ROOT / "tools" / "pyrite").glob("*.py")):
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            constants = {node.targets[0].id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                         and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Constant)}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and (named := re.fullmatch(r"data/([\w-][\w.-]*)(/\S*)?", node.value)):
+                    found[named[1]] = source.name
+                elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and re.search(r"(/ 'data'|^Path\('data'\))$", ast.unparse(node.left)):
+                    name = node.right.value if isinstance(node.right, ast.Constant) else constants.get(ast.unparse(node.right))
+                    self.assertIsInstance(name, str, f"{source.name}:{node.lineno} names a file in data/ in a way this can't read")
+                    found[name] = source.name
+        packed = {name.removeprefix("data/") for name in secondcopy.DECISIONS}
+        self.assertEqual(packed & set(self.STAYS), set())
+        self.assertEqual({name: source for name, source in found.items() if name not in packed | set(self.STAYS)}, {},
+                         "Add it to secondcopy.DECISIONS if it holds what someone decided, or to STAYS with why not.")
+        self.assertEqual((packed | set(self.STAYS)) - set(found), set(), "Nothing writes these any more")
+
+    def test_what_you_decided_is_said_wherever_the_zip_is(self):
+        self.assertIn(secondcopy.DECIDED, (Path(secondcopy.__file__).parent / "static" / "profile" / "workspace.js").read_text(encoding="utf-8"))
+        with mock.patch.object(secondcopy, "_bring", return_value={"error": ""}), mock.patch.object(secondcopy, "_begun", return_value={}), \
+                mock.patch.object(secondcopy, "_keep"):
+            said = secondcopy.send(self.root, {"backup": {"second_folder": "/x"}}, made={"name": "x"})
+        self.assertIn(secondcopy.DECIDED, said["said"])
+
+    def test_both_pages_name_what_is_in_it(self):
+        for page in ("upkeep.md", "privacy.md"):
+            text = (store.CODE_ROOT / "docs" / page).read_text(encoding="utf-8")
+            for name in secondcopy.DECISIONS:
+                with self.subTest(page=page, name=name):
+                    self.assertIn(f"`{name}", text)
+
+    def test_the_newest_zips_are_kept_by_their_time_not_their_names_text(self):
+        backup.make(self.root)
+        self.send()
+        (first,) = self.zips()
+        with zone(WEST):
+            older = [f"pyrite-20260704-{hour}0000-000000Z-files.zip" for hour in (10, 11)]
+            # Named before, in local time: 05:00 there.
+            newer = f"pyrite-{datetime(2026, 7, 4, 12, tzinfo=UTC).astimezone():%Y%m%d-%H%M%S}-000000-files.zip"
+            for name in (*older, newer):
+                (first.parent / name).write_bytes(first.read_bytes())
+            first.unlink()
+            with clock_at(datetime(2026, 7, 4, 12, 30, tzinfo=UTC)):
+                made = backup.make(self.root)
+                self.send(made=made)
+        self.assertEqual({path.name for path in self.zips()}, {older[1], newer, made["name"][:-3] + "-files.zip"})
 
     def test_the_newest_few_are_kept(self):
         for _ in range(secondcopy.KEEP_FILES + 2):
@@ -677,7 +854,7 @@ class Said(Second):
                         self.assertEqual(on(day)["state"], health.OK, day)
                     found = on(backup.FRESH_DAYS + 1)
                 self.assertEqual((found["state"], found["cause"]), (health.WARN, "second"))
-                self.assertRegex(found["detail"], rf"whole zip of profile/ and applications/{f'.*is from {start:%b} {start.day}' if had_one else ''}")
+                self.assertRegex(found["detail"], rf"whole zip of profile/ and applications/{f'.*is from {start.astimezone():%b} {start.astimezone().day}' if had_one else ''}")
                 self.assertIn("is full", found["detail"])
         self.assertEqual(on(backup.FRESH_DAYS + 2)["state"], health.OK)
 

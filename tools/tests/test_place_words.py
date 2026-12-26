@@ -94,6 +94,12 @@ class WhereTheJobIs(unittest.TestCase):
         ("I would move to New\nYork.", "New York, NY"),
         ("I live in Duluth.\n\nI built a rig in Madison and tested it there.", DULUTH),
         ("I live in Madison, Wisconsin, about an hour from Duluth, and the hybrid schedule suits me.", DULUTH),
+        # The place opens its clause (#910).
+        ("So Duluth is the site I'd work from.", DULUTH),
+        ("Yes. Duluth, MN is the office I would work from, three days a week.", DULUTH),
+        ("Duluth is where I'd like to live.", DULUTH),
+        # What a later line says of "its" or "that" lab is as likely another's.
+        ("I can relocate to Duluth. Northbridge Robotics builds warehouse robots, and I ran its test lab.", DULUTH),
     )
     # Every other clause that names one says something of you, so it's held to your sources as any name is: work, a team,
     # a licence, a degree, a language, service, or anything that isn't plain (cycle 2's review).
@@ -126,6 +132,12 @@ class WhereTheJobIs(unittest.TestCase):
         ("I live in Duluth and have worked there for nine years.", DULUTH),
         ("I live in Duluth. I ran the plant there.", DULUTH),
         ("I live in Duluth running a plant.", DULUTH),
+        ("Duluth is the site I ran.", DULUTH),
+        ("Duluth is the site I'd work from while I ran the plant.", DULUTH),
+        ("Duluth is the plant I'd work from as its lead.", DULUTH),
+        ("So Duluth is the site I'd work from. I managed its plant.", DULUTH),
+        ("Duluth is where I'd like to live. For six years I ran that plant.", DULUTH),
+        ("I know Duluth is the site I'd run.", DULUTH),
         # A line cut anywhere is the same sentence.
         ("I live in Duluth\nand ran the plant.", DULUTH),
         ("I live in Duluth.\nI ran the plant there.", DULUTH),
@@ -157,7 +169,8 @@ class WhereTheJobIs(unittest.TestCase):
     def test_a_long_row_takes_no_longer_a_word(self):
         """Read near, not back: twice the row is about twice the time."""
         row = "I live an hour from Duluth every every every week and "
-        assert_linear(self, lambda size: checks.set_aside_places((row * (size // len(row) + 1))[:size], DULUTH), 200 * len(row))
+        for piece in (row, "Duluth is the site I'd work from every week "):
+            assert_linear(self, lambda size, piece=piece: checks.set_aside_places((piece * (size // len(piece) + 1))[:size], DULUTH), 200 * len(piece))
 
     def test_an_answer_and_a_letter_may_say_where_the_job_is(self):
         for text, location in self.KNOWN:

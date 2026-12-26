@@ -855,7 +855,7 @@ class Server156(Base):
     def test_sources_carry_their_failure_in_words(self):
         state = mock.patch.object(discover, "watched_status", return_value=[
             {"source_key": "greenhouse:acme", "company": "Acme", "last_error": "HTTPError: HTTP Error 429: Too Many", "last_ok": None,
-             "last_count": 0, "left_out_json": ""}])
+             "listed_at": None, "last_count": 0, "left_out_json": ""}])
         with state, mock.patch.object(discover, "left_out", return_value={}):
             rows = server.build_state(self.conn, CFG)["sources"]
         self.assertIn("slow down", rows[0]["said"])

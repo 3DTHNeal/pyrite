@@ -1269,7 +1269,7 @@ class Open(unittest.TestCase):
         self.child = mock.Mock()
         self.child.poll.return_value = None
         for name, value in (("start", mock.Mock(return_value=self.child)), ("_stop", mock.Mock()), ("listener", mock.Mock(return_value=None)),
-                            ("command_line", mock.Mock(return_value="")), ("time", mock.Mock(monotonic=mock.Mock(return_value=0.0)))):
+                            ("command_line", mock.Mock(return_value="")), ("says", mock.Mock(return_value={})), ("time", mock.Mock(monotonic=mock.Mock(return_value=0.0)))):
             patcher = mock.patch.object(launch, name, value)
             setattr(self, name.strip("_"), patcher.start())
             self.addCleanup(patcher.stop)
@@ -1306,6 +1306,50 @@ class Open(unittest.TestCase):
         self.stop.assert_called_once_with(4321, 8790)
         self.start.assert_called_once_with(8790)
         self.assertIn("stopped answering", out)
+
+    def has_open(self, other=True, **said):
+        """The dashboard on the port says it has this workspace open, or another, and what's going there once asked."""
+        self.listener.side_effect = [4321, None, None]
+        self.command_line.return_value = "/srv/pyrite/.venv/bin/python tools/pyrite.py serve --port 8790"
+        mark = dashkey.mark(launch.ROOT.parent / "other" if other else launch.ROOT)
+        self.says.side_effect = lambda port, going=False: {"workspace": mark, **(said if going else {})}
+
+    def test_one_with_another_workspace_open_is_started_again_on_this_one(self):
+        # #823: it opened the workspace Pyrite had been pointed away from, and said nothing.
+        self.has_open(going=None)
+        out = self.run_open([True, True])
+        self.stop.assert_called_once_with(4321, 8790)
+        self.start.assert_called_once_with(8790)
+        self.assertEqual(self.opened, [dashkey.link("http://127.0.0.1:8790/")])
+        self.assertIn(str(launch.ROOT), out)
+
+    def test_one_with_this_workspace_open_is_only_opened(self):
+        self.has_open(other=False)
+        self.run_open([True])
+        self.stop.assert_not_called()
+        self.start.assert_not_called()
+        self.assertEqual(len(self.opened), 1)
+
+    def test_one_with_another_open_isnt_stopped_while_a_run_is_going_there(self):
+        for said, words in (({"going": "A sweep is going."}, "A sweep is going"), ({}, "couldn't tell")):
+            with self.subTest(said):
+                self.has_open(**said)
+                with self.assertRaises(SystemExit) as caught:
+                    self.run_open([True])
+                self.assertIn(words, str(caught.exception.code))
+                self.assertIn("another workspace open", str(caught.exception.code))
+        self.stop.assert_not_called()
+        self.start.assert_not_called()
+        self.assertEqual(self.opened, [])
+
+    def test_nor_is_one_that_isnt_pyrites_own_serve(self):
+        self.has_open(going=None)
+        for line in ("python tools/pyrite.py demo --port 8790", ""):
+            self.command_line.return_value, self.listener.side_effect = line, [4321]
+            with self.subTest(line), self.assertRaisesRegex(SystemExit, "Stop it where it was started"):
+                self.run_open([True])
+        self.stop.assert_not_called()
+        self.assertEqual(self.opened, [])
 
     def test_another_program_on_the_port_is_left_alone(self):
         self.listener.return_value = 4321

@@ -220,6 +220,21 @@ class FactChecker(unittest.TestCase):
         # Without the optional group, the label is what's there.
         self.assertEqual(checks.keyword_overlap("", "You will manage engineers.", cfg)["missing"], ["manage engineers"])
 
+    def test_a_skill_your_facts_say_you_cant_claim_isnt_listed_as_missing(self):
+        """#804: "Not on the resume: manage a team" read as advice to add what the fact bank rules out."""
+        cfg = {**CFG, "scoring": {"keywords": [[r"manag\w+ (a |the )?(team|engineers)", 2], ["robot", 4], ["firmware", 6], ["iso 26262", 3],
+                                               ["simulation", 2]]}}
+        posting = "Manage a team of five on robotics firmware, with ISO 26262 and simulation."
+        listed = "People management or hiring\nField failures reproduced in simulation"
+        with mock.patch.object(checks, "unsupported_text", return_value=listed):
+            overlap = checks.keyword_overlap("Built robots.", posting, cfg)
+            self.assertEqual(overlap, {"pct": 20, "covered": ["robotics"], "missing": ["firmware", "simulation"], "wanted": 5})
+            # What's left out still counts toward how many terms there are.
+            self.assertTrue(checks.reads_as_copied({"pct": 90, "covered": ["a"] * (checks.OVERLAP_MIN_TERMS - 1), "missing": [], "wanted": checks.OVERLAP_MIN_TERMS}))
+            self.assertEqual(checks.keyword_overlap("Can manage a team.", posting, cfg)["covered"], ["manage a team"])
+        with mock.patch.object(checks, "unsupported_text", return_value=""):
+            self.assertEqual(checks.keyword_overlap("Built robots.", posting, cfg)["missing"], ["manage a team", "firmware", "simulation"])
+
     def test_letter_date_can_be_any_day(self):
         errors, _ = checks.check_text(LETTER.replace("November 2, 2026", "December 17, 2026"), "letter", CFG, SOURCES, *LETTER_ROLE)
         self.assertEqual(errors, [])
@@ -610,6 +625,28 @@ class BriefChecker(unittest.TestCase):
     def test_plain_brief_passes(self):
         self.assertEqual(self.check(""), ([], []))
 
+    def numbers(self, extra):
+        """What the brief's figures are blocked for, against sources that hold no figure at all."""
+        errors = checks.check_brief(extra, CFG, re.sub(r"\d", "", SOURCES), "Acme", "Staff Firmware Engineer", "")[0]
+        return [error for error in errors if "aren't in the fact bank" in error]
+
+    def test_a_numbered_list_is_no_figure(self):
+        for text in ("Questions to ask:\n1. Who owns the bootloader?\n2. How is firmware tested?\n3. What broke last?",
+                     "1) Who owns it?\n   - And why?\n\n2) What broke last?\n",
+                     "  1. **Who** owns it?\n  1. What broke last?",
+                     "\n".join(f"{n}. Ask about the bench." for n in range(1, 13))):
+            with self.subTest(text):
+                self.assertEqual(self.numbers(text), [])
+
+    def test_a_figure_beside_a_list_or_where_a_line_was_cut_still_blocks(self):
+        for text, figure in (("1. You led 7 launches.\n2. Ask why.", "7"), ("You grew the team to\n12. Then you led it.", "12"),
+                             ("1. Ask why.\n2. You grew the team to\n40. Then you led it.", "40"), ("1.5 years on the bench.", "1.5"),
+                             ("2 launches led.", "2"), ("1. Ask why.\n2 launches led.", "2"), ("- 1. launch", "1")):
+            with self.subTest(text):
+                found = self.numbers(text)
+                self.assertEqual(len(found), 1, found)
+                self.assertRegex(found[0], rf"\b{re.escape(figure)}\b")
+
     def test_confidential_names_and_unsupported_claims_blocked(self):
         self.assertTrue(any("confidential term" in e for e in self.check(f"\n- Bring up {CONFIDENTIAL}.\n")[0]))
         self.assertTrue(any("unsupported claim" in e for e in self.check("\n- Say you led ISO 26262 certification.\n")[0]))
@@ -675,6 +712,47 @@ class BriefChecker(unittest.TestCase):
                     self.assertEqual(len(warnings), 1, warnings)
                     self.assertIn("Simulink", warnings[0])
                     self.assertNotIn("Kubernetes", warnings[0])
+
+    def test_a_gap_denied_in_the_next_sentence_passes_under_a_heading_for_gaps(self):
+        """#882: a brief lists each gap in bold and says "I don't have that" after it, which is honest and blocked."""
+        gaps = "\n## Gaps\n\n"
+        posting = "You bring 5+ years of people management and ISO 26262 experience."
+        guard = {**CFG["guard"], "unsupported": [*CFG["guard"]["unsupported"], "people management"]}
+
+        def errors(text: str, posting: str = posting, check=checks.check_brief) -> list[str]:
+            found = check(BRIEF + text, {**CFG, "guard": guard}, SOURCES, "Acme", "Staff Firmware Engineer", posting)
+            return found[0] if isinstance(found, tuple) else found
+
+        denied = ("**5+ years of people management.** I don't have that.", "I don't have 5+ years of people management.",
+                  "**ISO 26262.** I haven't worked under it.", "**ISO 26262**. You don't have that. Say what you'd learn first.",
+                  "__People management__. I have not done that yet. I mentor two engineers.")
+        for line in denied:
+            for opening in ("- ", "3. ", ""):
+                with self.subTest(line, opening=opening):
+                    self.assertEqual(errors(f"{gaps}{opening}{line}\n"), [])
+            for heading in ("", "\n## Strengths\n\n", f"{gaps}- None in tools.\n\n## Stories to tell\n\n", f"{gaps}### Strengths\n\n",
+                            f"{gaps}Strengths:\n\n"):
+                with self.subTest(line, heading=heading):
+                    self.assertTrue(any("unsupported claim" in error for error in errors(f"{heading}- {line}\n")))
+        self.assertEqual(errors("\n## Gaps\n\n### Required\n\n- **ISO 26262.** I don't have it.\n"), [])
+        claimed = ("**5+ years of people management.** Say you ran it.", "**ISO 26262.**", "**ISO 26262.** I haven't worked under ISO 9001.",
+                   "**ISO 26262.** I don't have that problem.", "**ISO 26262.** I don't have the PMP.", "**ISO 26262.** I don't have it in writing, but I led it.",
+                   "ISO 26262. I don't have that.", "**ISO 26262.** I don't have that. You led it at Lakeshore, so you know it well.",
+                   "**No gap in ISO 26262.** I don't have that.", "**ISO 26262.** They don't have that.",
+                   "**ISO 26262.** I don't have that. I led ISO 26262 audits.", "I don't have 5+ years of people management, I have 8.",
+                   "I don't have 5 years of people management. I have 8.", "I don't have 5 years of people management. I have over eight years.")
+        for line in claimed:
+            with self.subTest(line):
+                self.assertTrue(any("unsupported claim" in error for error in errors(f"{gaps}- {line}\n")))
+        # A denial lends its line's numbers, and the posting's, and no others. Advice is read as it was.
+        self.assertTrue(any("5" in error for error in errors(f"{gaps}- {denied[0]}\n", posting="We manage people.")))
+        self.assertTrue(errors(f"{gaps}- {denied[0]}\n", check=checks.check_advice))
+
+    def test_a_long_gap_takes_linear_time(self):
+        guard = CFG["guard"]["unsupported"]
+        for piece in ("**ISO 26262 ", "I don't have 5 years of a ", "I don't have that "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks._denied_gaps(*[f"## Gaps\n\n- **ISO 26262.** {piece * n}\n- {piece * n}"] * 2, guard), 300)
 
     # What a brief says under its heading for gaps that has the candidate hold CUDA, and what only names it as a gap
     # (#615). CUDA is read as a name at a sentence's start too, where a word such as Kubernetes isn't. Under any other heading, or none, a line in neither table is warned about if it isn't a denial.
@@ -1294,7 +1372,7 @@ class PassRecord(unittest.TestCase):
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(checks.changed_since(folder, report["checked"]), ["resume.md"])
             self.assertEqual(checks.sources_changed(CFG, report["checked_sources"]), ["profile/facts.md"])
-            self.assertIn("changed after the assay passed", checks.not_covered(folder, CFG, report))
+            self.assertIn("changed after the assay passed", checks.not_covered(folder, CFG, report, None))
 
     def test_text_read_for_a_check_matches_read_text(self):
         self.assertEqual(checks._decode("a\r\nb\rc\n é".encode()), "a\nb\nc\n é")
@@ -1321,16 +1399,16 @@ class PassRecord(unittest.TestCase):
             report = checks.check_application(folder, CFG, "Acme Robotics", "Principal Robotics Software Engineer")
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(report["checked_sources"][checks.CHECKER_KEY], checks.CHECKER_VERSION)
-            self.assertEqual(checks.not_covered(folder, CFG, report), "")
+            self.assertEqual(checks.not_covered(folder, CFG, report, None), "")
             older = {**report, "checked_sources": {**report["checked_sources"], checks.CHECKER_KEY: "1.2.0 + pyrite 0"}}
             self.assertEqual(checks.sources_changed(CFG, older["checked_sources"]), [checks.CHECKER_KEY])
-            reason = checks.not_covered(folder, CFG, older)
+            reason = checks.not_covered(folder, CFG, older, None)
             self.assertIn("assay was updated", reason)
             self.assertNotIn(checks.CHECKER_KEY, reason)
             # A pass recorded before the checker was kept was given by an older one.
             before = {k: v for k, v in report["checked_sources"].items() if k != checks.CHECKER_KEY}
             self.assertEqual(checks.sources_changed(CFG, before), [checks.CHECKER_KEY])
-            self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}))
+            self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}, None))
 
 
 class LeftoverDocuments(ClaudeRun):

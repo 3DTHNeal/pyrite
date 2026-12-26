@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-workspace="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -208,6 +208,7 @@
         <option value="passed">Passed</option>
         <option value="left_out">Left out by your filters</option>
         <option value="rejected">Rejected</option>
+        <option value="encouraged">Rejected, but encouraged</option>
         <option value="ghosted">Ghosted</option>
         <option value="withdrawn">Withdrew</option>
         <option value="closed">Posting closed</option>
@@ -287,7 +288,7 @@
 <dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
   <form id="add-form">
   <h2 id="add-dialog-title">Add a posting</h2>
-  <p class="muted">For anything the watchlist misses, such as a LinkedIn or referral lead. It goes to the front of the next run. Paste its link and Pyrite reads the posting into the boxes you've left empty. Check what it found, or paste the description yourself, so the resume can be tailored to it.</p>
+  <p class="muted">For anything the watchlist misses, such as a LinkedIn or referral lead. It goes to the front of the next run. Paste its link and Pyrite reads the posting into the boxes you've left empty. Check what it found, or paste the description yourself, so the resume can be tailored to it. Give the place if you know it: where a company lists that title in more than one place, Pyrite needs it to tell which listing is yours, and so when it comes down.</p>
   <label>Link <input id="add-url" type="url" maxlength="2000" placeholder="https://"></label>
   <p id="add-read" class="muted" role="status" aria-live="polite"></p>
   <label>Company <input id="add-company" required maxlength="200"></label>

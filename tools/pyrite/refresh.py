@@ -465,14 +465,14 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
     _same_as_left(folder, left)
-    keep.put_back()
+    refused = keep.put_back()
     left.update(_on_disk(ROOT / folder, left))
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
         back = judge_put_back(conn, cfg, job_id, was)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
-        log_event(conn, job_id, "polished", polish_undone(why, "rewrite", back))
+        log_event(conn, job_id, "polished", polish_undone(why, "rewrite", back, refused))
         conn.commit()
 
 
@@ -558,6 +558,9 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
     previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
     earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
     try:
+        store.refuse_unread(cfg)  # The check would refuse what comes back (#850).
+        if NOTES in changes(which, cfg):
+            store.source_text(ROOT / folder / NOTES)  # Read with characters lost, it would be written back without them (#811).
         for path, content in previous.items():
             path.write_bytes(content)
         claude = claude or find_claude()

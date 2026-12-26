@@ -7,7 +7,7 @@ import unittest.mock as mock
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import profile, server, settings, steps, tomledit
+from pyrite import profile, server, settings, steps, tomledit, workspace
 from test_add_boxes import SAVE, OnProfile, box
 from test_job_panel import Panel
 from test_while_saving import Held
@@ -78,6 +78,51 @@ class OnProfileTyped(OnProfile):
             with self.subTest(section=section, box=at):
                 asks = 0 if section == "interview" else 1
                 self.assertEqual(found[section, at], (False, True, asks, "#profile/blocked" if not asks else f"#profile/{section}", text))
+
+    def type_term(self, page):
+        """What the box for a term holds once someone has tried to type in it."""
+        page.evaluate("(at) => document.querySelector(at).focus()", TERM)
+        page.keyboard.type("Kestrel")
+        return page.locator(TERM).input_value()
+
+    def test_nothing_is_typed_into_a_section_about_to_be_drawn_again(self):
+        """Opening a section, or coming back to the one that was open, reads the profile first. What was typed meanwhile went
+        with the old drawing, unasked."""
+        def look(page, go):
+            found = []
+            for way in ("#profile/blocked", "#todo"):
+                go("skills")
+                held = support.Held(page, "**/api/profile")
+                page.evaluate("(at) => { location.hash = at; }", way)
+                if way == "#todo":
+                    page.wait_for_selector(TERM, state="hidden")
+                    page.evaluate("() => { location.hash = '#profile/skills'; }")
+                held.out()
+                found.append(self.type_term(page))
+                held.go()
+                support.settled(page)
+                if way == "#todo":
+                    found.append(self.type_term(page))  # Drawn again, it takes what you type.
+                page.unroute("**/api/profile")
+            return found
+
+        self.assertEqual(self.browse(look), ["", "", "Kestrel"])
+
+    def test_of_two_sections_pressed_one_after_the_other_only_the_last_is_drawn(self):
+        def look(page, go):
+            go("blocked")
+            held = support.Held(page, "**/api/profile")
+            for section in ("companies", "skills"):
+                page.evaluate("(at) => { location.hash = `#profile/${at}`; }", section)
+            held.out(2)
+            held.waiting.pop(0).continue_()
+            page.wait_for_function("() => window.asking === 1")
+            early = page.locator(TERM).count()
+            held.go()
+            support.settled(page)
+            return early, self.type_term(page)
+
+        self.assertEqual(self.browse(look), (0, "Kestrel"))
 
     def test_a_save_with_a_fact_half_built_asks_and_keeps_it(self):
         def look(page, go):
@@ -331,6 +376,55 @@ class OnProfileTyped(OnProfile):
         self.assertEqual(self.browse(look), "Senior Firmware Engineer")
         self.assertIn("Elsewhere", profile.read("facts"))
 
+    def test_a_file_saved_on_settings_is_said_in_the_footer_and_the_edit_stays(self):
+        miles = "input[aria-label='Miles around a city']"
+
+        def look(page, go):
+            go("where")
+            page.fill(miles, "40")
+            page.wait_for_selector(".profile-dirty:has-text('unsaved change')")
+            page.evaluate("() => { location.hash = '#settings/ranking'; }")
+            page.wait_for_function("() => document.getElementById('view-profile').hidden")
+            profile.write({"config": profile.read("config") + "\n# Changed on Settings\n"}, profile.versions(), "Settings")
+            page.evaluate("() => { location.hash = '#profile/where'; }")
+            page.wait_for_selector(".profile-foot .profile-conflict")
+            said = page.locator(".profile-foot").inner_text()
+            shown = page.locator(".profile-foot .profile-conflict").count()
+            page.click(".profile-foot .btn.primary")  # It can't be saved over the other, so nothing is.
+            support.settled(page)
+            refuse(page)
+            page.click(".profile-foot button:has-text('Reload')")
+            page.wait_for_function("() => window.asks.length === 1")
+            return said, shown, page.input_value(miles), page.evaluate(CLOSING)
+
+        said, shown, kept, closing = self.browse(look)
+        self.assertIn("search.toml changed after you opened it", said)
+        self.assertNotIn("No changes", said)
+        self.assertEqual((shown, kept, closing), (1, "40", True))
+        self.assertIn("# Changed on Settings", profile.read("config"))
+        self.assertNotIn("area_miles = 40", profile.read("config"))
+
+    def test_a_refused_value_is_said_in_the_footer_until_its_put_right(self):
+        why = ".profile-foot-why"
+
+        def look(page, go):
+            found = []
+            for guided in (True, False):
+                if not guided:
+                    (self.root / workspace.SETTING_UP).unlink()
+                go("where")
+                before = page.locator(why).is_visible()
+                page.fill("input[aria-label='Miles around a city']", "500")
+                page.wait_for_selector(f"{why}:has-text('from 0 to 100')")
+                page.fill("input[aria-label='Miles around a city']", "30")
+                page.wait_for_selector(".profile-dirty:has-text('1 unsaved change')")
+                found.append((before, page.locator(why).is_visible(), page.locator(".profile-foot .btn.primary").inner_text()))
+                page.click(".profile-foot button:text-is('Discard')")
+                support.settled(page)
+            return found
+
+        self.assertEqual(self.browse(look), [(False, False, "Save and continue"), (False, False, "Save changes")])
+
     def test_reload_asks_before_it_drops_what_you_typed(self):
         self.history()
 
@@ -495,7 +589,7 @@ class OnProfileTyped(OnProfile):
         self.assertEqual(self.browse(look), ("The disk is full", True))
 
     def test_a_code_asked_for_what_was_sent_loses_neither_change(self):
-        from pyrite import notify, workspace
+        from pyrite import notify
         asked = []
 
         def look(page, go):
@@ -606,7 +700,7 @@ class OnProfileTyped(OnProfile):
 
     def test_an_edit_made_while_a_code_is_asked_for_takes_the_code_away(self):
         # The code confirms what was sent. Saving that would drop what was typed since.
-        from pyrite import confirm, workspace
+        from pyrite import confirm
 
         def look(page, go):
             go("skills")

@@ -108,6 +108,31 @@ class EveryStatusButton(test_announce.InTheBrowser):
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
+class TailorThisOneFirst(test_announce.InTheBrowser):
+    """The job goes to the front of the line and focus goes with it. Focus went to whichever button was next, often on a
+    blocked draft's card at the side (#741)."""
+
+    def test_focus_stays_with_the_job_moved(self):
+        for n, (status, fit) in enumerate((("shortlisted", "strong"), ("shortlisted", "strong"), ("shortlisted", "good"), ("needs_fix", "good"),
+                                           ("needs_fix", "stretch"))):
+            self.add(source_id=str(n), company=f"Quillmesh {n}", title="Controls Engineer", status=status, fit=fit, score=90 - n)
+        # Your pick already, for the same employer's fit and a better score than the one asked for next.
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE source_id = '0'")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_function("() => typeof state !== 'undefined' && state && !keptAt && stateDrawn === stateAsked")
+            found = {}
+            for company, button in (("Quillmesh 2", ".tailoring-item button"), ("Quillmesh 4", ".tailoring-fix button")):
+                page.locator(f"{button}[aria-label^='Tailor this one first: {company},']").press("Enter")
+                page.wait_for_function("(name) => document.querySelector('.tailoring-item .tailoring-co').textContent === name", arg=company)
+                support.settled(page)
+                found[company] = page.evaluate("""() => { const on = document.activeElement, row = on.closest('.tailoring-item, .tailoring-fix');
+                  return row ? row.querySelector('.tailoring-co').textContent : on.tagName; }""")
+            return found
+        self.assertEqual(self.browse(look, "#pipeline/tailoring"), {"Quillmesh 2": "Quillmesh 2", "Quillmesh 4": "Quillmesh 4"})
+
+
 class ReadyDrafts(test_announce.InTheBrowser):
     def drafts(self, names):
         for n, name in enumerate(names):
@@ -173,6 +198,44 @@ class NextOnTheDesk(ReadyDrafts):
         self.browse(look, "#pipeline/ready")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'ready'").fetchone()[0], 2)
         self.assertTrue(server.build_state(self.conn, self.cfg)["stats"]["to_send"])
+
+
+class AppliedWithNoAnswer(ReadyDrafts):
+    """I applied, pressed as the connection goes, may have been recorded or not, and the page can't know which (#734)."""
+    UNSURE = "Pyrite didn't answer, so this may not be recorded. Look at the job once it's back."
+
+    def test_it_says_it_may_not_be_recorded_wherever_its_pressed(self):
+        other = self.add(source_id="other", company="Kestrel", status="shortlisted")
+        self.drafts(("Halcyon",))
+        job = self.conn.execute("SELECT id FROM jobs WHERE company = 'Halcyon'").fetchone()[0]
+
+        def look(page):
+            def lost(route):
+                if recorded:
+                    route.fetch()  # The server hears it, and its answer is what's lost.
+                route.abort()
+            page.route("**/api/job/*/action", lost)
+            recorded = False
+            support.i_applied(page, "#stage-page .ready-desk button:text-is('I applied')")
+            page.wait_for_selector("#toast:not([hidden])")
+            desk = page.inner_text("#toast")
+            page.evaluate("(id) => openJob(id)", other)
+            page.click("#drawer .job-actions details.more summary")
+            page.click("#drawer button:text-is('I applied without a draft')")
+            page.click("#drawer .applied-form button:text-is('Record it')")
+            page.wait_for_function("() => document.querySelector('#drawer .applied-form .error').textContent")
+            without = page.inner_text("#drawer .applied-form .error")
+            recorded = True
+            page.evaluate("(id) => openJob(id)", job)
+            support.i_applied(page)
+            page.wait_for_selector("#refresh-error .callout")
+            return desk, without, page.inner_text("#refresh-error")
+        desk, without, panel = self.browse(look, "#pipeline/ready")
+        self.assertEqual(desk, f"Halcyon: {self.UNSURE}")
+        self.assertEqual(without, self.UNSURE)
+        self.assertIn(self.UNSURE, panel)
+        self.assertNotIn("didn't go through", panel)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
 class StaysOnTheDesk(ReadyDrafts):
@@ -330,6 +393,21 @@ class StaysOnTheDesk(ReadyDrafts):
             return page.evaluate(self.DESK)
         now = self.seen(act)
         self.assertEqual((now["desk"], now["gone"]), ("Quill", ""))
+
+
+class NotSeenByTheLastCheck(ReadyDrafts):
+    def test_the_mark_says_its_the_listing_that_wasnt_rechecked(self):
+        """To do says each ready draft was checked again, by the fact check, so the board check's mark names the listing (#908)."""
+        self.drafts(("Halcyon", "Quill"))
+
+        def look(page):
+            page.wait_for_selector(".ready-desk")
+            page.evaluate("() => { state.jobs.forEach((job) => { job.unconfirmed = true; }); render(); }")
+            desk = page.locator("#stage-page .ready-holds, #stage-page .ready-desk").all_inner_texts()
+            return " ".join(desk), page.evaluate("() => freshnessPills(state.jobs[0]).map((mark) => mark.textContent)")
+        desk, marks = self.browse(look, "#pipeline/ready")
+        self.assertIn("Listing not rechecked", desk)
+        self.assertEqual(marks, ["Listing not rechecked"])
 
 
 class ClosedToYou(ReadyDrafts):

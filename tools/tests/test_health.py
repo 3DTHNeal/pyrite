@@ -9,13 +9,14 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import answers, backup, claude_code, cli, drafthold, health, interviews, notices, outreach, prep, refresh, server, store, tasks
+from pyrite import answers, backup, claude_code, cli, drafthold, health, interviews, notices, outreach, prep, refresh, schedule, server, store, tasks
 
 # A Wednesday morning, local time, well after both scheduled runs.
 NOON = datetime(2026, 12, 16, 12, 0).astimezone()
 SCHEDULED = {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": False}}
 ON = {**CFG, "dashboard": {**CFG.get("dashboard", {}), "notify_run": False}}
 EMPLOYER = "Contoso Robotics"
+store_connect = store.connect
 
 
 def iso(moment: datetime) -> str:
@@ -25,6 +26,7 @@ def iso(moment: datetime) -> str:
 class Health(Base):
     def setUp(self):
         super().setUp()
+        self.db = Path(self.conn.execute("PRAGMA database_list").fetchone()["file"])
         self.root_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.root_dir.cleanup)
         self.root = Path(self.root_dir.name)
@@ -35,6 +37,7 @@ class Health(Base):
         self.backed_up = mock.patch.object(health.backup, "latest", return_value=NOON - timedelta(hours=6))
         self.backed_up.start()
         self.addCleanup(self.backed_up.stop)
+        self.set_since(NOON - timedelta(days=30))
         self.sent: list[tuple[str, str]] = []
         send = mock.patch.object(health.notify, "send", side_effect=lambda title, body: self.sent.append((title, body)) or True)
         send.start()
@@ -46,6 +49,13 @@ class Health(Base):
                                 (kind, iso(started), finished or iso(started), finished, None if ok is None else int(ok), detail))
         self.conn.commit()
         return row.lastrowid
+
+    def set_since(self, when: datetime | None) -> None:
+        """Both runs known to be set for their times since `when`, or with None, never looked at."""
+        self.conn.execute("DELETE FROM meta WHERE key LIKE ?", (schedule.SEEN + "%",))
+        for run_id, planned in SCHEDULED.items() if when else ():
+            schedule.note_seen(self.conn, run_id, planned["time"], iso(when))
+        self.conn.commit()
 
     def healthy_runs(self, day: datetime = NOON) -> None:
         self.task(tasks.SWEEP, day.replace(hour=5, minute=20))
@@ -183,7 +193,7 @@ class ScheduledRuns(Health):
                     with mock.patch.object(health.os, "name", "nt" if windows else "posix"):
                         found = self.check("jobs", later)
                     self.assertEqual((found["state"], found["cause"]), (health.WARN, "silent"))
-                    for said in (name, command, "Sun 13 Dec", "updates wait"):
+                    for said in (name, command, "Sun 13 Dec", "updates wait", "or restart the computer"):
                         self.assertIn(said, found["detail"])
                     self.assertNotIn(EMPLOYER, found["detail"])
                 self.watch(later)
@@ -288,11 +298,114 @@ class ScheduledRuns(Health):
         own = {**SCHEDULED, "run": {"time": "07:00", "disabled": True}}
         with mock.patch.object(health.schedule, "own_tasks", return_value=own):
             run = self.check("run")
-        self.assertEqual(run["state"], health.WARN)
+            self.watch()
+        self.assertEqual((run["state"], run["cause"]), (health.WARN, "disabled"))
         self.assertIn("turned off", run["detail"])
+        self.assertEqual(self.sent, [])
 
-    def test_scheduled_but_never_run_is_not_a_failure(self):
-        self.assertEqual(self.check("run")["state"], health.OFF)
+    def test_one_turned_off_that_never_ran_says_so(self):
+        with mock.patch.object(health.schedule, "own_tasks", return_value={**SCHEDULED, "run": {"time": "07:00", "disabled": True}}):
+            run = self.check("run")
+        self.assertEqual((run["state"], run["cause"]), (health.WARN, "disabled"))
+        self.assertEqual(run["detail"], "Its scheduled task is turned off, so it won't run by itself. It hasn't run yet.")
+
+    def test_scheduled_but_never_run_is_not_a_failure_until_a_time_it_was_set_for_has_passed(self):
+        for since in (None, NOON - timedelta(hours=1)):
+            self.set_since(since)
+            self.assertEqual(self.check("run")["state"], health.OFF)
+        found = self.check("run", NOON + timedelta(days=1))
+        self.assertEqual((found["state"], found["cause"]), (health.FAIL, "overdue"))
+        self.assertTrue(found["detail"].startswith("Hasn't run yet, though it's set for 07:00"), found["detail"])
+
+    def set_from_settings(self, run_id: str, at: str, when: datetime) -> None:
+        """Settings › Daily run sets a run up, or with no time takes it away, on a computer whose scheduler takes it."""
+        with mock.patch.object(schedule, "why_not", return_value=""), mock.patch.object(schedule, "_change"), \
+                mock.patch.object(schedule, "view", dict), mock.patch.object(store, "now", return_value=iso(when)), \
+                mock.patch.object(store, "connect", side_effect=lambda: store_connect(self.db)):
+            schedule.change({"run": run_id, "action": "set" if at else "remove", "time": at})
+
+    def test_runs_set_up_after_their_time_of_day_arent_overdue_until_the_next(self):
+        # #784: both run by hand at 19:00, and set up the next morning at 11:00.
+        self.set_since(None)
+        for kind in (tasks.SWEEP, tasks.CLAUDE):
+            self.task(kind, NOON.replace(hour=19) - timedelta(days=1))
+        for run_id, planned in SCHEDULED.items():
+            self.set_from_settings(run_id, planned["time"], NOON.replace(hour=11))
+        for minutes in (0, 15, 60 * 14):
+            self.watch(NOON + timedelta(minutes=minutes))
+        for run_id in SCHEDULED:
+            self.assertEqual(self.check(run_id)["state"], health.OK)
+        self.assertEqual(self.sent, [])
+        tomorrow = NOON.replace(hour=8, minute=10) + timedelta(days=1)
+        self.assertEqual(self.check("pan", tomorrow)["state"], health.OK)
+        self.assertEqual(self.check("pan", tomorrow + timedelta(minutes=5))["state"], health.FAIL)
+        self.assertEqual(self.check("run", tomorrow + timedelta(hours=3))["state"], health.FAIL)
+
+    def test_one_moved_to_a_time_that_has_passed_isnt_overdue_until_the_next(self):
+        self.healthy_runs(NOON - timedelta(days=1))
+        self.task(tasks.CLAUDE, NOON.replace(hour=20) - timedelta(days=1))
+        late = {**SCHEDULED, "run": {"time": "20:00", "disabled": False}}
+        with mock.patch.object(health.schedule, "own_tasks", return_value=late):
+            self.watch(NOON.replace(hour=9))
+        self.set_from_settings("run", "07:00", NOON.replace(hour=10, minute=30))
+        self.assertEqual(self.check("run", NOON.replace(hour=11))["state"], health.OK)
+        self.assertEqual(self.check("run", NOON + timedelta(days=1))["state"], health.FAIL)
+        # Set shortly before its time, it's expected at that time.
+        self.set_from_settings("run", "07:00", NOON.replace(hour=6, minute=55))
+        self.assertEqual(self.check("run")["state"], health.FAIL)
+
+    def test_one_already_set_when_first_seen_is_judged_from_its_next_time(self):
+        self.set_since(None)
+        self.healthy_runs(NOON - timedelta(days=3))
+        self.watch()
+        self.assertEqual((self.check("run")["state"], self.check("run")["cause"]), (health.OK, "set"))
+        self.watch(NOON + timedelta(hours=5))
+        self.assertEqual(self.check("run", NOON + timedelta(days=1))["state"], health.FAIL)
+
+    def test_one_turned_off_or_taken_away_and_set_again_is_judged_from_then(self):
+        self.healthy_runs(NOON - timedelta(days=3))
+        for own in ({**SCHEDULED, "run": {"time": "07:00", "disabled": True}}, {**SCHEDULED, "run": None}):
+            with self.subTest(own=own["run"]):
+                self.set_since(NOON - timedelta(days=30))
+                with mock.patch.object(health.schedule, "own_tasks", return_value=own):
+                    self.watch(NOON - timedelta(hours=1))
+                self.assertEqual(self.check("run")["state"], health.OK)
+        # A scheduler that can't be asked has said nothing of either.
+        self.set_since(NOON - timedelta(days=30))
+        with mock.patch.object(health.schedule, "own_tasks", return_value=None):
+            self.watch(NOON - timedelta(hours=1))
+        self.assertEqual(self.check("run")["state"], health.FAIL)
+
+    def test_a_note_from_a_clock_that_was_ahead_is_made_again(self):
+        self.healthy_runs(NOON - timedelta(days=3))
+        self.set_since(NOON + timedelta(days=300))
+        self.watch()
+        self.assertEqual(self.check("run", NOON + timedelta(days=1))["state"], health.FAIL)
+
+    def test_moving_an_overdue_run_doesnt_say_its_working_again(self):
+        self.healthy_runs(NOON - timedelta(days=1))
+        self.task(tasks.SWEEP, NOON.replace(hour=5, minute=20))
+        self.watch()
+        self.watch(NOON + timedelta(minutes=15))
+        self.assertEqual(len(self.sent), 1)
+        self.set_from_settings("run", "07:00", NOON + timedelta(minutes=20))
+        self.watch(NOON + timedelta(minutes=30))
+        self.assertEqual((len(self.sent), health._open(self.conn)), (1, {}))
+
+    def test_an_answer_about_the_runs_never_outlives_a_change(self):
+        # #821: the scheduler's answer is kept for minutes, and one asked for before a change may come after it.
+        answer = {"pan": None, "run": None}
+
+        def slowly():
+            self.set_from_settings("run", "07:00", NOON)
+            return answer
+        health._scheduled.clear()
+        with mock.patch.object(health.schedule, "own_tasks", side_effect=slowly):
+            self.assertEqual(health._own_tasks(), answer)
+        self.assertEqual(health._own_tasks(), SCHEDULED)
+        self.set_from_settings("run", "", NOON)
+        with mock.patch.object(health.schedule, "own_tasks", return_value=answer):
+            self.assertEqual(health._own_tasks(), answer)
 
     def test_without_a_scheduler_a_regular_run_that_stops_is_overdue(self):
         for days in range(2, 6):
@@ -349,40 +462,111 @@ class ClaudeCalls(Health):
     def test_no_calls_keep_a_failure_open_until_one_works(self):
         for minutes in (30, 20, 10):
             self.call(False, NOON - timedelta(minutes=minutes))
+        self.healthy_runs()
         self.watch()
+        self.healthy_runs(NOON + timedelta(days=4))
         self.watch(NOON + timedelta(days=4))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM health_incidents WHERE check_id = 'claude' "
                                            "AND resolved_at IS NULL").fetchone()[0], 1)
         self.assertEqual(len(self.sent), 1)
 
 
+MISSED = json.dumps({"count": 3, "of": 3, "late": 0, "why": "The board answered 403 when asked for the text.", "titles": ["Engineer"]})
+
+
 class Boards(Health):
-    def board(self, key: str, ok_days_ago: float | None, error: str = "", tried_days_ago: float = 0.1) -> None:
+    def setUp(self):
+        super().setUp()
+        self.cfg = {**ON, "watch": {}}
+
+    def board(self, key: str, ok_days_ago: float | None, error: str = "", tried_days_ago: float = 0.1, **more) -> None:
         last_ok = iso(NOON - timedelta(days=ok_days_ago)) if ok_days_ago is not None else None
-        self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, tracked_since) "
-                          "VALUES (?, ?, ?, ?, ?, ?)", (key, EMPLOYER, iso(NOON - timedelta(days=tried_days_ago)), last_ok,
-                                                        error, iso(NOON - timedelta(days=30))))
+        row = {"source_key": key, "company": EMPLOYER, "last_run": iso(NOON - timedelta(days=tried_days_ago)), "last_ok": last_ok,
+               "last_error": error, "tracked_since": iso(NOON - timedelta(days=30)), **more}
+        self.conn.execute(f"INSERT INTO source_status ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+        kind, _, ident = key.partition(":")
+        self.cfg["watch"].setdefault(kind, {})[ident] = EMPLOYER
+
+    def found(self):
+        return self.check("boards", cfg=self.cfg)
 
     def test_one_board_failing_for_days_warns_without_naming_it(self):
         self.board("greenhouse:contoso", 4, "HTTP 404")
         self.board("lever:fabrikam", 0.1)
-        found = self.check("boards")
+        found = self.found()
         self.assertEqual(found["state"], health.WARN)
         self.assertIn("1 of 2", found["detail"])
-        self.assertNotIn(EMPLOYER, json.dumps(self.report()))
+        self.assertNotIn(EMPLOYER, json.dumps(self.report(cfg=self.cfg)))
 
     def test_every_board_failing_fails(self):
         self.board("greenhouse:contoso", 4, "HTTP 500")
         self.board("lever:fabrikam", None, "HTTP 500")
-        self.assertEqual(self.check("boards")["state"], health.FAIL)
+        self.assertEqual(self.found()["state"], health.FAIL)
 
     def test_a_board_failing_since_today_is_ok(self):
         self.board("greenhouse:contoso", 1, "HTTP 500")
-        self.assertEqual(self.check("boards")["state"], health.OK)
+        self.assertEqual(self.found()["state"], health.OK)
+        self.assertEqual(self.found()["detail"], "All 1 read in the last 3 days.")
+
+    def test_boards_nobody_has_tried_lately_arent_called_read(self):
+        # Paused, or a few days away: nothing failed, and nothing was read either (#821).
+        for key in ("greenhouse:contoso", "lever:fabrikam", "ashby:tailspin"):
+            self.board(key, 10, tried_days_ago=10)
+        found = self.found()
+        self.assertEqual((found["state"], found["cause"]), (health.OFF, health.UNCHECKED))
+        self.assertEqual(found["detail"], "No job board has been read in the last 3 days, or tried.")
+        self.board("lever:northwind", 0.1)
+        found = self.found()
+        self.assertEqual((found["state"], found["detail"]), (health.OK, "1 of 4 read in the last 3 days. 3 not tried in that time."))
+
+    def test_a_new_board_that_gives_no_text_yet_isnt_said_to_have_gone_days_unread(self):
+        # Its list was read, so it's never called unread.
+        self.board("greenhouse:contoso", None, "3 of 3 postings that fit by title and place couldn't be read.", tracked_since=iso(NOON), missed=MISSED)
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 1 read in the last 3 days."))
+        self.board("lever:fabrikam", 0.1)
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 2 read in the last 3 days."))
+
+    def test_a_failure_is_still_told_beside_boards_not_tried(self):
+        self.board("greenhouse:contoso", 10, tried_days_ago=10)
+        self.board("lever:fabrikam", 5, "HTTP 500")
+        found = self.found()
+        self.assertEqual(found["state"], health.WARN)
+        self.assertIn("1 of 2 job boards haven't been read for 3 days", found["detail"])
+
+    def test_a_board_you_stopped_watching_isnt_counted(self):
+        self.board("greenhouse:contoso", 0.1)
+        self.board("lever:fabrikam", 10, "HTTP 404")
+        del self.cfg["watch"]["lever"]
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OK, "All 1 read in the last 3 days."))
+        # One you've just added isn't called read.
+        self.cfg["watch"]["ashby"] = {"tailspin": EMPLOYER}
+        self.assertIn("1 of 2 read", self.found()["detail"])
+        del self.cfg["watch"]["greenhouse"]
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OFF, "The boards you watch haven't been read yet."))
+        del self.cfg["watch"]["ashby"]
+        self.assertEqual((self.found()["state"], self.found()["detail"]), (health.OFF, "No job boards are watched yet."))
+
+    def test_settings_that_cant_be_read_dont_say_the_boards_are_fixed(self):
+        self.board("greenhouse:contoso", 5, "HTTP 500")
+        self.watch(cfg=self.cfg)
+        self.assertEqual(len(self.sent), 1)
+        health.watch(self.conn, {}, now=NOON + timedelta(hours=1), root=self.root)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM health_incidents WHERE check_id = 'boards' AND resolved_at IS NULL").fetchone()[0], 1)
+
+    def test_a_board_that_lists_nothing_is_no_failure_and_one_that_gives_no_text_is(self):
+        self.board("greenhouse:contoso", 0.1, last_count=0, listed_at=iso(NOON - timedelta(days=9)), empty_since=iso(NOON - timedelta(days=8)))
+        self.board("lever:fabrikam", 0.1, last_count=0, empty_since=iso(NOON - timedelta(days=8)))
+        self.assertEqual(self.found()["state"], health.OK)
+        self.board("ashby:tailspin", 5, "30 of 30 postings that fit by title and place couldn't be read.", last_count=40, missed=MISSED)
+        self.assertEqual((self.found()["state"], self.found()["detail"]),
+                         (health.WARN, "1 of 3 job boards gave no text for any posting that fits in the last 3 days. The Sources tab says why."))
+        self.board("ashby:northwind", 5, "HTTP 500")
+        self.assertEqual(self.found()["detail"], "1 of 4 job boards haven't been read for 3 days. 1 of 4 job boards gave no text "
+                                                 "for any posting that fits in the last 3 days. The Sources tab says why.")
 
     def test_mail_rows_arent_boards(self):
         self.board("inbox:imap", 9, "login failed")
-        self.assertEqual(self.check("boards")["state"], health.OFF)
+        self.assertEqual(self.found()["state"], health.OFF)
 
 
 class Mail(Health):

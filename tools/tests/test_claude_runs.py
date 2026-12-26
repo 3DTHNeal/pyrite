@@ -546,6 +546,54 @@ class RunLimits(ClaudeRun):
         killpg.assert_called_once_with(4242, 9)
         self.assertTrue(made[1].kw["start_new_session"])
 
+    def starts(self, *outcomes):
+        """Claude Code standing in as a program of this Python's, or for an exception, one that can't be started."""
+        started, popen = iter(outcomes), subprocess.Popen
+
+        def start(cmd, **kw):
+            if cmd[0] == "taskkill":  # How Windows ends one, started the same way.
+                return popen(cmd, **kw)
+            made = next(started)
+            if isinstance(made, Exception):
+                raise made
+            return popen([sys.executable, "-c", made], **kw)
+        return mock.patch.object(claude_code.subprocess, "Popen", side_effect=start)
+
+    def ask_once(self):
+        return claude_code.ask(self.conn, self.job, "tailor", ["claude", "-p"], "Write it.", self.root, 90, 15)
+
+    def test_a_momentary_failure_to_start_claude_is_tried_once_more(self):
+        # #906: one failure to start ended the day's run.
+        gone = FileNotFoundError(2, "No such file or directory", "claude")
+        with mock.patch.object(claude_code.time, "sleep") as waited:
+            with self.starts(gone, "print('Done.')") as popen:
+                self.assertEqual(self.ask_once(), "Done.")
+            # The clock is everyone's, and what waits for Claude to end sleeps on it too.
+            self.assertEqual((popen.call_count, waited.call_args_list.count(mock.call(claude_code.START_AGAIN_SECONDS))), (2, 1))
+            with self.starts(gone, gone, "print('Never asked.')") as popen, self.assertRaisesRegex(claude_code.CantGoOn, "Couldn't run Claude Code"):
+                self.ask_once()
+            self.assertEqual(popen.call_count, 2)
+
+    def test_claude_is_never_asked_again_once_it_has_started(self):
+        for made in ("import sys; print('Something else'); sys.exit(1)", "import sys; sys.exit('Not logged in')"):
+            with self.subTest(made), self.starts(made, "print('Twice.')") as popen, mock.patch.object(claude_code.time, "sleep") as waited:
+                with self.assertRaises(claude_code.ClaudeFailed):
+                    self.ask_once()
+                self.assertEqual(popen.call_count, 1)
+                self.assertNotIn(mock.call(claude_code.START_AGAIN_SECONDS), waited.call_args_list)
+        # Nor when what hears its start fails, as keeping the copy of a draft can on a full disk.
+        with self.starts("input()", "print('Twice.')") as popen, mock.patch.object(claude_code.time, "sleep"), \
+                mock.patch.object(claude_code, "on_start", [mock.Mock(side_effect=OSError(28, "No space left on device"))]):
+            with self.assertRaises(claude_code.CantGoOn):
+                self.ask_once()
+            self.assertEqual(len([call for call in popen.call_args_list if call.args[0][0] != "taskkill"]), 1)
+
+    def test_one_held_off_isnt_tried_again(self):
+        with claude_code.none_starts("Pyrite is being updated."), mock.patch.object(claude_code.time, "sleep") as waited, \
+                self.assertRaisesRegex(claude_code.CantGoOn, "being updated"):
+            self.ask_once()
+        self.assertNotIn(mock.call(claude_code.START_AGAIN_SECONDS), waited.call_args_list)
+
     def test_stopping_pyrite_mid_run_ends_everything_the_run_started(self):
         killed = []
 
@@ -1638,6 +1686,20 @@ class RunsYouStart(Base):
         self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
         with self.assertRaisesRegex(ValueError, "already going"):
             tasks.begin(self.conn, tasks.SWEEP)
+
+    def test_a_sweep_from_a_terminal_goes_by_its_process(self):
+        # The clock was set back while it ran, or it was killed outright.
+        def noted(started, pid, pid_started):
+            run = self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+            store.set_meta(self.conn, discover.RUN_PROCESS, json.dumps({"run": run, "pid": pid, "pid_started": pid_started}))
+        ahead = (datetime.now(UTC) + timedelta(minutes=40)).isoformat(timespec="seconds")
+        noted(ahead, os.getpid(), launch.process_started(os.getpid()))
+        self.assertEqual(tasks.going(self.conn), "board check")
+        noted(store.now(), os.getpid(), "another's")
+        self.assertIsNone(tasks.going(self.conn))
+        # What's noted of the run before says nothing of this one.
+        self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+        self.assertEqual(tasks.going(self.conn), "board check")
 
     def test_a_pan_that_ended_without_closing_its_record_doesnt_hold_up_the_next(self):
         # Its row in `runs` left open, as by a pan killed outright, or one stopped before discover.run could close it.

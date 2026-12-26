@@ -25,6 +25,7 @@ Pay, rarity, place, past rejections and interest add to a job's priority, beside
 industries. None of it changes the filter score, which still decides what's kept and tailored.
 """
 import copy
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -32,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import companies, deadline, outcomes, pay, score, skillage
+from . import companies, deadline, nearby, outcomes, pay, score, skillage
 from .sources import find_comp
 from .util import PER_POSTING
 
@@ -85,7 +86,9 @@ def context(conn, cfg: dict[str, Any], today: date) -> Context:
     first = conn.execute("SELECT MIN(started_at) FROM runs").fetchone()[0]
     watched = (today - date.fromisoformat(first[:10])).days if first else None
     turned_down = companies.unanswered(conn, outcomes.turned_down(conn, today, outcomes.settings(cfg)[1]))
-    boards = {row[0]: row[1] for row in conn.execute("SELECT source_key, last_ok FROM source_status WHERE last_ok IS NOT NULL AND last_count > 0")}
+    # The demo's own rows don't say when, so theirs is their last good read.
+    boards = {row[0]: row[1] for row in conn.execute(
+        "SELECT source_key, COALESCE(listed_at, CASE WHEN last_count > 0 THEN last_ok END) AS at FROM source_status WHERE at IS NOT NULL")}
     listed: dict[int, list[tuple[str, str, str]]] = {}
     for row in conn.execute("SELECT job_id, listings.location, listings.workplace, listings.url FROM listings JOIN jobs ON jobs.id = listings.job_id "
                             "WHERE jobs.status IN ('ready', 'needs_fix') AND jobs.applied_at IS NULL AND listings.closed_at IS NULL"):
@@ -164,8 +167,7 @@ def interest(job: dict[str, Any], cfg: dict[str, Any], ctx: Context) -> dict[str
 def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | None) -> dict[str, Any]:
     """Everything this module knows about one job, and the priority points and reasons it adds."""
     description = job.get("description") or ""
-    found = deadline.for_job(description, folder, ctx.today, job.get("closes_on"), job.get("location") or "",
-                             deadline.your_places(cfg), job.get("url") or "")
+    found = deadline.for_stored(job, folder, ctx.today, deadline.your_places(cfg))
     found["deadline_expired"] = deadline.expired(found)
     found["decide_soon"] = deadline.decide_soon(found, ctx.decide_days)
     skills = copy.deepcopy(skillage.signals(description, ctx.today))  # Cached, so each job gets its own.
@@ -174,7 +176,7 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     found["blockers"] = [b for b in found["blockers"] if b not in found["impossible_blockers"]]
     comp = comp_for(job)
     kind = job.get("location_kind") or ""
-    maybe = bool(comp) and score.maybe_local(kind, job.get("location") or "", cfg, description, job.get("url") or "")
+    maybe = bool(comp) and score.maybe_local(kind, job.get("location") or "", cfg, description, job.get("url") or "", job.get("workplace") or "")
     money = pay.judge(comp, job.get("track") or "", pay.level(job.get("title") or "", cfg), cfg, ctx.peers, ctx.counted,
                       kind == "local", maybe)
     rare = rarity(job, cfg, ctx)
@@ -208,9 +210,79 @@ def apply(job: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
     return job
 
 
-def markings(job: dict[str, Any]) -> list[str]:
+MOST_PLACES = 12  # Of the places you list, how many a judging run is told by name.
+
+
+def _some(names: list[str], joined: str = " or ") -> str:
+    names = [" ".join(name.split()) for name in names]
+    more = [f"{len(names) - MOST_PLACES} more"] if len(names) > MOST_PLACES else []
+    return joined.join(names[:MOST_PLACES] + more)
+
+
+def _near_which(location: str, cfg: dict[str, Any], description: str, link: str) -> str:
+    """Which of your settings a job in your area is in the area of."""
+    loc = cfg["location"]
+    if place := score.your_place(location, cfg, description, link):
+        return f"in {place}, a place they list"
+    text = score.read_place(location, description, link, cfg)
+    if near := nearby.area(text, score._plain(loc.get("places")), loc):
+        return f"about {near[1]:.0f} miles from {near[0]}, a place they list"
+    if nearby.within(text, loc) or nearby.at_home(text, loc):
+        far = score.miles(location, "local", cfg)
+        return f"{f'about {far:.0f} miles from' if far else 'in'} {loc['home']}, their home, and they take up to {nearby.radius(loc):g}"
+    return "by a pattern in their settings"
+
+
+def _their_area(cfg: dict[str, Any]) -> str:
+    """Where you'll work, by your settings, for a job whose place says too little to tell."""
+    loc = cfg["location"]
+    said = [f"in or near {_some(places)}"] if (places := score._plain(loc.get("places"))) else []
+    if loc.get("home") and nearby.radius(loc) is not None:
+        said.append(f"within {nearby.radius(loc):g} miles of {loc['home']}")
+    said.append("in a remote role" if loc.get("accept_remote", True) else "never in a remote role")
+    return ", ".join(said) + (", and would relocate" if loc.get("accept_relocation") else "")
+
+
+def place_line(job: dict[str, Any], cfg: dict[str, Any]) -> str:
+    """Where a job is against Where you'll work, for a judging run, and which setting has it so (#759). Every name in it
+    is from your settings, never the posting's, since it stands outside the posting's fence."""
+    location, workplace, description, link = (job.get(key) or "" for key in ("location", "workplace", "description", "url"))
+    company, title = job.get("company") or "", job.get("title") or ""
+    kind = score.place_kind(location, workplace, cfg, company, title, description, link)
+    if kind == "local":
+        return f"in the candidate's area, {_near_which(location, cfg, description, link)}"
+    if kind == "remote":
+        return "remote, which the candidate takes"
+    if kind == "unknown":
+        return ("not clear from what the job board gives, so read the posting for it. The candidate would work "
+                f"{_their_area(cfg)}")
+    far = "outside the candidate's area, so taking it would mean a move"
+    if job.get("source_key") == "manual":
+        return f"{far}, though they added this posting themselves"
+    kept = []
+    if cfg["location"].get("accept_relocation"):
+        kept.append("their settings say they'd relocate for a job")
+    if cities := score.kept_for_city(location, cfg, description, link, workplace):
+        kept.append(f"they'd move to {_some(cities)}")
+    if industries := score.kept_anywhere(company, title, location, cfg, description, link):
+        kept.append(f"they'd move for work in {_some(industries)}")
+    return f"{far}. It's kept because {' and '.join(kept)}" if kept else f"{far}, and none of their settings asks for one there"
+
+
+def _place_marking(job: dict[str, Any], cfg: dict[str, Any] | None) -> list[str]:
+    if cfg is not None:
+        try:
+            return [f"- Place, by the candidate's settings: {place_line(job, cfg)}"]
+        except (KeyError, TypeError, ValueError, AttributeError, re.error):
+            pass  # Settings the filters can't use. What was stored when it was found still says the rest.
+    outside = job.get("location_kind") == score.ELSEWHERE and job.get("source_key") != "manual"
+    return ["- Outside the candidate's area: taking it would mean a move"] if outside else []
+
+
+def markings(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str]:
     """Lines for a triage run about the deadline, pay, rarity, place and past rejections, in Pyrite's words. The skills'
-    ages have their own section."""
+    ages have their own section. `cfg` is search.toml, for its place as your settings read it now; without it, only a
+    job kept outside your area has a line on that."""
     lines = []
     if job.get("deadline"):
         when = deadline.label(job["deadline"])
@@ -223,8 +295,7 @@ def markings(job: dict[str, Any]) -> list[str]:
         lines.append(f"- Pay: {sign['label']}. {sign['detail']}")
     if job.get("rare"):
         lines.append(f"- Rare near the candidate: {job['rare_reason']}")
-    if job.get("location_kind") == score.ELSEWHERE and job.get("source_key") != "manual":
-        lines.append("- Outside the candidate's area: taking it would mean a move")
+    lines += _place_marking(job, cfg)
     if job.get("turned_down"):
         lines.append(f"- This employer turned the candidate down {job['turned_down_reason']}")
     return lines

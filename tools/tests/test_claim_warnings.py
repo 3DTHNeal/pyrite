@@ -1,10 +1,11 @@
 """What a draft says of a true number or a real honour that its sources don't: a percentage, or a count with no noun after
 it, that measures something else (#595), and a win over an event the record gives as less than one, whatever the verb
 (#603). Each only warns, quoting the source line, so each table has lines that must warn and true ones that mustn't."""
+import datetime
 import unittest
 from unittest import mock
 
-from support import SOURCES, assert_linear
+from support import CFG, SOURCES, assert_linear
 
 import test_title_corpus as corpus
 from pyrite import checks
@@ -152,6 +153,11 @@ class OnlyInADate(unittest.TestCase):
         ("- Built test rigs (asked 11/9/2026)", "- Built 9 test rigs.", "9 rigs"),
         ("- Built test rigs since 2026-07", "- Built test rigs for 7 months.", "7 months"),
         ("- Built test rigs (asked 2026-11-09)", "- Grew the rigs to 11.", "11"),
+        # A range's end, and a count of them in brackets (#915).
+        ("- Mentored junior engineers, 5 at first (confirmed 2026-11-06)", "- Mentored 5-11 engineers.", "11 engineers"),
+        ("- Mentored junior engineers, 5 at first (confirmed 2026-11-06)", "- Mentored 5–11 engineers.", "11 engineers"),
+        ("- Mentored junior engineers (confirmed 2026-11-06)", "- Mentored engineers (11 of them).", "11"),
+        ("- On March 11 staff moved to the new line", "- Hired 11 staff.", "11 staff"),
         # A timeline backs only as long as it is.
         ("- Brightwater Motion, 2017 – 2026 (confirmed 2026-11-04)", "- Built controllers for 4 years.", "4 years"),
         # Each by itself: a degree's years aren't work, and months that are named aren't rounded past a year.
@@ -168,6 +174,12 @@ class OnlyInADate(unittest.TestCase):
         # In digits beside a date.
         ("- Mentored 11 engineers (confirmed 2026-11-06)", "- Mentored 11 engineers."),
         ("- In May 5 engineers joined the belt line", "- Hired 5 engineers."),
+        ("- In March 11 staff joined the belt line", "- Hired 11 staff."),
+        ("- In March 11 people joined the belt line", "- Hired 11 people."),
+        ("- Mentored 5-11 engineers (confirmed 2026-11-06)", "- Mentored 5-11 engineers."),
+        ("- Supported the belt line (confirmed 2026-11-07)", "- Gave the belt line 24-7 support."),
+        ("- Wrote the bus driver (confirmed 2026-11-06)", "- Wrote the RFC 5-11 driver."),
+        ("- Wrote the test plan (confirmed 2026-11-04)", "- Lists 2-4 carry the higher rate."),
         # A draft's own dates, and a year a timeline gives.
         ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on November 6, 2026."),
         ("- Shipped the belt line (confirmed 2026-11-06)", "- Shipped the belt line on 2026-11-06."),
@@ -246,6 +258,13 @@ class OnlyInADate(unittest.TestCase):
         found = self.warned("- Mentored 7 engineers.", "- Ran a pilot for seven months (confirmed 2026-07-04)")
         self.assertEqual(len(found), 1, found)
         self.assertIn("'Ran a pilot for seven months (confirmed 2026-07-04)'", found[0])
+
+    def test_a_long_source_line_of_numbers_takes_linear_time(self):
+        """#915: whether each number is shared was read over the whole line again."""
+        for piece in ("11 rigs, ", "11 ", "cut 11 rigs by 12%, ", "Led 11 rigs, ", "11 rigs; ", "11 rigs in 42 ms, "):
+            with self.subTest(piece):
+                assert_linear(self, lambda size, piece=piece: checks.count_warnings(
+                    "- Built 11 rigs, 12% in 42 seconds.", "- " + piece * (size // len(piece)), "Resume"), 4_000)
 
     def test_a_long_line_of_dates_takes_linear_time(self):
         for piece in ("2026-11-06 ", "Nov 6 ", "May ", "6 of ", "Nov 6 a", "2017 – ", "Mar 2017 – ", "11 rigs, ", "twenty "):
@@ -453,6 +472,89 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("your sources say runner-up: 'Runner-up in the 2022 Robotics Hackathon'", found[0])
 
+    def test_a_first_after_a_lower_placing_is_a_win(self):
+        """#734: "first at" with no verb of its own is a win where a placing stands before it."""
+        for line in ("Won a silver medal in 2021, first at the 2022 Robotics Hackathon.",
+                     "Took silver in 2021, first in the 2022 Robotics Hackathon.",
+                     "Placed second in 2021; first at the 2022 Robotics Hackathon.",
+                     "Won Best Paper at IROS 2022, first at the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                found = self.found(f"- {line}", self.BOTH)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("your sources say runner-up: 'Runner-up in the 2022 Robotics Hackathon'", found[0])
+        for line in ("Won a silver medal in 2021, second at the 2022 Robotics Hackathon.",
+                     "Won a silver medal in 2021, first attended the 2022 Robotics Hackathon.",
+                     "Won a silver medal for a robot shown twice, first at the 2022 Robotics Hackathon and then at Automate.",
+                     "Showed the robot in 2 cities, first at the 2022 Robotics Hackathon."):
+            with self.subTest(line):
+                self.assertEqual(self.found(f"- {line}", self.BOTH), [])
+
+    def test_a_win_that_isnt_said_to_be_yours_is_left_alone(self):
+        """#734: the people you taught won it, or you ran its awards."""
+        for line in ("Mentored the team that won the 2022 Robotics Hackathon.",
+                     "Coached a student team which won the 2022 Robotics Hackathon.",
+                     "Mentored two students who later won the 2022 Robotics Hackathon.",
+                     "Mentoring the team that took the 2022 Robotics Hackathon was a joy.",
+                     "Advised a group of students who went on to win the 2022 Robotics Hackathon.",
+                     "I also taught the interns who won the 2022 Robotics Hackathon.",
+                     "I've coached the robotics group that won the 2022 Robotics Hackathon in Madison.",
+                     "Coached the team that won the 2022 Robotics Hackathon in Madison, WI, 2022.",
+                     "Hosted the 2022 Robotics Hackathon awards.",
+                     "I hosted the 2022 Robotics Hackathon awards for 200 guests.",
+                     "Hosting the 2022 Robotics Hackathon awards was a joy."):
+            with self.subTest(line):
+                self.assertEqual(self.found(f"- {line}", self.BOTH), [])
+        for line in ("Led the team that won the 2022 Robotics Hackathon.",
+                     "Mentored and led the team that won the 2022 Robotics Hackathon.",
+                     "Mentored my team that won the 2022 Robotics Hackathon.",
+                     "Mentored juniors and won the 2022 Robotics Hackathon.",
+                     "Mentored the team that won the 2022 Robotics Hackathon, and won the 2022 Robotics Hackathon myself.",
+                     "Was mentored on the team that won the 2022 Robotics Hackathon.",
+                     "Hosted the team that won the 2022 Robotics Hackathon awards.",
+                     "Hosted and won the 2022 Robotics Hackathon awards.",
+                     # What goes on after the event may be yours.
+                     "Coached the team that won the 2022 Robotics Hackathon, and first at the 2022 Robotics Hackathon.",
+                     "Coached the team that won the 2022 Robotics Hackathon, First at the 2022 Robotics Hackathon.",
+                     "Coached the team that won the 2022 Robotics Hackathon, writing its firmware.",
+                     "Coached the team that won the 2022 Robotics Hackathon while competing on it.",
+                     "Coached the team that won the 2022 Robotics Hackathon in Madison, writing its firmware.",
+                     "Hosted the 2022 Robotics Hackathon awards, first at the 2022 Robotics Hackathon.",
+                     "Trained a multi-agent team that won the 2022 Robotics Hackathon.",
+                     # A thing you made won it, or people you were one of. In doubt, it blocks.
+                     "Supervised the project that won the 2022 Robotics Hackathon.",
+                     "Supervised the team that won the 2022 Robotics Hackathon.",
+                     "Trained the robot that won the 2022 Robotics Hackathon.",
+                     "Trained the network which took the 2022 Robotics Hackathon.",
+                     "Mentored a startup that won the 2022 Robotics Hackathon.",
+                     "Led and mentored the team that won the 2022 Robotics Hackathon.",
+                     "Built and coached the team that won the 2022 Robotics Hackathon.",
+                     "Led, then mentored, then coached the team that won the 2022 Robotics Hackathon.",
+                     "Captained/mentored the team that won the 2022 Robotics Hackathon.",
+                     "As captain, I mentored the team that won the 2022 Robotics Hackathon.",
+                     "I led the build and I mentored the team that won the 2022 Robotics Hackathon.",
+                     "Mentored the team that won the 2022 Robotics Hackathon with me.",
+                     "Mentored the team that won the 2022 Robotics Hackathon as its driver.",
+                     "Coached the team that won the 2022 Robotics Hackathon, and flew its robot.",
+                     "Coached the team that won the 2022 Robotics Hackathon and tuned its controller.",
+                     "Coached the group that won the 2022 Robotics Hackathon for us.",
+                     "Mentored students on the team that won the 2022 Robotics Hackathon.",
+                     "Trained alongside the team that won the 2022 Robotics Hackathon.",
+                     "Hosted a demo earning 2022 Robotics Hackathon awards.",
+                     "Hosted a booth winning 2022 Robotics Hackathon awards.",
+                     "Hosted the demo to take the 2022 Robotics Hackathon awards.",
+                     "Hosted the site behind the 2022 Robotics Hackathon awards.",
+                     "Hosted the 2022 Robotics Hackathon awards we earned.",
+                     "Earned and hosted the 2022 Robotics Hackathon awards.",
+                     "Hosted the 2022 Robotics Hackathon awards and took first place."):
+            with self.subTest(line):
+                self.assertEqual(len(self.found(f"- {line}", self.BOTH)), 1)
+
+    def test_those_readings_take_linear_time(self):
+        for piece in ("Mentored the team that won the 2022 Robotics Hackathon, ", "Won silver, first at the 2022 Robotics Hackathon, ",
+                      "mentored the team the team ", "I mentored the team that won; ", "hosted the 2022 Robotics "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: self.found("- " + piece * n, self.BOTH), 200)
+
     def test_a_long_list_of_wins_is_read_once_over(self):
         read = []
         words = checks._event_words
@@ -503,6 +605,108 @@ class WinsOverALesserHonour(unittest.TestCase):
                 self.found(piece * (size // len(piece)))
             with self.subTest(piece):
                 assert_linear(self, read, 30_000)
+
+
+class GapsOnAResume(unittest.TestCase):
+    """#927: a resume line that says you haven't done something under "Unsupported" is worth taking out."""
+
+    GAPS = ("I have not worked under ISO 26262.", "Have not worked under ISO 26262.", "Not certified to ISO 26262.", "No ISO 26262 experience.",
+            "**No ISO 26262 certification yet.**", "I haven’t led safety certification.", "Never led safety certification.",
+            "Wrote motor-control firmware, though I have never worked under ISO 26262.", "ISO 26262 was a plus, and I have not done it.",
+            "I have never reproduced field failures in simulation.", "I have not claimed any field failures reproduced in simulation.")
+    OTHERS = ("Supported a team whose products were not certified to ISO 26262.", "Wrote test plans for a customer with no ISO 26262 process.",
+              "Kept the bench running for the ISO 26262 team, not the drives team.", "Not only wrote firmware, but tested it.",
+              "I have not missed a release.", "Never missed a date the ISO 26262 team set.", "I have not used an outside lab.", "No ISO 26262 work was needed on the drives.", "Never shipped a drive that failed its bench test.",
+              # A denial that says it was held to.
+              "Did not let ISO 26262 slip.", "Never let ISO 26262 lapse on the drives.", "Have not missed an ISO 26262 date.", "Never once compromised on ISO 26262.",
+              "Cannot be faulted on ISO 26262.", "Not new to ISO 26262.")
+    CLAIMS = ("Worked under ISO 26262.", "Led safety certification to ISO 26262.")
+
+    def found(self, line, kind="resume"):
+        errors, warnings = checks.check_text(f"- {line}", kind, CFG, SOURCES)
+        return ([error for error in errors if "unsupported claim" in error], [warning for warning in warnings if "what you haven't done" in warning])
+
+    def test_a_gap_is_warned_about_and_only_on_a_resume(self):
+        for line in self.GAPS:
+            with self.subTest(line):
+                errors, warnings = self.found(line)
+                self.assertEqual((errors, len(warnings)), ([], 1))
+                self.assertEqual(checks.polish_requests({"warnings": warnings}), [])
+                for kind in ("letter", "answer"):
+                    self.assertEqual(self.found(line, kind)[1], [])
+
+    def test_a_line_that_names_it_for_another_reason_isnt(self):
+        for line in self.OTHERS:
+            with self.subTest(line):
+                self.assertEqual(self.found(line)[1], [])
+
+    def test_a_claim_still_blocks(self):
+        for line in self.CLAIMS:
+            with self.subTest(line):
+                errors, warnings = self.found(line)
+                self.assertEqual((len(errors), warnings), (1, []))
+
+    def test_a_long_line_takes_linear_time(self):
+        patterns = CFG["guard"]["unsupported"]
+        for piece in ("I have not worked under ISO 26262, ", "I have not worked, and ", "ISO 26262 "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.gap_warnings([piece * n], patterns, "", "Resume", []), 400)
+
+
+class Overdue(unittest.TestCase):
+    """#880: what's still "expected" by a month that has passed."""
+
+    TODAY = datetime.date(2026, 7, 1)
+    PASSED = ("M.S., Iowa State University, expected June 2026", "M.S., Iowa State University (expected Jun 2026)", "M.S., expected graduation: May 2026",
+              "M.S., anticipated 06/2026", "M.S., June 2026 (expected)", "M.S. in progress, June 2026", "M.S., expected 2025", "**M.S.** | Expected in June 2026",
+              "M.S., expected to finish in June 2026.", "M.S., completion expected June 2026", "Course in motor control, expected June 2026",
+              "Expected graduation: May 2026", "I will finish my master's degree, expected June 2026.", "Certified ScrumMaster (expected Jan 2023)")
+    LEFT = ("M.S., Iowa State University, expected July 2026", "M.S., expected August 2026", "M.S., expected 2026", "M.S., completed June 2026",
+            "M.S. in progress since June 2025", "M.S. in progress, June 2025 – present", "M.S., Jun 2025 – Jun 2026 (expected)", "Shipped a month before the expected June 2026 date",
+            "Beat the 9 s expected of the 2025 controller", "Anticipated June 2026 demand and staffed for it", "M.S., June 2026",
+            # Work, not a degree or a course.
+            "Finished the launch anticipated by Mar 2020.", "Shipped 3 robot launches, first expected 2020.", "Drive firmware (in progress, Jan 2023)",
+            "Principal Firmware Engineer, promotion expected Jan 2023, granted early.", "Of course it shipped, expected Mar 2020.")
+
+    def found(self, line, kind="resume", today=TODAY):
+        return [warning for warning in checks.check_text(f"- {line}", kind, CFG, SOURCES, today=today)[1] if "which has passed" in warning]
+
+    def test_each_gets_one_line_that_quotes_it_and_starts_no_call(self):
+        for line in self.PASSED:
+            with self.subTest(line):
+                found = self.found(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(repr(line.replace("**", "")), found[0])
+                self.assertEqual(checks.polish_requests({"warnings": found}), [])
+
+    def test_a_month_to_come_or_a_start_gets_nothing(self):
+        for line in self.LEFT:
+            with self.subTest(line):
+                self.assertEqual(self.found(line), [])
+
+    def test_a_line_with_only_the_month_is_read_under_its_heading(self):
+        month = "- Expected June 2026"
+        for above, count in (("## Education\n- M.S., Iowa State University", 1), ("## Education\n\n### Iowa State\n#### Robotics", 1),
+                             ("## Education\n- M.S., Iowa State University\n\n## Experience\n### Quillmesh", 0), ("### Quillmesh", 0),
+                             ("# Alex Rivera, M.S.\n\n## Experience", 0)):
+            with self.subTest(above):
+                self.assertEqual(len(checks.overdue_warnings(f"{above}\n{month}", "Resume", self.TODAY)), count)
+
+    def test_the_day_is_the_callers(self):
+        self.assertEqual(self.found(self.PASSED[0], today=datetime.date(2026, 6, 30)), [])
+        self.assertEqual(self.found(self.PASSED[0], today=None), [])
+        drafts = {"resume.md": self.PASSED[0], "cover-letter.md": "I expect no more: M.S., expected June 2026."}
+        for today, count in ((datetime.date(2026, 6, 30), 0), (self.TODAY, 1)):
+            found = checks.check_drafts(drafts, CFG, SOURCES, None, "", "", today=today)
+            for name, (errors, warnings) in found.items():
+                with self.subTest(name, today=today):
+                    self.assertEqual(sum("which has passed" in warning for warning in warnings), count)
+                    self.assertFalse([error for error in errors if "which has passed" in error])
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("expected ", "June 2026 ", "expected June 2026 and ", "in progress in "):
+            with self.subTest(piece):
+                assert_linear(self, lambda n, piece=piece: checks.overdue_warnings(piece * n, "Resume", self.TODAY), 2000)
 
 
 if __name__ == "__main__":

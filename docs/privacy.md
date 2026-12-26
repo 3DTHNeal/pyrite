@@ -18,7 +18,7 @@ Your workspace (the folder `PYRITE_HOME` points to) holds:
 
 Your pay now, filing status and housing, which **Moving for it** uses, are settings under `[relocation]` in your workspace's `search.toml`, and go nowhere.
 
-Your browser also keeps a copy of what the dashboard last showed, in its storage for the dashboard's address, so the next load can show it at once while Pyrite works out the latest. Clearing that site's data in the browser removes it.
+Your browser also keeps a copy of what the dashboard last showed, in its storage for the dashboard's address, so the next load can show it at once while Pyrite works out the latest. Clearing that site's data in the browser removes it. So does opening the dashboard once the browser no longer has the key.
 
 The dashboard listens on localhost only. Nothing on it is reachable from another machine unless you set that up yourself.
 
@@ -41,7 +41,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 | Skill-age research | Anthropic, through Claude Code, with web search and web fetch | The skill names postings ask years of, as the postings wrote them. Nothing about you. Claude's searches and the pages it opens go to search providers and those sites. It's part of the daily run, and only with **Look up how long a skill has existed** on under Settings › Daily run. |
 | Workday autofill | The employer's Workday site | What your answer sheet and tailored documents say, typed into a browser window you watch. Nothing is submitted. |
 | Update available | GitHub, or wherever Pyrite's code folder was cloned from | A `git fetch` of `main`, once an hour while the dashboard is open, and the code itself when you click **Update and restart**. With **Install updates automatically** on, the fetch is once an hour while the dashboard runs, open or not, and the code comes without a click. GitHub sees your IP address. Nothing about you is sent. The demo never asks, nor does a dashboard with no workspace yet. **Ask GitHub for a newer Pyrite** under Settings › Dashboard › Updates, or `check_updates = false` under `[dashboard]`, turns it off. The dashboard's Make your workspace asks which you want; `pyrite init` says which is on, and `--no-update-check` turns it off from the start; and `pyrite doctor` says which is on. |
-| A second backup folder, if you name one | That folder | A copy of `data/pyrite.db` with each backup, and of everything in `profile/` and `applications/` in a zip, less any `.env` file. On a USB drive or another disk it stays with you. In a synced folder, such as a cloud drive's, it goes to whoever runs that service, under your account with them. |
+| A second backup folder, if you name one | That folder | A copy of `data/pyrite.db` with each backup, and, in a zip, of everything in `profile/` and `applications/`, the warnings you allowed and why (`data/allowed-findings.json`), your answers to gaps (`data/gap-answers.json`), the unsupported lines you reviewed (`data/unenforced-reviewed.json`) and the earlier text of your profile files (`data/history/`), less any `.env` file. On a USB drive or another disk it stays with you. In a synced folder, such as a cloud drive's, it goes to whoever runs that service, under your account with them. |
 | Building `.docx` and `.pdf` | LibreOffice or Word on your computer | Nothing leaves your computer. |
 
 ## Each Claude run
@@ -50,7 +50,7 @@ Each of these goes to Anthropic, through Claude Code signed in to your own accou
 
 | Run | What it sends |
 |---|---|
-| **Run Claude now**, and the daily run | Each new posting it judges, with Pyrite's notes on it (its deadline and pay, whether it's rare near you or outside your area, and whether that employer turned you down before), your fact bank, your run notes and how your recent applications went (employer, title, the answer and any gaps their notes named); then, for each draft it writes, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's drafts so far, any employer research you ran, and your AI usage review's lines when the posting asks for AI skills. That draft's run can also open the other files in its job's own folder. With skill ages on, the skill names new postings ask years of go to a web search too. |
+| **Run Claude now**, and the daily run | Each new posting it judges, with Pyrite's notes on it (its deadline and pay, whether it's rare near you, where it is by the places, home and moves you set, and whether that employer turned you down before), your fact bank, your run notes and how your recent applications went (employer, title, the answer and any gaps their notes named); then, for each draft it writes, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's drafts so far, any employer research you ran, and your AI usage review's lines when the posting asks for AI skills. That draft's run can also open the other files in its job's own folder. With skill ages on, the skill names new postings ask years of go to a web search too. |
 | **Tailor these now** | For each draft it writes, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's drafts so far, any employer research you ran, and your AI usage review's lines when the posting asks for AI skills. That draft's run can also open the other files in its job's own folder. |
 | **Refresh resume** | The posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume and notes, the line you typed for it if any, and your AI usage review's lines when the posting asks for AI skills. |
 | **Refresh cover letter** | The posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume, cover letter and notes, the line you typed for it if any, and your AI usage review's lines when the posting asks for AI skills. |
@@ -87,7 +87,7 @@ Recruiter and employer mail can include other people's names and email addresses
 ## Your choices
 
 - Each outside service is optional. Without Claude Code, the board check, dashboard and assay still work. Without mail settings, no mailbox is read.
-- To remove everything, delete your workspace, and `~/.config/pyrite/imap.env` if you created it. Then sign out of Claude Code and revoke any Gmail connector or app password you set up for Pyrite.
+- To remove everything, go through both lists under [Uninstalling](upkeep.md#uninstalling), which name each thing Pyrite keeps outside its own folder: your workspace, a second backup folder, the dashboard's key and your browser's copy among them. Then sign out of Claude Code and revoke any Gmail connector or app password you set up for Pyrite.
 - Your IMAP credentials live in `~/.config/pyrite/imap.env`, never in this repository or the workspace. Pyrite refuses that file until only your account can read it.
 
 ## Questions

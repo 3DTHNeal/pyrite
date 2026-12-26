@@ -23,7 +23,7 @@ function gapAnswer(ctx, group, size, more) {
   const before = group.answer || {};
   const line = group.fact || "";
   return { answer: size, how: line ? "line" : size === "yes" ? "new" : "none", fact: line, text: "", section: titles[0] || GAP_NEW_SECTION, newSection: "",
-    lack: before.answer === "no" ? (before.lines || [])[0] || group.label : group.unsupported || group.label, note: before.answer === size ? before.reason || "" : "", ...more };
+    lack: before.answer === "no" ? (before.lines || [])[0] || group.name : group.unsupported || group.name, note: before.answer === size ? before.reason || "" : "", ...more };
 }
 
 const gapFactSections = (ctx) => ctx.data.sections.filter((s) => s.kind === "facts").map((s) => s.title);
@@ -130,6 +130,7 @@ profileStep("gaps", {
     // An answer that's been saved is on file, and isn't recorded twice, unless it's changed after that.
     const isUnsaved = (id) => Boolean(form.answers[id] && !form.answers[id].same && form.answers[id].onFile !== JSON.stringify(gapSent(ctx, id, form.answers[id])));
     const unsavedMarks = new Map();
+    profileStays = () => (gapChatWaits() ? "Saved. You're still on Gaps to answer, since your chat isn't finished." : "");
     profileLanded = ({ answers = [] }) => {
       answers.forEach((sent) => { if (form.answers[sent.id]) form.answers[sent.id].onFile = JSON.stringify(sent); });
       unsavedMarks.forEach((mark, id) => { mark.hidden = !isUnsaved(id); });

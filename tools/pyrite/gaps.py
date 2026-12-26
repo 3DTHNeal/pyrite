@@ -84,6 +84,7 @@ NOTED = ("talk_past", "partial", "dismissed")
 ANSWERED, SEEN, REOPENED = "gap_answered", "gap_seen", "gap_reopened"
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
 MAX_TEXT = 300
+MAX_NAME = 120  # Of a gap's name as the list shows it. A line under Unsupported has all of it.
 MOVED = ("Your gaps changed while this page was open, as when a run writes new notes, and one you answered is listed under another "
          "name now, so nothing was saved. Copy anything you wrote, then reload the page.")
 
@@ -101,8 +102,9 @@ class Gap:
 @dataclass
 class Group:
     id: str
-    label: str
+    label: str  # The name as it's shown and its answer is kept under: shortened, and told apart from another of its name.
     gaps: list[Gap] = field(default_factory=list)
+    name: str = ""  # The plain name, whole, as a line under Unsupported has it.
 
     @property
     def folders(self) -> list[str]:
@@ -136,7 +138,13 @@ def same(a: frozenset[str], b: frozenset[str]) -> bool:
 
 def _clean_name(name: str) -> str:
     name = re.sub(r"[*_`]+", "", name).strip()
-    return name.rstrip(".:;,").strip()[:120]
+    return name.rstrip(".:;,").strip()
+
+
+def _name_tokens(name: str, rest: str) -> frozenset[str]:
+    """The words a gap is matched by, from its name as far as answers have always been kept under it. A name that's only a
+    category, such as "Domain", names no requirement, so the words after it say which."""
+    return tokens(name[:MAX_NAME]) or tokens(rest)
 
 
 def _kind(text: str) -> str:
@@ -182,8 +190,7 @@ def parse(text: str, folder: str = "") -> list[Gap]:
         if not name or about_pay(name):
             continue
         whole = re.sub(r"\s+", " ", f"{name}. {rest}".replace("**", "")).strip()
-        # A name that's only a category, such as "Domain", names no requirement, so the words after it say which.
-        gaps.append(Gap(folder, number, name, whole, _kind(whole), tokens(name) or tokens(rest)))
+        gaps.append(Gap(folder, number, name, whole, _kind(whole), _name_tokens(name, rest)))
     return gaps
 
 
@@ -232,11 +239,12 @@ def group(gaps: list[Gap]) -> list[Group]:
             having.setdefault(word, set()).add(at)
     used: set[str] = set()
     for found in groups:
-        names = Counter(gap.name.lower() for gap in found.gaps)
+        names = Counter(gap.name[:MAX_NAME].lower() for gap in found.gaps)
         top = min(names.items(), key=lambda pair: (-pair[1], len(pair[0]), pair[0]))[0]
-        found.label = next(gap.name for gap in found.gaps if gap.name.lower() == top)
+        found.name = next(gap.name for gap in found.gaps if gap.name[:MAX_NAME].lower() == top)
+        found.label = found.name if len(found.name) <= MAX_NAME else textwrap.shorten(found.name, MAX_NAME, placeholder="…")
         slug = ""
-        for word in re.findall(r"[a-z0-9+#]+", found.label.lower()):
+        for word in re.findall(r"[a-z0-9+#]+", found.name[:MAX_NAME].lower()):
             if slug and len(slug) + len(word) >= 40:
                 break
             slug = f"{slug}-{word}" if slug else word
@@ -283,7 +291,7 @@ def _save_answers(rows: list[dict[str, Any]]) -> None:
 
 def _wordings(match: dict[str, Any]) -> list[frozenset[str]]:
     """What a gap of view()'s is matched by, as parse() reads it: a name, or what follows one such as "Domain" that names nothing."""
-    return [tokens(m["name"]) or tokens(m["text"]) for m in match["members"]]
+    return [_name_tokens(m["name"], m["text"]) for m in match["members"]]
 
 
 def _keys(row: dict[str, Any]) -> list[frozenset[str]]:
@@ -377,17 +385,16 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     """Every group with what it holds and where it stands, for `pyrite gaps` and the Profile tab.
 
     A group is a question unless it's answered, already in Unsupported, or every gap in it says it's settled. One
-    raised again by notes written after its answer says so, since that draft may have been written without it."""
+    raised again by notes written after its answer says so, since that draft may have been written without it.
+
+    Raises store.UnreadableFile while facts.md can't be read: with none of its lines, every gap would be a question again."""
     root = root or store.ROOT
     gaps, folders = read_all(root)
     jobs: dict[str, dict[str, Any]] = {}
     if conn is not None:
         for row in conn.execute("SELECT id, company, title, status, applied_at, app_folder FROM jobs WHERE app_folder IS NOT NULL"):
             jobs[str(row["app_folder"]).replace("\\", "/").rstrip("/")] = dict(row)
-    try:
-        facts = (root / "profile" / "facts.md").read_text(encoding="utf-8")
-    except OSError:
-        facts = ""
+    facts = store.source_text(root / "profile" / "facts.md")
     # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
     have = _fact_lines(facts)
     unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
@@ -416,7 +423,7 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
                 "after_answer": bool(since and written and written > since),
             })
         out.append({
-            "id": found.id, "label": found.label, "count": len(found.folders), "state": state,
+            "id": found.id, "label": found.label, "name": found.name, "count": len(found.folders), "state": state,
             "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
             "kinds": dict(kinds), "answer": answer, "unsupported": listed,
             "hint": covered(found, fact_lines) if state == "open" else None,
@@ -484,12 +491,14 @@ def reply(raw: dict[str, Any], match: dict[str, Any]) -> Reply:
     answer = raw.get("answer")
     if not isinstance(answer, str) or answer not in ANSWERS:
         raise ValueError(f"Answer “{match['label']}” with yes or no, or with how much of it is left.")
-    text = forms.outside_comments(_one_line(raw.get("text"), f"The answer to “{match['label']}”"), "The answer")
+    whole = answer == "no" and raw.get("text") in (None, "", match["name"])  # Its own name, however long.
+    text = match["name"] if whole else _one_line(raw.get("text"), f"The answer to “{match['label']}”")
+    text = forms.outside_comments(text, "The answer")
     section = forms.outside_comments(_one_line(raw.get("section"), "The section").lstrip("#").strip(), "The section")
     note = _one_line(raw.get("note"), f"The note on “{match['label']}”")
     fact = forms.one_line(raw.get("fact"), "The fact") if answer not in ("no", "dismissed") and not text else ""
     if answer == "no":
-        text = text or match["label"]
+        text = text or match["name"]
     elif answer == "dismissed":
         text = ""
     elif text and not section:

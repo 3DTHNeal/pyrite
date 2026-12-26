@@ -9,9 +9,9 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
-from . import discover, store, tracking, words
+from . import discover, interviews, store, tracking, words
 from . import score as scoring
-from .sources import find_comp
+from .sources import find_comp, strip_invisible
 from .store import log_event, now
 
 MAX_NAME = 200  # A company, title or location you add by hand.
@@ -78,6 +78,12 @@ def same_posting(url: str) -> str:
     return f"{SAME_HOSTS.get(host, host)}{_path(parts)}?{query}"
 
 
+def another_posting(url: str, other: str) -> bool:
+    """Whether two links are to two postings on one site. A link elsewhere, as to a company's own page, may be the same one."""
+    one, two = same_posting(url), same_posting(other)
+    return bool(one and two) and one != two and one.partition("/")[0] == two.partition("/")[0]
+
+
 def tracked_by_url(conn, url: str):
     """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
     wanted = same_posting(safe_url(url))
@@ -92,13 +98,13 @@ def tracked_by_url(conn, url: str):
 
 def tracked_by_role(conn, company: str, title: str):
     """The newest job already tracked with this company and title, in any status, or None. One your filters left out
-    isn't one you've dealt with, so it doesn't count. Titles are compared as the
-    sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
+    isn't one you've dealt with, so it doesn't count. The company's name may be spelled another way, and titles are
+    compared as the sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
     otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
-    wanted = discover.norm_title(title)
-    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) AND left_out IS NULL ORDER BY id DESC",
-                        (company.strip(),)).fetchall()
-    return next((row for row in rows if discover.norm_title(row["title"]) == wanted), None)
+    wanted, employer = discover.norm_title(title), interviews.employer_key(company)
+    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE left_out IS NULL ORDER BY id DESC").fetchall()
+    return next((row for row in rows if interviews.employer_key(row["company"]) == employer
+                 and discover.norm_title(row["title"]) == wanted), None)
 
 
 class SameRole(ValueError):
@@ -116,6 +122,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
     title, place and text is the same posting. Another link, place or text with a company and title already tracked
     raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
+    company, title, url, location, description = map(strip_invisible, (company, title, url, location, description))  # As a board's are.
     company, title = company.strip(), title.strip()
     if not company or not title:
         raise ValueError("Company and title are required.")
@@ -128,6 +135,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
         if store.get_job(conn, known["id"])["left_out"]:
             # Asked for by you, so it's kept whatever your filters think, as any posting you add is (#815).
             store.set_status(conn, known["id"], "new", "Added by you")
+            discover.score_returned(conn, known["id"], cfg)
         return known["id"]
     text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
     source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]
@@ -155,6 +163,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     # Added beside a job with the same company and title, its timeline says which, so the two are easy to tell apart.
     log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
               if same else "Added by you")
+    discover.meet_again(conn, company, title, location, url)
     return cursor.lastrowid
 
 

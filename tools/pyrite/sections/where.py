@@ -24,7 +24,7 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """[location] and [market] as Where you'll work edits them. accept_remote and accept_relocation are as the filters
     read them when they're left out: remote taken, relocation not."""
     loc = cfg.get("location") or {}
-    chosen = cfg.get("market") or {}
+    chosen = cfg["market"] if isinstance(cfg.get("market"), dict) else {}
     patterns = lambda key: [str(p) for p in loc.get(key) or []]
     return {
         "places": score._plain(loc.get("places")),
@@ -195,29 +195,38 @@ def _where_promoted_note(names: list[str]) -> str:
             "that name, and their onsite postings are dropped. Write each with its state there, as “Madison, WI”.")
 
 
+def _by_best_listing(conn, cfg: dict[str, Any], rows: list[Any]) -> list[Any]:
+    """Each prospect where its best listing has it by these settings, as a rescore judges it, or as it is with settings
+    that nothing can be scored by."""
+    try:
+        return list(map(discover._at_best(conn, cfg), rows))
+    except (KeyError, TypeError, ValueError, re.error):
+        return rows
+
+
 def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any] | None:
-    """How the prospects found on the boards count now and would count with the draft, from the database read-only,
-    or None when there isn't one to read."""
+    """How the prospects found on the boards count now and would count with the draft, each by its best listing, from the
+    database read-only, or None when there isn't one to read."""
     if not store.DB_PATH.is_file():
         return None
     try:
         with closing(sqlite3.connect(f"{store.DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
-            rows = conn.execute("SELECT company, title, location, workplace, description, url FROM jobs "
-                                "WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall()
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall()
+            listed = list(zip(_by_best_listing(conn, before, rows), _by_best_listing(conn, after, rows), strict=True))
     except sqlite3.Error:
         return None
     kinds = ("local", "remote", "unknown", score.ELSEWHERE, "out")
     now = dict.fromkeys(kinds, 0)
     then = dict.fromkeys(kinds, 0)
     moves = []
-    for company, title, location, workplace, description, url in rows:
-        args = (location or "", workplace or "")
-        was = score.place_kind(*args, before, company or "", title or "", description or "", url or "")
-        will = score.place_kind(*args, after, company or "", title or "", description or "", url or "")
+    for old, new in listed:
+        was, will = (score.place_kind(job["location"] or "", job["workplace"] or "", cfg, job["company"] or "", job["title"] or "",
+                                      job["description"] or "", job["url"] or "") for job, cfg in ((old, before), (new, after)))
         now[was] += 1
         then[will] += 1
         if was != will:
-            moves.append({"company": company, "title": title, "location": location or "", "now": was, "after": will})
+            moves.append({"company": new["company"], "title": new["title"], "location": new["location"] or "", "now": was, "after": will})
     moves.sort(key=lambda move: (move["after"] != "out", move["company"] or "", move["title"] or ""))
     return {"total": len(rows), "now": now, "after": then, "moved": len(moves), "moves": moves[:MOVES_SHOWN]}
 
@@ -381,7 +390,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     if filters_changed and prospects and prospects["moved"]:
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
                      "under Your prospects once you've saved, or else by the next board check. Either "
-                     "drops the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
+                     "leaves out the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
                      "The next check of the boards also reads again the postings left out before that these settings "
                      "let in.")
     notes += _where_remote_notes(after)

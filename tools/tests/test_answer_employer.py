@@ -54,6 +54,11 @@ ALLOWED = (
     "I read your role at Contoso, and I like robots.",
     "Why Contoso: I like robots.",
     "Why Contoso and why now? I like robots.",
+    "The Senior Kubernetes Engineer role at Contoso interests me",
+    "Why Contoso? I read about it last year.",
+    "Why Contoso? I would run it well.",
+    "Why Contoso? I want to work there.",
+    "Why Contoso? I built a robot for years.",
 )
 
 # Each line alone blocks: a claim, or an honest line outside the list, which is to be reworded.
@@ -108,10 +113,23 @@ REFUSED = (
     "Why Contoso is\nmy daily tool is a long story.",
     "Why Contoso fails under load is something I solved in production.",
     "Why Contoso won there is simple: I tuned it.",
+    # The sentence right after the question says it of the name (#850).
+    "Why Contoso? I ran it for years.",
+    "Why Contoso?\nI've used it daily.",
+    "Why Contoso? Because I have long worked with it.",
+    "Why Contoso? I worked there for years.",
 )
 
-# These pass, and are claims: each says so without the name, or in a sentence of its own. The list isn't grown to catch them.
-STILL_PASS = ("Why Contoso? I ran it for years.",)
+# The employer's name in lowercase, after what says you've used it or worked there, and a word that only spells the same.
+LOWERCASE = ("I ran contoso for years.", "We used contoso.", "I have worked at contoso for years.", "I've often worked with contoso and robots.")
+ONLY_A_WORD = {"Target": ("I set the target for the team.", "I ran target tracking.", "I like a target."), "Indeed": ("I ran it, indeed.",),
+               "First": ("I ran first in line.",)}
+# A short name that's an ordinary word too, in the same place: likely the word, so it's worth a look and never blocks.
+SHORT_WORDS = {"Scale": "I worked at scale for years.", "Launch": "I supported launch and hiring.", "Slack": "I maintained slack in the schedule.",
+               "Box, Inc.": "I work with box and crate makers."}
+
+# These pass, and are claims: each says so without the name, or further on. The list isn't grown to catch them.
+STILL_PASS = ("Why Contoso? I like robots. I ran it for years.",)
 
 # An employer whose name opens with an ordinary word, or is one, and lines that only open with that word.
 ORDINARY = {
@@ -136,8 +154,12 @@ TITLE_WORDS = (
 )
 
 
-def errors(text, company=EMPLOYER, title=TITLE, posting=POSTING, sources=support.SOURCES, kind="answer", cfg=CFG):
-    return checks.check_text(text, kind, cfg, sources, company, title, posting=posting)[0]
+def check(text, company=EMPLOYER, title=TITLE, posting=POSTING, sources=support.SOURCES, kind="answer", cfg=CFG):
+    return checks.check_text(text, kind, cfg, sources, company, title, posting=posting)
+
+
+def errors(text, **about):
+    return check(text, **about)[0]
 
 
 class TheList(unittest.TestCase):
@@ -182,6 +204,35 @@ class TheList(unittest.TestCase):
                 with self.subTest(start + rest):
                     self.assertEqual(errors(start + rest), [])
 
+    def test_the_name_in_lowercase_blocks_where_you_say_you_used_it(self):
+        for line in LOWERCASE:
+            with self.subTest(line):
+                found = errors(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("Answer names contoso, the employer you're applying to", found[0])
+        for company, lines in ONLY_A_WORD.items():
+            for line in lines:
+                with self.subTest(line):
+                    self.assertEqual(errors(line, company=company, posting=""), [])
+
+    def test_a_short_name_that_may_be_an_ordinary_word_is_worth_a_look(self):
+        for company, line in SHORT_WORDS.items():
+            name = company.split(",")[0]
+            for posting in ("", f"{name} builds robots."):
+                with self.subTest(line, posting=posting):
+                    found, warned = check(line, company=company, posting=posting)
+                    self.assertEqual(found, [])
+                    self.assertEqual([w for w in warned if f"uses {name.lower()}, and the employer you're applying to is {name}" in w], warned)
+                    self.assertEqual(len(warned), 1)
+                    # With its capital it's the name.
+                    self.assertEqual(len(errors(line.replace(name.lower(), name), company=company, posting=posting)), 1)
+        # A longer name, or one of more than one word, is no ordinary word.
+        for company, line in (("Quillmesh", "I ran quillmesh for years."), ("Scale AI", "I worked at scale ai for years.")):
+            with self.subTest(line):
+                self.assertEqual(len(errors(line, company=company, posting="")), 1)
+        # Nor is it a finding where your sources use the word.
+        self.assertEqual(check(SHORT_WORDS["Scale"], company="Scale", posting="", sources=support.SOURCES + "\nBuilt pumps at scale.\n"), ([], []))
+
     def test_what_the_list_cant_catch_is_known(self):
         for line in STILL_PASS:
             with self.subTest(line):
@@ -212,6 +263,13 @@ class TheTitle(unittest.TestCase):
         # "Kubernetes" alone as a job's title would otherwise let any claim of it by.
         self.assertEqual(errors("I want the Kubernetes role at Contoso.", title="Kubernetes"), [])
         self.assertTrue(errors("I have run Kubernetes for years.", title="Kubernetes"))
+        for line in ("The Kubernetes role fits me.", "This Kubernetes role fits me.", "I read about your Kubernetes role."):
+            with self.subTest(line):
+                self.assertEqual(errors(line, title="Kubernetes"), [])
+        # One of your own, or no one's, is a claim (#850).
+        for line in ("In my Kubernetes role I ran clusters.", "In a Kubernetes role I ran clusters.", "In our Kubernetes role I ran clusters."):
+            with self.subTest(line):
+                self.assertEqual(len(errors(line, title="Kubernetes")), 1)
 
     def test_a_source_that_names_the_skill_or_the_employer_clears_it(self):
         sources = support.SOURCES + "\nRan Kubernetes and Contoso for 2 years.\n"

@@ -35,6 +35,7 @@ from xml.etree import ElementTree
 
 from . import net, store, util
 from .score import US_STATES
+from .util import FileStamp
 
 BEA = "https://apps.bea.gov/regional/zip/{table}.zip"
 BEA_ABOUT = "https://www.bea.gov/data/prices-inflation/regional-price-parities-state-and-metro-area"
@@ -250,7 +251,8 @@ def data() -> dict[str, Any]:
                     raise
         if not file.exists():
             raise Unavailable("The price levels couldn't be downloaded a short while ago. Pyrite tries again within the hour.")
-        stamp = (str(file), file.stat().st_mtime)
+        now = file.stat()
+        stamp: FileStamp = (str(file), now.st_mtime, now.st_size)  # The size too: two writes can have one time (#902).
         if _loaded.get("stamp") != stamp:
             found = json.loads(file.read_text(encoding="utf-8"))
             _loaded.clear()

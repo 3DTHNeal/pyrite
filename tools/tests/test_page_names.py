@@ -30,7 +30,7 @@ BEFORE_A_PATTERN = _names("return typeof case in of do else void delete throw aw
 BROWSER = _names("""
     AbortController Array Blob Boolean CSS Date Error Event EventSource FileReader FormData IntersectionObserver Intl JSON Map
     Math MutationObserver Node Number Object Promise RegExp ResizeObserver Set String TextEncoder TypeError URL
-    URLSearchParams WeakMap alert atob btoa cancelAnimationFrame clearInterval clearTimeout confirm decodeURIComponent
+    URLSearchParams WeakMap WeakSet alert atob btoa cancelAnimationFrame clearInterval clearTimeout confirm decodeURIComponent
     encodeURIComponent fetch getComputedStyle isNaN matchMedia parseFloat parseInt prompt queueMicrotask
     requestAnimationFrame scrollTo setInterval setTimeout structuredClone""")
 

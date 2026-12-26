@@ -314,8 +314,10 @@ def cmd_answers(args, conn):
         if not items:
             sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
         for item, left in zip(items, answers.why_left(items), strict=True):
+            errors = item.get("errors") or []
             said = item["answer"] if item.get("ok") else f"(left for you to write) {left}" if left \
-                else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
+                else "(not drafted yet)" if not errors else f"({answers.NO_ANSWER})" if errors == [answers.NO_ANSWER] \
+                else "\n".join(["(no answer passed the assay)", *(f"- {words.plain(error)}" for error in errors)])
             print(f"## {item['question']}\n\n{said}\n")
             _worth_a_look(item)
         return
@@ -360,14 +362,13 @@ def cmd_outlook(args, conn):
     except (ClaudeFailed, ValueError) as err:
         sys.exit(str(err))
     points = sum(len(s["points"]) for s in report["sections"])
-    print(f"Kept {points} points from {len(report['sources'])} sources. Dropped {report['dropped']['points']} points and "
-          f"{report['dropped']['sources']} sources that this run's searches never came across.")
+    print(f"Kept {points} points from {len(report['sources'])} sources. {outlook.dropped_said(report['dropped'])}")
 
 
 @_with_db
 def cmd_culture(args, conn):
     """Have Claude research how one job's employer works. The job's panel on the dashboard runs this in the background with --worker."""
-    from . import culture
+    from . import culture, outlook
     from .claude_code import ClaudeFailed
 
     if not args.worker and store.IS_EXAMPLE:
@@ -380,9 +381,8 @@ def cmd_culture(args, conn):
         sys.exit(str(err))
     points = sum(len(s["points"]) for s in report["sections"])
     empty = f" Found nothing on: {', '.join(report['nothing_found'])}." if report["nothing_found"] else ""
-    print(f"Kept {points} points about {report['company']} from {len(report['sources'])} sources. Dropped "
-          f"{report['dropped']['points']} points and {report['dropped']['sources']} sources that this run's searches never "
-          f"came across.{empty}")
+    print(f"Kept {points} points about {report['company']} from {len(report['sources'])} sources. "
+          f"{outlook.dropped_said(report['dropped'])}{empty}")
 
 
 def cmd_relocate(args):
@@ -1013,7 +1013,7 @@ def cmd_fill(args):
             folder = ROOT / job["app_folder"]
             report = _fill_sheet(folder, job["company"], job["title"], job["url"],
                                  source=fill.posting_source(job["source_key"], job["url"]),
-                                 unchecked=checks.not_covered(folder, load_config(), job["check_result"]))
+                                 unchecked=checks.not_covered(folder, load_config(), job["check_result"], job))
             log_event(conn, int(args.job), "fill_sheet", fill.summary(report))
             conn.commit()
     if _as_json(args):
@@ -1130,7 +1130,7 @@ def cmd_status(args, conn):
             if held:
                 sys.exit(f"Job {job_id}: {held}")
             if job["app_folder"]:
-                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"])
+                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job)
     if args.status == ACCEPTED:
         # One offer taken at a time, as Accept this offer has it, so the one you took stays on the Offer page.
         taking = [job_id for job_id in dict.fromkeys(args.id) if before[job_id]["status"] != ACCEPTED]
@@ -1444,7 +1444,7 @@ def cmd_backup(args):
     except ValueError as err:
         sys.exit(str(err))
     print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.", flush=True)
-    second = secondcopy.send(store.ROOT, secondcopy.config())
+    second = secondcopy.send(store.ROOT, secondcopy.config(), made=made)
     if second["state"] == "failed":
         print(f"Your second folder: {second['said']}", file=sys.stderr)
     elif second["said"]:
@@ -1784,6 +1784,8 @@ def cmd_doctor(args):
         link = tool.get("link")  # The dashboard shows it as a link. Here it's the address.
         fix = f"{tool['fix']}\n{link['label']}: {link['href']}" if link else tool["fix"]
         print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
+    log = doctor.log_check()
+    print(_doctor_line("ok   ", log["what"], log["fix"]))
     scheduled = doctor.schedule_checks()
     if scheduled:
         print("Scheduled runs:")
@@ -2157,7 +2159,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_with_db(cmd_tidy))
     command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
     p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
-    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
+    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000Z.db")
     p.set_defaults(func=cmd_restore)
 
     p = command("export", "save the applications you've sent as a spreadsheet, with their dates, status and outcome")

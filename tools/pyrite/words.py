@@ -67,6 +67,47 @@ def near_unread(companies: list[str]) -> str:
     return f"Not every job near you at {who} could be read. What was read is in, and the next check tries again."
 
 
+TRIED_AGAIN = "The next board check tries again."
+
+
+def _titles(titles: list[str], count: int, most: int) -> str:
+    """Up to `most` of `count` postings by title, as "Firmware Engineer; Controls Lead; and 2 more"."""
+    named = [plain(title) or "one with no title" for title in titles[:most]]
+    return "; ".join([*named, *([f"and {count - len(named):,} more"] if count > len(named) else [])])
+
+
+def missed_names(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings that fit a board check couldn't read on one board, by title."""
+    return f"Not read: {_titles(found['titles'], found['count'], most)}." if found.get("count") and most else ""
+
+
+def unsaved(found: dict[str, Any], most: int = NAMED) -> str:
+    """The postings a board check read on one board and couldn't save, by title."""
+    count = found.get("unsaved")
+    return f"{plural(count, 'posting')} couldn't be saved: {_titles(found['unsaved_titles'], count, most)}." if count else ""
+
+
+def missed(found: dict[str, Any], names: int = NAMED) -> str:
+    """The postings on one board a check couldn't take in: the ones that fit whose text it couldn't read
+    (discover._missed), how many and why, with up to `names` of their titles, and the ones it couldn't save."""
+    if not found.get("count"):
+        return unsaved(found, names)
+    late, one = found["late"], found["of"] == 1
+    said = (f"{found['count']:,} of {plural(found['of'], 'posting')} that fit{'s' if one else ''} by title and place couldn't be read. "
+            f"{found['why']}")
+    if late:
+        said += f" The board check's time limit came before {f'{late:,} of them' if found['why'] else 'it got to them'}."
+    return " ".join(filter(None, (said.replace("  ", " ").strip(), missed_names(found, names), unsaved(found, names) if names else "")))
+
+
+def boards_missed(boards: list[dict[str, Any]]) -> str:
+    """The same for each board of a check, for its summary."""
+    said = [f"{plain(board['company'])}: {missed(board, names=3)}" for board in boards[:3]]
+    if len(boards) > 3:
+        said.append(f"So it was at {plural(len(boards) - 3, 'more board')}, which the Sources tab names.")
+    return " ".join([*said, TRIED_AGAIN])
+
+
 def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     """A board check in two or three lines, then the best of what it found. `new_jobs` holds each new job's id, company, title and score."""
     read = f"Read {stats['postings']:,} postings from {plural(stats['sources'], 'source')}"
@@ -103,8 +144,12 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         count = stats["read_untitled"]
         lines.append(f"{plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read again, "
                      f"so today's filters judged {'it' if count == 1 else 'them'}.")
+    if stats.get("missed"):
+        lines.append(boards_missed(stats["missed"]))
     if stats.get("near_unread"):
         lines.append(near_unread(stats["near_unread"]))
+    if stats.get("rescore_put_off"):
+        lines.append(stats["rescore_put_off"])
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
@@ -219,7 +264,7 @@ EVENT_NAMES = {
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
-    "listing_moved": "Follows another listing of it",
+    "listing_moved": "Follows another listing of it", "closing_moved": "Closing date moved",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
     "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
@@ -326,7 +371,7 @@ def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = No
         lines += [f"  - {plain(row['finding'])}\n      Your reason: {plain(row['reason'])}" for row in fine]
     overlap = report.get("overlap") or {}
     if overlap.get("pct") is not None:
-        wanted = len(overlap["covered"]) + len(overlap["missing"])
+        wanted = overlap.get("wanted", len(overlap["covered"]) + len(overlap["missing"]))  # A check from before it was kept has none.
         lines.append(f"The resume uses {len(overlap['covered'])} of the posting's {wanted} skill terms ({overlap['pct']}%).")
     # The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
     older = checks.older_drafters(report)
@@ -378,12 +423,15 @@ def generic(found: dict[str, Any]) -> str:
 
 
 def sources(report: list[dict[str, Any]]) -> str:
-    """One line a source, the failing ones first, then how many answered."""
+    """One line a source, the failing ones first, with what to check under one that has never listed any, then how many
+    answered."""
     from .discover import error_words  # Here, since this module has a discover() of its own.
 
     lines = []
     for row in sorted(report, key=lambda r: (r["ok"], r["source"])):
         state = f"{row['count']:>5} jobs" if row["ok"] else f"FAILED {plain(error_words(row['error']))}"
         lines.append(f"{plain(row['source']):<40} {plain(row['company']):<24} {state}")
+        if row.get("hint"):
+            lines.append(f"  {row['hint']}")
     lines.append(f"{sum(r['ok'] for r in report)}/{len(report)} sources responding")
     return "\n".join(lines)

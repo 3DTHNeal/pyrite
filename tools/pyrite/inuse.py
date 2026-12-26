@@ -20,10 +20,10 @@ _ON_A_JOB: tuple[tuple[str, Callable[..., dict[int, dict[str, Any]]]], ...] = (
     ("Autofill", workday.states))
 
 
-# What each of those, and a rewrite, logs as it starts, and the minutes past which it has said nothing for too long.
+# What each of those, and a rewrite, logs as it starts, and the minutes past which it has said nothing for too long. Not
+# Autofill, which notes no process of its own: ending one would close a form that's being filled (#915).
 _STARTS = {"Interview prep": ((prep.STARTED,), prep.STALE_MINUTES), "Draft answers": ((answers.STARTED,), answers.STALE_MINUTES),
-           "Picking facts for a first note": ((outreach.STARTED,), outreach.STALE_MINUTES),
-           "Autofill": ((workday.STARTED,), workday.STALE_MINUTES)}
+           "Picking facts for a first note": ((outreach.STARTED,), outreach.STALE_MINUTES)}
 
 
 @dataclass
@@ -41,7 +41,8 @@ def silent(conn, now: datetime) -> list[Silent]:
     rewrites, held = refresh.states(conn), drafthold.notes(conn, drafthold.REWRITE)
     going = [(refresh.KINDS[run["which"]].label, job_id, run, tuple(kind.started for kind in refresh.KINDS.values()), refresh.STALE_MINUTES)
              for job_id, run in rewrites.items()]
-    going += [(name, job_id, run, *_STARTS[name]) for name, states in _ON_A_JOB for job_id, run in states(conn).items()]
+    going += [(name, job_id, run, *_STARTS[name]) for name, states in _ON_A_JOB if name in _STARTS
+              for job_id, run in states(conn).items()]
     found = []
     for name, job_id, run, kinds, limit in going:
         since = datetime.fromisoformat(run["at"])

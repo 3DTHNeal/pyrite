@@ -85,7 +85,7 @@ function readyHolds(job) {
     add("bad", "Possible ghost", `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year.`);
   }
   if (job.unconfirmed) {
-    add("warn", "Not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
+    add("warn", "Listing not rechecked", "The last board check didn't see this listing: its board failed, left your watch list or didn't answer. Check it's still up.");
   }
   if (job.turned_down) add("warn", "Turned you down before", `This employer turned you down ${job.turned_down_reason}. It has already said no to this resume once.`);
   if (job.rework) {

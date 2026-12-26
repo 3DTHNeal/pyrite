@@ -144,25 +144,27 @@ def _verdicts(message: str) -> list[tuple[str, str, dict[str, Any]]]:
     return found
 
 
-def markings(marks: dict[str, Any] | None) -> str:
+def markings(marks: dict[str, Any] | None, cfg: dict[str, Any] | None = None) -> str:
     """Pyrite's own read of a listing: whether it may be a ghost, any scam signs in its text, its deadline, what its pay
-    says and whether it's rare nearby, then how old the skills it asks for are. The code words these from the listing's
-    dates, reposts, fixed patterns and its own tables, so they go outside the posting's fence."""
+    says, whether it's rare nearby and where it is by Where you'll work in `cfg`, then how old the skills it asks for are.
+    The code words these from the listing's dates, reposts, fixed patterns, your settings and its own tables, so they go
+    outside the posting's fence."""
     if not marks:
         return ""
     ghost = f"yes, {marks.get('ghost_reason') or 'from its dates and reposts'}" if marks.get("ghost_risk") else "no"
     scam = ", ".join(str(sign) for sign in marks.get("scam_signs") or ()) or "none"
-    more = "".join(f"{line}\n" for line in signals.markings(marks))
+    more = "".join(f"{line}\n" for line in signals.markings(marks, cfg))
     return ("\n\n## Pyrite's markings\n\nFrom Pyrite's own checks of this listing's dates, reposts and wording, not from the job board:\n\n"
             f"- Possible ghost: {ghost}\n- Scam signs: {scam}\n{more}" + skillage.prompt_section(marks))
 
 
-def triage_prompt(job, marks: dict[str, Any] | None = None, history: str = "") -> str:
-    """`history` is what came back from earlier applications, as outcomes.prompt_section words it."""
+def triage_prompt(job, marks: dict[str, Any] | None = None, history: str = "", cfg: dict[str, Any] | None = None) -> str:
+    """`history` is what came back from earlier applications, as outcomes.prompt_section words it. `cfg` is search.toml, so
+    the markings say where the job is by your settings as they are now."""
     board = {key: job[key] for key in BOARD_FIELDS}
     # Triage runs with no tools, so a posting can't steer it into reading anything: the two files it judges by come with it.
     return (TRIAGE_INSTRUCTIONS.read_text(encoding="utf-8") + claude_code.profile_section(ROOT, claude_code.PROFILE_FILES[:2])
-            + history + markings(marks) + claude_code.job_line(job) + "\n"
+            + history + markings({**marks, "description": job["description"]} if marks else None, cfg) + claude_code.job_line(job) + "\n"
             + claude_code.posting_block(board, job["description"]) + "\n")
 
 
@@ -211,7 +213,7 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
     job = get_job(conn, job_id)
     if job["status"] != "new" or not job["description"].strip():
         return None  # Moved on meanwhile, or nothing to read. An empty posting is left for you.
-    reply = _ask(conn, job_id, "triage", claude_code.command(claude, [], cfg), triage_prompt(job, marks, history), deadline)
+    reply = _ask(conn, job_id, "triage", claude_code.command(claude, [], cfg), triage_prompt(job, marks, history, cfg), deadline)
     verdict = parse_verdict(reply)
     if not verdict:
         claude_code.mark_failed(conn, reply)
@@ -283,7 +285,8 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes | None], file
     said += unread
     said += " If you made this change, say so. If you didn't, look it over before tailoring again."
     log_event(conn, job_id, claude_code.PROFILE_CHANGED,
-              f"{files_said} changed while Claude was writing this draft, so the run stopped and the draft went back as it was.")
+              f"{files_said} changed while Claude was writing this draft, so the run stopped "
+              + (f"and the draft isn't back as it was.{not_put_back(refused)}" if refused else "and the draft went back as it was."))
     conn.commit()
     facts = "profile/facts.md"
     added = confirm.added_lines(_text(profile.get(facts)), _text(now_there.get(facts))) if facts in changed else []
@@ -410,17 +413,19 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
         failure = err
-    keep.put_back()
+    refused = keep.put_back()
     if isinstance(failure, ProfileChanged):
         raise failure
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):
         say("putting the passing draft back")
         back = judge_put_back(conn, cfg, job_id, was)
         why = "added a title to check" if added else "failed it instead"
-        log_event(conn, job_id, "polished", polish_undone(why, "draft", back))
+        log_event(conn, job_id, "polished", polish_undone(why, "draft", back, refused))
     else:
         # A sent job's folder is a record of what went, which is the draft that passed, so nothing is rebuilt.
-        log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, so the draft that passed is back as it was.")
+        log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, "
+                  + (f"and the draft that passed isn't back as it was.{not_put_back(refused)}" if refused
+                     else "so the draft that passed is back as it was."))
     conn.commit()
     if failure is not None and (isinstance(failure, CantGoOn) or not isinstance(failure, ClaudeFailed)):
         raise failure

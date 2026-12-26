@@ -209,6 +209,61 @@ class Systemd(Unix):
         self.assertEqual(list(self.dir.iterdir()), [])
 
 
+class TurnedOff(Unix):
+    """What health reads of a run that was turned off on purpose, or that can't be told to be (#821)."""
+
+    def own(self, system):
+        schedule._own.clear()
+        self.addCleanup(schedule._own.clear)
+        with mock.patch.object(schedule, "_system", return_value=system):
+            return support.OWN_TASKS()
+
+    def set_up(self, system):
+        with mock.patch.object(schedule, "_system", return_value=system):
+            for run, at in (("pan", "05:15"), ("run", "07:00")):
+                schedule.change({"run": run, "action": "set", "time": at})
+        self.assertEqual(self.own(system), {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": False}})
+
+    def test_a_timer_systemd_calls_disabled_is(self):
+        self.set_up("systemd")
+        self.enabled.discard("pyrite-daily-run.timer")
+        self.assertEqual(self.own("systemd"), {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": True}})
+
+    def test_an_agent_launchd_hasnt_loaded_is(self):
+        self.set_up("launchd")
+        self.loaded.discard("gui/501/local.pyrite.run")
+        self.assertEqual(self.own("launchd"), {"pan": {"time": "05:15", "disabled": False}, "run": {"time": "07:00", "disabled": True}})
+
+    def test_no_answer_isnt_taken_for_off(self):
+        self.set_up("launchd")
+        self.refuse = {"launchctl print"}  # As over SSH, where launchd has no session to look in.
+        self.assertFalse(self.own("launchd")["run"]["disabled"])
+        self.refuse = set()
+        self.set_up("systemd")
+        run = schedule.subprocess.run
+
+        def slow(cmd, **kw):
+            if "is-enabled" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 60)
+            return run(cmd, **kw)
+        with mock.patch.object(schedule.subprocess, "run", side_effect=slow):
+            self.assertFalse(self.own("systemd")["run"]["disabled"])
+
+    def test_the_answer_is_kept_for_a_moment_and_not_past_a_change(self):
+        self.set_up("systemd")
+        asked = len(self.calls)
+        with mock.patch.object(schedule, "_system", return_value="systemd"):
+            support.OWN_TASKS()
+            self.assertEqual(len(self.calls), asked)
+            schedule.change({"run": "run", "action": "remove"})
+            self.assertIsNone(support.OWN_TASKS()["run"])
+            # A change that fails part way may have changed something too.
+            self.refuse = {"daemon-reload"}
+            with self.assertRaises(schedule.ScheduleError):
+                schedule.change({"run": "run", "action": "set", "time": "08:00"})
+            self.assertEqual((support.OWN_TASKS()["run"] or {}).get("time"), "08:00")
+
+
 class NoScheduler(Unix):
     system = ""
 

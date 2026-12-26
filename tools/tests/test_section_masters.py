@@ -42,6 +42,15 @@ class Masters(support.ProfileSection):
         self.assertTrue(any("Bluebird" in error for error in checked["errors"]), checked)
         self.assertTrue(any("77%" in only for only in checked["only_here"]), checked)
 
+    def test_a_month_that_has_passed_is_said_first_and_once(self):
+        # Every draft copies the line from here, so this is where to change it (#880).
+        school = next(b for b in self.view["master_blocks"]["resume"]["blocks"] if b["heading"] == "Education")
+        text = school["text"] + "\n- M.S., Iowa State University, expected June 2020"
+        checked = self.draft("masters", {"resume": {"blocks": [{"line": school["line"], "text": text}]}})["preview"]["resume"]
+        self.assertIn("Resume says 'expected June 2020' in 'M.S., Iowa State University, expected June 2020', which has passed.", checked["warnings"][0])
+        self.assertEqual(sum("which has passed" in warning for warning in checked["warnings"]), 1)
+        self.assertFalse([error for error in checked["errors"] if "passed" in error])
+
     def test_a_heading_cant_be_typed_into_a_block(self):
         summary = next(b for b in self.view["master_blocks"]["resume"]["blocks"] if b["heading"] == "Summary")
         for text in ("## Sneaky\nx", "### Initech | 2020 – 2021", "@ me@example.com"):

@@ -1,5 +1,8 @@
 """Employer research: what the web says about how an employer works, held to the industry outlook's source check."""
+import hashlib
 import json
+import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +10,7 @@ import unittest.mock as mock
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from support import CFG, Base
+from support import CFG, Base, ClaudeRun, OnThePage
 
 from pyrite import claude_code, culture, daily, server, store
 
@@ -52,6 +55,49 @@ class Research(Base):
         with mock.patch.object(claude_code, "run_process", return_value=stream(answer() if final is None else final, seen)) as ran:
             report = culture.run(self.conn, CFG, self.job, claude="claude")
         return report, ran
+
+    def older(self, company):
+        """A report as an older Pyrite saved it, with the file's name from its own rule."""
+        name = re.sub(r"\b(inc|incorporated|corp|corporation|llc|ltd|co|company)\b\.?", " ", company.lower())
+        key = " ".join(re.findall(r"[a-z0-9]+", name))
+        path = Path(self.folder.name) / f"{key.replace(' ', '-')[:40] or 'employer'}-{hashlib.sha256(key.encode()).hexdigest()[:8]}.json"
+        path.write_text(json.dumps({"company": company, "state": "done", "report": {"company": company, "sections": [], "sources": []}}), encoding="utf-8")
+        return path
+
+    def reported(self, company):
+        return (culture.status(company)["report"] or {}).get("company")
+
+    def test_co_star_group_and_star_group_each_have_a_report(self):
+        for first, second in (("Co-Star Group", "Star Group"), ("Star Group", "Co-Star Group"), ("Quillmesh C++", "Quillmesh C#")):
+            for older in (False, True):
+                with self.subTest(first=first, older=older):
+                    if older:
+                        self.older(first)
+                    else:
+                        culture.finish(first, True, "Done", {"company": first})
+                    self.assertEqual((self.reported(first), self.reported(second)), (first, None))
+                    culture.finish(second, True, "Done", {"company": second})
+                    self.assertEqual((self.reported(first), self.reported(second)), (first, second))
+                    for path in Path(self.folder.name).glob("*.json"):
+                        path.unlink()
+
+    def test_a_report_saved_before_is_found_however_the_name_is_written(self):
+        for saved, names in (("Acme, Inc.", ("ACME", "Acme Inc")), ("Nestlé", ("Nestle", "NESTLÉ")), ("The Company Store", ("The Company Store",)),
+                             ("北京科技", ("北京科技",)), ("Contoso Co., Ltd.", ("Contoso",)), ("Co-Star Group", ("CO-STAR GROUP",))):
+            path = self.older(saved)
+            for name in (saved, *names):
+                with self.subTest(saved=saved, name=name):
+                    self.assertEqual(self.reported(name), saved)
+                    culture.begin(name)  # A redo goes in the same file, over the report it keeps until it's done.
+                    self.assertEqual((self.reported(name), len(list(path.parent.glob("*.json")))), (saved, 1))
+                    self.older(saved)
+            path.unlink()
+
+    def test_a_run_notes_its_process(self):
+        with mock.patch.object(claude_code, "run_process", side_effect=lambda *a, **kw: self.assertEqual(
+                culture._record("Acme, Inc.").load()["process"]["pid"], os.getpid()) or stream(answer())):
+            culture.run(self.conn, CFG, self.job, claude="claude")
+        self.assertNotIn("process", culture._record("Acme, Inc.").load())
 
     def test_a_sourced_report_is_kept_under_its_own_headings(self):
         report, ran = self.research()
@@ -154,6 +200,29 @@ class Links(unittest.TestCase):
         self.assertEqual(found["Glassdoor"], "https://duckduckgo.com/?q=%22%C3%9Cn%C3%AF+%26+Sons%22+site%3Aglassdoor.com")
         self.assertEqual(found["NLRB cases"], "https://www.nlrb.gov/search/case/%C3%9Cn%C3%AF%20%26%20Sons")
         self.assertEqual(culture.links(""), [])
+
+
+class Drawn(OnThePage, ClaudeRun):
+    """What the page says a web research run dropped, about an employer and an industry alike."""
+
+    def test_points_there_was_no_room_for_arent_said_to_have_not_come_up(self):
+        kept = "Pyrite kept only points whose sources came up in that search"
+        cases = (({"points": 0, "sources": 0}, "."), ({"points": 3, "sources": 1}, ", and dropped 3 points that didn't."),
+                 ({"points": 2, "sources": 0, "full": 2}, ", and dropped 2 points it had no room for."),
+                 ({"points": 3, "sources": 0, "full": 1}, ", and dropped 2 points that didn't and 1 point it had no room for."))
+
+        def look(page, _):
+            return page.evaluate("""(cases) => cases.map((dropped) => {
+              const report = { generated_at: new Date().toISOString(), sections: [], sources: [], nothing_found: [], dropped };
+              const parts = [culturePart({ id: 1, company: "Contoso", culture: { state: "done", report } }),
+                outlookPart({ name: "Robotics", outlook: { state: "done", report } })];
+              return parts.map((part) => part.textContent);
+            })""", [dropped for dropped, _ in cases])
+
+        for (dropped, said), parts in zip(cases, self.on_page(look), strict=True):
+            for part in parts:
+                with self.subTest(dropped=dropped):
+                    self.assertIn(f"{kept}{said} It can't tell", part)
 
 
 if __name__ == "__main__":

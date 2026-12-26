@@ -756,6 +756,8 @@ class AlreadyHere(Base):
         blank = self.stored(2, description="", flags=json.dumps([CLEARANCE]))
         self.assertEqual(server.job_detail(self.conn, away, CFG)["flags"], [score.ELSEWHERE_FLAG, NO_VISA])
         self.assertEqual(server.job_detail(self.conn, blank, CFG)["flags"], [CLEARANCE])
+        abroad = self.stored(4, flags=json.dumps([score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG]))
+        self.assertEqual(server.job_detail(self.conn, abroad, CFG)["flags"], [score.ELSEWHERE_FLAG, score.MAYBE_ABROAD_FLAG, NO_VISA])
         broken = self.stored(3, flags=json.dumps(["Broken"]))
         cfg = with_flags(["Broken", "(", 1])
         self.assertEqual(score.flags_now(["Broken"], TITLE, self.REFUSED, cfg), ["Broken"])

@@ -16,9 +16,11 @@ import os
 import plistlib
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -254,9 +256,15 @@ def view() -> dict[str, Any]:
     return {"available": not reason, "why_not": reason, "runs": runs, **about}
 
 
+# How many times this process has changed a run. An answer about the runs that was asked for before a change is never used
+# after it, here or in health.py.
+changes = 0
+
+
 def change(body: dict[str, Any]) -> dict[str, Any]:
     """Set up one run at a time of day, or take it away: {"run": "pan", "action": "set", "time": "05:15"}, or
     "remove". Only ever Pyrite's own task by its own name."""
+    global changes
     reason = why_not()
     if reason:
         raise ValueError(reason)
@@ -269,30 +277,53 @@ def change(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Give a time of day as HH:MM, such as 05:15.")
     if action not in ("set", "remove"):
         raise ValueError("Say whether to set the run up or remove it.")
+    try:
+        _change(run, at if action == "set" else "")
+    finally:
+        changes += 1  # One that failed may have changed something before it did.
+        _own.clear()
+    try:
+        with closing(store.connect()) as conn:
+            note_seen(conn, run["id"], at if action == "set" else "", store.now())
+            conn.commit()
+    except (sqlite3.Error, store.Unusable):
+        pass  # Without it, health.py goes by when it first sees the run at this time.
+    return view()
+
+
+def _change(run: dict[str, Any], at: str) -> None:
+    """Set the run up at `at`, or with "", take it away."""
     system = _system()
     if system == "launchd":
-        _launchd_set(run, at) if action == "set" else _launchd_remove(run)
-        _own.clear()
-        return view()
-    if system == "systemd":
-        _systemd_set(run, at) if action == "set" else _systemd_remove(run)
-        _own.clear()
-        return view()
-    env = {"PYRITE_TASK_NAME": run["name"]}
-    if body.get("action") == "set":
-        at = str(body.get("time") or "")
-        if not TIME.fullmatch(at):
-            raise ValueError("Give a time of day as HH:MM, such as 05:15.")
+        _launchd_set(run, at) if at else _launchd_remove(run)
+    elif system == "systemd":
+        _systemd_set(run, at) if at else _systemd_remove(run)
+    elif at:
         exe, args = _command(run)
-        env.update({"PYRITE_TASK_EXE": exe, "PYRITE_TASK_ARGS": args, "PYRITE_TASK_DIR": str(store.CODE_ROOT),
-                    "PYRITE_TASK_AT": at, "PYRITE_TASK_ABOUT": f"{run['does']} Set up from Pyrite's Settings tab."})
-        _powershell(REGISTER, env)
-    elif body.get("action") == "remove":
-        _powershell(UNREGISTER, env)
+        _powershell(REGISTER, {"PYRITE_TASK_NAME": run["name"], "PYRITE_TASK_EXE": exe, "PYRITE_TASK_ARGS": args,
+                               "PYRITE_TASK_DIR": str(store.CODE_ROOT), "PYRITE_TASK_AT": at,
+                               "PYRITE_TASK_ABOUT": f"{run['does']} Set up from Pyrite's Settings tab."})
     else:
-        raise ValueError("Say whether to set the run up or remove it.")
-    _own.clear()  # What own_tasks last heard is out of date now.
-    return view()
+        _powershell(UNREGISTER, {"PYRITE_TASK_NAME": run["name"]})
+
+
+# Since when each run has been set for the time it's set for: when Settings set or moved it, or when health.py first saw it at
+# that time. A run isn't overdue for a time of day that had passed before then (#784).
+SEEN = "schedule_seen:"
+
+
+def note_seen(conn, run_id: str, at: str, when: str) -> None:
+    """Note that a run is set for `at` as of `when`, or with "", that it starts by itself no more. The caller commits."""
+    store.set_meta(conn, f"{SEEN}{run_id}", json.dumps({"time": at, "since": when}))
+
+
+def seen_since(conn, run_id: str, at: str) -> str | None:
+    """Since when a run has been set for `at`, or None when it was last known to be set for another time, or never seen."""
+    try:
+        note = json.loads(store.get_meta(conn, f"{SEEN}{run_id}") or "null")
+        return str(note["since"]) if note and note["time"] == at else None
+    except (ValueError, TypeError, KeyError):
+        return None
 
 
 # How long own_tasks keeps an answer. The Profile tab asks each time it opens, and while a new workspace is being set
@@ -320,26 +351,25 @@ def _own_task(name: str) -> dict[str, Any] | None:
 
 def own_tasks() -> dict[str, dict[str, Any] | None] | None:
     """Pyrite's own two tasks, asked for by name: for each run, None when it isn't set up, else its time of day and
-    whether it's turned off. None when there's no Task Scheduler to ask, or it couldn't be asked.
+    whether it's turned off. None when there's no scheduler to ask, or it couldn't be asked.
 
     `view` has PowerShell list every task, to find ones made by hand too, which takes two or three seconds. This asks
-    schtasks about one task at a time, which takes a small part of that, so the Profile tab can say whether the runs
-    are scheduled each time it opens. An answer is kept for a minute, and forgotten when `change` changes a task."""
+    schtasks about one task at a time, or launchctl or systemctl about one run, which takes a small part of that, so the
+    Profile tab can say whether the runs are scheduled each time it opens. An answer is kept for a minute, and forgotten
+    when `change` changes a run."""
     system = _system()
-    if system in ("launchd", "systemd"):
-        if system == "systemd" and why_not():
-            return None  # systemd doesn't answer for this user, so the runs are scheduled some other way, if at all.
-        # Reading two files is quick, so the files are read each time; whether each is loaded isn't asked here.
-        return {run["id"]: _unix_own(system, run) for run in RUNS}
-    if not WINDOWS:
+    if not system:
         return None
-    if _own and time.monotonic() - _own["at"] < OWN_TASKS_SECONDS:
+    if _own and _own.get("changes") == changes and time.monotonic() - _own["at"] < OWN_TASKS_SECONDS:
         return _own["tasks"]
-    try:
-        tasks: dict[str, dict[str, Any] | None] | None = {run["id"]: _own_task(run["name"]) for run in RUNS}
-    except (OSError, subprocess.TimeoutExpired):
-        tasks = None
-    _own.update(at=time.monotonic(), tasks=tasks)
+    asked = changes
+    tasks: dict[str, dict[str, Any] | None] | None = None
+    if system == "windows":
+        with suppress(OSError, subprocess.TimeoutExpired):
+            tasks = {run["id"]: _own_task(run["name"]) for run in RUNS}
+    elif system != "systemd" or not why_not():  # Else systemd doesn't answer for this user, so they're scheduled some other way, if at all.
+        tasks = {run["id"]: _unix_own(system, run) for run in RUNS}
+    _own.update(at=time.monotonic(), tasks=tasks, changes=asked)
     return tasks
 
 
@@ -673,8 +703,21 @@ def _unix_view(system: str) -> dict[str, dict[str, Any]]:
 
 
 def _unix_own(system: str, run: dict[str, Any]) -> dict[str, Any] | None:
+    """One run from its file, and whether it's turned off, which only launchd's or systemd's own word says: with no answer
+    from either, it isn't."""
     if system == "launchd":
         agent = _read_plist(_agent(run))
-        return {"time": _plist_time(agent), "disabled": False} if agent and agent.get(LAUNCHD_MARK) is True else None
-    _service, timer = _unit_files(run)
-    return {"time": _timer_time(timer), "disabled": False} if _ours(timer) else None
+        if not agent or agent.get(LAUNCHD_MARK) is not True:
+            return None
+        at, ask = _plist_time(agent), lambda: _launchctl("print", f"{_gui()}/{LAUNCHD_PREFIX}{run['id']}")
+    else:
+        _service, timer = _unit_files(run)
+        if not _ours(timer):
+            return None
+        at, ask = _timer_time(timer), lambda: _systemctl("is-enabled", timer.name)
+    try:
+        ask()
+        off = False
+    except ScheduleError as err:
+        off = err.code == LAUNCHD_NOT_LOADED if system == "launchd" else err.code is not None
+    return {"time": at, "disabled": off}

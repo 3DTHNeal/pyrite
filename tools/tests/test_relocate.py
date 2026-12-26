@@ -222,6 +222,15 @@ class Downloads(FictionalPrices):
         with self.fetch(downloads(2025)):
             self.assertEqual(prices.data()["year"], 2025)
 
+    def test_a_copy_written_twice_in_the_same_moment_is_read_again(self):
+        # #902: it was known by its time alone, and two writes a moment apart can have the same time.
+        when = time.time_ns()
+        for source in ("BEA", "BEA, corrected"):
+            self.prices_path.write_text(json.dumps({**FIXTURE, "source": {**FIXTURE["source"], "prices": source}}), encoding="utf-8")
+            os.utime(self.prices_path, ns=(when, when))
+            with self.subTest(source):
+                self.assertEqual(prices.about()["source"], source)
+
     def test_a_file_that_isnt_what_it_should_be_is_refused(self):
         files = downloads()
         files[prices.CITIES] = b"<html>Service unavailable</html>"

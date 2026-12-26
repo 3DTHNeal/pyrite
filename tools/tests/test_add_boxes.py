@@ -11,6 +11,7 @@ from pathlib import Path
 import support
 
 from pyrite import doctor, profile, server, store, workspace
+from pyrite.sections import roles
 
 SAVE = ".profile-foot button:has-text('Save')"
 TITLE = "A job title, such as data engineer"
@@ -193,6 +194,69 @@ class AddBoxes(OnProfile):
         for (section, _label, text, added), found in zip(boxes, self.browse(look), strict=True):
             with self.subTest(section=section, text=text):
                 self.assertEqual(found, (added, "" if added else text))
+
+    def words_to_drop(self, page, go, text):
+        """Roles you want with this typed in Words to drop, and the focus still there."""
+        go("roles")
+        page.evaluate("() => document.querySelectorAll('.profile-main details').forEach((d) => { d.open = true; })")
+        page.locator(box("Such as sales")).first.focus()
+        page.keyboard.type(text)
+
+    def test_words_with_a_plus_or_a_bracket_are_kept_as_words(self):
+        # Left in the box, or added with its button: the same words, matched as they're written (#724).
+        cases = (("C++ intern", "Embedded C++ Intern", "C Intern"), ("Embedded C++", "Embedded C++ Engineer", "Embedded C Engineer"),
+                 ("engineer (contract)", "Engineer (Contract), Robotics", "Engineer, Contract Robotics"),
+                 ("(temp) engineer", "(Temp) Engineer", "Temp Engineer"))
+
+        def look(page, go):
+            seen = []
+            for button in (False, True):
+                for text, _drops, _keeps in cases:
+                    self.words_to_drop(page, go, text)
+                    if button:
+                        page.keyboard.press("Enter")
+                    page.click(".profile-foot .btn.primary")
+                    page.wait_for_selector("#toast:has-text('Saved')")
+                    seen.append(self.config()["scoring"]["exclude_titles"][-1])
+                    go("roles")
+                    chip = page.locator(".profile-chip", has=page.locator(f"span:text-is('{text}')"))
+                    page.evaluate("() => document.querySelectorAll('.profile-main details').forEach((d) => { d.open = true; })")
+                    seen.append(chip.count())
+                    chip.get_by_role("button").click()  # Taken off again, so the next is a change.
+                    page.click(".profile-foot .btn.primary")
+                    page.wait_for_selector("#toast:has-text('Saved')")
+            return seen
+
+        found = self.browse(look)
+        self.assertEqual(found[:8], found[8:])
+        for (text, drops, keeps), pattern, shown in zip(cases, found[::2], found[1::2], strict=False):
+            with self.subTest(text=text, pattern=pattern):
+                self.assertEqual(shown, 1)
+                excluded = lambda title, pattern=pattern: roles.try_title(title, {"scoring": {"exclude_titles": [pattern]}})["excluded"]
+                self.assertTrue(excluded(drops))
+                self.assertIsNone(excluded(keeps))
+
+    def test_a_pattern_left_in_a_box_keeps_you_there_and_says_so(self):
+        text = "sales (?:rep"
+
+        def look(page, go):
+            self.words_to_drop(page, go, text)
+            page.evaluate("() => document.querySelectorAll('.profile-main details').forEach((d) => { d.open = false; })")
+            page.click(".profile-foot .btn.primary")
+            page.wait_for_selector("#toast:has-text('reads as a pattern')")
+            support.settled(page)
+            there = page.locator(box("Such as sales")).first
+            found = (page.evaluate("() => profileAt"), there.input_value(), page.evaluate("() => document.activeElement.value"),
+                     page.locator("#toast").inner_text(), there.is_visible())
+            there.fill("")
+            page.click(".profile-foot .btn.primary")  # Cleared, it goes on.
+            page.wait_for_function("() => profileAt !== 'roles'")
+            return found
+
+        at, kept, focused, said, visible = self.browse(look)
+        self.assertEqual((at, kept, focused, visible), ("roles", text, text, True))
+        self.assertIn(f"“{text}” reads as a pattern", said)
+        self.assertIn("press Add", said)
 
     def test_a_button_pressed_from_the_box_keeps_what_was_typed(self):
         # Adding it draws the list again and moves the page under the mouse, so the press must still land, and a button

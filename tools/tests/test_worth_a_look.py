@@ -145,6 +145,9 @@ class UnsupportedInOtherWords(Warned):
         ("Interviewed and trained new hires.", PEOPLE),
         ("Led a team of firmware engineers.", PEOPLE),
         ("Recruited for the robot group.", PEOPLE),
+        ("Run daily stand-ups for the drive group.", "Experience as a manager"),
+        ("I run the drive group, nightly and at weekends.", "Experience as a manager"),
+        ("Runs the plant every day.", "Experience as a manager"),
         ("Never failed to manage people well.", PEOPLE),
         ("Supervised two managers.", "Managing managers"),
         ("Managed the tooling budget.", "Managing a budget (she contributed to planning; asked 2026-11-09)"),
@@ -166,6 +169,9 @@ class UnsupportedInOtherWords(Warned):
         ("Looking forward to speaking with the hiring team.", PEOPLE),
         ("Glad to meet your hiring panel in person.", PEOPLE),
         ("Trained new hires on the rig.", PEOPLE),
+        # Tests that run are managed by no one (#910).
+        ("Built a rig with 140 automated tests, run nightly.", "Experience as a manager"),
+        ("Wrote a suite that runs every night on the rig.", "Experience as a manager"),
         ("Taught new hires to solder and mentored one.", PEOPLE),
         ("Wrote the bench guide that new hires read first.", PEOPLE),
         # A note about the line, one ordinary word, and a word that only starts the same.

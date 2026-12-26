@@ -14,7 +14,7 @@ To stop it, `pyrite stop`, or **Stop the dashboard** on the Profile tab. [Lookin
 
 ### The dashboard's key
 
-Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
+Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. A browser that had the key and lost it keeps nothing either: the page drops what it had drawn and the copy in its storage as soon as the key is refused, and only what you typed and hadn't saved stays, in the notice, for you to copy. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
 
 The launchers and `pyrite open` hand your browser the key the first time they open the page, and the browser keeps it for about a year, so a bookmark to <http://127.0.0.1:8787> works after that. `pyrite serve` prints the link with the key in it. `pyrite demo` prints its link too, and opens it in your browser unless you add `--no-browser`; the locked page reminds you to open that link if you started the demo.
 
@@ -37,7 +37,7 @@ On a phone's width each posting is a block instead: its title, then company, pla
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed.
 
-When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
+When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, for one workspace at a time, and clearing that site's data removes it. A search too large for that storage, at about 1,000 jobs, isn't kept.
 
 Click the status line for the whole story and the two run buttons. It names each failing source, up to three, with what went wrong, and **Open Sources** goes to the rest.
 
@@ -63,7 +63,7 @@ The dashboard labels its parts in plain words, and [Words Pyrite uses](words.md)
 | Prospects | | New postings you haven't judged yet |
 | Companies | | The employers interested in you and the ones you're interested in, with what's new and what's been done at each ([Companies](#companies)) |
 | Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down, and prospects [your filters left out](profile.md#rescore-now), which **Left out by your filters** shows apart. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
-| Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
+| Sources | Veins | The job boards Pyrite reads, whether each is working, any posting that fits whose text couldn't be read, a board that has stopped listing any, and how many of each one's postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
 | Fact check | Assay | The checker that decides whether a draft is ready |
 
@@ -141,8 +141,8 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | Item | When it shows |
 |---|---|
 | **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |
-| **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. **Dismiss** settles it from here. It opens the job at Overview, where the mail and its other buttons are. Only your buttons change its status. Until you log what it says or dismiss it, the job isn't also listed under **Follow up**, **Posting down**, **Gone quiet** or **Reach out**, since the mail may be the answer |
-| **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
+| **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Each email is listed once, with every job it may be about, and **Dismiss** settles it on all the jobs named. A job opens at Overview, where the mail and its other buttons are. Only your buttons change its status. Until you log what it says or dismiss it, the job isn't also listed under **Follow up**, **Posting down**, **Gone quiet** or **Reach out**, since the mail may be the answer |
+| **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come. Or a file under `profile/` can't be read, which leads the list and opens Profile, where it says what to do ([Profile](profile.md)) |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in [the order to send them](#the-order-to-send-them). One that passed with warnings is tagged **Worth a look** with how many. It opens the job at Documents, on the draft, with the posting and the files to upload at its end |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
 | **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents** at its interview prep brief, unfolded, once one is written, and otherwise at **Interview prep**, which has one written, even for a job still waiting to hear. Or a **Next step** of your own in the next 7 days on a job that heard back, unless a round that week covers the job. Or the day an offer needs your answer by, whatever else is booked: it's first on the list the day before, then under **Act now** until you answer |
@@ -160,7 +160,7 @@ Once Pyrite has written a draft, what **Finish setup** still lists is told apart
 | **Draft closed** | A board check found the posting of a draft ready to send gone, so it moved the draft to Closed. It's named here for three days. It comes back by itself if the posting does, or use **Reopen** |
 | **Rework** | A draft you haven't sent was written before you answered one of its gaps. One that's ready has this as a mark on its **Send** or **Check again** item instead, with **Got it** beside it, so it's listed and counted once |
 | **Gone quiet** | Nothing heard `quiet_days` after applying, or after an interview you wrote up, and no interview ahead: mark it ghosted, or send one last note |
-| **New listing** | The three best postings from the last 7 days that were never reposted |
+| **New listing** | The three best postings from the last 7 days with no repost on record |
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
 
@@ -249,7 +249,7 @@ It lists what Claude writes next.
 
 **In line** groups them by the run that would reach each, **Next run** first, with its day and time once the daily run is scheduled, as things stand now: postings the run judges that morning join the line by the same rules. Under the line, a note says how many prospects your dealbreakers keep from being judged.
 
-**Failed the fact check** has each draft the assay blocked, with each line it blocked and what for, how many of its `fix_attempts` it has used, **Refresh resume** (**Refresh cover letter** when only the letter is blocked), **Edit the draft** (or, when the PDF converter failed, what to do about that instead) and **Check again**. Its place **In line** has no buttons of its own.
+**Failed the fact check** has each draft the assay blocked, with each line it blocked and what for, how many of its `fix_attempts` it has used, **Refresh resume** (**Refresh cover letter** when only the letter is blocked, and neither when both are), **Edit the draft** (or, when the PDF converter failed, what to do about that instead) and **Check again**. Its place **In line** has no buttons of its own.
 
 One you edited by hand is yours to finish, since a run would write over the edit, so it has **Edit the draft** first and **Refresh resume** last. Those no run will touch, since it's stopped retrying them or they're yours to finish, come first.
 
@@ -363,7 +363,7 @@ On a draft the assay blocked, it's what fixes the draft now, as its verdict read
 - **Review the blocked line** when it was blocked only for a line you could confirm as honest, which opens Documents at that line;
 - **Refresh cover letter** when only the letter was blocked;
 - **Check again** when what blocked it isn't in the draft's text, such as a build that failed;
-- **Edit the draft** when you've edited it by hand since Claude wrote it, which a rewrite would throw away, or when the letter's contact line isn't yours as it is now, which **Refresh resume** doesn't change;
+- **Edit the draft** when you've edited it by hand since Claude wrote it, which a rewrite would throw away, or when the resume and the letter are both blocked, since **Refresh resume** doesn't change the letter;
 - **Refresh resume** otherwise, which asks first, takes the line typed under Documents if there is one, and keeps the resume now as `resume.previous.md`.
 
 **Retry on the next run**, under **More**, puts it first in line for the next daily run instead, with a fresh set of tries.
@@ -446,7 +446,7 @@ For a draft blocked for a title, a role or a win, each line that's the cause has
 
 The rest, in order:
 
-- **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
+- **Rewrite or prepare**, folded, and after the draft and the questions on one that's ready to send: a line of your own for Claude, such as "lead with the test rig", **Refresh resume** (not while the letter is blocked), **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)).
 - **The draft**: the text of `resume.md`, open, and of `cover-letter.md`, which is the open one when only it was blocked, to read against the posting without opening the PDF. One that passed, or that you sent, is drawn as it reads, with its headings and bullets, and shown whole. One with something to fix shows the file as written, since what was found names its lines.
 - **Read it? Apply on the employer's site**, under a draft that's ready to send: what a stretch is missing and the **Before you send** list, then **Open posting** and the resume and cover letter to upload, all as on Overview.
 - **Application questions**, for the longer questions a form asks, which Claude can draft answers to ([Application questions](applying.md#application-questions)). It's folded until you've pasted one.
@@ -650,7 +650,7 @@ check_updates = false
 
 To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once nothing is going: no run, no scheduled run waiting its turn, no rewrite or other Claude work, and no web research. The button, a restart, **Put back** and **Rescore now** wait for the same things, and say which one is in the way.
 
-It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it.
+It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it. Write both without quotes: a value that isn't `true` or `false`, such as `"false"`, counts as off, and `pyrite doctor` says so.
 
 When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved, text typed in a form or a dialog open, so nothing you've typed is lost.
 

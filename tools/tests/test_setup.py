@@ -5,6 +5,9 @@ import io
 import json
 import os
 import shutil
+import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -17,7 +20,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import cli, confirm, launch, notify, profile, server, steps, store, workspace
+from pyrite import cli, confirm, dashkey, launch, notify, profile, server, steps, store, workspace
 
 
 class NothingNamed(unittest.TestCase):
@@ -253,6 +256,23 @@ class MakingAWorkspace(unittest.TestCase):
         with mock.patch.object(store, "NEEDS_SETUP", False):
             self.assertEqual(self.post({"folder": "../half", "use": True})[0], 400)
 
+    def test_one_named_since_the_page_opened_stops_setup_too(self):
+        # #823: `pyrite init` in a terminal, with setup's page open, and the page then made a second one.
+        self.assertIsNotNone(server.setup_info())
+        workspace.create(str(self.base / "first"), "Sam Doe", blank=True)
+        named = self.pointer.read_text(encoding="utf-8")
+        self.assertIsNone(server.setup_info())
+        for body in ({"folder": "../mine", "name": "Sam Doe", "start": "blank"}, {"folder": "../first", "use": True}):
+            with self.subTest(body):
+                status, said = self.post(body)
+                self.assertEqual(status, 400, said)
+                self.assertIn("`pyrite open`", said["error"])
+        self.assertFalse((self.base / "mine").exists())
+        self.assertEqual(self.pointer.read_text(encoding="utf-8"), named)
+        # One that can't be read may name one.
+        with mock.patch.object(store, "nothing_named", side_effect=SystemExit("can't be read")):
+            self.assertIsNone(server.setup_info())
+
     def test_once_a_workspace_is_named_setup_makes_nothing(self):
         with mock.patch.object(store, "NEEDS_SETUP", False):
             status, said = self.post({"folder": "../mine", "name": "Sam Doe", "start": "blank"})
@@ -297,6 +317,75 @@ class InitSaysTheUpdateCheck(unittest.TestCase):
         self.assertIn("never asks GitHub", said)
 
 
+class TwoWorkspaces(unittest.TestCase):
+    """#823's own steps, each with a process of its own, in a copy of the code that nothing names a workspace for."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.code = self.base / "pyrite"
+        skip = shutil.ignore_patterns("__pycache__", "tests", "data", "shots")
+        for part in ("tools", "example"):
+            shutil.copytree(support.CODE_ROOT / part, self.code / part, ignore=skip)
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith("PYRITE")}
+        self.env |= {"HOME": str(self.base), "USERPROFILE": str(self.base)}
+        # A dashboard of its own looks some things up, and nothing here may leave this computer.
+        self.env |= {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}
+        patcher = mock.patch.object(dashkey, "PATH", self.base / ".config" / "pyrite" / "dashboard-key")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.addCleanup(self.launch, "launch.stop_dashboard({port})")
+
+    def python(self, *args):
+        done = subprocess.run([sys.executable, *args], cwd=self.code / "tools", env=self.env, check=False, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def launch(self, call):
+        return self.python("-c", "from pyrite import launch; " + call.format(port=self.port))
+
+    def open(self):
+        """`pyrite open`, but for the browser."""
+        return self.launch("launch.open_dashboard({port}, browse=lambda link: True)")
+
+    def init(self, folder):
+        self.python(str(self.code / "tools" / "pyrite.py"), "init", str(self.base / folder), "--name", "Sam Doe", "--blank", "--no-update-check")
+
+    def post_setup(self):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/setup", data=json.dumps({"folder": "../third", "name": "Sam Doe", "start": "blank"}).encode(),
+            headers={"Content-Type": "application/json", "Cookie": f"{dashkey.COOKIE}={dashkey.get()}"}, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=30)
+        with caught.exception as err:
+            return err.code, json.loads(err.read())["error"]
+
+    def test_pyrite_open_lands_on_the_workspace_named_last(self):
+        self.open()
+        self.assertEqual(launch.says(self.port)["workspace"], dashkey.mark(self.code / "example"))
+        self.init("ws1")
+        # The page that's still open can't make another, nor move Pyrite off that one.
+        status, said = self.post_setup()
+        self.assertEqual(status, 400, said)
+        self.assertIn("A workspace has been named since", said)
+        self.assertFalse((self.base / "third").exists())
+        self.assertIn("another workspace open", self.open())
+        self.assertEqual(launch.says(self.port)["workspace"], dashkey.mark(self.base / "ws1"))
+        # One names a workspace already, so the file is edited, as docs/setup.md says to move to another.
+        self.init("ws2")
+        (self.code / ".pyrite-home").write_text(f"{self.base / 'ws2'}\n", encoding="utf-8")
+        self.assertIn("another workspace open", self.open())
+        self.assertEqual(launch.says(self.port)["workspace"], dashkey.mark(self.base / "ws2"))
+        server_id = launch.says(self.port)["server"]
+        self.open()
+        self.assertEqual(launch.says(self.port)["server"], server_id)
+
+
 class NoCodesWhileSettingUp(unittest.TestCase):
     """A new workspace has nothing of the person's in it yet to loosen, so its changes need no code until it's set up."""
 
@@ -334,6 +423,45 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         self.assertEqual(self.sent, [])
         drafted = steps.draft("skills", {"add": ["Kubernetes"]}, profile.versions())
         self.assertEqual(drafted["code"], [])
+
+    def test_a_new_one_asks_once_an_application_is_sent(self):
+        # #788: with one section left unset, months of loosening the check asked for nothing.
+        workspace._start_setup(self.root)
+        (self.root / "profile" / "cover-letter.md").write_text("", encoding="utf-8")
+        database = self.root / "data" / "pyrite.db"
+        with mock.patch.object(store, "DB_PATH", database):
+            confirm.require(self.change, self.current, self.based_on)  # With no database made yet.
+            conn = store.connect(database)
+            self.addCleanup(conn.close)
+            job = conn.execute("INSERT INTO jobs (source_key, source_id, company, title, status, first_seen, last_seen) "
+                               "VALUES ('manual', 'x', 'Contoso', 'Engineer', 'ready', 'x', 'x')").lastrowid
+            conn.commit()
+            confirm.require(self.change, self.current, self.based_on)
+            self.assertTrue(profile.view()["setting_up"])
+            self.assertEqual(self.sent, [])
+            conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), job))
+            conn.commit()
+            with self.assertRaises(confirm.CodeNeeded) as asked:
+                confirm.require(self.change, self.current, self.based_on)
+            # Every place that says whether a code is needed says so, and setup goes on.
+            self.assertTrue(steps.draft("skills", {"add": ["Kubernetes"]}, profile.versions())["code"])
+            shown = profile.view()
+            self.assertFalse(shown["setting_up"])
+            self.assertNotIn("need no code", json.dumps(shown["needs"]))
+            self.assertTrue(shown["guide"]["active"])
+            self.assertTrue(workspace.setting_up())
+            # The code can be had, whether or not a notification shows it.
+            code = confirm.waiting()["code"]
+            confirm.require(self.change, self.current, self.based_on, asked.exception.payload["request_id"], code)
+            # Tightening still needs none.
+            confirm.require(self.current, self.change, self.based_on)
+
+    def test_one_whose_database_cant_be_read_asks(self):
+        workspace._start_setup(self.root)
+        database = self.root / "data" / "pyrite.db"
+        database.write_bytes(b"not a database, though it's long enough to be read as one" * 100)
+        with mock.patch.object(store, "DB_PATH", database), self.assertRaises(confirm.CodeNeeded):
+            confirm.require(self.change, self.current, self.based_on)
 
     def test_whats_never_changed_from_the_dashboard_still_isnt(self):
         workspace._start_setup(self.root)

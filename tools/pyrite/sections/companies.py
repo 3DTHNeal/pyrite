@@ -95,11 +95,11 @@ def _source_status() -> dict[str, dict[str, Any]]:
     """How each board answered at the last run, from the Sources tab's record, by source key."""
     try:
         with closing(store.connect()) as conn:
-            rows = conn.execute("SELECT source_key, last_count, last_error, last_ok, last_run FROM source_status").fetchall()
+            rows = conn.execute("SELECT * FROM source_status").fetchall()
     except sqlite3.Error:
         return {}
-    return {row["source_key"]: {"count": row["last_count"], "error": row["last_error"] or "", "ok_at": row["last_ok"],
-                                "run_at": row["last_run"]} for row in rows}
+    return {row["source_key"]: {"count": row["last_count"], "error": row["last_error"] or "", "ok_at": row["last_ok"] or row["listed_at"],
+                                "run_at": row["last_run"], **discover.board_verdict(row)} for row in rows}
 
 
 def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:

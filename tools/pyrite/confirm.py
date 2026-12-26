@@ -15,9 +15,12 @@ import hmac
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import tomllib
+from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +172,8 @@ def unblocked(before: dict[str, str], after: dict[str, str], said: list[str] | N
     for files in (before, after):
         texts = {_place(rel): text for rel, text in files.items()}
         cfg = _toml(_without_mark(texts.get(_place(config), _read(config))))
+        # A pattern that won't compile blocks nothing here, and `doctor` names it.
+        cfg["guard"] = store.guard_read(cfg["guard"] if isinstance(cfg.get("guard"), dict) else {})
         states.append((cfg, lambda rel, texts=texts: texts.get(_place(rel), _read(rel))))
     (cfg_before, read_before), (cfg_after, read_after) = states
     own = str(cfg_before.get("candidate", {}).get("name", ""))
@@ -240,7 +245,7 @@ def file_only(key: str, old: str, new: str) -> str | None:
     if key != "config":
         return None
     for path in FILE_ONLY:
-        if _get(_toml(old), path) != _get(_toml(new), path):
+        if (_get(_toml(old), path) or None) != (_get(_toml(new), path) or None):  # An empty list is none, as no line is.
             return (f"{'.'.join(path)} in search.toml can only be changed in the file: the dashboard has no login, "
                     "so it never decides which names it answers to.")
     return None
@@ -315,17 +320,37 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
             "shows_code": shows_code, "code_command": store.command_line("code"), "expires_in": LIFETIME_SECONDS}
 
 
-def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None) -> None:
+def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None,
+            unread: Sequence[str] = ()) -> None:
     """Let a write go ahead, or stop it. A change that loosens no check passes, and so does any change to a new
-    workspace that's still being set up. One that does raises CodeNeeded with a fresh code sent, or, when a code is
+    workspace that's still being set up, until it holds a sent application (`asks`). One that does raises CodeNeeded with a fresh code sent, or, when a code is
     given, passes only if it's the right code for exactly this change. Raises store.UnreadableFile, before any code is
-    sent, while an approved source can't be read, a new workspace's too."""
-    refuse_unreadable(changes)
+    sent, while an approved source can't be read, a new workspace's too. `unread` are files an earlier copy goes back over
+    that can't be read themselves: with nothing to hold the copy to, that's what the code is for."""
+    if not unread:
+        refuse_unreadable(changes)
     for key, text in changes.items():
-        refusal = file_only(key, current.get(key, ""), text)
+        was = current.get(key, "")
+        if key in unread:  # As far as it reads, by the lines that do.
+            was = "\n".join(line for line in was.splitlines() if "\ufffd" not in line)
+        refusal = file_only(key, was, text)
         if refusal:
             raise ValueError(refusal)
-    _require(summary(changes, current), _fingerprint(changes, based_on), request_id, code)
+    if unread:
+        from . import profile  # Here, since profile reaches much of Pyrite and this is reached early.
+
+        names = " and ".join(profile.FILES[key].rpartition("/")[2] for key in unread)
+        found = [f"put an earlier copy back over {names}, which can't be read, so nobody can say what the copy lets drafts say that it didn't"]
+        # Any other file put back with it does read, so what that loosens is named as ever, beside the copy.
+        rest = {key: text for key, text in changes.items() if key not in unread}
+        beside = {**current, **{key: changes[key] for key in unread if key in changes}}
+        try:
+            found += summary(changes, beside) if rest else []
+        except store.UnreadableFile:  # One that isn't put back, so what a name is blocked by can't all be told.
+            found += [phrase for key, text in rest.items() for phrase in loosening(key, current.get(key, ""), text)]
+    else:
+        found = summary(changes, current)
+    _require(found, _fingerprint(changes, based_on), request_id, code)
 
 
 def require_for(found: list[str], what: str, request_id=None, code=None) -> None:
@@ -335,8 +360,26 @@ def require_for(found: list[str], what: str, request_id=None, code=None) -> None
     _require(found, hashlib.sha256(what.encode()).hexdigest(), request_id, code)
 
 
+def asks() -> bool:
+    """Whether a change that loosens a check needs a code here. A new workspace that's still being set up has nothing of
+    yours to loosen, so it needs none, until it holds an application you sent: from then on a change bears on what an
+    employer has read, whatever section is still unset (#788). A database that can't say doesn't count as holding none."""
+    if not workspace.setting_up():
+        return True
+    path = store.DB_PATH
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'jobs'").fetchone():
+                return False  # Made, and nothing put in it yet.
+            return conn.execute("SELECT 1 FROM jobs WHERE applied_at IS NOT NULL LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return True
+
+
 def _require(found: list[str], fingerprint: str, request_id, code) -> None:
-    if not found or workspace.setting_up():
+    if not found or not asks():
         return
     with _lock:
         if not request_id and not code:

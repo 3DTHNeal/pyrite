@@ -103,6 +103,15 @@ class Rounds(Interviewing):
         self.assertIn("They asked about CAN bus.", text)
         self.assertEqual(interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, self.add(source_id="4", company="Initech"))), "")
 
+    def test_the_prep_brief_gets_notes_kept_under_another_spelling_of_the_employer(self):
+        rid = self.round()
+        interviews.update_round(self.conn, self.job, rid, {"notes": "They asked about CAN bus."})
+        for company, given in (("ACME, Inc.", True), ("Acmé LLC", True), ("Acme Health", False)):
+            with self.subTest(company):
+                later = self.add(source_id=company, company=company, applied_at=store.now(), status="responded")
+                text = interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, later))
+                self.assertEqual("They asked about CAN bus." in text, given)
+
 
 class TakenOffAndPutBack(Interviewing):
     """Remove on a round sits beside Edit notes, so it can be undone, with everything that went with it (#677)."""
@@ -145,6 +154,39 @@ class TakenOffAndPutBack(Interviewing):
         self.act(action="undo_round", id=rid)
         self.assertEqual(self.as_it_is()[1], ("Call Dana", SOON), "a step you wrote since stays")
         self.assertEqual(self.as_it_is()[0], before[0])
+
+    def step(self):
+        row = store.get_job(self.conn, self.job)
+        return row["next_action"], row["next_action_date"]
+
+    def test_the_follow_up_reminder_a_round_stood_in_for_is_back_without_it(self):
+        """A round booked on a job still waiting to hear took the reminder's place, and left none when it went (#908)."""
+        store.set_status(self.conn, self.job, "applied")
+        reminder = self.step()
+        self.assertEqual(reminder[0], "Follow up")
+        first, second = self.round(), self.round(at=f"{LATER}T09:00")
+        self.act(action="delete_round", id=first)
+        self.assertEqual(self.step()[1], LATER)
+        self.act(action="delete_round", id=second)
+        self.assertEqual(self.step(), reminder)
+        self.act(action="undo_round", id=second)
+        self.assertEqual(self.step()[1], LATER)
+        self.act(action="delete_round", id=second)
+        self.assertEqual(self.step(), reminder)
+
+    def test_no_reminder_comes_back_that_wasnt_there(self):
+        store.set_status(self.conn, self.job, "applied")
+        self.act(action="delete_round", id=self.round())
+        self.assertEqual(self.step()[0], "Follow up")
+        self.act(action="next_action", text="", date="")
+        self.act(action="delete_round", id=self.round())
+        self.assertEqual(self.step(), ("", None), "cleared by you before the round")
+        # Once they've answered, there's nothing to follow up: To do asks for a day instead.
+        store.set_status(self.conn, self.job, "applied")
+        rid = self.round()
+        store.set_status(self.conn, self.job, "interviewing")
+        self.act(action="delete_round", id=rid)
+        self.assertEqual(self.step(), ("", None))
 
     def test_a_round_added_since_keeps_its_own_number(self):
         rid = self.round(notes="Mine.")
@@ -773,6 +815,15 @@ class ReviewFindings(Dated):
         for email in ("no-reply@greenhouse.io", "jobs-noreply@linkedin.com"):
             with self.subTest(email), self.assertRaisesRegex(ValueError, "applicant tracker"):
                 interviews.add_person(self.conn, self.job, {"name": "Bot", "email": email})
+
+    def test_someone_at_the_hiring_system_itself_can_be_a_person_there(self):
+        board = self.add(source_id="li", company="LinkedIn", applied_at=store.now(), status="interviewing")
+        with self.assertRaisesRegex(ValueError, "job board"):
+            interviews.add_person(self.conn, board, {"name": "Jane Doe", "email": "jane.doe@linkedin.com"})
+        job = self.add(source_id="adp", company="ADP", applied_at=store.now(), status="interviewing")
+        self.assertTrue(interviews.add_person(self.conn, job, {"name": "Jane Doe", "email": "jane.doe@adp.com"}))
+        with self.assertRaisesRegex(ValueError, "applicant tracker"):
+            interviews.add_person(self.conn, self.job, {"name": "Jane Doe", "email": "jane.doe@adp.com"})
 
     def test_a_kind_or_role_that_isnt_text_is_refused_as_such(self):
         with self.assertRaisesRegex(ValueError, "kind"):

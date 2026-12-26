@@ -49,6 +49,7 @@ from . import (
     doctor,
     drafthold,
     drafts,
+    errorlog,
     export,
     facts,
     factsuggest,
@@ -201,6 +202,7 @@ SECTIONS_MARK = "<!-- profile sections -->"
 STAGES_MARK = "<!-- stage pages -->"
 STAGE_STYLES_MARK = "<!-- stage styles -->"
 VIEWS_MARK = "<!-- views -->"
+WORKSPACE_MARK = 'data-workspace=""'
 
 
 def _tags(folder: str, suffix: str, tag: str) -> str:
@@ -210,8 +212,12 @@ def _tags(folder: str, suffix: str, tag: str) -> str:
 def page() -> bytes:
     """index.html with a script tag for every file in static/profile/, static/stages/ and static/views/, and a link for
     every stage's stylesheet, each in place of its mark. No section's, stage's or view's file uses another's as it loads,
-    so their order doesn't matter, and adding one adds no line to a list here."""
-    text = STATIC_READ["/"].decode("utf-8")
+    so their order doesn't matter, and adding one adds no line to a list here.
+
+    It also names the workspace, for the copy of the state the browser keeps, so one workspace's is never drawn for
+    another (#825). The page is served to a browser without the key, so the name says nothing of where the workspace is."""
+    named = hashlib.sha256(f"{dashkey.get()}\n{ROOT.resolve()}".encode()).hexdigest()[:16]
+    text = STATIC_READ["/"].decode("utf-8").replace(WORKSPACE_MARK, f'data-workspace="{named}"', 1)
     script = '<script src="{}"></script>'
     for mark, folder in ((SECTIONS_MARK, "profile"), (STAGES_MARK, "stages"), (VIEWS_MARK, "views")):
         text = text.replace(mark, _tags(folder, ".js", script), 1)
@@ -306,6 +312,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # And a contact line from before a change, which Check again can't pass for the same reason (#429).
     job["stale_contact"] = checks.stale_contacts(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # And the company or title the job had when it was checked, which only a change to the draft takes out (#782).
+    job["stale_job"] = checks.renamed(ROOT / job["app_folder"], cfg, job["check_result"], job) if job["changed_since_check"] else []
     # The lines you confirmed as honest that a ready draft holds, which I applied's question names, here and on the
     # Ready desk (#596).
     job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
@@ -487,6 +495,11 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> str:
     return job["blocked_step"]
 
 
+def _outside(job: dict[str, Any]) -> str:
+    """To do's words for a draft whose posting is outside your area, with the place, or nothing."""
+    return f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+
+
 def _joined(*parts: str) -> str:
     return " ".join(part for part in parts if part)
 
@@ -494,7 +507,42 @@ def _joined(*parts: str) -> str:
 def _replies(conn) -> dict[int, dict[str, Any]]:
     """The mail to show on each job, with whether an interview there is logged, when mail with no label may be a no."""
     found, talked = possible_replies(conn), interviews.interviewed(conn, booked=True)
-    return {job_id: {**reply, "interviewed": job_id in talked} for job_id, reply in found.items()}
+    if not found:
+        return {}
+    named = {row["id"]: {**dict(row), "interviewed": row["id"] in talked} for row in conn.execute(
+        f"SELECT id, company, title, applied_at FROM jobs WHERE id IN ({', '.join('?' * len(found))}) ORDER BY id", tuple(found))}
+    on: dict[str, list[dict[str, Any]]] = {}  # The jobs each email waits on, those with an interview first.
+    for job_id in sorted(found, key=lambda job_id: (job_id not in talked, job_id)):
+        for message in found[job_id]["waiting"]:
+            on.setdefault(message["detail"], []).append(named[job_id])
+
+    def with_others(job_id, message):
+        return {**message, "also": [job for job in on[message["detail"]] if job["id"] != job_id]}
+    return {job_id: {**with_others(job_id, reply), "interviewed": job_id in talked, "job": named[job_id],
+                     "shared": sum(len(on[message["detail"]]) > 1 for message in reply["waiting"]),
+                     "waiting": [with_others(job_id, message) for message in reply["waiting"]]} for job_id, reply in found.items()}
+
+
+def _reply_orders(replies: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each email that may be a reply, once, with every job it still waits on: what reads as an answer or may be about a
+    job you've interviewed for, then the rest, each newest first. Pyrite never picks which of several it's about."""
+    emails: dict[str, dict[str, Any]] = {}
+    for reply in replies.values():
+        for message in reply["waiting"]:
+            if message["detail"] not in emails:
+                jobs = [job for job in (reply["job"], *message["also"])]
+                emails[message["detail"]] = {**message, "jobs": sorted(jobs, key=lambda job: (not job["interviewed"], job["id"]))}
+    orders = []
+    for mail_ in sorted(emails.values(), key=lambda one: (bool(one["kind"]) or one["jobs"][0]["interviewed"], store.reply_date(one["detail"])), reverse=True):
+        jobs, looks = mail_["jobs"], REPLY_LOOKS.get(mail_["kind"], "")
+        one = jobs[0] if len(jobs) == 1 else None
+        at = list({job["company"].strip().lower(): job["company"] for job in jobs}.values())
+        who = f"{', '.join(at[:-1])} or {at[-1]}" if 1 < len(at) < 4 else at[0] if len(at) == 1 else f"{len(at)} employers"
+        orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": one["id"] if one else None, "drawer": "overview",
+                       "text": f"{one['company']}: {one['title']}" if one else f"{who}: may be about {len(jobs)} jobs",
+                       "detail": _joined(looks and f"{looks}.", mail_["detail"]), "reply": mail_["detail"], "jobs": jobs,
+                       "reply_kind": mail_["kind"], "mail_text": mail_["excerpt"]})
+    return orders
 
 
 def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refreshes: dict[int, dict[str, Any]],
@@ -605,19 +653,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{alert['sender']}: {alert['subject'] or '(no subject)'}",
                        "detail": "; ".join(alert["reasons"]) + ". Don't reply, click or pay. Dismiss this if it's genuine.",
                        "mail_text": alert.get("excerpt") or ""})
+    orders += _reply_orders({job["id"]: job["possible_reply"] for job in jobs if job["possible_reply"]})
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
         if job["scam_signs"] and job["status"] in NOT_SENT:
             orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
                            "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
                            + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
-        if job["possible_reply"]:
-            reply = job["possible_reply"]
-            looks = REPLY_LOOKS.get(reply.get("kind", ""), "")
-            several = f"One of {reply['count']} messages." if reply["count"] > 1 else ""
-            orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name, "drawer": "overview",
-                           "detail": joined(looks and f"{looks}.", several, reply["detail"]),
-                           "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
         # is still ahead or over (#535), so it isn't said again here. Nor is an offer's answer-by day (offers.answer_orders).
         stepped = job["follow_up_due"] and not job["round_step"] and not offers.only_answer(job)
@@ -650,9 +692,10 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
             # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
             closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            # As its card says, and as a draft to send does (#908).
             orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
                            "text": name, "drawer": "documents",
-                           "detail": joined(closes, _blocked_words(job, fix_limit))})
+                           "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -665,17 +708,19 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
-        outside = f"{scoring.ELSEWHERE_FLAG}: {shorten(job['location'], PLACE_SAID)}." if scoring.ELSEWHERE_FLAG in job["flags"] and job["location"] else ""
+        outside = _outside(job)
         if job["changed_since_check"]:
             first = joined(outside, first)
             # Not ready to send: the pass no longer covers what's on file.
             named, reached = bool(job.get("stale_name") or job.get("stale_sign_off")), bool(job.get("stale_contact"))
-            if named or reached:
+            renamed = job.get("stale_job") or []
+            if named or reached or renamed:
                 # Checking again can't pass a draft that keeps your old name or contact line, and a failed check uses a
                 # try (#383, #409, #429).
                 what = " and ".join(part for part, kept in (("name", named), ("contact line", reached)) if kept)
-                old = (f"It still has your {what} from before you changed it, which Check again doesn't change, "
-                       "so change it with Edit on the job, or Draft again.")
+                what = " and ".join(part for part in (f"your {what} from before you changed it" if what else "",
+                                                      " and ".join(f"“{words}”, which the job isn't called any more" for words in renamed)) if part)
+                old = f"It still has {what}, which Check again doesn't change, so change it with Edit on the job, or Draft again."
                 orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
@@ -708,7 +753,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     if len(sends) > 1:
         # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
         sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
-    listed = {o["job_id"] for o in orders}
+    listed = {o["job_id"] for o in orders} | {job["id"] for o in orders for job in o.get("jobs", ())}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
     # One of your dealbreakers has already decided, unless you picked the job anyway.
     closing = sorted((j for j in jobs if j["status"] in ("new", "shortlisted", "needs_fix") and j.get("decide_soon") and j["id"] not in listed
@@ -731,8 +776,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
         orders.append({"rank": TODO_LATER, "kind": "New listing", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
-                       "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
-                       "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
+                       "detail": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job))})
     going = {job["id"] for job in ready}  # Its one item is above, or it's being rewritten now.
     for job in jobs:
         if job["rework"] and job["id"] not in going:
@@ -770,7 +814,7 @@ def _draft_closed_orders(conn) -> list[dict[str, Any]]:
 INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
-    "Possible reply": "Mail that may answer one of your applications. Open each to log what it says, or Dismiss it.",
+    "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
     "Act now": "Interviews today, and interviews and offers with a next step that's due.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
@@ -788,7 +832,7 @@ INBOX_CAUSES = {
                      "posting does, or use Reopen."),
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
-    "New listing": "Posted in the last few days and never reposted, best first.",
+    "New listing": "Posted in the last few days, best first.",
     "Runs back on": "A pause you set in Settings has run out.",
     "Judge": "Postings no Claude run has judged yet.",
     "Your call": "Postings Claude can't judge, so runs leave them to you. Read each, then use Tailor a resume next, or pass.",
@@ -896,7 +940,28 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
              # Picking a resume has its own button there, and the item itself opens Profile, where the same card is first.
              **({"tab": "profile", "action": todo["action"]} if todo.get("action") else
                 {"tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")})}
-            for todo in profile.setup_todos(cfg) if todo.get("severity") != "info"]
+            for todo in profile.setup_todos(cfg) if todo.get("severity") != "info" and todo.get("id") != doctor.UNREAD]
+
+
+def _facts_now() -> str | None:
+    """facts.md as it is, or None while it's there and can't be read, which is never the same as an empty one."""
+    try:
+        return profile.read("facts")
+    except store.UnreadableFile:
+        return None
+
+
+def _unread_order(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """One to-do item for the profile files that can't be read, which leads: until they are, no draft can go (#767)."""
+    found = doctor.unread_todos(ROOT, cfg)
+    rules = [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile", "text": todo["title"], "detail": todo["detail"]}
+             for todo in doctor.guard_todos(cfg)]
+    if not found:
+        return rules
+    files = [todo["file"] for todo in found]
+    return [*rules, {"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
+             "text": found[0]["title"] if len(found) == 1 else f"{', '.join(files[:-1])} and {files[-1]} can't be read.",
+             "detail": found[0]["detail"] if len(found) == 1 else "Profile says why for each, and where its earlier copies are."}]
 
 
 def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1127,7 +1192,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     encouraged = companies.encouraged(conn)
     ghosted_on = ghosting(conn, cfg)
     unread = mail.unread_said(conn, cfg, swept_at) if ghosted_on else ""
-    facts = profile.read("facts") if any(job["status"] == "needs_fix" for job in jobs) else ""
+    # A blocked draft's words name the fact it goes against, or none while the facts can't be read.
+    facts = (_facts_now() or "") if any(job["status"] == "needs_fix" for job in jobs) else ""
     for job in jobs:
         job["encouraged"] = job["id"] in encouraged
         job["seen"] = job["id"] in seen
@@ -1176,7 +1242,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     replied = [j for j in heard if j["id"] in answered or j["id"] in talked]
     rejected = [j for j in applied if j["status"] == "rejected" and j not in replied]
     days_to_reply = [
-        (datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days
+        # Never below 0, as when the day you applied is corrected to today after a reply this morning.
+        max((datetime.fromisoformat(j["response_at"]) - datetime.fromisoformat(j["applied_at"])).days, 0)
         for j in replied if interviews.reply_known(j)
     ]
     this_week = [j for j in applied if (quiet_days_since(j["applied_at"]) or 0) < 7]
@@ -1258,7 +1325,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source["note"] = (note(conn) if note and not source["last_error"] else "") or None
         # A board whose feed says it isn't there any more: what that means, for the Sources tab to say beside the error.
         kind = source["source_key"].split(":", 1)[0]
-        source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"])) or None
+        source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"] or source["listed_at"])) or None
         # A board that couldn't be reached at all: what to check, beside urllib's own words for it.
         source["unreachable"] = discover.unreachable_hint(kind, source["last_error"]) or None
         # The failure in plain words, for the status line and the Sources tab. Mail's are its own already.
@@ -1283,10 +1350,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _judge_order(live, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
-                    + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
+                    + _unread_order(cfg) + (_gaps_order(gaps.view(conn, ROOT)) if _facts_now() is not None else [])
+                    + worksearch.reminders(conn, cfg) + interviews.orders(conn)
                     + _round_orders(conn, preps, live, date.fromisoformat(today)) + _draft_closed_orders(conn),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
+    # The to-do list has them all. A job says only the one it shows, so each email's text isn't sent once for every job.
+    for job in live:
+        if job["possible_reply"]:
+            job["possible_reply"] = {key: value for key, value in job["possible_reply"].items() if key not in ("waiting", "job")}
     if briefing:
         for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
@@ -1299,7 +1371,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
     for job in jobs:
         # The company it's listed under on Companies, and whether that has lately shown it's interested.
-        job["company_key"] = outcomes.company_key(job["company"])
+        job["company_key"] = companies.listed_as(job["company"])
         job["they_want"] = job["company_key"] in context.keen
     return {
         "jobs": jobs,
@@ -1458,9 +1530,9 @@ def _state_now() -> dict[str, Any]:
         for settles in (lambda: keepdraft.mend_all(conn), lambda: recheck.by_itself(conn, cfg)):
             try:
                 settles()
-            except Exception:
+            except Exception as err:
                 conn.rollback()
-                traceback.print_exc()
+                _kept(err)
         return build_state(conn, cfg)
 
 
@@ -1531,17 +1603,21 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
     job["check_where"] = drafts.check_where(job["draft_text"], job["check_result"])
     # The fact each blocked number contradicts, beside it, and the lines Add it to your fact bank takes (#584, #585).
-    job["blocked_lines"] = drafts.blocked_lines(job, profile.read("facts"))
+    # None is offered while the facts can't be read: with no line of theirs to go by, any number would look new.
+    facts = _facts_now()
+    job["blocked_lines"] = drafts.blocked_lines(job, facts) if facts is not None else []
     # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
     job["confirmable"] = drafts.confirmable_now(conn, job, cfg)
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
     # The titles your record holds, which confirming a line that gives another names beside it (#580).
     job["record_titles"] = list(profile.known_titles(cfg)) if job["confirmable"] else []
-    # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
-    job["confirm_needs_code"] = not workspace.setting_up()
+    # A new workspace being set up asks for no code (confirm.asks), so the panel says which it is.
+    job["confirm_needs_code"] = confirm.asks()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
     job["resume_blocks"] = refresh.resume_blocks(job)
+    # Nor can one blocked for its letter by a new resume, which isn't offered until that's fixed (#734).
+    job["letter_blocks"] = job["status"] == "needs_fix" and bool(drafts.letter_errors(job["check_result"]))
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
@@ -1549,6 +1625,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["confirm_covers"] = drafts.covered_by(job)
     # The verdict by line, each said once with every reason after it (#625), and which rewrites would lose your edit (#624).
     job["blocked_box"] = drafts.blocked_box(job)
+    # Why a ready draft can't be judged now, for a panel that says so in place of Ready to send, as To do does (#767).
+    job["unread_source"] = next(iter(store.unread_sources(cfg).values()), "") if job["status"] == "ready" else ""
     job["rewrites_your_edit"] = drafts.rewrites_your_edit(conn, job)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
@@ -1565,7 +1643,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         f"SELECT ts, kind, detail, {store.SETTLES_NOTHING} AS settles_nothing FROM events WHERE job_id = ? AND kind != ? "
         "ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
-    job["notes_md"] = ""
+    job["notes_md"], job["notes_unread"] = "", ""
     job["prep_file"] = ""
     # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).
     job["prep_md"] = ""
@@ -1576,7 +1654,15 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
         folder = ROOT / job["app_folder"]
         path = folder / "notes.md"
         if path.exists():
-            job["notes_md"] = path.read_text(encoding="utf-8")
+            try:
+                job["notes_md"] = store.source_text(path)
+            except store.UnreadableFile as err:
+                # Shown as far as they read, and marked. Nothing is written over them from this (refresh._run_kept, #811).
+                job["notes_unread"] = str(err)
+                try:
+                    job["notes_md"] = path.read_text(encoding="utf-8", errors="replace").replace("\0", "")
+                except OSError:
+                    pass
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
             job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
@@ -1600,10 +1686,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     return job
 
 
-def _reopen_target(job, cfg: dict[str, Any]) -> str:
+def _reopen_target(conn, job, cfg: dict[str, Any]) -> str:
     """Where a reopened job goes back to. Ready only if the assay's last verdict was a pass and nothing has changed since:
-    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer."""
-    if job["status"] == offers.ACCEPTED:
+    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer, and
+    so does one that was still an offer when it closed, declined or withdrawn (#908)."""
+    if job["status"] == offers.ACCEPTED or next((kind for kind in tracking.decisions(conn, job["id"]) if kind in ACTIVE), "") == "offer":
         return "offer"
     if job["applied_at"]:
         return "applied"
@@ -1611,16 +1698,26 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
         return "shortlisted"
     if not job["check_result"]:
         return "shortlisted"
-    return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]) else "ready"
+    return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job) else "ready"
 
 
 # The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
 UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage", "posting_gone")
 
 
-def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+def _next_pick(conn, job_id: int = 0) -> int:
+    """The priority a job gets when you pick it: over every earlier pick's, so the latest goes first (#741). Those from
+    before picks had an order are all 1. Zero is no pick. One that's first already keeps its number, so a second press
+    changes nothing and leaves the first its Undo."""
+    most = int(conn.execute("SELECT COALESCE(MAX(priority), 0) FROM jobs").fetchone()[0])
+    first = [row[0] for row in conn.execute("SELECT id FROM jobs WHERE priority = ?", (most,))] if most else []
+    return most if first == [job_id] else most + 1
+
+
+def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any]:
     """Do what a button asks, and answer what the page needs to know of it: for an edit to a draft, its documents'
-    digests as the save left them, so what's typed after it goes over that and nothing written since."""
+    digests as the save left them, so what's typed after it goes over that and nothing written since. `pick` is the
+    priority of jobs picked together, which are in their own order among themselves."""
     action = body.get("action")
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
@@ -1628,13 +1725,18 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         _record_sent(conn, job_id, body, cfg)
     elif action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
-        _apply_action(conn, job_id, body, cfg)
+        _apply_action(conn, job_id, body, cfg, pick)
         tracking.keep_undo(conn, job_id, before)
     elif action == "edit_draft":
         return {"draft_hash": drafts.save(conn, cfg, job_id, body)["draft_hash"]}
     else:
-        _apply_action(conn, job_id, body, cfg)
+        return _apply_action(conn, job_id, body, cfg) or {}
     return {}
+
+
+def _numbers(value: Any) -> bool:
+    """Whether a request's value is a list of ids, with at least one."""
+    return isinstance(value, list) and bool(value) and all(type(each) is int for each in value)
 
 
 def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1685,7 +1787,7 @@ def _as_seen(job: dict[str, Any], body: dict[str, Any], cfg: dict[str, Any]) -> 
                                 "recorded. Look the draft over, then press I applied again.")
 
 
-def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], pick: int | None = None) -> dict[str, Any] | None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -1713,12 +1815,17 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
+        # The message the button was on, if it was on one.
+        if not isinstance(body.get("reply", ""), str):
+            raise ValueError("The mail it was logged for should be its line, as the page showed it.")
+        sent = store.reply_sent(conn, job, kind == "rejected", body.get("reply", ""))
         if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
             # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
             if store.open_replies(conn).get(job_id):
                 log_event(conn, job_id, "responded", note)
+                conn.execute("UPDATE events SET ts = COALESCE(?, ts) WHERE id = last_insert_rowid()", (sent,))
         elif job["status"] != HEARD_BACK[kind]:
-            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up, at=sent)
         if encouraged:
             # Tied to the rejection, whichever tab logged it, so Undo takes both.
             said_no = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'rejected'", (job_id,)).fetchone()[0]
@@ -1789,13 +1896,19 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # The message the page showed, so mail that came since is still there to read. A page from before #861 names none.
         if "reply" in body and not isinstance(body["reply"], str):
             raise ValueError("The mail to dismiss should be its line, as the page showed it.")
-        store.dismiss_reply(conn, job_id, body.get("reply"))
+        if "jobs" in body and not (_numbers(body["jobs"]) and job_id in body["jobs"]):
+            raise ValueError("The jobs to dismiss it on should be the ones the page named, this one among them.")
+        return {"dismissed": store.dismiss_reply(conn, job_id, body.get("reply"), body.get("jobs"))}
+    elif action == "undo_dismiss":
+        if not _numbers(body.get("events")):
+            raise ValueError("Say what to undo.")
+        store.undo_dismissal(conn, body["events"])
     elif action == "acknowledge_changes":
         store.acknowledge_sent_changes(conn, job_id)
     elif action == "reached_out":
         store.log_outreach(conn, job_id, _text(body, "date", "The day", 40), _text(body, "to", "Who you reached", 120), note, follow_up)
     elif action == "tailor_next":
-        conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (job_id,))
+        conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick or _next_pick(conn, job_id), job_id))
         # Also the marker that gives a draft the daily run gave up on a fresh set of tries.
         log_event(conn, job_id, TAILOR_REQUESTED, "You asked for this one next")
         if job["status"] in ("new", "passed", "closed"):
@@ -1820,7 +1933,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         try:
             report = fill.make_sheet(ROOT / job["app_folder"], job["company"], job["title"], job["url"],
                                      source=fill.posting_source(job["source_key"], job["url"]),
-                                     unchecked=checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]))
+                                     unchecked=checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"], job))
         except FileNotFoundError as err:
             raise ValueError(str(err)) from err
         log_event(conn, job_id, "fill_sheet", fill.summary(report))
@@ -1835,7 +1948,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
-        set_status(conn, job_id, _reopen_target(job, cfg), store.REOPENED, follow_up)
+        set_status(conn, job_id, _reopen_target(conn, job, cfg), store.REOPENED, follow_up)
         # An offer reopened gets its answer-by step back.
         offers.follow_answer(conn, job_id)
     elif action == "unpass":
@@ -1843,6 +1956,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if before is None:
             raise ValueError("Only a job you passed on before sending it can be put back. Use Reopen instead.")
         set_status(conn, job_id, before, "Pass undone", follow_up)
+        discover.score_returned(conn, job_id, cfg)
     elif action == "posting_gone":
         tracking.posting_gone(conn, job_id, note)
     elif action == "gap_seen":
@@ -1880,6 +1994,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
     else:
         raise ValueError(f"Unknown action {action!r}")
+    return None
 
 
 def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: str) -> None:
@@ -1937,6 +2052,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
         raise ValueError(f"That's more than {tracking.MOST_AT_ONCE} at once. Narrow the list with its filters first.")
     note = _text(body, "note", "The note", MAX_NOTE)
     done, skipped = [], []
+    pick = _next_pick(conn) if action == "tailor" else None
     for job_id in dict.fromkeys(ids):
         try:
             job = store.get_job(conn, job_id)
@@ -1951,7 +2067,7 @@ def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
             if action == "pass":
                 apply_action(conn, job_id, {"action": "status", "status": "passed", "note": note}, cfg)
             elif action == "tailor":
-                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg)
+                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg, pick)
             else:
                 tracking.undo(conn, job_id)
         except ValueError as err:
@@ -1983,6 +2099,14 @@ def resolve_file(rel: str) -> Path | None:
     if allowed and target.is_file() and target.suffix in MIME:
         return target
     return None
+
+
+def _kept(err: BaseException) -> str:
+    """Keep what went wrong, in full in the window the dashboard runs in if it has one, and in the log, which holds nothing
+    private. Returns where to look, as a sentence."""
+    traceback.print_exc()
+    log = errorlog.note(err, "The dashboard")
+    return f"The details are in {log}." if log else "The details are in the window the dashboard is running in."
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2050,16 +2174,17 @@ class Handler(BaseHTTPRequestHandler):
             handle()
         except tomllib.TOMLDecodeError as err:
             self._json({"error": f"profile/search.toml can't be read, so nothing loaded. Fix it and reload: {err}"}, 500)
+        except store.UnreadableFile as err:
+            # Not search.toml's own trouble: only what reads this file stops, and To do and Profile say what to do (#767).
+            self._json({"error": f"{err} Then reload: this needs it, and most of the dashboard doesn't."}, 500)
         except store.ConfigError as err:
             self._json({"error": f"{err} Nothing loads until it's fixed, so reload once it is."}, 500)
         except sqlite3.OperationalError as err:
             if "locked" in str(err) or "busy" in str(err):
                 self._json({"error": "The database is busy, probably with a sweep. Try again in a moment."}, 503)
             else:
-                # The details go to the window, as below: an error's text can quote the query that failed.
-                traceback.print_exc()
-                self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
-                                     "running in."}, 500)
+                # The details are kept, as below, and not answered: an error's text can quote the query that failed.
+                self._json({"error": f"The database couldn't do that. {_kept(err)}"}, 500)
         except store.Unusable as err:
             # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
             # `put_back` has it open where a copy is put back, when that's the way out (#797).
@@ -2069,10 +2194,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as err:
             if store.damaged(err):  # Its header was whole, so it opened.
                 return self._json({"error": store.damaged_said(err), "put_back": True}, 500)
-            # The details go to the window the dashboard runs in, not to whatever sent the request.
-            traceback.print_exc()
-            self._json({"error": "Something went wrong on the server, so that didn't work. The details are in the window "
-                                 "the dashboard is running in."}, 500)
+            # The details go to the log, not to whatever sent the request.
+            self._json({"error": f"Something went wrong on the server, so that didn't work. {_kept(err)}"}, 500)
 
     def _send(self, status: int, body: bytes, content_type: str, extra: dict[str, Any] | None = None) -> None:
         self.send_response(status)
@@ -2149,7 +2272,14 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 return self._json(guide.page(match.group(1)))
             if path == "/api/alive":
-                return self._json({"server": SERVER_ID})
+                # Which workspace this has open, for `pyrite open` to compare with its own (#823), and what's going there.
+                said: dict[str, Any] = {"server": SERVER_ID, "workspace": dashkey.mark(store.ROOT)}
+                if parse_qs(urlparse(self.path).query).get("going") == ["1"]:
+                    try:
+                        said["going"] = _going()
+                    except ValueError as err:
+                        said["going"] = str(err)
+                return self._json(said)
             if path == "/api/industries":
                 conn = connect()
                 try:
@@ -2478,9 +2608,17 @@ class Handler(BaseHTTPRequestHandler):
             restart()
 
 
+def _nothing_named() -> bool:
+    """Whether this dashboard opened with no workspace named, and none has been since, as by `pyrite init` in a terminal."""
+    try:
+        return store.NEEDS_SETUP and store.nothing_named()
+    except (OSError, SystemExit):
+        return False  # A .pyrite-home that can't be read may name one.
+
+
 def setup_info() -> dict[str, Any] | None:
     """What the page's Make your workspace form starts from, or None once a workspace is named."""
-    if not store.NEEDS_SETUP:
+    if not _nothing_named():
         return None
     return {"suggested": str(store.CODE_ROOT.parent / SETUP_FOLDER), "code_folder": str(store.CODE_ROOT),
             "git": shutil.which("git") is not None}
@@ -2491,6 +2629,9 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     nothing names a workspace, so a page can never make a second one or move Pyrite off the one in use. A relative
     folder is read from the code folder, as docs/setup.md writes them, such as ../my-job-search. With `use`, the
     folder is a workspace already, such as one copied from another computer, and is pointed at as it is (#306)."""
+    if store.NEEDS_SETUP and not _nothing_named():
+        raise ValueError("A workspace has been named since this page opened, so no other was made. Run `pyrite open`, or start "
+                         "Pyrite from its launcher, to open that one.")
     if not store.NEEDS_SETUP:
         raise ValueError("Pyrite already has a workspace, so setup can't make another. `pyrite init` in a terminal can.")
     folder_text, name = body.get("folder"), body.get("name")
@@ -2520,8 +2661,9 @@ RESTART_DEMO = "This is the demo, so it isn't restarted from here. Stop it and s
 
 
 def updates_on(cfg: dict[str, Any]) -> bool:
-    """Whether the dashboard may ask GitHub for a newer Pyrite: anything but `check_updates = false` under [dashboard]."""
-    return cfg.get("dashboard", {}).get("check_updates", True) is not False
+    """Whether the dashboard may ask GitHub for a newer Pyrite: yes, unless `check_updates` under [dashboard] is there and
+    isn't true. One written as "false", in quotes, is meant as off, so it is (#800)."""
+    return cfg.get("dashboard", {}).get("check_updates", True) is True
 
 
 # How long an update, a restart or Put back waits for a save that's under way before it refuses (#794).
@@ -2652,9 +2794,8 @@ def _auto_updates(httpd: Any, stop: threading.Event) -> None:
         try:
             if auto_update(httpd, cfg):
                 return
-        except Exception:
-            # The next look tries again, and the details go to the window the dashboard runs in.
-            traceback.print_exc()
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 # How often the dashboard checks Pyrite's health while it runs, and how long after it starts it first does (#511).
@@ -2671,8 +2812,8 @@ def _health_watch(stop: threading.Event) -> None:
             cfg = load_config()
             with closing(connect()) as conn:
                 health.watch(conn, cfg)
-        except Exception:
-            traceback.print_exc()  # The next look tries again.
+        except Exception as err:
+            _kept(err)  # The next look tries again.
 
 
 def _settings_page() -> dict[str, Any]:
@@ -2881,12 +3022,15 @@ def _put_back(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     texts = profile.kept_save(stamp) if body.get("whole") is True else {key: profile.kept(key, stamp)}
-    return _write_profile(texts, body.get("based_on"), body, profile.put_back_reason(list(texts), stamp), None)
+    return _write_profile(texts, body.get("based_on"), body, profile.put_back_reason(list(texts), stamp), None, mends=True)
 
 
-def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -> dict[str, Any]:
+def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step, mends: bool = False) -> dict[str, Any]:
     """Save the files and answer the Profile page as they leave it, with `written`: the version of each file as this save
-    wrote it, for a form that goes on from it. The page is read after, so another save may be in that already."""
+    wrote it, for a form that goes on from it. The page is read after, so another save may be in that already.
+
+    `mends` is for an earlier copy put back, which may go over a file that can't be read. What that one held can't be told, so
+    neither can what the copy lets drafts say that it didn't, and it always asks for a code."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     if not isinstance(changes, dict) or not changes or not isinstance(based_on, dict):
@@ -2894,17 +3038,23 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
     # Everything that would refuse the save is checked before any code is sent, so a save that can't go through
     # never costs a code or a notification: what each file would hold, then whether the form is stale.
     changes = {key: profile._clean(key, text) for key, text in changes.items()}
-    current = {key: profile.read(key) for key in changes}
+    held = {key: profile.held(key) if mends else (profile.read(key), None) for key in changes}
+    current = {key: text for key, (text, _raw) in held.items()}
+    unread = [key for key, (_text, raw) in held.items() if raw is not None]
     profile.refuse_stale(current, based_on)
-    confirm.require(changes, current, based_on, body.get("request_id"), body.get("code"))
-    profile.write(changes, based_on, reason, step if isinstance(step, str) else None)
+    confirm.require(changes, current, based_on, body.get("request_id"), body.get("code"), unread)
+    profile.write(changes, based_on, reason, step if isinstance(step, str) else None, mends=bool(unread))
     return {**_profile_page(), "written": {key: profile.version(text) for key, text in changes.items()}}
 
 
 def _profile_page() -> dict[str, Any]:
     """Everything the Profile tab shows: the files as the sections read them, History, and the offer to draft fact lines
-    from a resume just imported, while it stands (#550)."""
-    return {**profile.view(), **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
+    from a resume just imported, while it stands (#550). While one of the files can't be read, it's which, and the
+    sections that still open."""
+    shown = profile.view()
+    if shown.get("unread"):
+        return {**shown, "history": profile.history(), "resume_offer": None}
+    return {**shown, **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
 
 
 # What you can say to the offer to draft fact lines from a resume you imported. Each puts it away for good.
@@ -3274,8 +3424,8 @@ def recheck_ready(before: bytes | None) -> dict[str, Any] | None:
             if found and found.get("left"):
                 recheck.hand_over(conn, cfg)
             return found
-    except Exception:  # Anything here only leaves the drafts marked "Changed since checked", as before.
-        traceback.print_exc()
+    except Exception as err:  # Anything here only leaves the drafts marked "Changed since checked", as before.
+        _kept(err)
         return None
 
 

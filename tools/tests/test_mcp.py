@@ -284,6 +284,21 @@ class FactTools(unittest.TestCase):
         found = call(self.server, "check_draft", {"text": LETTER, "kind": "letter", "company": company, "title": title})
         self.assertTrue(found["result"]["structuredContent"]["passed"], found["result"]["structuredContent"])
 
+    def test_a_letter_or_an_answer_may_name_the_jobs_own_town_when_told_it(self):
+        """#910: the dashboard's check knows where the job is, and an agent's was never told."""
+        company, title = LETTER_ROLE
+        about = {"company": company, "title": title}
+        letter = LETTER.replace("\nSincerely", "\nI live in Duluth.\n\nSincerely")
+        self.assertNotEqual(letter, LETTER)
+        for draft in ({"text": "I live in Duluth.", "kind": "answer"}, {"text": letter, "kind": "letter"}):
+            for location, named in ((None, True), ("Duluth, MN", False), ("Fargo, ND", True)):
+                with self.subTest(kind=draft["kind"], location=location):
+                    where = {} if location is None else {"location": location}
+                    found = call(self.server, "check_draft", {**draft, **about, **where})["result"]
+                    self.assertFalse(found["isError"], found)
+                    said = found["structuredContent"]["errors"] + found["structuredContent"]["warnings"]
+                    self.assertEqual(any("Duluth" in each for each in said), named, said)
+
     def test_explain_names_a_term_on_do_not_use(self):
         confidential = store.load_config()["guard"]["forbidden"][0]
         found = call(self.server, "explain_sentence", {"sentence": f"Led the {confidential} launch."})["result"]

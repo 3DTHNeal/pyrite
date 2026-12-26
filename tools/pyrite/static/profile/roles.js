@@ -4,7 +4,7 @@
 // the titles never kept, and the points for skills and flags. What drafts lead with for each goes in run-notes.md, as
 // does Roles so far, a line of prose about the kinds of role you've gone for. A role type can be limited to some of the
 // industries under [[promote.industry]], picked from the names there.
-// Every change is scored against your prospects by the real scorer, so the section shows what would be dropped first.
+// Every change is scored against your prospects by the real scorer, so the section shows what would be left out first.
 
 profileStep("roles", {
   render(ctx) {
@@ -94,9 +94,10 @@ profileStep("roles", {
         fill(box, shown.length ? shown.map((value) => {
           const isNew = !before.includes(value);
           const going = !current.includes(value);
-          const label = going ? `Keep ${value}` : isNew ? `Don't add ${value}` : `Take off ${value}`;
+          const words = opts.plain || opts.pattern ? value : profilePatternWords(value);
+          const label = going ? `Keep ${words}` : isNew ? `Don't add ${words}` : `Take off ${words}`;
           return h("span", { class: `profile-chip${opts.pattern ? " pattern" : ""}${isNew ? " new" : ""}${going ? " going" : ""}` },
-            h("span", {}, value),
+            h("span", {}, words),
             h("button", { type: "button", "aria-label": label, title: label, disabled: off, onclick: () => {
               if (going) current.push(value);
               else current.splice(current.indexOf(value), 1);
@@ -114,7 +115,8 @@ profileStep("roles", {
     const editable = (current, before, opts) => {
       const [box, draw] = chips(current, before, opts);
       if (opts.redraw) opts.redraw.push(draw);
-      return h("div", { class: "stack" }, box, profileAdder(ctx, opts.placeholder, opts.button || "Add", (value) => {
+      return h("div", { class: "stack" }, box, profileAdder(ctx, opts.placeholder, opts.button || "Add", (text) => {
+        const value = opts.plain ? text : profileWordsPattern(text);
         if (!current.includes(value)) current.push(value);
         draw();
         if (opts.redraw) opts.redraw.forEach((again) => again());
@@ -331,14 +333,14 @@ profileStep("roles", {
       fill(prospects,
         h("p", {}, h("b", {}, `Of ${profileCount(p.total, "prospect")}, ${p.kept} would be kept and ${dropped} would no longer pass.`),
           p.held ? ` A rescore leaves the ${p.held} you've acted on as ${p.held === 1 ? "it is" : "they are"}.` : null),
-        p.dropped.length ? h("div", { class: "stack" }, h("b", {}, "Would be dropped"),
+        p.dropped.length ? h("div", { class: "stack" }, h("b", {}, "Would be left out"),
           h("ul", { class: "profile-rules" }, p.dropped.map((j) => h("li", {}, `${job(j)}, because ${j.why}`,
             j.held ? h("span", { class: "muted" }, " (kept, since you've acted on it)")
-              : j.already ? h("span", { class: "muted" }, " (the next rescore drops it with or without this change)") : null))),
+              : j.already ? h("span", { class: "muted" }, " (the next rescore leaves it out with or without this change)") : null))),
           p.more_dropped ? h("small", { class: "muted" }, `… and ${p.more_dropped} more`) : null) : null,
         p.moved.length ? h("div", { class: "stack" }, h("b", {}, "Would score differently"),
           h("ul", { class: "profile-rules" }, p.moved.map((j) => j.was_dropped
-            ? h("li", {}, `${job(j)}: ${j.after} as ${j.track_after}`, h("span", { class: "muted" }, ", where your settings now would drop it"))
+            ? h("li", {}, `${job(j)}: ${j.after} as ${j.track_after}`, h("span", { class: "muted" }, ", where your settings now would leave it out"))
             : h("li", {}, `${job(j)}: ${j.before} → ${j.after}`,
               j.track_after !== j.track_before ? h("span", { class: "muted" }, `, ${j.track_before || "no role type"} → ${j.track_after || "no role type"}`) : null))),
           p.more_moved ? h("small", { class: "muted" }, `… and ${p.more_moved} more`) : null)
@@ -374,12 +376,12 @@ profileStep("roles", {
       changed(true);
     };
     const takeOffButton = (pattern) => h("button", { class: "btn small", type: "button", disabled: off, onclick: () => takeOff(pattern) },
-      `Take ${pattern} off Never these titles`);
+      `Take ${profilePatternWords(pattern)} off Never these titles`);
     const blockedBox = h("div", { class: "stack", "aria-live": "polite" });
     function showBlocked() {
       const blocked = (last && last.blocked) || [];
       profileFillLive(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
-        h("p", {}, `“${b.title}” has ${b.pattern} in it, which is under Never these titles, so ${b.track} will never take it.`),
+        h("p", {}, `“${b.title}” has ${profilePatternWords(b.pattern)} in it, which is under Never these titles, so ${b.track} will never take it.`),
         h("div", {}, takeOffButton(b.pattern)))));
     }
 
@@ -406,7 +408,7 @@ profileStep("roles", {
       }
       const level = { top: "a top-level title", mid: "a senior title", "": "neither top-level nor senior" }[t.level];
       profileFillTried(tested, form.test,
-        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
+        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${profilePatternWords(t.excluded)}, which is under Never these titles.`),
           h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
           : t.near ? h("p", { class: "profile-ok" }, `Kept as ${t.near} in your area${t.city ? " and your preferred cities" : ""}, and dropped elsewhere.`)

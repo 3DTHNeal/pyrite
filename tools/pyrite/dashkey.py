@@ -52,6 +52,12 @@ def matches(given: str | None) -> bool:
     return bool(given) and hmac.compare_digest(str(given).encode(), get().encode())
 
 
+def mark(workspace: Path) -> str:
+    """What stands for a workspace where only whether two are the same matters, and its path stays unsaid. It's made with
+    the key, so a guess at the path can't be checked without it."""
+    return hmac.new(get().encode(), os.path.normcase(workspace).encode("utf-8", "surrogatepass"), "sha256").hexdigest()
+
+
 def link(address: str) -> str:
     """The dashboard's address with the key, for the browser to open once."""
     return f"{address}?key={get()}"

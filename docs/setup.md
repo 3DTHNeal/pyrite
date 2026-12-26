@@ -80,7 +80,7 @@ Under **Updates** it says that the dashboard asks GitHub once an hour whether a 
 
 **Look around the demo first** closes the box for now: **Make your workspace** at the top of the page opens it again.
 
-It only works while nothing names a workspace, so the dashboard can never make a second one or move Pyrite off the one in use. A new workspace needs no confirmation codes until its required Profile sections are set, since there's nothing in it of yours yet to loosen. See [Confirming with a code](profile.md#confirming-with-a-code).
+It only works while nothing names a workspace, so the dashboard can never make a second one or move Pyrite off the one in use. That holds for one named since the page opened too, as by `init` in a terminal: run `pyrite open` to start the dashboard again on it. A new workspace needs no confirmation codes until its required Profile sections are set or you've sent an application, since there's nothing in it of yours yet to loosen. See [Confirming with a code](profile.md#confirming-with-a-code).
 
 ### From a terminal
 

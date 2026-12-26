@@ -282,7 +282,7 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
         verdict = scoring.evaluate(merged["title"], merged["location"], job["workplace"] or "", merged["description"], cfg,
                                    merged["company"], added=True, link=merged["url"])
-        # A board's posting whose title or place your settings no longer take keeps its score, as a rescore leaves it.
+        # A board's posting whose title or place your settings no longer take keeps its score until a rescore.
         moved = verdict.location_kind == scoring.ELSEWHERE != job["location_kind"]
         if added_by_you(job) or (verdict.track and not moved):
             changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
@@ -298,6 +298,10 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any], anyway:
             line = f"{label}: {shorten(was, 80) or 'none'} → {shorten(now_, 80) or 'none'}"
         log_event(conn, job_id, "edited", line)
         lines.append(line)
+    if job["source_key"] == "manual" and changes.keys() & {"company", "title", "location", "url"}:
+        from . import discover  # Here, since a board check works through this module.
+        # It may be a listing the filters left out by what it says now, as it may when it's added.
+        discover.meet_again(conn, *(str(changes.get(key, job[key]) or "") for key in ("company", "title", "location", "url")))
     if "company" in changes:
         from . import companies  # Here, since companies reads its days through this module.
         companies.renamed(conn, job_id, job["company"], changes["company"])
@@ -324,7 +328,8 @@ def remove(conn, job_id: int) -> None:
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
     store.forget_job(conn, job_id)
-    conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (f"round_step:{job_id}", f"{interviews.REMOVED}{job_id}"))
+    conn.execute("DELETE FROM meta WHERE key IN (?, ?, ?)",
+                 (f"round_step:{job_id}", f"{interviews.REMOVED}{job_id}", f"{interviews.REMINDER}{job_id}"))
 
 
 # ---- A posting that's gone ----
@@ -515,6 +520,8 @@ def undo(conn, job_id: int) -> str:
     conn.executemany("UPDATE events SET ts = ? WHERE id = ? AND job_id = ?", [(ts, number, job_id) for number, ts in kept.get("moved") or []])
     was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
     log_event(conn, job_id, UNDONE, kept.get("undone") or (f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change"))
+    from . import discover  # Here, since discover reads this module.
+    discover.score_returned(conn, job_id)
     copies = kept.get("sent")
     if not fields["sent_files"] and job["sent_files"] and job["app_folder"] and copies:
         _take_back(conn, job, copies)
@@ -571,11 +578,13 @@ MOST_AT_ONCE = 500
 
 
 def employer_jobs(conn, company: str) -> list[int]:
-    """The jobs from this employer still waiting on a call from you: prospects and drafts not ready, none sent."""
+    """The jobs from this employer, however its name is spelled, still waiting on a call from you: prospects and drafts not
+    ready, none sent."""
+    employer = interviews.employer_key(company)
     marks = ",".join("?" * len(BY_EMPLOYER))
-    return [row[0] for row in conn.execute(
-        f"SELECT id FROM jobs WHERE lower(trim(company)) = lower(trim(?)) AND status IN ({marks}) AND applied_at IS NULL ORDER BY id",
-        (company, *BY_EMPLOYER))]
+    return [row["id"] for row in conn.execute(
+        f"SELECT id, company FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL ORDER BY id", BY_EMPLOYER)
+        if interviews.employer_key(row["company"]) == employer]
 
 
 def why_not(job, action: str) -> str | None:

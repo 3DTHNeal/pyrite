@@ -43,6 +43,8 @@ LEAVE = "LEAVE TO THE CANDIDATE"
 LEAVES_IT = re.compile(r"\b(?:leav(?:e|es|ing)|left)(?: \w+){0,3} to the candidate\b")
 LEFT_TO_YOU = ("The honest answer looks to be that you haven't used something your facts don't name, and only you know that. "
                "If you haven't, say so on the form yourself. If you have, add it to your facts and draft again.")
+# What's shown under a question Claude handed nothing back for on any try, where what blocked an answer goes.
+NO_ANSWER = "Claude gave no answer to this question."
 LEGAL_LEFT = "This is a legal statement that only you can make, so Pyrite never drafts it. Answer it on the form yourself."
 # What a question asks when its answer is such a statement, or a protected detail (#863). A closed table, read from the
 # question alone: no fact on record and nothing Claude hands back gets one drafted. Each row needs words that ask it of
@@ -159,7 +161,6 @@ _USED = re.compile(r"\b(?i:have\s+you\s+(?:\w+\s+)?(?:used|worked\s+with)|do\s+y
                    r"|\byour\s+(?:\w+\s+)?experience\s+(?:with|using)|are\s+you\s+(?:\w+\s+)?proficient\s+(?:in|with))\s+(?=[A-Z])(?!.*\b(?:willing|interest))")
 # A number that's yours: not a year, or how many years, which only say for how long.
 _AMOUNT = re.compile(r"(?<![\w.,])(?!(?:19|20)\d\d\b)\d[\d.,]*+(?!\+?\s*(?:years?|yrs?|months?)\b)")
-LONG_NAME = 7  # A shorter tool's name in lowercase is as likely the everyday word: go, rust, access, rest.
 ANSWER = re.compile(r"""<answer\s+n\s*=\s*["']?(\d+)["']?\s*>(.*?)</answer\s*>""", re.I | re.S)
 
 
@@ -261,12 +262,26 @@ def record_as_shown(job, keep: str | None = None) -> bool:
     return True
 
 
-def questions_of(job) -> list[dict[str, Any]]:
+def as_named(items: list[dict[str, Any]], job, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Saved questions with no answer that still has the company or title the job had when it was checked, once either is
+    changed: a pass covers both, as a draft's does (#782). One from before an answer kept them stands."""
+    from .store import load_config
+    found = []
+    for item in items:
+        named = item.get(checks.NAMED)
+        old = checks.still_named({"answer": item["answer"]}, [named], cfg or load_config(), job) \
+            if item.get("ok") and named and named != [job["company"], job["title"]] else []
+        said = f"Checked before the job's company or title changed, and it still says {' and '.join(map(repr, old))}. Draft it again."
+        found.append({**item, "answer": "", "ok": False, "errors": [said]} if old else item)
+    return found
+
+
+def questions_of(job, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """A job's questions as the panel and the command show them. Once sent, they're the record of what went."""
     if not job["app_folder"]:
         return []
     items = load(ROOT / job["app_folder"])["questions"]
-    return items if job["applied_at"] else as_shown(items)
+    return items if job["applied_at"] else as_named(as_shown(items), job, cfg)
 
 
 def why_left(items: list[dict[str, Any]]) -> list[str]:
@@ -292,12 +307,14 @@ def stale(data: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str]:
     return checks.sources_changed(cfg or load_config(), data.get("checked_sources"))
 
 
-def passing(folder: Path, cfg: dict[str, Any] | None = None) -> dict[str, str]:
-    """Each answer that passed, by its question, and none if your sources changed since they were checked."""
+def passing(folder: Path, cfg: dict[str, Any] | None = None, job: Any = None) -> dict[str, str]:
+    """Each answer that passed, by its question, and none if your sources changed since they were checked. `job` is the
+    job's row, or its company and title as they are now, which leaves out an answer to its old ones."""
     data = load(folder)
     if stale(data, cfg):
         return {}
-    return {item["question"]: item["answer"] for item in as_shown(data["questions"]) if item.get("ok") and item.get("answer")}
+    items = as_shown(data["questions"])
+    return {item["question"]: item["answer"] for item in (as_named(items, job, cfg) if job else items) if item.get("ok") and item.get("answer")}
 
 
 def _as_json(data: dict[str, Any]) -> str:
@@ -340,13 +357,14 @@ def save_questions(conn, job_id: int, text: Any) -> list[dict[str, Any]]:
     asked = parse_questions(text)
     folder = ROOT / job["app_folder"]
     data = load(folder)
-    before = {} if stale(data) else {_key(item["question"]): item for item in data["questions"]}
+    before = {} if stale(data) else {_key(item["question"]): item for item in as_named(data["questions"], job)}
     items = []
     for question in asked:
         old = before.get(_key(question["question"])) or {}
         keep = bool(old.get("ok")) and old.get("limit") == question["limit"]
         items.append({**question, "answer": old.get("answer", "") if keep else "", "ok": keep,
-                      "errors": [], "warnings": old.get("warnings", []) if keep else []})
+                      "errors": [], "warnings": old.get("warnings", []) if keep else [],
+                      **({checks.NAMED: old[checks.NAMED]} if keep and checks.NAMED in old else {})})
     items = as_shown(items)
     _write(folder, {"questions": items, "checked_sources": data.get("checked_sources")}, job)
     return items
@@ -444,7 +462,7 @@ def _question_findings(answer: str, question: str, cfg: dict[str, Any], sources:
         line = next(filter(lowercase.search, sentences), None) if not name.islower() else None
         if line is None:
             continue
-        if used and name in asked.tools and len(name) >= LONG_NAME and " " not in name:
+        if used and name in asked.tools and len(name) >= employer_forms.LONG_NAME and " " not in name:
             errors.append((f"Answer names {name.lower()}, which only the question and the posting name, so it's no part of your record. "
                            "Take it out.", line))
         elif (used or name in asked.tools) and name.lower() not in checks._FORM_WORDS:
@@ -459,7 +477,7 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
 
     def check(text: str, where: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
         return checks.check_text(text, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record, where_out=where,
-                                 location=places)
+                                 location=places, today=date.today())
     errors, warnings = check(answer)
     lines: list[str] = []
     if errors:
@@ -492,7 +510,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
     data = load(folder)
     for item in data["questions"]:
         item.pop("left", None)  # Asked again, since your facts may have changed.
-    items = data["questions"] = as_shown(data["questions"])
+    items = data["questions"] = as_named(as_shown(data["questions"]), job, cfg)
     feedback: dict[int, list[str]] = {}
     summary = ""
     try:
@@ -522,6 +540,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 answer = given.get(number, "")
                 if not answer:
                     feedback[number] = ["There was no block for this answer. Hand it back numbered as asked."]
+                    item["errors"] = item.get("errors") or [NO_ANSWER]  # Or what blocked the one it gave before.
                     continue
                 if _words(answer) == _words(LEAVE):
                     feedback.pop(number, None)
@@ -531,7 +550,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 feedback[number] = errors
                 # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
                 item.update(ok=not errors, errors=errors, warnings=warnings,
-                            answer="" if errors else checks.printed(answer).strip())
+                            answer="" if errors else checks.printed(answer).strip(), **{checks.NAMED: [job["company"], job["title"]]})
             _write(folder, data, job)
     except Exception as err:  # Anything uncaught would leave the panel saying "drafting" until the run counts as dead.
         conn.rollback()
@@ -561,7 +580,7 @@ def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if not job["app_folder"]:
         return None
     folder = ROOT / job["app_folder"]
-    saved = questions_of(job)
+    saved = questions_of(job, cfg)
     changed = [] if job["applied_at"] else stale(load(folder), cfg)
     items = [{**item, "ok": False, "errors": [f"Checked before {', '.join(changed)} changed. Draft it again."]}
              if changed and item.get("ok") else item for item in saved]
@@ -575,9 +594,9 @@ def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
             "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
 
 
-def sheet_lines(folder: Path) -> list[str]:
+def sheet_lines(folder: Path, job: Any = None) -> list[str]:
     """The fill sheet's section of this application's own answers, to copy into the form."""
-    own = passing(folder)
+    own = passing(folder, job=job)
     if not own:
         return []
     out = ["## This application's own questions", "", f"Drafted and checked by the assay; the record is `{RECORD}`.", ""]

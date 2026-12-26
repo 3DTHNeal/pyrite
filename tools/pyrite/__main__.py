@@ -31,6 +31,16 @@ def assay_problem() -> str:
 
 
 def run() -> None:
+    try:
+        _run()
+    except BaseException as err:
+        from pyrite import errorlog
+
+        errorlog.ended(err, sys.argv[1:])  # A dashboard, or a run it started, has no window to say this in (#789).
+        raise
+
+
+def _run() -> None:
     # Pyrite reads its example workspace, prompts and build script from the clone, so a copy in site-packages can't work.
     if not (CODE_ROOT / "example").is_dir():
         sys.exit("Pyrite runs from a clone of its repository. Install it with `pip install -e .` from the clone, not `pip install .`.")

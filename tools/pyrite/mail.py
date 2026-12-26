@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import claude_code, inbox, interviews, mailtext
+from . import claude_code, hosts, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, CHEAP_ENDINGS, DOMAIN_SHAPE, GENERIC_WORDS, HIRING_SUBJECT, JOB_BOARDS, Message, free_mail, registrable
 from .store import ROOT, get_meta, local_day, mail_read_back, mail_was_read_back, now, set_meta
@@ -784,20 +784,20 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
     and an unknown one by whether the domain is plainly its name. Signing for a company never earns the benefit of the
     doubt, since anyone can register a domain to match the name they sign with.
     """
-    text = f"{item.subject} {item.text}"
+    text = f"{item.subject} {item.whole}"
     named = [core for core in companies if inbox._names_company(item.name, core) or inbox._names_company(item.subject, core)]
     hiring = HIRING_SUBJECT.search(text) is not None or OUTREACH.search(text) is not None
     if not hiring and (not named or inbox.SHOP_SUBJECT.search(item.subject) or inbox.RECEIPT_SUBJECT.search(item.subject)):
         return [], []
     signed: list[str] = []
-    for core in _signed_for(item.text) if hiring else []:
+    for core in _signed_for(item.whole) if hiring else []:
         known = next((name for name in companies if inbox._compact(name) == inbox._compact(core)), None)
         if known is None:
             signed.append(core)
         elif known not in named:
             named.append(known)
     site = registrable(item.domain)
-    trusted = inbox._within(item.domain, ATS_DOMAINS + JOB_BOARDS)
+    trusted = inbox._within(item.domain, hosts.TRUSTED + JOB_BOARDS)
     free = free_mail(item.domain)
     if free:
         site = item.domain  # yahoo.com.ar, not com.ar
@@ -830,7 +830,7 @@ def _signs(item: Item, companies: dict[str, set[str]]) -> tuple[list[str], list[
         elif padded := _padded_name(site, core):
             weak.append(f"Signs for {core} but was sent from {site}, {padded}")
     reply_site = registrable(item.reply_domain) if item.reply_domain else ""
-    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, ATS_DOMAINS):
+    if reply_site and reply_site != registrable(item.domain) and not inbox._within(item.reply_domain, hosts.TRUSTED):
         (strong if free_mail(item.reply_domain) else weak).append(f"Replies would go to {item.reply_domain}, not {site}")
     if hiring and not named and (free or foreign):
         weak.append(f"Hiring mail from a personal {site} address" if free else f"Hiring mail from {item.domain}, a domain in another alphabet")
@@ -920,7 +920,7 @@ def record_alerts(conn, items: list[Item], jobs: list[sqlite3.Row], companies: d
     found = []
     for item in items:
         reasons = assess(item, companies)
-        key = item.message_id or item.detail()
+        key = item.message_id or item.detail(exact=False)
         if not reasons or key in known:
             continue
         known.add(key)
@@ -1259,7 +1259,7 @@ def unread_said(conn, cfg: dict[str, Any], since: str | None) -> str:
 def summary(result: dict[str, Any]) -> str:
     """One sentence for the sweep's report."""
     if result["state"] == "ok":
-        replies, alerts = len(result["found"]), len(result.get("alerts", []))
+        replies, alerts = inbox.emails(result["found"]), len(result.get("alerts", []))
         said = f"Mail checked: {replies} possible repl{'y' if replies == 1 else 'ies'}"
         said += f", {alerts} possible scam{'' if alerts == 1 else 's'}." if alerts else "."
         left_out = result.get("left_out", 0)
@@ -1275,7 +1275,7 @@ def summary(result: dict[str, Any]) -> str:
             said += f" {unproven} {whose} copied text was left out because it wasn't what Gmail returned for {them}."
         return said
     if result["state"] == "error":
-        replies = len(result.get("found", []))
+        replies = inbox.emails(result.get("found", []))
         if replies:
             return f"Mail was checked only in part: {replies} possible repl{'y' if replies == 1 else 'ies'}. See the Sources tab."
         return "Mail couldn't be checked: see the Sources tab."

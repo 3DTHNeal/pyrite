@@ -90,7 +90,8 @@ class TheSearchItself(Pile):
             self.assertIn(char, words, f"U+{ord(char):04X}")
         locations = [job["location"] for job in jobs]
         self.assertGreater(max(map(len, locations)), 300)
-        self.assertTrue({"", "Remote", "Hamburg"} <= set(locations))
+        self.assertTrue({"", "Remote", "Paris"} <= set(locations))  # Hamburg and Haifa are only abroad, so they're left out (#881).
+        self.assertTrue({"Hamburg", "Haifa"} <= {row[0] for row in self.conn.execute("SELECT location FROM rejected WHERE reason = 'location'")})
         self.assertTrue(any(place.count(" | ") > 3 for place in locations) and any(place.count(";") > 1 for place in locations))
         self.assertGreater(sum(not job["workplace"] for job in jobs), len(jobs) / 2)
         self.assertGreater(len({re.sub(r"[\d,.]+", "9", job["comp"]) for job in jobs}), 9)
@@ -171,7 +172,9 @@ class ThePages(Pile):
             if holds and order.get("job_id"):
                 with self.subTest(order["kind"], company=jobs[order["job_id"]]["company"]):
                     self.assertTrue(holds(jobs[order["job_id"]]))
-        twice = [key for key, count in Counter((order["kind"], order.get("job_id")) for order in orders if order.get("job_id")).items() if count > 1]
+        # A possible reply has an item for each email, however many a job has.
+        twice = [key for key, count in Counter((order["kind"], order.get("reply") or order.get("job_id")) for order in orders
+                                               if order.get("reply") or order.get("job_id")).items() if count > 1]
         self.assertEqual(twice, [])
 
     def test_building_a_page_changes_nothing(self):

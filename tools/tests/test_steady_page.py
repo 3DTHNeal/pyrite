@@ -479,6 +479,34 @@ class SelectedText(Steady):
         self.assertEqual(self.statuses(ids), ["new", "passed", "new", "passed"])
 
 
+class APressThatEndsUnseen(Steady):
+    """A refresh waits for a press on the view, so one whose end the page never hears of mustn't count as held (#908)."""
+
+    def test_only_the_main_button_holds_the_view_and_a_menu_or_another_window_lets_go(self):
+        self.jobs()
+        held = "() => viewInHand()"
+
+        def look(page):
+            self.up(page)
+            page.hover("#radar-count")
+            seen = {}
+            for button in ("right", "middle"):
+                page.mouse.down(button=button)
+                seen[button] = page.evaluate(held)
+                page.mouse.up(button=button)
+                page.evaluate("() => new Promise((done) => { setTimeout(done); })")
+            for name, at, event in (("menu", "document", "contextmenu"), ("window", "window", "blur")):
+                page.mouse.down()
+                before = page.evaluate(held)
+                page.evaluate(f"{at}.dispatchEvent(new Event('{event}'))")
+                seen[name] = before, page.evaluate(held)
+                page.mouse.up()
+                # What the page does with a press let go, it does in a timer, which mustn't come after the next press.
+                page.evaluate("() => new Promise((done) => { setTimeout(done); })")
+            return seen
+        self.assertEqual(self.browse(look, "#radar"), {"right": "", "middle": "", "menu": ("view-radar", ""), "window": ("view-radar", "")})
+
+
 class OnAPhone(Steady):
     def test_the_strip_of_stages_shows_the_one_you_are_on(self):
         self.jobs("offer", count=1, applied_at=store.now(), offer_at=store.now())
