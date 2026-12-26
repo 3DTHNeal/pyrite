@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import factsdoc, forms, places, reviewnotes, settings, store
+from . import deadline, factsdoc, forms, places, reviewnotes, settings, store
 
 NOTES = "notes.md"
 # The numbered list under this heading is what's read. The fit table's Gap rows repeat it, so they aren't.
@@ -38,6 +38,9 @@ SILENT = re.compile(
     r"record\s+(?:is\s+)?(?:only\s+)?silent|nothing\s+(?:on|in\s+the)\s+record|not\s+on\s+record|correct\s+me|"
     r"tell\s+me\s+and\s+I['’]ll\s+add|add\s+it\s+to\s+`?(?:profile/)?facts\.md|\bif\s+you\s+(?:have|did|know|ever)\b",
     re.I)
+# The other ways a line of what to settle before applying says so: "The record doesn't state your citizenship".
+UNSAID = re.compile(r"\b(?:record|facts?|fact\s+bank|facts\.md)\s+(?:does\s*n['’]?o?t|do\s*n['’]?o?t|never)\s+(?:say|state|give|mention)|"
+                    r"\b(?:is|are)\s*n['’]?o?t\s+(?:on|in)\s+(?:(?:the|your)\s+)?(?:record|facts?|fact\s+bank)\b", re.I)
 # A gap the candidate has already settled, which the fact bank says.
 KNOWN = re.compile(r"\bconfirmed\b|\byou(?:['’]ve|\s+have)\s+(?:said|confirmed)\b|\byou\s+(?:said|confirmed)\b", re.I)
 WORD = re.compile(r"[a-z0-9][a-z0-9+#]*(?:\.[a-z0-9]+)*")
@@ -682,8 +685,8 @@ def _flagged_for(label: str) -> str:
 
 
 def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
-    """Note on each unsent draft that raised this gap that it was answered. A sent application is a record, so it's
-    left alone."""
+    """Note on each unsent draft that raised this gap, or asks you to check it before you apply, that it was answered. A
+    sent application is a record, so it's left alone."""
     flagged = []
     for member in match["members"]:
         job_id = member.get("job_id")
@@ -693,8 +696,35 @@ def flag(conn, match: dict[str, Any], row: dict[str, Any]) -> list[int]:
                         f"{_flagged_for(match['label'])}, which this draft's notes list as a gap: {_phrase(row)}. "
                         "It was written without that, so it may be worth reworking.")
         flagged.append(job_id)
+    members = {member["folder"] for member in match["members"]}
+    wordings = [words for words in _wordings(match) if words]
+    for job in conn.execute("SELECT id, app_folder FROM jobs WHERE app_folder IS NOT NULL AND applied_at IS NULL "
+                            f"AND status IN ({', '.join('?' * len(NOT_SENT))}) ORDER BY id", NOT_SENT).fetchall():
+        folder = str(job["app_folder"]).replace("\\", "/").rstrip("/")
+        if folder in members or job["id"] in flagged or not _asks_you(store.ROOT / folder, wordings):
+            continue
+        store.log_event(conn, job["id"], ANSWERED,
+                        f"{_flagged_for(match['label'])}, which this draft's notes ask you to check before you apply: {_phrase(row)}. "
+                        "They were written without that, so it may be worth reworking.")
+        flagged.append(job["id"])
     conn.commit()
     return flagged
+
+
+def _asks_you(folder: Path, wordings: list[frozenset[str]]) -> bool:
+    """Whether a draft's notes give, among what to settle before applying, that the record doesn't say what one of these
+    wordings of a gap names: by its bold label, or by every word of it where there are two or more. One word, as "design"
+    is of "Analog circuit design", is in too many lines to say which. What the record says plainly it lacks isn't asked."""
+    def read(words: frozenset[str]) -> frozenset[str]:
+        return frozenset(word.removesuffix("ship") if len(word) > 8 else word for word in words)  # Citizenship is a citizen's.
+
+    for line in deadline.read_notes(folder)[1]:
+        if not (SILENT.search(line) or UNSAID.search(line)):
+            continue
+        label, said = read(tokens(re.split(r"[.:]\s", line, maxsplit=1)[0])), read(tokens(line))
+        if any(same(label, words) or (len(words) > 1 and words <= said) for words in map(read, wordings)):
+            return True
+    return False
 
 
 def rework(conn, jobs: list[dict[str, Any]], root: Path | None = None) -> dict[int, str]:
