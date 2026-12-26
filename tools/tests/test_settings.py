@@ -642,7 +642,7 @@ class SettingsOverHttp(SettingsBase):
                 mock.patch.object(doctor, "DB_PATH", Path(self.tmp.name) / "none.db"), \
                 mock.patch.object(inbox, "CREDENTIALS_PATH", Path(self.tmp.name) / "imap.env"):
             status, data = self.call(path="/api/settings/status")
-            self.assertEqual((status, data["claude"]), (200, signed_in))
+            self.assertEqual((status, data["claude"]), (200, {**signed_in, "sign_in": None}))
             self.assertEqual((data["mail"]["ok"], data["mail"]["last_ok"]), (None, ""))
             self.call(path="/api/settings/status")
             self.assertEqual(asked.call_count, 1)

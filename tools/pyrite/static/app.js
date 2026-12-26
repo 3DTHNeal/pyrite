@@ -409,6 +409,7 @@ async function api(path, body) {
     const err = new Error(data.error || (res.status === 428 ? "This change needs a code." : `Request failed (${res.status})`));
     err.status = res.status;
     err.data = data;
+    if (data.signed_out) signedOutHere();
     throw err;
   }
   if (body) changesMade += 1;
@@ -694,6 +695,93 @@ function connectorHelp(help) {
       h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || null,
         onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")));
 }
+// ---- Signing in to Claude ----
+// One control wherever Claude being signed out shows: To do, the status pop-up, the mail row on Sources and Settings ›
+// Claude. It opens Claude's own approval page in the browser of the computer Pyrite runs on, and the page waits with you.
+const signInNow = () => (state && !keptAt && state.sign_in) || null;
+const signInWaits = () => Boolean(signInNow() && signInNow().state === "waiting");
+const onThisComputer = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+let signingIn = false;  // Not the button's own disabled, which would lose the keyboard's place on it.
+async function signIn() {
+  if (signingIn) return;
+  signingIn = true;
+  try {
+    state.sign_in = (await api("/api/sign-in", {})).sign_in;
+    if (!$("toast").hidden && $("toast").querySelector(".sign-in")) toast(signInOpened());
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    signingIn = false;
+  }
+  await refresh();
+}
+
+// Draws a box that may hold the button, with the keyboard's place kept on the button when it was there.
+function fillKeepingSignIn(box, ...what) {
+  const on = document.activeElement;
+  const had = on && box.contains(on) && on.matches(".sign-in");
+  fill(box, ...what);
+  const button = had && box.querySelector(".sign-in");
+  if (button) button.focus();
+}
+
+function signInButton(label = "Sign in to Claude") {
+  return h("button", { class: "btn small sign-in", type: "button", title: "Opens Claude's approval page in the browser. Pyrite sees no password.",
+    onclick: signIn }, label);
+}
+
+const signInOpened = () => (onThisComputer() ? "Approve the page that opened in your browser." : "Approve the page that opened on the computer Pyrite runs on.");
+
+// How a sign-in that ended without you signed in is said.
+const signInFailed = (now) => (now.stopped ? now.said : `Claude wasn't signed in${now.said ? `: ${now.said}` : ""}.`);
+
+function signInControl(now, command = true) {
+  if (now.state === "waiting") {
+    return h("div", { class: "sign-in-box says" }, h("span", {}, signInOpened()),
+      signInButton("Open the page again"));
+  }
+  if (now.state !== "failed") return h("div", { class: "sign-in-box" }, signInButton());
+  return h("div", { class: "sign-in-box says" }, h("span", {}, signInFailed(now)), signInButton(),
+    command && !now.stopped ? h("span", { class: "muted" }, "Or run this in a terminal: ", h("code", {}, now.command)) : null);
+}
+
+// A button was refused since Claude is signed out: the way to sign in, there and then. toast() gives it the button.
+const SIGNED_OUT_SAID = "Claude is signed out.";
+const saysSignedOut = (text) => String(text || "").includes(SIGNED_OUT_SAID);
+let signedOutMet = false;
+function signedOutHere() {
+  signedOutMet = true;
+  toast(SIGNED_OUT_SAID);
+}
+
+// Once Claude is signed in, by whichever way, what buttons said of it before goes.
+function signedOutOver() {
+  if (keptAt || (signInNow() && signInNow().out)) return;
+  signedOutMet = false;
+  if (saysSignedOut(runError)) runError = "";
+  if (saysSignedOut(claudeRefused)) claudeRefused = "";
+  const refused = $("refresh-error");  // In the job's panel, while one is open.
+  if (refused && saysSignedOut(refused.textContent)) fill(refused);
+  if (!$("toast").hidden && $("toast").querySelector(".sign-in")) toastDone();
+}
+
+// Says how a sign-in ended, once, by the look that first sees it, and has Settings › Claude ask again.
+let signInWas = "";
+function signInMoved() {
+  if (keptAt) return;
+  const now = signInNow();
+  const at = now ? now.state : "";
+  const was = signInWas;
+  signInWas = at;
+  if (was === at) return;
+  if (was === "waiting" && at === "done") {
+    toastInTurn([`Signed in to Claude${now.account ? ` as ${now.account}` : ""}.`, now.again.includes("mail") ? "Checking mail again." : "",
+      now.again.includes("run") ? "Starting today's daily run." : ""].filter(Boolean).join(" "));
+  } else if (was === "waiting" && at === "failed") toastInTurn(signInFailed(now));
+  if (settingsStatusBoxes.claude && settingsStatusBoxes.claude.isConnected) loadSettingsStatus(at === "done");
+}
+
 // What it means when a board's feed says there's no board at its address, under its error on the Sources tab, and the
 // way to Profile › Companies, where it's changed or no longer watched.
 const toCompanies = () => h("div", { class: "part-actions" },
@@ -1098,6 +1186,7 @@ function renderOrders() {
         title: o.rework ? "Keeps this draft as it is and takes the Rework mark off." : "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
       o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
+      o.action === "sign-in" && state.sign_in ? signInControl(state.sign_in) : null,
       o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
   };
   const items = groups.map((group, index) => {
@@ -2096,7 +2185,7 @@ function renderSources() {
     const count = all ? `All ${r.last_count.toLocaleString()}` : `${r.left_out.toLocaleString()} of ${r.last_count.toLocaleString()}`;
     return h("div", { class: all ? "left-out" : "left-out muted" }, `${count} left out by your filters: ${r.left_out_why}.`);
   };
-  fill($("sources"),
+  fillKeepingSignIn($("sources"),
     h("thead", {}, h("tr", {}, ["State", "Company", "Source", "Postings", "Last good read"].map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, r.unread ? h("span", { class: "pill" }, "Not read yet")
@@ -2106,6 +2195,7 @@ function renderSources() {
         // Said in the same words as the status line and Companies to watch, which for a connection that failed already
         // hold what to check, so its hint isn't added below.
         r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.sign_in && signInNow() && signInNow().out ? h("div", { class: "source-help" }, signInControl(signInNow())) : null,
         r.about ? h("p", { class: "source-help" }, r.about) : null,
         r.note ? h("p", { class: "source-help" }, r.note) : null,
         r.gone ? boardGone(r.gone) : null, r.unreachable && r.said === r.last_error ? h("p", { class: "source-help" }, r.unreachable) : null,
@@ -2391,8 +2481,10 @@ function drawSettingsStatus(status, error) {
       continue;
     }
     const [tone, label] = found.ok === true ? ["good", "Working"] : found.ok === false ? ["bad", "Needs you"] : ["", "Not set up"];
-    fill(box,
+    fillKeepingSignIn(box,
       h("p", { class: "what" }, pill(tone, label), h("span", {}, found.what)),
+      found.sign_in && found.sign_in.ends_said ? h("p", { class: "caution" }, `${found.sign_in.ends_said}.`) : null,
+      found.sign_in && (found.sign_in.out || found.sign_in.ends || found.sign_in.state === "waiting") ? signInControl(found.sign_in, false) : null,
       found.fix ? h("p", { class: "fix muted" }, withCode(found.fix)) : null,
       found.last_ok ? h("p", { class: "muted hint" }, `Mail was last read without trouble ${ago(found.last_ok)}.`) : null,
       outsideLink(found.link), again);
@@ -3268,7 +3360,8 @@ const runFailedSaid = (kind, task) => `${RUNS[kind].name} ${task.stopped ? "was 
 function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
-  const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
+  // Claude being signed out has its own line under these, with the button.
+  const lines = runError && !saysSignedOut(runError) ? [h("span", { class: "alert" }, runError)] : [];
   if (runHeld("claude")) lines.push(h("span", {}, runHeld("claude")));
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
@@ -3324,7 +3417,7 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up: a job's own run too, such as
   // an interview prep brief started from the Interviewing page, whose end is said there (r4 QA 1).
   clearTimeout(runWatch);
-  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(look, 5000);
+  if (running || signInWaits() || (state.jobs || []).some(working)) runWatch = setTimeout(look, 5000);
   // A waiting run starts by itself, so look now and then for it to.
   else if (waits.length) runWatch = setTimeout(look, 15000);
 }
@@ -3389,7 +3482,7 @@ async function startRun(kind) {
     runsStarted[kind] = (await api("/api/run", { kind })).id;
   } catch (err) {
     runError = err.message;
-    if (kind === "claude") claudeRefused = err.message;
+    if (kind === "claude") claudeRefused = saysSignedOut(err.message) ? SIGNED_OUT_SAID : err.message;
   }
   await refresh();
   // A run pressed from To do or Profile that couldn't start says why there, not only behind the status line.
@@ -3411,10 +3504,16 @@ function renderHealth() {
   });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
     ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
-    && !(check.id === "claude" && saidAbove(check)));
+    && !(check.id === "claude" && (saidAbove(check) || (signInNow() && signInNow().out))));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
-  fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+  // A fold's contents may be a control you're about to press, so it's drawn again only when what it says has changed.
+  const out = signInNow() && signInNow().out && (signInNow().used || signedOutMet) ? signInNow() : null;
+  const says = JSON.stringify([out, lines.map((line) => line.textContent)]);
+  if ($("health").dataset.said === says) return;
+  $("health").dataset.said = says;
+  fillKeepingSignIn($("health"), out ? [h("span", { class: "alert" }, "Claude is signed out."), signInControl(out, false)] : null,
+    lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
 // What the page says of the letter keys follows the setting (#581): the shortcuts named to a screen reader. The buttons
@@ -3646,6 +3745,7 @@ function render(byItself = false) {
   renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
+  signedOutOver();
   renderTitle();
   renderSweep();
   renderRuns();
@@ -3661,6 +3761,7 @@ function render(byItself = false) {
   draw("view-archive", renderArchive);
   draw("view-sources", renderSources);
   sayWhatEnded(focusWas);
+  signInMoved();
 }
 
 // The browser tab names the view, then the app, which index.html names (#591). The to-do count is in it whichever view is
@@ -4772,7 +4873,7 @@ function toast(text, undo, heard = true) {
       title.focus();
     } else if (typeof back === "function" && back()) return;
     else if (before && before.isConnected && before !== document.body) before.focus();
-  } }, "Undo") : null);
+  } }, "Undo") : saysSignedOut(text) ? signInButton() : null);
   box.hidden = false;
   toastClear();
   requestAnimationFrame(toastClear);

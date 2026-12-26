@@ -88,6 +88,7 @@ from . import (
     sends,
     settings,
     signals,
+    signin,
     spend,
     steps,
     store,
@@ -816,7 +817,7 @@ INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer an application of yours, each email once. Open the job it's about to log what it says, or dismiss it.",
-    "Act now": "Interviews today, and interviews and offers with a next step that's due.",
+    "Act now": "Interviews today, interviews and offers with a next step that's due, and anything that stops Pyrite working.",
     "Upcoming": "What's coming in the next week. An interview opens the job's Documents, where its prep brief is.",
     "Set a day": "They're in touch, and nothing is dated next. Give each a day, so it comes up here before then.",
     "How it went": "Interviews that are over. Note what was asked and how it went while you remember: the next prep brief for that employer reads it.",
@@ -1310,6 +1311,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         closed.append({"label": "left out by your filters", "count": filtered})
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
     briefing = dict(brief) if brief else None
+    sign_in = signin.view(conn, cfg)
     # The boards search.toml watches now, and the inbox, as `pyrite queue` and the briefing report them.
     source_rows = discover.watched_status(conn, cfg, demo=IS_EXAMPLE)
     # How many of each board's postings the filters leave out, and why in words, in place of the JSON it's kept as.
@@ -1321,6 +1323,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
         if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])
+            if source["last_error"].startswith(whyfailed.SIGNED_OUT) and (sign_in or not signin.look(conn).out):
+                source["sign_in"] = True
+                source["last_error"] = ("Claude is signed out, so no mail was read." if (sign_in or {}).get("out")
+                                        else "Claude was signed out, so no mail was read. The next board check reads it.")
         # Mail that may be replies, past what one check reads.
         note = {inbox.SOURCE_KEY: inbox.unread_note, mail.SOURCE_KEY: mail.unread_note}.get(source["source_key"])
         source["note"] = (note(conn) if note and not source["last_error"] else "") or None
@@ -1342,12 +1348,15 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
     # in the order doctor gives them, and the drafts to send in the order to send them.
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
+    for kind, run in runs.items():
+        if (run.get("problem") or {}).get("cause") == "signin" and (step := signin.next_step(conn, sign_in, kind == tasks.CLAUDE)):
+            run["problem"]["next"] = step
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, live)), in_line=len(line),
                             # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
                             batch=sum(not j["refreshing"] for j in line))
-    orders = sorted(offers.answer_orders(live, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+    orders = sorted(signin.orders(sign_in) + offers.answer_orders(live, date.fromisoformat(today)) + _setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(live, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))
                     + _orders(live, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg))
@@ -1364,6 +1373,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
                 briefing[part] = found
+                if found.get("cause") == "signin" and (step := signin.next_step(conn, sign_in, True)):
+                    found["next"] = step
         _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
@@ -1428,6 +1439,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "paused": interviews.paused(conn),
         # Pyrite's own health: each check's state, for the status line (health.py).
         "health": health.view(conn, cfg),
+        # Claude signed out, or soon to be, and the sign-in going, for Sign in to Claude wherever it shows (signin.py).
+        "sign_in": sign_in,
         "setup": setup_info(),
         # How far a new workspace's guided setup has got, for the rail. None when no setup is going.
         "guide": profile.progress(),
@@ -2212,6 +2225,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, data, status: int = 200) -> None:
+        if (status >= 400 and str(data.get("error") or "").startswith(whyfailed.SIGNED_OUT)
+                and signin.mends(claude_code.login_seen())):
+            # A button Claude had to be signed in for. The page has a button for that, where a terminal has a command.
+            data = {**data, "error": "Claude is signed out. Sign in to Claude, then try again.", "signed_out": True}
         self._send(status, json.dumps(data, default=str).encode(), "application/json")
 
     def do_GET(self):
@@ -2496,6 +2513,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Say whether to hide the line or show it.")
                 aiusage.set_hidden(body.get("id"), hidden)
                 return self._json(_ai_usage_page(conn, cfg))
+            if path == "/api/sign-in":
+                # Opens Claude's approval page in this computer's browser. What you approve there never passes through here.
+                signin.start(conn)
+                return self._json({"sign_in": signin.view(conn, cfg)}, 202)
             if path == "/api/run/accept":
                 # "I made this change": clears one run's profile-changed warning, and with retry starts that run again.
                 task_id = body.get("id")
@@ -2830,6 +2851,10 @@ def _health_watch(stop: threading.Event) -> None:
         try:
             cfg = load_config()
             with closing(connect()) as conn:
+                try:
+                    signin.look(conn, fresh=True)  # So a sign-in that has ended, or soon will, is on To do before a run meets it.
+                except Exception as err:
+                    _kept(err)
                 health.watch(conn, cfg)
         except Exception as err:
             _kept(err)  # The next look tries again.

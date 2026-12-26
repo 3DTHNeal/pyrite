@@ -31,18 +31,21 @@ from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 def sign_in_help(claude: str) -> str:
-    """What to tell you when Claude Code isn't signed in, with a command that works where you'll paste it.
+    """What to tell you when Claude Code isn't signed in, with a command that works where you'll paste it."""
+    return f"Claude Code isn't signed in for background use. Run this once in a terminal: {sign_in_command(claude)}"
+
+
+def sign_in_command(claude: str) -> str:
+    """The command that signs Claude Code in, as you'd paste it.
 
     PowerShell reads a quoted path as a string, not a program, so a path that needs no quotes
     goes without them, and one that does gets PowerShell's call operator.
     """
     if " " not in claude:
-        command = f"{claude} auth login"
-    elif os.name == "nt":
-        command = f'& "{claude}" auth login   (in PowerShell)'
-    else:
-        command = f'"{claude}" auth login'
-    return f"Claude Code isn't signed in for background use. Run this once in a terminal: {command}"
+        return f"{claude} auth login"
+    if os.name == "nt":
+        return f'& "{claude}" auth login   (in PowerShell)'
+    return f'"{claude}" auth login'
 
 
 # What Claude Code says when the model it was given doesn't exist, or the plan can't use it. Its own advice, "Run
@@ -149,12 +152,62 @@ def require_ready(cant: str) -> str:
     return claude
 
 
-def signed_in(claude: str) -> bool:
+# What Claude Code last said of its sign-in to this process, None for no answer, and when it was asked: by the clock that
+# only goes forward, and as the database has times. Kept so that the page, which asks every few seconds, needn't start
+# Claude Code each time.
+_login_seen: tuple[float, dict[str, Any] | None, str] | None = None
+
+
+def login(claude: str) -> dict[str, Any] | None:
+    """What Claude Code says of its own sign-in (`auth status`), or None when it can't be asked. Takes up to a second or two."""
+    global _login_seen
+    asked = now()  # Before the answer, so whatever happens while it's awaited is after it.
     try:
-        out = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
-        return bool(json.loads(out.stdout).get("loggedIn"))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return True  # Unsure, so let the run itself report what's wrong.
+        out = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=30, creationflags=NO_WINDOW)
+        found = json.loads(out.stdout)
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        found = None
+    if not isinstance(found, dict):
+        found = None
+    _login_seen = (time.monotonic(), found, asked)
+    return found
+
+
+def login_seen() -> dict[str, Any] | None:
+    """What `login` last heard in this process."""
+    return _login_seen[1] if _login_seen else None
+
+
+def login_older(than: str) -> bool:
+    """Whether `login` was last asked no later than a time in the database, so that what happened then may have changed it."""
+    return bool(_login_seen and _login_seen[2] <= than)
+
+
+def login_lately(claude: str, within: float, since: str = "") -> dict[str, Any] | None:
+    """`login`, asked again only when the last time was over `within` seconds ago, answered or not, or no later than `since`."""
+    seen = _login_seen
+    return seen[1] if seen and time.monotonic() - seen[0] <= within and not login_older(since) else login(claude)
+
+
+def login_ends(found: dict[str, Any]) -> datetime | None:
+    """The latest moment the sign-in can end, which using Claude Code doesn't put off, or None when it isn't known."""
+    try:
+        ends = datetime.fromisoformat(str(found.get("loginExpiresAt") or ""))
+    except ValueError:
+        return None
+    return ends if ends.tzinfo else ends.replace(tzinfo=UTC)
+
+
+def login_good(found: dict[str, Any]) -> bool:
+    """Whether Claude Code has a sign-in that can still work. It goes on saying `loggedIn` of one whose end has passed."""
+    ends = login_ends(found) if found.get("authMethod") == "claude.ai" else None
+    return bool(found.get("loggedIn")) and (ends is None or ends > datetime.now(UTC))
+
+
+def signed_in(claude: str) -> bool:
+    found = login(claude)
+    return found is None or login_good(found)  # Unsure, let the run itself report what's wrong.
 
 
 def job_line(job) -> str:
@@ -709,6 +762,11 @@ def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds:
     raw_usage = result.get("usage")
     usage = raw_usage if isinstance(raw_usage, dict) else {}
     tokens_in = [count for count in (_count(usage.get(key)) for key in INPUT_KEYS) if count is not None]
+    refused = None
+    if not ok and whyfailed.cause(said) == "signin":  # Asked before anything's written, since it can take seconds.
+        claude = find_claude()
+        found = (login(claude) if claude else None) or {}
+        refused = json.dumps({"in": bool(found.get("loggedIn", True)), "ends": str(found.get("loginExpiresAt") or "")})
     row = conn.execute(
         """INSERT INTO claude_runs (job_id, ts, kind, ok, seconds, turns, input_tokens, output_tokens, cost_usd, why)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -716,8 +774,15 @@ def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds:
          sum(tokens_in) if tokens_in else None, _count(usage.get("output_tokens")), _count(result.get("total_cost_usd")),
          whyfailed.one_call(said) if said and not ok else None),
     ).lastrowid
+    if refused:
+        set_meta(conn, REFUSED_LOGIN, refused)
     conn.commit()
     return row
+
+
+# Which sign-in Claude last refused, by when it was to end, so that a later one is told from it even where Claude Code
+# says it's signed in both times (signin.py).
+REFUSED_LOGIN = "claude_refused_login"
 
 
 class Answer(str):
@@ -739,7 +804,7 @@ def mark_failed(conn, answer: str) -> None:
         conn.commit()
 
 
-def _kill_tree(process: subprocess.Popen[str]) -> None:
+def _kill_tree(process: subprocess.Popen[Any]) -> None:
     """End a run and everything it started. On Windows `claude` is often an npm .cmd shim, so killing the process
     itself would end only cmd.exe and leave Claude Code running on in node."""
     try:

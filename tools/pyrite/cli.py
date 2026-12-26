@@ -25,7 +25,7 @@ from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT
 
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
-                   "brief", "serve", "seed", "sweep", "run", "task", "trial", "fill", "autofill", "open", "backup", "restore", "tidy"}
+                   "brief", "serve", "seed", "sweep", "run", "task", "sign-in", "trial", "fill", "autofill", "open", "backup", "restore", "tidy"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -589,7 +589,7 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None, scheduled:
                 tasks.record_refusal(conn, kind, store.busy_said())
             sys.exit(store.busy_said())
         try:
-            ok = tasks.run_claimed(conn, load_config, task_id)
+            ok = tasks.run_claimed(conn, load_config, task_id, by_itself=scheduled)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
         except tasks.Unrecorded as err:
@@ -831,6 +831,18 @@ def cmd_task(args, conn):
             sys.exit(str(err))
         if not ok:
             sys.exit(1)
+
+
+def cmd_sign_in(args):
+    """The worker behind Sign in to Claude: hold the wait for your approval, or with `again` do what the sign-out stopped."""
+    from . import signin
+
+    if args.which != "again":
+        if not signin.run(args.which):
+            sys.exit(1)
+        return
+    with stop_on_signals(), closing(_open_db()) as conn:
+        signin.again(conn, load_config())
 
 
 @_with_db
@@ -1828,7 +1840,7 @@ Until `pip install -e .` adds the pyrite command, type `python tools/pyrite.py`
 in its place, from this repository's folder. `pyrite help <command>` explains
 one command. docs/README.md indexes the guide to the rest."""
 # Close enough to a command to be a typo of it. The hidden worker command is never suggested.
-HIDDEN_COMMANDS = {"task", "trial"}
+HIDDEN_COMMANDS = {"task", "trial", "sign-in"}
 
 
 def _whole_number(low: int, high: int | None = None) -> Callable[[str], int]:
@@ -2068,6 +2080,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_ai_usage)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
+    p = sub.add_parser("sign-in", allow_abbrev=False)
+    p.add_argument("which")
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_sign_in)
+
     p = sub.add_parser("task", allow_abbrev=False)
     p.add_argument("id", type=int)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

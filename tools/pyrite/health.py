@@ -22,7 +22,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, store, tasks, whyfailed
+from . import backup, doctor, inbox, interviews, inuse, notify, schedule, secondcopy, signin, store, tasks, whyfailed
 from .discover import unread_boards, watched_status
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -320,6 +320,8 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
         return _found("claude", "Claude calls", OFF, "No calls in the last three days.", UNCHECKED)
     if failing:
         known, task = _why_failing(conn, rows[0])
+        if known.startswith(whyfailed.SIGNED_OUT) and not signin.look(conn).out:
+            return _found("claude", "Claude calls", OK, "You've signed in since the last call, which was refused for that.")
         if failing >= CLAUDE_FAILS:
             return {**_found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed" + (
                 f": {known}" if known else ". Settings › Claude Code says whether it's signed in."), "failing"), "task": task}
@@ -549,6 +551,16 @@ def _mark(conn, checks: list[dict[str, Any]], ts: str) -> None:
         conn.execute("UPDATE health_incidents SET notified_at = ? WHERE check_id = ? AND resolved_at IS NULL", (ts, check["id"]))
 
 
+def _sign_in_said(conn, check: dict[str, Any]) -> bool:
+    """Whether a failure is Claude being signed out, which the notification to sign in has told of already."""
+    if check["id"] == "run":
+        why = (tasks.latest(conn).get(tasks.CLAUDE) or {}).get("problem") or {}
+        signed_out = check["cause"] == "failed" and why.get("cause") == "signin"
+    else:
+        signed_out = check["id"] == "claude" and whyfailed.SIGNED_OUT in check["detail"]
+    return signed_out and signin.told(conn)
+
+
 def alert(conn, cfg: dict[str, Any], changes: dict[str, list[dict[str, Any]]], ts: str) -> None:
     """One notification for what newly failed, and one for what's working again that someone was told had broken.
     Neither says why, which can name an employer: the dashboard does. The caller commits."""
@@ -559,7 +571,7 @@ def alert(conn, cfg: dict[str, Any], changes: dict[str, list[dict[str, Any]]], t
     # Only a run that ended by itself and failed was announced by its own notification, so only that one is skipped.
     told = [c for c in changes["failed"] if c["id"] in RUN_KINDS and c["cause"] == "failed" and enabled(cfg, "run")]
     _mark(conn, told, ts)  # The run's own notification said so when it failed.
-    fresh = [c for c in changes["failed"] if c not in told]
+    fresh = [c for c in changes["failed"] if c not in told and not _sign_in_said(conn, c)]
     if fresh:
         text = _join([_said(c) for c in fresh])
         text = f"{text[0].upper()}{text[1:]}."

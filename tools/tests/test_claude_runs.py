@@ -574,7 +574,8 @@ class RunLimits(ClaudeRun):
                 self.ask_once()
             self.assertEqual(popen.call_count, 2)
 
-    def test_claude_is_never_asked_again_once_it_has_started(self):
+    @mock.patch.object(claude_code, "login", return_value=None)  # Asked of the one it was refused with, in a process of its own.
+    def test_claude_is_never_asked_again_once_it_has_started(self, _):
         for made in ("import sys; print('Something else'); sys.exit(1)", "import sys; sys.exit('Not logged in')"):
             with self.subTest(made), self.starts(made, "print('Twice.')") as popen, mock.patch.object(claude_code.time, "sleep") as waited:
                 with self.assertRaises(claude_code.ClaudeFailed):
@@ -1381,7 +1382,7 @@ class RunClaudeNow(ClaudeRun):
             self.assertFalse(tasks.run(self.conn, CFG, task))
         state = tasks.latest(self.conn)[tasks.CLAUDE]
         self.assertEqual(state["state"], "failed")
-        self.assertIn("auth login", state["detail"])
+        self.assertIn("Sign in to Claude, under Act now on To do", state["detail"])
         self.assertEqual(len(self.asked), 1)
 
     def test_the_sign_in_command_works_when_pasted_into_powershell(self):

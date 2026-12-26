@@ -255,6 +255,21 @@ def send(title: str, body: str, line: str, about: Sequence[str] = (), adds: bool
     return _run(_command(title, body)) is not None
 
 
+def take_back(about: str) -> None:
+    """Take an alert that's settled off the screen, when all it says is `about` that. One that says more stays, since what
+    it shows can't be changed without popping it up again. Never raises."""
+    if sys.platform != "win32" or os.environ.get(QUIET) or not note_path().exists():
+        return
+    with suppress(sqlite3.Error, OSError), closing(sqlite3.connect(note_path(), timeout=NOTE_SECONDS, isolation_level=None)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        tag, alerts = conn.execute("SELECT tag, alerts FROM last").fetchone() or ("", "")
+        held = _noted(alerts)
+        if held and all(alert["about"] == [about] for alert in held) \
+                and _run(_windows(WINDOWS_REMOVE, group=_group("alerts"), tag=str(tag))) is not None:
+            conn.execute("DELETE FROM last")
+        conn.execute("COMMIT")
+
+
 # ---- one code at a time ----
 
 def send_code(title: str, body: str, code_id: str) -> bool:
