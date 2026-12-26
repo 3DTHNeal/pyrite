@@ -54,6 +54,7 @@ from .pipeline import (
     queue,
     read_first,
     ready_to_send,
+    text_read,
     worth_a_look,
 )
 from .store import NO_TEXT, NO_VERDICT, ROOT, UnreadableFile, get_job, log_event, now, shorten, unclear_verdicts
@@ -354,7 +355,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return False
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
-            report = allowed.sort_out(finish_job(conn, cfg, job_id, wrote=True), job_id)
+            report = allowed.sort_out(finish_job(conn, cfg, job_id, read=text_read(job)), job_id)
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).

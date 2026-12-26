@@ -163,7 +163,10 @@ def no_posting(row) -> str:
     text = _posting_text(row)
     if not text:
         return "text"
-    said = json.loads(row["check_result"] or "{}").get(NO_JOB) if row["status"] == "needs_fix" else None
+    verdict = json.loads(row["check_result"] or "{}") if row["status"] == "needs_fix" else {}
+    if verdict.get(NO_POSTING) == "text":
+        return "changed"  # Blocked for want of a text it has now.
+    said = verdict.get(NO_JOB)
     return "" if not said else "posting" if said["text"] == seal.value_digest(text) else "changed"
 
 
@@ -666,6 +669,11 @@ def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any
         set_status(conn, job_id, "shortlisted", f"Triage {fit}: {reason}")
 
 
+def text_read(job) -> str:
+    """A hash of the posting text a run is about to write from, for finish_job's `read`."""
+    return seal.value_digest(_posting_text(job))
+
+
 def write_posting(folder: Path, job, overwrite: bool = True) -> None:
     path = folder / "posting.md"
     if overwrite or not path.exists():
@@ -813,10 +821,10 @@ NO_POSTING = "no_posting"
 NO_JOB = "no_job"
 
 
-def _no_job_in(job, folder: Path, wrote: bool = False) -> dict[str, Any] | None:
+def _no_job_in(job, folder: Path, read: str = "") -> dict[str, Any] | None:
     """The verdict on a draft whose posting holds no job, by its text or by what the draft's own notes say of it, or None.
     Whatever else the draft says, there's nothing to send it to, so nothing more is checked or built. What the notes said at
-    the last check is still about the text it was then, unless a run has just written the draft (`wrote`)."""
+    the last check is still about the text it was then, unless a run has just written the draft: then it's about the text that run `read`."""
     notes = folder / "notes.md"
     found = deadline.no_job(notes.read_text(encoding="utf-8", errors="replace")) if notes.is_file() else None
     text = _posting_text(job)
@@ -826,7 +834,7 @@ def _no_job_in(job, folder: Path, wrote: bool = False) -> dict[str, Any] | None:
     if found is not None:
         now = seal.value_digest(text)
         before = json.loads(job["check_result"] or "{}").get(NO_JOB) or {}
-        report[NO_JOB] = before if before.get("said") == found and not wrote else {"text": now, "said": found}
+        report[NO_JOB] = before if before.get("said") == found and not read else {"text": read or now, "said": found}
         if text:
             report[NO_POSTING] = "posting" if report[NO_JOB]["text"] == now else "changed"
     report["errors"] = [no_posting_said(report[NO_POSTING], report)]
@@ -871,7 +879,7 @@ def _files_now(folder: Path, drafts: bool = True) -> dict[str, str]:
     return {name: found for name, found in prints.items() if found}
 
 
-def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any]:
+def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was, read: str = "") -> dict[str, Any]:
     """The verdict on a draft just put back. `was` is the job's row from before the run. When it had passed, and every
     file, source and rule is as that pass covered it, the pass is still the verdict, so it comes back as it was and
     nothing is built again (#748). Anything else is checked and built like any draft, though not as a try at it."""
@@ -882,7 +890,7 @@ def judge_put_back(conn, cfg: dict[str, Any], job_id: int, was) -> dict[str, Any
             and not checks.not_covered(folder, cfg, report, job) and not checks.old_names(folder, cfg, job["company"])
             and not _no_job_in(job, folder)):
         return report if _keep_verdict(conn, job_id, folder, report) else _frozen(get_job(conn, job_id))
-    return finish_job(conn, cfg, job_id, count_try=False)
+    return finish_job(conn, cfg, job_id, count_try=False, read=read)
 
 
 def polish_undone(why: str, what: str, back: dict[str, Any], refused: list[str]) -> str:
@@ -908,14 +916,14 @@ def collect_files(folder: Path) -> list[str]:
 
 
 def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True,
-               passed: str = TAILORED, undecided: bool = False, wrote: bool = False) -> dict[str, Any]:
+               passed: str = TAILORED, undecided: bool = False, read: str = "") -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
     a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
     as when you confirm one of its lines as honest: that's no attempt at the draft. `passed` is what the timeline says of
     a pass that makes the draft ready. `undecided` is a try at a draft whose run hasn't ended: it tries again or puts back
-    the draft that passed, so one that's ready stays so, with its pass, if the try fails. `wrote` is a draft a run has just
-    written, notes and all, from the posting as it is now. The caller holds the draft
-    (drafthold), so nothing else writes it or keeps it as sent while it's built (#645)."""
+    the draft that passed, so one that's ready stays so, with its pass, if the try fails. `read` is the text_read() a run has
+    just written the draft from, since you may paste the posting in while it writes. The caller holds the draft (drafthold),
+    so nothing else writes it or keeps it as sent while it's built (#645)."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
 
@@ -926,7 +934,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
     judged = _judged_on(cfg, job)
-    report = _no_job_in(job, folder, wrote) or checks.check_application(
+    report = _no_job_in(job, folder, read) or checks.check_application(
         folder, cfg, job["company"], job["title"], job["description"], job["source_key"], job["source_id"], rebuilding=True, sent=False,
         location=store.places_listed(conn, job))
     if report["ok"]:

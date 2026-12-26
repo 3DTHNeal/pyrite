@@ -21,6 +21,7 @@ from typing import Any
 from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import (
+    NO_JOB,
     NO_POSTING,
     built_now,
     differs,
@@ -33,6 +34,7 @@ from .pipeline import (
     note_no_job,
     polish_undone,
     put_back,
+    text_read,
     write_posting,
 )
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -445,11 +447,11 @@ def _same_as_left(folder: str, left: dict[str, bytes | None]) -> None:
                             "and the rewrite wasn't. Check again judges the draft as it is now.")
 
 
-def _judge(conn, cfg, job_id: int, folder: str, which: str, judged: list[dict[str, Any]]) -> dict[str, Any]:
+def _judge(conn, cfg, job_id: int, folder: str, which: str, judged: list[dict[str, Any]], read: str) -> dict[str, Any]:
     """The check of a try or a pass to clear warnings, added to `judged` as it would go on record."""
     # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
     # Nor is a draft that was ready blocked by one: it's as it was until the run ends.
-    report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True)
+    report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True, read=read)
     judged.append(report)
     keepdraft.tried(ROOT / folder, report)
     return allowed.sort_out(report, job_id)
@@ -485,7 +487,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
         left.update(_on_disk(ROOT / folder, left))
-        checked = _judge(conn, cfg, job_id, folder, which, judged)
+        checked = _judge(conn, cfg, job_id, folder, which, judged, text_read(job))
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
             log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=False))
@@ -532,7 +534,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             lacked = f"Your answer had {had}, so nothing was saved. Hand back the whole of each, as the end of these instructions says."
             continue
         missing = None
-        report = _judge(conn, cfg, job_id, folder, which, judged)
+        report = _judge(conn, cfg, job_id, folder, which, judged, text_read(job))
         if get_job(conn, job_id)["applied_at"]:
             raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
@@ -643,11 +645,11 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
             # The draft that's back was judged before the run, so checking it again is no try at it. One that was ready is
             # judged again too when a try left the files as they were and was blocked, as for a source changed since.
             # What a try found of the posting is as true of the draft that's back: with no job in it, that isn't ready either.
-            no_job = bool(judged) and judged[-1].get(NO_POSTING) == "posting"
+            no_job = bool(judged) and judged[-1].get(NO_POSTING) in ("posting", "changed")
             if (rewritten or no_job or (judged and was["status"] == "ready")) and job["status"] in REFRESHABLE:
                 if no_job:
                     note_no_job(ROOT / folder, judged[-1])
-                back = judge_put_back(conn, cfg, job_id, was)
+                back = judge_put_back(conn, cfg, job_id, was, judged[-1][NO_JOB]["text"] if no_job else "")
                 if was["status"] == "ready" and not back["ok"]:
                     detail += " It isn't ready any more" + ("." if no_job else f": {'; '.join(back['errors'])}")
         except Exception as rebuild:

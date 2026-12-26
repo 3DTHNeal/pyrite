@@ -183,6 +183,18 @@ class NeverReady(NoPosting):
         self.assertTrue(self.finish()["ok"])
         self.assertEqual(self.row()["status"], "ready")
 
+    def test_one_blocked_for_having_no_text_stops_saying_so_once_it_has_some(self):
+        self.set(description="")
+        self.finish()
+        tracking.edit(self.conn, self.job, {"description": TEXT}, CFG)
+        item, = [order for order in server.build_state(self.conn, CFG)["orders"] if order["job_id"] == self.job]
+        detail = server.job_detail(self.conn, self.job, CFG)
+        for said in (item["detail"], detail["check_result"]["errors"][0]):
+            self.assertIn(CHANGED, said)
+            self.assertNotIn("no text", said)
+        self.assertEqual((detail["blocked_fix"], detail["can_refresh"]), (None, False))
+        self.assertIsNone(self.left())
+
     def test_one_you_sent_is_left_alone(self):
         self.finish()
         self.set(status="applied", applied_at=store.now(), description="")
@@ -319,13 +331,14 @@ class ARewriteFindsNoJob(NoPosting):
         self.assertTrue(self.finish()["ok"])
         self.asked = 0
 
-    def rewrite(self, which, line=LINE):
+    def rewrite(self, which, line=LINE, meanwhile=lambda: None):
         names = ("resume.md", "cover-letter.md", "notes.md") if which == refresh.AGAIN_KIND else (refresh.KINDS[which].required, "notes.md")
         texts = {name: line if name == "notes.md" else (self.folder / name).read_text(encoding="utf-8").replace("212", "212 ") for name in names}
         answer = "\n".join(f'<document name="{name}">\n{text}</document>' for name, text in texts.items()) + "\nThere's no job here."
 
         def fake(cmd, input=None, **kw):
             self.asked += 1
+            meanwhile()
             return subprocess.CompletedProcess(cmd, 0, stdout=answer, stderr="")
         with mock.patch.object(claude_code, "run_process", side_effect=fake):
             refresh.begin(self.conn, self.job, which)
@@ -364,6 +377,18 @@ class ARewriteFindsNoJob(NoPosting):
         self.assertNotIn("ready any more", said)
         self.assertEqual(self.left(), "posting")
 
+    def test_text_pasted_while_it_was_written_isnt_said_to_hold_no_job(self):
+        for which in refresh.KINDS:
+            (self.folder / "notes.md").write_text("Notes.", encoding="utf-8")
+            self.set(status="needs_fix", source_key="manual", description=FOOTER, check_result=None)
+            self.assertTrue(self.finish()["ok"])
+            with self.subTest(which):
+                said = self.rewrite(which, meanwhile=lambda: tracking.edit(self.conn, self.job, {"description": TEXT}, CFG))
+                self.assertIn(CHANGED, said)
+                self.assertNotIn(REASON, said)
+                self.assertIsNone(self.left())  # In line, to be written again.
+                self.assertIn(CHANGED, json.loads(self.row()["check_result"])["errors"][0])
+
     def test_new_text_then_opens_the_way_out(self):
         self.rewrite(refresh.AGAIN_KIND)
         tracking.edit(self.conn, self.job, {"description": TEXT}, CFG)
@@ -396,6 +421,19 @@ class WhatARunDoes(NoPosting):
         self.assertEqual(json.loads(self.row()["check_result"])["no_posting"], "posting")
         daily.tailor_batch(self.conn, CFG, claude="claude")
         self.assertEqual(len(self.asked), 1)  # Nor the next morning.
+
+    def test_text_pasted_while_it_wrote_isnt_said_to_hold_no_job(self):
+        self.set(source_key="manual")
+
+        def writes(cmd, input=None, **kw):
+            tracking.edit(self.conn, self.job, {"description": TEXT}, CFG)
+            self.notes(LINE)
+            return subprocess.CompletedProcess(cmd, 0, stdout="There's no job here.", stderr="")
+        with mock.patch.object(claude_code, "run_process", side_effect=writes):
+            daily.tailor_batch(self.conn, CFG, claude="claude")
+        self.assertEqual(self.row()["status"], "needs_fix")
+        self.assertIn(CHANGED, json.loads(self.row()["check_result"])["errors"][0])
+        self.assertIsNone(self.left())
 
     def test_draft_again_hands_back_every_file_so_isnt_told_to_leave_some_out(self):
         row = self.row()
