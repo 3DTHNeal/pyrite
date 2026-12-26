@@ -354,7 +354,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
                 return False
             say(f"checking draft {attempt}")
             # What you allowed on an earlier draft is no reason to write the line again.
-            report = allowed.sort_out(finish_job(conn, cfg, job_id), job_id)
+            report = allowed.sort_out(finish_job(conn, cfg, job_id, wrote=True), job_id)
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say, budget)
             # A polish that failed puts this draft back, which is ready again unless its documents couldn't be (#748).

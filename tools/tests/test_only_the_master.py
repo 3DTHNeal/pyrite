@@ -150,6 +150,52 @@ class AnotherLanguage(Warned):
             with self.subTest(fact=fact):
                 self.quiet(line, master=[line], facts=[fact])
 
+    # (as you typed the language in the fact, what the draft calls it): one language, so nothing to ask about.
+    TYPED = (
+        *((said, "Python") for said in ("in python", "in PYTHON", "in Python3", "in Python 3", "in python3.11", "in Python3.x", "in Python/C++", "as a python-based tool")),
+        *((said, "MATLAB") for said in ("in Matlab", "in matlab", "in Matlab/Simulink", "in MATLAB R2024b")),
+        *((said, "LabVIEW") for said in ("in Labview", "in LabView", "in Lab View")),
+        *((said, "JavaScript") for said in ("in Javascript", "in javascript", "in Java Script", "in JS", "in JS/TS")),
+        *((said, "TypeScript") for said in ("in Typescript", "in TS")),
+        *((said, "C++") for said in ("in C++17", "in c++", "in modern C++", "in C++2a", "in cpp", "in C/C++", "in C/C++14", "(C++20, Zephyr)")),
+        *((said, "C#") for said in ("in c#", "in C#/.NET", "in C# 12", "in CSharp")),
+        *((said, "C") for said in ("in embedded C", "in ANSI C", "in C99", "using C", "(C, FreeRTOS)", "in C++ and C", "in C and C++", "in C/C++",
+                                   "in c/c++", "in bare-metal C.", "as C firmware")),
+        *((said, "R") for said in ("in Python and R", "using R", "in R 4.2", "(R, SQL)")),
+        *((said, "Go") for said in ("in Golang", "using Go", "in Python and Go", "in Go1.22", "in golang")),
+        *((said, "Golang") for said in ("in Go", "using Go")),
+        *((said, "Swift") for said in ("in Python and Swift", "using Swift", "in Swift5")),
+        *((said, "Rust") for said in ("in rust", "in Rust (no_std)")),
+        *((said, "SQL") for said in ("in T-SQL", "in sql")),
+        ("in Powershell", "PowerShell"), ("in Fortran90", "Fortran"), ("in Perl5", "Perl"), ("in Vhdl", "VHDL"), ("in Objective C", "Objective-C"),
+        ("in System Verilog", "SystemVerilog"),
+    )
+    # (what the fact says, another language the draft says instead): still worth a look, however the fact is typed.
+    STILL = (
+        ("in python", "C++"), ("in Python3", "C"), ("in Javascript", "Java"), ("in Java", "JavaScript"), ("in C++17", "C"), ("in C#", "C"),
+        ("in C99", "C++"), ("in Matlab", "Python"), ("in cpp", "C"), ("in Typescript", "JavaScript"), ("for the R&D lab", "R"), ("at 85 °C", "C"),
+        ("for Rustic Robotics", "Rust"), ("with FreeRTOS", "C"), ("in Lab View", "MATLAB"),
+    )
+
+    # Every one of them is on record for some other work, or the terms check would block it.
+    TAUGHT = f"Taught evening classes on {', '.join(sorted({language for _said, language in (*TYPED, *STILL)}))}"
+
+    def typed(self, said, language):
+        return (f"Wrote the gripper torque controller in {language} for 12 arms.",
+                [f"Wrote the gripper torque controller {said} for 12 arms", self.TAUGHT])
+
+    def test_a_language_typed_by_hand_in_a_fact_is_the_language_the_draft_names(self):
+        for said, language in self.TYPED:
+            line, facts = self.typed(said, language)
+            with self.subTest(fact=said, draft=language):
+                self.quiet(line, facts=facts, old=SIMULATION)
+
+    def test_another_language_is_worth_a_look_however_the_fact_is_typed(self):
+        for said, language in self.STILL:
+            line, facts = self.typed(said, language)
+            with self.subTest(fact=said, draft=language):
+                self.warns(line, OTHER_LANGUAGE, f"says {language} in ", repr(facts[0]), facts=facts, old=SIMULATION)
+
     def test_a_project_whose_section_says_the_language_may_be_given_it(self):
         lines = ["Python tool, made for one team", "Checks every quotation in a set of notes against the source each one names"]
         self.quiet("Lodestar, a Python tool: checks every quotation in a set of notes against the source each one names.",
@@ -223,6 +269,9 @@ class Drafts(unittest.TestCase):
                 checks.unlike_warnings(["## Experience", row], facts, "Resume", [])
             with self.subTest(piece=piece):
                 assert_linear(self, read, 8_000)
+        for piece in ("C1.", "C++17/", "java 8 script ", "R2"):
+            with self.subTest(fact=piece):
+                assert_linear(self, lambda size, piece=piece: checks._typed_languages(piece * (size // len(piece)) + "1#"), 8_000)
 
 
 class SameDefects(unittest.TestCase):

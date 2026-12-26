@@ -21,14 +21,16 @@ from typing import Any
 from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import (
-    NO_TEXT_SAID,
+    NO_POSTING,
     built_now,
     differs,
     document_names,
     finish_job,
     judge_put_back,
     no_posting,
+    no_posting_said,
     not_put_back,
+    note_no_job,
     polish_undone,
     put_back,
     write_posting,
@@ -299,7 +301,7 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         return "Only a draft you haven't sent can be rewritten, so the documents on file stay the ones you sent."
     if why := no_posting(job):
-        return NO_TEXT_SAID if why == "text" else _verdict(job)["errors"][0]  # No rewrite could be ready to send.
+        return no_posting_said(why, _verdict(job))  # No rewrite could be ready to send.
     if which == LETTER_KIND and folder and not (folder / LETTER).exists():
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
     return rewriting(conn, job["id"]) or waits(conn, job)
@@ -640,10 +642,14 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
         try:
             # The draft that's back was judged before the run, so checking it again is no try at it. One that was ready is
             # judged again too when a try left the files as they were and was blocked, as for a source changed since.
-            if (rewritten or (judged and was["status"] == "ready")) and job["status"] in REFRESHABLE:
+            # What a try found of the posting is as true of the draft that's back: with no job in it, that isn't ready either.
+            no_job = bool(judged) and judged[-1].get(NO_POSTING) == "posting"
+            if (rewritten or no_job or (judged and was["status"] == "ready")) and job["status"] in REFRESHABLE:
+                if no_job:
+                    note_no_job(ROOT / folder, judged[-1])
                 back = judge_put_back(conn, cfg, job_id, was)
                 if was["status"] == "ready" and not back["ok"]:
-                    detail += f" It isn't ready any more: {'; '.join(back['errors'])}"
+                    detail += " It isn't ready any more" + ("." if no_job else f": {'; '.join(back['errors'])}")
         except Exception as rebuild:
             detail += f" Its documents couldn't be rebuilt: {rebuild}"
         log_event(conn, job_id, FAILED, _failed(detail, str(err)))
