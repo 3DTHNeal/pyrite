@@ -41,8 +41,8 @@ def enabled(cfg: dict[str, Any], what: str) -> bool:
     return not store.IS_EXAMPLE and (cfg.get("dashboard") or {}).get(f"notify_{what}") is True
 
 
-def _send(title: str, body: str) -> None:
-    notify.send(title, body)
+def _send(title: str, body: str, line: str, kind: str = "") -> None:
+    notify.send(title, body, line, kind)
 
 
 def _count(number: int, one: str, many: str) -> str:
@@ -58,7 +58,7 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
 
     if not ok:
         name = "daily run" if kind == CLAUDE else LABELS.get(kind, "run")
-        _send(f"Pyrite: the {name} didn't finish", "It failed or stopped. Open Pyrite to see why.")
+        _send(f"Pyrite: the {name} didn't finish", "It failed or stopped. Open Pyrite to see why.", f"The {name} didn't finish.")
         return
     if kind == SWEEP:
         return  # What the pan finds is told by mail_found and closing.
@@ -66,8 +66,8 @@ def after_task(conn, cfg: dict[str, Any], kind: str, ok: bool) -> None:
         ready = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'ready' AND posting_closed_at IS NULL").fetchone()[0]
         blocked = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'needs_fix' AND posting_closed_at IS NULL").fetchone()[0]
         name = "daily run" if kind == CLAUDE else "tailoring batch"
-        body = f"{_count(ready, 'draft', 'drafts')} ready to send, {blocked} blocked. " + (OPEN if ready or blocked else "")
-        _send(f"Pyrite: the {name} finished", body.strip())
+        counts = f"{_count(ready, 'draft', 'drafts')} ready to send, {blocked} blocked."
+        _send(f"Pyrite: the {name} finished", f"{counts} {OPEN if ready or blocked else ''}".strip(), f"The {name} finished: {counts}")
 
 
 @_quietly
@@ -82,7 +82,8 @@ def mail_found(cfg: dict[str, Any], result: dict[str, Any]) -> None:
     parts = ([_count(replies, "possible reply", "possible replies")] if replies else []) \
         + ([_count(scams, "possible scam", "possible scams")] if scams else [])
     part = "" if result.get("state") == "ok" else ", though only part of it could be read"
-    _send("Pyrite: mail to look at", f"{' and '.join(parts)} in your mail{part}. {OPEN}")
+    text = f"{' and '.join(parts)} in your mail{part}."
+    _send("Pyrite: mail to look at", f"{text} {OPEN}", text, "mail")
 
 
 @_quietly
@@ -108,4 +109,5 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
         return
     store.set_meta(conn, CLOSING_META, today.isoformat())
     conn.commit()
-    _send("Pyrite: closing soon", f"{_count(soon, 'job closes', 'jobs close')} within two days. {OPEN}")
+    text = f"{_count(soon, 'job closes', 'jobs close')} within two days."
+    _send("Pyrite: closing soon", f"{text} {OPEN}", text, "closing")

@@ -621,7 +621,7 @@ class Dashboard(Base):
         self.titles: list[str] = []
         for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
                         mock.patch.object(profile, "_history_dir", lambda: history),
-                        mock.patch.object(notify, "send", lambda title, body: self.titles.append(title) or True),
+                        mock.patch.object(notify, "send_code", lambda title, body, code_id: self.titles.append(title) or True),
                         mock.patch.object(notify, "private", return_value=True),
                         mock.patch.object(pipeline, "_build", return_value=""),
                         mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):

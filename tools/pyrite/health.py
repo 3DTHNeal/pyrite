@@ -536,7 +536,8 @@ def cant_open(run: str) -> None:
         cfg = {}
     try:
         if alerts_on(cfg):
-            notify.send("Pyrite needs a look", f"The {run} couldn't use Pyrite's database. {OPEN}")
+            said = f"The {run} couldn't use Pyrite's database."
+            notify.send("Pyrite needs a look", f"{said} {OPEN}", said)
     except Exception:
         pass
 
@@ -559,11 +560,12 @@ def alert(conn, cfg: dict[str, Any], changes: dict[str, list[dict[str, Any]]], t
     fresh = [c for c in changes["failed"] if c not in told]
     if fresh:
         text = _join([_said(c) for c in fresh])
-        if notify.send("Pyrite needs a look", f"{text[0].upper()}{text[1:]}. {OPEN}"):
+        text = f"{text[0].upper()}{text[1:]}."
+        if notify.send("Pyrite needs a look", f"{text} {OPEN}", text):
             _mark(conn, fresh, ts)
     if changes["recovered"]:
-        names = _join([c["label"] for c in changes["recovered"]])
-        notify.send("Pyrite is working again", f"{names}: back to normal.")
+        text = f"{_join([c['label'] for c in changes['recovered']])}: back to normal."
+        notify.send("Pyrite is working again", text, text)
 
 
 def watch(conn, cfg: dict[str, Any], now: datetime | None = None, root: Path | None = None) -> None:

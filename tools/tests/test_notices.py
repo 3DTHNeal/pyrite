@@ -14,7 +14,7 @@ class Sent(Base):
     def setUp(self):
         super().setUp()
         self.sent = []
-        patcher = mock.patch.object(notices.notify, "send", side_effect=lambda title, body: self.sent.append((title, body)) or True)
+        patcher = mock.patch.object(notices.notify, "send", side_effect=lambda title, body, line, kind="": self.sent.append((title, body)) or True)
         patcher.start()
         self.addCleanup(patcher.stop)
 

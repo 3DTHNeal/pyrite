@@ -329,7 +329,7 @@ class TwoWorkspaces(unittest.TestCase):
         for part in ("tools", "example"):
             shutil.copytree(support.CODE_ROOT / part, self.code / part, ignore=skip)
         self.env = {name: value for name, value in os.environ.items() if not name.startswith("PYRITE")}
-        self.env |= {"HOME": str(self.base), "USERPROFILE": str(self.base)}
+        self.env |= {"HOME": str(self.base), "USERPROFILE": str(self.base), notify.QUIET: "1"}
         # A dashboard of its own looks some things up, and nothing here may leave this computer.
         self.env |= {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}
         patcher = mock.patch.object(dashkey, "PATH", self.base / ".config" / "pyrite" / "dashboard-key")
@@ -399,7 +399,7 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             mock.patch.object(store, "ROOT", self.root),
             mock.patch.object(store, "IS_EXAMPLE", False),
             mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
-            mock.patch.object(notify, "send", lambda title, body: self.sent.append(body) or True),
+            mock.patch.object(notify, "send_code", lambda title, body, code_id: self.sent.append(body) or True),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)

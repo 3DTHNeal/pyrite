@@ -37,7 +37,7 @@ class Workspace(unittest.TestCase):
         self.titles: list[str] = []
         self.delivered = True
 
-        def fake_send(title, body):
+        def fake_send(title, body, code_id):
             self.titles.append(title)
             self.sent.append(body)
             return self.delivered
@@ -46,7 +46,7 @@ class Workspace(unittest.TestCase):
             mock.patch.object(store, "ROOT", self.root),
             mock.patch.object(store, "IS_EXAMPLE", False),
             mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
-            mock.patch.object(notify, "send", fake_send),
+            mock.patch.object(notify, "send_code", fake_send),
             # As on Windows, where the notification carries the code. Elsewhere it only says one is waiting.
             mock.patch.object(notify, "private", return_value=True),
         ):
@@ -396,18 +396,16 @@ class Notification(unittest.TestCase):
     BODY = "-rf $(whoami) `calc` '; Remove-Item C:\\ \"<toast>"
 
     def test_on_windows_the_text_travels_in_the_environment_not_the_command(self):
-        with mock.patch.object(notify.sys, "platform", "win32"), mock.patch.object(notify.shutil, "which", return_value="powershell.exe"):
-            command, env = notify._command("Pyrite", self.BODY)
-        self.assertNotIn(self.BODY, " ".join(command))
+        with mock.patch.object(notify.shutil, "which", return_value="powershell.exe"):
+            command, env = notify._windows(notify.WINDOWS_SCRIPT, title="Pyrite", body=self.BODY)
+        self.assertNotIn(self.BODY, " ".join(command) + notify.decoded(command))
         self.assertEqual(env["PYRITE_NOTIFY_BODY"], self.BODY)
         self.assertIn("-EncodedCommand", command)
 
     def test_on_windows_the_one_button_closes_the_toast_and_says_so(self):
         # A reminder toast stays up until closed only if it has a button, so there's one, and it's labelled Close:
         # Dismiss read as turning the change down, and closing the notice decides nothing.
-        with mock.patch.object(notify.sys, "platform", "win32"), mock.patch.object(notify.shutil, "which", return_value="powershell.exe"):
-            _, env = notify._command("Pyrite", "x")
-        self.assertEqual(env["PYRITE_NOTIFY_CLOSE"], "Close")
+        self.assertEqual((notify.WINDOWS_CLOSE_LABEL, notify.WINDOWS_CLOSE_ALL_LABEL), ("Close", "Close all"))
         self.assertIn("scenario='reminder'", notify.WINDOWS_SCRIPT)
         self.assertIn("content='$close' arguments='dismiss' activationType='system'", notify.WINDOWS_SCRIPT)
         self.assertNotIn("Dismiss", notify.WINDOWS_SCRIPT)
@@ -447,10 +445,10 @@ class Notification(unittest.TestCase):
 
     def test_with_no_way_to_notify_it_reports_false(self):
         with mock.patch.object(notify.shutil, "which", return_value=None):
-            self.assertFalse(notify.send("Pyrite", "x"))
-        with mock.patch.object(notify.shutil, "which", return_value="x"), \
+            self.assertFalse(notify.send_code("Pyrite", "x", "id"))
+        with mock.patch.dict(os.environ, {notify.QUIET: ""}), mock.patch.object(notify.shutil, "which", return_value="x"), \
                 mock.patch.object(notify.subprocess, "run", side_effect=OSError("gone")):
-            self.assertFalse(notify.send("Pyrite", "x"))
+            self.assertFalse(notify.send_code("Pyrite", "x", "id"))
 
 
 class OverHttp(Workspace):

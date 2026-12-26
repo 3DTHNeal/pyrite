@@ -39,7 +39,7 @@ class Health(Base):
         self.addCleanup(self.backed_up.stop)
         self.set_since(NOON - timedelta(days=30))
         self.sent: list[tuple[str, str]] = []
-        send = mock.patch.object(health.notify, "send", side_effect=lambda title, body: self.sent.append((title, body)) or True)
+        send = mock.patch.object(health.notify, "send", side_effect=lambda title, body, line: self.sent.append((title, body)) or True)
         send.start()
         self.addCleanup(send.stop)
 

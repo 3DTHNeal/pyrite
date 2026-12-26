@@ -616,11 +616,11 @@ class OnProfileTyped(OnProfile):
             support.settled(page)
             return first, there, page.locator(".code-prompt").count(), page.input_value(TERM), page.evaluate("unsavedWork()")
 
-        def send(title, _body):
+        def send(title, _body, _code_id):
             asked.append(re.search(r"\d{3} ?\d{3}", title)[0])
             return True
 
-        with mock.patch.object(workspace, "setting_up", return_value=False), mock.patch.object(notify, "send", send), \
+        with mock.patch.object(workspace, "setting_up", return_value=False), mock.patch.object(notify, "send_code", send), \
                 mock.patch.object(notify, "private", return_value=True):
             self.assertEqual(self.browse(look), ((0, "Osprey"), 1, 0, "Merlin", True))
         self.assertIn("Osprey", profile.read("terms"))

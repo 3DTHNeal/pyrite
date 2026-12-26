@@ -295,7 +295,10 @@ def message(code: str, summary: list[str], private: bool = True) -> tuple[str, s
 
 
 def _clear() -> None:
+    """Forget the waiting code, and take its notification, which no longer says anything true, off the screen."""
     global _pending
+    if _pending:
+        notify.remove_code(_pending["id"])
     _pending = None
     _code_file().unlink(missing_ok=True)
 
@@ -315,7 +318,8 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     store.write_private(path, json.dumps({"code": code, "summary": summary, "expires": _pending["expires"]}))
     shows_code = notify.private()
-    sent = notify.send(*message(code, summary, shows_code))
+    sent = notify.send_code(*message(code, summary, shows_code), _pending["id"])
+    notify.remove_code(_pending["id"], after=LIFETIME_SECONDS)
     return {"needs_code": True, "request_id": _pending["id"], "changes": summary, "sent": sent,
             "shows_code": shows_code, "code_command": store.command_line("code"), "expires_in": LIFETIME_SECONDS}
 
