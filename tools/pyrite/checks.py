@@ -6484,16 +6484,21 @@ FIRST_AT = re.compile(rf"(?<=[,;])(\s+(?:and\s+|then\s+)?(?:first|1st))(?=\s+(?:
                       r"(?![^.;]{0,80}\b(?:then|later|again|next)\b))", re.I)
 _PLACED = re.compile(rf"{WIN.pattern}|{LOWER_PLACE.pattern}|\b(?:gold|silver|bronze)\b", re.I)
 # A win by people you taught, which isn't said to be yours (#734). Only people, never a thing you made, "trained the robot that
-# won", nor a team you ran, "supervised the team"; and only where teaching them is all the clause says, not "led and mentored".
+# won", nor a team you ran, "supervised the team"; and only where teaching them is all the clause says, not "led and mentored",
+# and the event, with its place or year, ends the sentence, since what goes on may be yours: ", writing its firmware".
+_EVENT_KIND = r"(?:hackathon|competition|contest|challenge|tournament|championship|olympiad|cup|league|title|trophy|awards?|prize)\b"
+_EVENT_ENDS = (r"(?:\s+(?:in|at|on)\s+(?:the\s+)?(?:(?!(?:First|Won|Winning|Winner)\b)(?-i:[A-Z])[\w'’-]*|\d{4})"
+               r"(?:,?\s+(?:(?!(?:First|Won|Winning|Winner)\b)(?-i:[A-Z])[\w'’-]*|\d{4})){0,4})?(?:\s+was\s+an?\s+\w+|\s+for\s+\d+\s+\w+)?\s*[.!)]*\s*$")
 _CLAUSE_IS = r"(^\W*(?:Also\s+)?|[;:]\s+|\bI(?:['’]ve|\s+have)?\s+(?:(?:also|later|then)\s+)?)"
-THEIR_WIN = re.compile(rf"{_CLAUSE_IS}((?:mentor|coach|advis|tutor|teach|train)(?:ed|ing)|taught)(\s+(?:(?!(?:and|or|as|I|we|me|my|our|us|on|with|by|for|at|in|"
+THEIR_WIN = re.compile(rf"{_CLAUSE_IS}((?:mentor|coach|advis|tutor|teach)(?:ed|ing)|taught)(\s+(?:(?!(?:and|or|as|I|we|me|my|our|us|on|with|by|for|at|in|"
                        r"from|to|into|against|alongside|beside|behind|that|who|which)\b)[\w'’-]+\s+){0,5}?(?:teams?|students?|groups?|interns?)\s+"
-                       r"(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)(?:won|win|took|take)\b(?![^.;]{0,160}\bas\b(?!\s+well))", re.I)
+                       r"(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)(?:won|win|took|take)\b"
+                       rf"(?=\s+(?:(?!(?:and|or|as|by|with|while|when|after|using|that|which)\b)[\w'’-]+\s+){{0,8}}?{_EVENT_KIND}{_EVENT_ENDS})", re.I)
 # Nor are the awards at an evening you hosted: straight after the event's own name, which has no verb in it, "a demo earning
 # 2022 hackathon awards".
 HOSTED_AWARDS = re.compile(rf"{_CLAUSE_IS}(host(?:ed|ing)\s+the\s+)((?:(?!(?:Win|Won|Earn)\w*\s)(?:\d[\w'’-]*|(?-i:[A-Z])[\w'’-]*|annual|hackathon|"
                            r"competition|contest|challenge|tournament|championship|olympiad|cup|league)\s+){1,8})awards\b"
-                           r"(?=\s*(?:$|[.,;:!?)]|(?:evening|night|ceremony|dinner|show|gala|in|at|for|on|and|was|were)\b))", re.I)
+                           rf"(?=(?:\s+(?:evening|night|ceremony|dinner|show|gala))?{_EVENT_ENDS})", re.I)
 # What, anywhere else in the sentence, may say you were in it yourself. In doubt, the win is read as claimed.
 _TOOK_PART = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
                         r"wrote|programmed|drove|flew|piloted|operated|member|joined|played|competed|entered|earned|received|got|took|"

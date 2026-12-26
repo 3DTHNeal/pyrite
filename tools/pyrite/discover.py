@@ -1786,8 +1786,8 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
     in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
     added without its place or a remote listing, it's linked once it has passed the filters (`passes`). `how` links by
-    one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place
-    whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met."""
+    one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place,
+    nor a link to another posting on that site, whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met."""
     from . import postings  # Here, since postings adds a job through this module.
 
     for row in conn.execute(
@@ -1804,7 +1804,8 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: 
         elif how == "alone":
             role = (posting.company, norm_title(posting.title))
             others = _listed_as(conn, *role) | {listing for listing, named in (fresh or {}).items() if named == role}
-            fits = not (row["location"] or "").strip() and not others - {(key, posting.source_id)}
+            fits = (not (row["location"] or "").strip() and not others - {(key, posting.source_id)}
+                    and not postings.another_posting(row["url"] or "", posting.url))
         else:
             placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
             fits = nearby.same_town(row["location"], posting.location) if placed else passes

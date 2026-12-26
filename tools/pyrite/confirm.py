@@ -341,6 +341,13 @@ def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str
 
         names = " and ".join(profile.FILES[key].rpartition("/")[2] for key in unread)
         found = [f"put an earlier copy back over {names}, which can't be read, so nobody can say what the copy lets drafts say that it didn't"]
+        # Any other file put back with it does read, so what that loosens is named as ever, beside the copy.
+        rest = {key: text for key, text in changes.items() if key not in unread}
+        beside = {**current, **{key: changes[key] for key in unread if key in changes}}
+        try:
+            found += summary(changes, beside) if rest else []
+        except store.UnreadableFile:  # One that isn't put back, so what a name is blocked by can't all be told.
+            found += [phrase for key, text in rest.items() for phrase in loosening(key, current.get(key, ""), text)]
     else:
         found = summary(changes, current)
     _require(found, _fingerprint(changes, based_on), request_id, code)

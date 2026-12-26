@@ -820,18 +820,21 @@ def lists_your_town(location: str, places: tuple[str, ...], description: str = "
 
 
 def _listed_abroad(yours: list[str], others: list[str], places: tuple[str, ...]) -> bool:
-    """Whether a list of places with towns of yours that have no state, `yours`, is abroad by the `others` in it: a country
-    abroad by itself, as in "Ottawa | Canada | Toronto", with none of them in the US by name. Beside a place abroad, a
-    town better known there isn't yours, as in "Dublin | London", nor is the only one that's near you when every other is
-    abroad. A town you list yourself is kept then, as in "Boston | London", since an employer can have an office in each."""
+    """Whether a list of places with towns of yours that have no state, `yours`, is abroad by the `others` in it. Beside a place
+    or a country abroad, a town better known there isn't yours, as in "Dublin | Ireland" and "Dublin | London", nor is one
+    that's only near you, as Ottawa is to Findlay, OH, when the list names a country abroad and nowhere in the US, as
+    "Ottawa | Canada | Toronto" does, or it's the one place that isn't abroad. A town you list yourself is kept then, as
+    in "Boston | London" and "Boston | Canada", since an employer can have an office in each."""
     from . import deadline  # Imported here, as it imports this module.
     abroad = [_foreign(place) or _is_country(place) for place in others]
     towns = {town for place in yours for town in nearby.towns_alone(place)}
     if any(abroad) and all(map(deadline.known_abroad, towns)):
         return True
+    if not towns.isdisjoint(_your_towns(places)):
+        return False
     if any(map(_is_country, others)) and not any(US_MARKER.search(place) or (_US_STATE.search(place) and not _foreign(place)) for place in others):
         return True
-    return bool(others) and all(abroad) and len(towns) == 1 and towns.isdisjoint(_your_towns(places))
+    return bool(others) and all(abroad) and len(towns) == 1
 
 
 def _is_country(place: str) -> bool:

@@ -54,11 +54,11 @@ class TownAlone(unittest.TestCase):
                     ("Paris, TX", ("Paris",)), ("Melbourne, FL", ("Melbourne",)), ("Hamburg, NY", ("Hamburg",))), "unknown")
         self.table((("Boston, MA", ("Dublin", "London", "Paris Office")), ("Dublin, OH", ("Dublin, Ireland", "Remote - Dublin", "London", "Dublin | London", "Dublin | Galway, Ireland"))), "out")
 
-    def test_a_town_you_list_beside_a_country_abroad_is_out_and_beside_a_city_there_is_kept(self):
-        self.table((("Ottawa, OH", ("Ottawa | Canada | Vancouver | Toronto", "Ottawa | Canada", "Toronto | Canada | Vancouver | Ottawa | Montreal")),
-                    ("Boston, MA", ("Boston | United Kingdom", "Boston | London | UK"))), "out")
+    def test_a_town_you_list_beside_places_abroad_is_out_only_when_its_better_known_there(self):
+        self.table((("Dublin, OH", ("Dublin | Ireland", "Cork | Ireland | Dublin | Galway")),), "out")
         # An employer with an office here and one there, as many have.
-        self.table((("Boston, MA", ("Boston | London", "Boston | London | New York", "Boston | Dublin, Ireland", "Boston | New York, NY | Canada", "Boston | EMEA")),), "unknown")
+        self.table((("Boston, MA", ("Boston | London", "Boston | London | New York", "Boston | Dublin, Ireland", "Boston | New York, NY | Canada", "Boston | EMEA",
+                                    "Boston | Canada", "Boston | London | UK", "Boston | Austin | India", "Boston | Chicago | Mexico")),), "unknown")
 
     def test_anything_abroad_in_the_posting_drops_it_unless_it_names_your_state(self):
         near = ("", "Pay: $120,000 - $150,000 a year.", "Our Dublin, OH office.", "Our Dublin, Ohio office works with Cork, Ireland.", "Dublin, OH. Pay: $120,000, or \u20ac90,000 abroad.")

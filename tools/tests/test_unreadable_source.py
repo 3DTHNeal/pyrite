@@ -587,6 +587,21 @@ class TheWayBack(Opens):
                 self.assertTrue(self.put_back(facts, "facts")["unread"])
                 self.assertNotIn("unread", self.put_back(terms, "terms"))
 
+    def test_what_the_save_loosens_in_a_file_that_reads_is_named_too(self):
+        # A whole save put back holds search.toml as well, and its rules can be told apart from today's.
+        config = self.good["config"].decode("utf-8")
+        looser = re.sub(r"(?ms)^unsupported = \[.*?^\]", "unsupported = []", config)
+        self.assertNotEqual(looser, config)
+        changes = {"facts": self.good["facts"].decode("utf-8"), "config": looser}
+        current = {"facts": "\ufffd", "config": config}
+        named = confirm.summary({"config": looser}, current)  # facts.md itself still reads here.
+        self.assertTrue(named)
+        with self.assertRaises(confirm.CodeNeeded) as needed:
+            confirm.require(changes, current, {}, unread=("facts",))
+        changed = needed.exception.payload["changes"]
+        self.assertIn("facts.md, which can't be read", changed[0])
+        self.assertEqual(changed[1:], named)
+
     def test_a_form_from_before_it_changed_is_refused(self):
         for rel in self.damaged(files=("profile/facts.md",)):
             shown = self.call("/api/profile")[1]

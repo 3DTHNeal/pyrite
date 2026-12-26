@@ -101,6 +101,17 @@ class AddedAfterItWasLeftOut(Boards):
                 self.assertEqual((self.linked(job), self.job(job)["location"]), (("lever:acme", "1"), place))
                 self.assertEqual(self.check(listed[1])["closed"], 1)
 
+    def test_a_link_to_another_posting_on_the_board_isnt_this_one(self):
+        for link, linked in (("https://lever.test/999", "manual"), ("https://acme.example/careers", "lever:acme")):
+            for read_first in (True, False):
+                with self.subTest(link=link, read_first=read_first):
+                    self.conn.executescript("DELETE FROM events; DELETE FROM listings; DELETE FROM jobs; DELETE FROM rejected")
+                    if read_first:
+                        self.check(self.posting("1", FAR))
+                    job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE, url=link)
+                    self.check(self.posting("1", FAR))
+                    self.assertEqual(self.linked(job)[0], linked)
+
     def test_nor_need_the_board_have_been_read_before(self):
         job = postings.add_manual_job(self.conn, SETTINGS, "Acme", TITLE)
         self.check(self.posting("1", FAR))

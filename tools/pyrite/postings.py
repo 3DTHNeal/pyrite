@@ -78,6 +78,12 @@ def same_posting(url: str) -> str:
     return f"{SAME_HOSTS.get(host, host)}{_path(parts)}?{query}"
 
 
+def another_posting(url: str, other: str) -> bool:
+    """Whether two links are to two postings on one site. A link elsewhere, as to a company's own page, may be the same one."""
+    one, two = same_posting(url), same_posting(other)
+    return bool(one and two) and one != two and one.partition("/")[0] == two.partition("/")[0]
+
+
 def tracked_by_url(conn, url: str):
     """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
     wanted = same_posting(safe_url(url))

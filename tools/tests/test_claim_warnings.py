@@ -498,6 +498,7 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "Advised a group of students who went on to win the 2022 Robotics Hackathon.",
                      "I also taught the interns who won the 2022 Robotics Hackathon.",
                      "I've coached the robotics group that won the 2022 Robotics Hackathon in Madison.",
+                     "Coached the team that won the 2022 Robotics Hackathon in Madison, WI, 2022.",
                      "Hosted the 2022 Robotics Hackathon awards.",
                      "I hosted the 2022 Robotics Hackathon awards for 200 guests.",
                      "Hosting the 2022 Robotics Hackathon awards was a joy."):
@@ -511,6 +512,14 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "Was mentored on the team that won the 2022 Robotics Hackathon.",
                      "Hosted the team that won the 2022 Robotics Hackathon awards.",
                      "Hosted and won the 2022 Robotics Hackathon awards.",
+                     # What goes on after the event may be yours.
+                     "Coached the team that won the 2022 Robotics Hackathon, and first at the 2022 Robotics Hackathon.",
+                     "Coached the team that won the 2022 Robotics Hackathon, First at the 2022 Robotics Hackathon.",
+                     "Coached the team that won the 2022 Robotics Hackathon, writing its firmware.",
+                     "Coached the team that won the 2022 Robotics Hackathon while competing on it.",
+                     "Coached the team that won the 2022 Robotics Hackathon in Madison, writing its firmware.",
+                     "Hosted the 2022 Robotics Hackathon awards, first at the 2022 Robotics Hackathon.",
+                     "Trained a multi-agent team that won the 2022 Robotics Hackathon.",
                      # A thing you made won it, or people you were one of. In doubt, it blocks.
                      "Supervised the project that won the 2022 Robotics Hackathon.",
                      "Supervised the team that won the 2022 Robotics Hackathon.",
