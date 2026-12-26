@@ -2720,11 +2720,20 @@ def _no_recheck() -> Iterator[None]:
         yield
 
 
-def _apply_update(switch: bool = False) -> dict[str, Any]:
-    """Move the code on, once nothing is using it, and a check of the ready drafts that Pyrite started by itself has stopped
-    (#813)."""
+@contextmanager
+def _code_moves() -> Iterator[None]:
+    """Held while the code moves: nothing is using it, and a check of the ready drafts that Pyrite started by itself has
+    stopped (#813)."""
     with _nothing_going(UNDER_IT), _no_recheck():
-        return update.apply(switch=switch, last=lambda: _refuse_going(UNDER_IT))
+        _refuse_going(UNDER_IT)  # In case one started, as in a terminal, while that check was stopping.
+        yield
+
+
+def _apply_update(switch: bool = False) -> dict[str, Any]:
+    """Try the new code beside this one, then move to it once nothing is using this one. What's going is asked first too, so
+    nothing is tried that couldn't be done."""
+    _refuse_going(UNDER_IT)
+    return update.apply(switch=switch, around=_code_moves)
 
 
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -2764,16 +2773,19 @@ def auto_update(httpd: Any, cfg: dict[str, Any]) -> dict[str, Any] | None:
     be done from the button, do it, then restart on it. What the update did, or None when nothing changed.
 
     It holds back wherever the dialog would say why the update can't be done, such as a run going or edits of your own,
-    and when the update would switch the code folder to main, which the dialog asks about first. The demo never does it."""
+    and when the update would switch the code folder to main, which the dialog asks about first. One that didn't work when it
+    was tried isn't tried again for a while, unless GitHub's main moves. The demo never does it."""
     if IS_EXAMPLE or not auto_updates_on(cfg):
         return None
     found = update_state(cfg)
-    if not found.get("available") or found.get("why_not") or found.get("switch"):
+    if not found.get("available") or found.get("why_not") or found.get("switch") or found.get("tried"):
         return None
     try:
         done = _apply_update()
-    except ValueError:
-        return None  # Something changed since the look, such as an update started from the page. The next look sees.
+    except ValueError as err:
+        # The new code didn't work, or something changed since the look, such as an update started from the page.
+        print(f"Pyrite didn't update itself. {err}", flush=True)
+        return None
     print(f"Pyrite updated itself from {done['from']} to {done['to']}. {done['packages'] or ''}".rstrip(), flush=True)
     restart = getattr(httpd, "restart_soon", None)
     if restart:
@@ -2787,6 +2799,7 @@ def _auto_updates(httpd: Any, stop: threading.Event) -> None:
     wait = AUTO_FIRST
     while not stop.wait(wait):
         wait = AUTO_EVERY
+        update.clear_trials()
         try:
             cfg = load_config()
         except (OSError, tomllib.TOMLDecodeError, store.ConfigError, SystemExit):
@@ -3537,6 +3550,8 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     page gets it."""
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
+    if not IS_EXAMPLE:
+        update.clear_trials()
     try:
         with closing(connect()) as conn:
             if not IS_EXAMPLE:

@@ -7679,6 +7679,20 @@ function showRestart(info) {
   updateButtons("Restart", Boolean(whyNot));
 }
 
+// What an update changes in the workspace, by the name the server gives each (update.VERSIONS).
+const UPDATE_CHANGES = {
+  database: "brings your database up to date, once a copy of it is kept",
+  scores: "scores your prospects again",
+  drafts: "checks your ready drafts again",
+};
+
+function updateTouches(info) {
+  const does = (info.workspace || []).map((name) => UPDATE_CHANGES[name]).filter(Boolean);
+  if (!does.length) return "Your workspace isn't touched.";
+  const last = does.pop();
+  return `In your workspace, it ${does.length ? `${does.join(", ")} and ${last}` : last}.`;
+}
+
 function showUpdate(info) {
   updateRestarts = restartOnly(info);
   if (updateRestarts) {
@@ -7695,17 +7709,18 @@ function showUpdate(info) {
   fill($("update-changes"), shown.map((subject) => h("li", {}, subject)),
     info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null);
   $("update-changes").hidden = !shown.length;
-  const does = "moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
+  const does = "tries the new code on a copy of your database first. If that works, it moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
   updateSwitches = Boolean(info.switch) && !info.why_not;
-  let note = info.why_not || `Pyrite ${does}. Your workspace isn't touched.`;
+  let note = info.why_not || `Pyrite ${does}. ${updateTouches(info)}`;
   if (updateSwitches) {
     note = `Pyrite's code folder ${info.branch ? `is on the branch ${info.branch}` : "isn't on a branch"}, and everything there is already in GitHub's main. `
-      + `Pyrite switches the folder to main, ${does}. ${info.branch ? `The branch ${info.branch} is kept, and your` : "Your"} workspace isn't touched.`;
+      + `Pyrite ${does.replace("it moves its code", "it switches the folder to main, moves its code")}. ${info.branch ? `The branch ${info.branch} is kept. ` : ""}${updateTouches(info)}`;
   }
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
   updateButtons(updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  if (info.tried && !info.why_not) $("update-error").textContent = info.tried;
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has
@@ -7874,7 +7889,7 @@ $("update-go").addEventListener("click", async () => {
   $("update-cancel").disabled = true;
   $("update-error").textContent = "";
   const restart = updateRestarts;
-  $("update-note").textContent = restart ? "Restarting the dashboard…" : "Updating. This takes a minute or so if packages need installing.";
+  $("update-note").textContent = restart ? "Restarting the dashboard…" : "Trying the new code on a copy of your database, then updating. This can take a minute or two.";
   // Either way the update on offer is over, so the button for it goes and the dialog can be closed.
   const over = (note, error, recheck) => {
     updateGoing = false;

@@ -37,6 +37,8 @@ class Updating(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.copy)], check=True, capture_output=True, timeout=60)
         update.forget()
         self.addCleanup(update.forget)
+        # What's pushed here is no Pyrite to try. test_update_trial.py tries real ones.
+        self.enterContext(mock.patch.object(update, "_try"))
 
     def push(self, name, text, subject):
         path = self.upstream / name
@@ -90,12 +92,13 @@ class Updating(unittest.TestCase):
                                      "-r", update.REQUIREMENTS]])
         self.assertIn("brought up to date", done["packages"])
 
-    def test_a_failed_install_is_reported_rather_than_raised(self):
+    def test_a_failed_install_is_said_with_what_to_run(self):
         failed = subprocess.CompletedProcess([], 1, "", "ERROR: No matching distribution found for requests")
         with mock.patch.object(update, "_run", return_value=failed):
             said = update._install(self.copy, "python")
-        self.assertIn("failed: ERROR: No matching distribution", said)
-        self.assertIn("pip install -r tools/requirements.txt", said)
+        self.assertEqual(said, "ERROR: No matching distribution found for requests.")
+        with mock.patch.object(update, "_run", return_value=failed):
+            self.assertIn("pip install -r tools/requirements.txt", update._put_back(self.copy, "python"))
 
     def assert_refused(self, *words):
         """The check says why with all of `words`, and the update, even one told it may switch, changes nothing."""
@@ -612,7 +615,7 @@ class AutoUpdate(unittest.TestCase):
     def test_an_update_that_can_be_done_is_installed_and_the_dashboard_restarts_on_it(self):
         self.assertEqual(self.look(self.cfg(auto_update=True)), self.DONE)
         # Only ever as the button does it, never switching branch.
-        self.applied.assert_called_once_with(switch=False, last=mock.ANY)
+        self.applied.assert_called_once_with(switch=False, around=server._code_moves)
         self.httpd.restart_soon.assert_called_once_with()
 
     def test_it_holds_back_wherever_the_dialog_would_say_why_or_ask_first(self):

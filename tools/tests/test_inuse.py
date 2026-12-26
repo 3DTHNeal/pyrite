@@ -61,8 +61,14 @@ class InUse(ClaudeRun):
         self.patch(server, "_workspace_page", dict)
         self.patch(update, "check", lambda: dict(BEHIND))
         self.patch(update, "moved", lambda: {"from": "a", "to": "b"})
-        self.applied = mock.Mock(side_effect=lambda switch=False, last=lambda: None: (last(), dict(DONE))[1])
-        self.patch(update, "apply", self.applied)
+
+        self.applied = mock.Mock()  # Called as the code moves, once what holds the dashboard for that has let it.
+
+        def apply(switch, around):
+            with around():
+                self.applied()
+                return dict(DONE)
+        self.patch(update, "apply", apply)
         self.patch(server.secondcopy, "fetch", lambda *_: None)
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.httpd.restart_soon = self.restarted = mock.Mock()
@@ -281,13 +287,13 @@ class InUse(ClaudeRun):
             thread.join(30)
         self.assertEqual(settled, [True, True])
 
-    def test_a_run_that_starts_while_github_answers_stops_the_update(self):
-        def apply(switch=False, last=lambda: None):
+    def test_a_run_that_starts_while_the_new_code_is_tried_stops_the_update(self):
+        def apply(switch, around):
             with closing(store.connect()) as conn:  # As one started in a terminal would.
                 store.log_event(conn, self.job, prep.STARTED)
                 conn.commit()
-            last()
-            self.fail("the code moved under a run")
+            with around():
+                self.fail("the code moved under a run")
         with mock.patch.object(update, "apply", apply):
             status, said = self.post("/api/update")
         self.assertEqual((status, "Interview prep is going for Acme" in said["error"]), (400, True))
@@ -296,13 +302,15 @@ class InUse(ClaudeRun):
     def test_no_claude_run_or_worker_starts_while_the_code_moves(self):
         said = []
 
-        def apply(switch=False, last=lambda: None):
-            for start in (lambda: claude_code.run_process(["claude"], input="", cwd=self.root, timeout=1),
-                          lambda: claude_code.spawn_worker("task", 1, cwd=self.root)):
-                with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("started")), contextlib.suppress(OSError):
-                    start()
-                    self.fail("it started")
-                said.append(claude_code.held_off)
+        def apply(switch, around):
+            self.assertEqual(claude_code.held_off, "")  # While the new code is tried, they start as ever.
+            with around():
+                for start in (lambda: claude_code.run_process(["claude"], input="", cwd=self.root, timeout=1),
+                              lambda: claude_code.spawn_worker("task", 1, cwd=self.root)):
+                    with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("started")), contextlib.suppress(OSError):
+                        start()
+                        self.fail("it started")
+                    said.append(claude_code.held_off)
             return dict(DONE)
         with mock.patch.object(update, "apply", apply):
             self.assertEqual(self.post("/api/update")[0], 200)
