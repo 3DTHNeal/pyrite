@@ -67,6 +67,10 @@ class ThisEmployer(Known):
                 ("Sensor Engineer", "rejected", {"closed_out_at": closed, "interview_at": sent}, "turned down after an interview on September 20, 2026"),
                 ("Safety Engineer", "rejected", {"closed_out_at": sent}, "turned down before any interview"),  # The day it was sent, which says nothing.
                 ("Systems Engineer", "ghosted", {}, "never answered"),
+                ("Robot Engineer", "ghosted", {"response_at": closed}, "went quiet after a reply"),
+                ("Gripper Engineer", "ghosted", {"response_at": closed, "interview_at": closed}, "went quiet after an interview"),
+                ("Cell Engineer", "ghosted", {"interview_at": closed}, "went quiet after an interview"),
+                ("Line Engineer", "passed", {}, "the candidate passed on it"),
                 ("Field Engineer", "withdrawn", {}, "withdrawn by the candidate"),
                 ("Lab Engineer", "closed", {}, "the posting closed")):
             job = self.other(title, status, applied_at=sent, **stamps)

@@ -15,6 +15,7 @@ WAITING = ("shortlisted", "needs_fix", "ready")
 OUTCOMES = {
     "applied": "no answer yet", "responded": "they replied", "interviewing": "interviewing", "offer": "an offer",
     "accepted": "the candidate took the offer", "ghosted": "never answered", "withdrawn": "withdrawn by the candidate",
+    "passed": "the candidate passed on it",
 }
 # The number places.free_name() ends a folder's name with when another has the name already.
 NUMBERED = re.compile(r"-\d{1,2}$")
@@ -43,6 +44,8 @@ def _day(stamp: str | None) -> str:
 
 
 def _outcome(row, talked: set[int]) -> str:
+    if row["status"] == "ghosted" and (row["id"] in talked or row["response_at"]):
+        return f"went quiet after {'an interview' if row['id'] in talked else 'a reply'}"
     if row["status"] != "rejected":
         return OUTCOMES.get(row["status"], "the posting closed")
     said = f"turned down {'after an' if row['id'] in talked else 'before any'} interview"
