@@ -425,11 +425,12 @@ def next_step(conn, found: dict[str, Any] | None, daily: bool) -> str:
 
     if daily and (tasks.latest(conn).get(tasks.CLAUDE) or {}).get("state") == "running":
         return "It's running again now."
-    if look(conn).out and found and daily and "run" in stopped(conn):
-        return f"{whyfailed.SIGN_IN_AT}, and it runs again by itself."
-    if not look(conn).out:
+    login = look(conn)
+    if not login.out:
         return "You've signed in since. Run it again, or leave it: the next run picks up what's waiting."
-    return "" if found else "Check the API key or provider Claude Code uses on this computer, then run it again."
+    if not login.mends:
+        return "Check the API key or provider Claude Code uses on this computer, then run it again."
+    return f"{whyfailed.SIGN_IN_AT}, and it runs again by itself." if found and daily and "run" in stopped(conn) else ""
 
 
 def orders(found: dict[str, Any] | None) -> list[dict[str, Any]]:

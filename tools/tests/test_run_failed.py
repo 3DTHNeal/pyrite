@@ -154,7 +154,11 @@ class FieldReport(FailedRun):
         self.claude_says(SIGNED_OUT)
         ok, last = self.run_it()
         self.assertFalse(ok)
-        failed = self.state()["briefing"]["failed"]
+        # Whether or not this computer has a Claude Code of its own to ask.
+        with mock.patch.object(claude_code, "find_claude", return_value="claude"), mock.patch.object(claude_code, "login", return_value=None):
+            failed = self.state()["briefing"]["failed"]
+        with mock.patch.object(claude_code, "find_claude", return_value=None):
+            self.assertIn("then run it again", self.state()["briefing"]["failed"]["next"])
         self.assertRegex(failed["line"], r"^The run failed at .*M: Claude Code isn't signed in\. Nothing was lost\.$")
         self.assertEqual(failed["next"], "Sign in to Claude, under Act now on To do, and it runs again by itself.")
         self.assertIn("1 posting to judge waits for the next run.", failed["detail"])
