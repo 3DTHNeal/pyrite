@@ -235,6 +235,11 @@ def _form_notes(folder: Path) -> list[str]:
     return found[:12]
 
 
+def _named(company: str, title: str) -> dict[str, str] | None:
+    """The job an answer is held to, or None for a folder whose job isn't known."""
+    return {"company": company, "title": title} if company or title else None
+
+
 def _body(paste: str) -> list[str]:
     """The paste sheet without its own title line, so the fill sheet has one title."""
     lines = paste.splitlines()
@@ -297,7 +302,7 @@ def compose(paste: str, resume: str, folder: Path, company: str, title: str, url
         out += ["", "Still blank on the paste sheet itself, so fill them there once:", ""] + [f"- {field}" for field in blanks]
     # The answers to this application's own questions that passed the assay, to copy into the form.
     from .answers import sheet_lines
-    own = sheet_lines(folder)
+    own = sheet_lines(folder, _named(company, title))
     if own:
         out += [""] + own[:-1]
     out += ["", "## Role text", ""]
@@ -531,13 +536,13 @@ def structure(merged_lines: list[str], folder: Path, company: str, title: str, u
         "websites": list(dict.fromkeys(websites)),
         "questions": _rows(questions),
         # This application's own answers, offered only for a question worded the same way.
-        "own_answers": _own_answers(folder),
+        "own_answers": _own_answers(folder, company, title),
     }
 
 
-def _own_answers(folder: Path) -> dict[str, str]:
+def _own_answers(folder: Path, company: str, title: str) -> dict[str, str]:
     from .answers import passing
-    return passing(folder)
+    return passing(folder, job=_named(company, title))
 
 
 def make_sheet(folder: Path, company: str = "", title: str = "", url: str = "", today: date | None = None, source: str = "",

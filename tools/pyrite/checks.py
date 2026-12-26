@@ -9614,8 +9614,9 @@ def placed_elsewhere(folder: Path, result: dict[str, Any], was: str, now: str) -
     return {**result, "checked_sources": {**result["checked_sources"], PLACE_KEY: was}}
 
 
-# Under this, a verdict keeps the company and title it was given for, as [[company, title], ...], the last the ones it was
-# checked with, and any before them whose words the draft still had then (#782). One from before this has none.
+# Under this, a verdict keeps every company and title the job was checked for, as [[company, title], ...], the last the ones
+# it was given for (#782). The ones before stay once the draft has lost their words, since an earlier letter can be put
+# back over one that has. A verdict from before this has none.
 NAMED = "named"
 
 
@@ -9682,13 +9683,18 @@ def renamed(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | None, jo
     old_words. None where nothing was changed, or the check was made before a verdict kept them. `job` is its row."""
     named = (result or {}).get(NAMED)
     if not job or not isinstance(named, list) or named in ([], [[job["company"], job["title"]]]):
-        return []
+        return []  # With nothing read, as of most jobs.
     drafts = {}
     for name in DRAFT_LABELS:
         try:
             drafts[name] = _decode((folder / name).read_bytes())
         except (OSError, UnicodeDecodeError):
             continue  # Not there, or a finding of its own.
+    return still_named(drafts, named, cfg, job)
+
+
+def still_named(drafts: dict[str, str], named: list[Any], cfg: dict[str, Any], job: Any) -> list[str]:
+    """The old words, by old_words, that these texts, checked for the companies and titles in `named`, still have for `job`."""
     try:
         record = "\n".join(source_body(rel, _source_text(rel)) for rel in (cfg["guard"]["heading_source"], FACTS_FILE))
     except UnreadableFile:
