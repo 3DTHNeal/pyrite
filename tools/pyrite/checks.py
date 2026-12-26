@@ -8026,7 +8026,9 @@ def _starts_the_same(name: str, reference: str) -> str:
 
 def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     """An employer's name in a line: whole in any case, its first word alone, capitalized, when that word is long
-    enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name)."""
+    enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name). When
+    that word is all the name has but its suffix, a longer name it starts is another's: "Ternbase Robotics" isn't
+    "Ternbase Corporation" (#899)."""
     return _employer_pattern(employer, tuple(others))
 
 
@@ -8040,6 +8042,8 @@ def _employer_pattern(employer: str, others: tuple[str, ...], legal: bool = True
     short = (len(first) >= 4 and first not in ORDINARY_CAPS and _title_word(first) not in ROLE_NOUNS
              and not any(other.split()[0] == first for other in others if other != employer))
     alone = rf"|{re.escape(first[0].upper())}(?i:{re.escape(first[1:])})" if short else ""
+    if alone and _legal_core(employer) == first:
+        alone += _NO_LONGER_NAME
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone}{_legal_name(employer, others) if legal else ''})(?!\w)")
 
 
@@ -8179,6 +8183,10 @@ _EMPLOYER_NAME = rf"{_EMPLOYER_WORD}(?:[ \t]+(?:{_EMPLOYER_WORD}|of|and|&|de|du|
 # What may follow a name that ends there: the end of a clause, a date, or a word that starts a new phrase.
 _NAME_END = (r"(?=\s*(?:$|[.,;:!?)\]|—–(]|\s[-‐‑]\s)|\s+(?:as|from|since|in|until|till|through|between|and|or|for|where|"
              r"when|during|on|before|after|then|while|to|at|with|until|(?-i:I|We|we))\b|\s+(?:19|20)\d\d\b)")
+# After a name of one word, no more words in capitals that end where a name does: "Ternbase Robotics." A legal suffix, a month
+# or a title after it is no part of one.
+_NO_LONGER_NAME = (rf"(?![ ]+(?!(?i:{_LEGAL_WORDS})(?!\w)|{_MONTH}(?!\w)|(?:[A-Z][\w&'’-]*[ ]+){{0,3}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w))"
+                   rf"[A-Z][a-z][\w&'’-]*(?:[ ]+[A-Z][\w&'’-]*){{0,3}}(?i:{_NAME_END}|[ ]+(?:{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)))")
 # An employer named right after a title: "Senior Firmware Engineer at Globex Automation", "... with Globex Automation",
 # "... for Globex Automation", "... — Globex Automation", "... (Globex Automation)", "..., Globex Automation", and
 # "... title at Globex Automation".
