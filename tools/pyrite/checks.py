@@ -7431,10 +7431,22 @@ OVERDUE = re.compile(rf"(?<!the\s)\b{_DUE}[\s:,(–—-]{{1,4}}(?:to\s+(?:gradua
                      rf"|(?<!since\s)(?<!from\s)(?<!–\s)(?<!–)\b{_DUE_BY.format(2)}[\s:,(]{{1,3}}(?:{_DUE})\b(?=\s*(?:$|[).,;:|·•\]*]))", re.I)
 
 
+# What makes such a line one of a degree or a course, and not of work, "the launch anticipated by Mar 2020". Or a heading above it does.
+_STUDY = re.compile(rf"{SCHOOLING.pattern}|(?i:\b(?:(?<!of\s)courses?|coursework|degree|diploma|certificat\w*|certified|credentials?|licen[cs]es?|"
+                    r"bachelor['’]?s|master['’]?s|associate['’]s|doctorate|graduat\w+|education|bootcamp|apprenticeship)\b)")
+
+
 def overdue_warnings(text: str, label: str, today: date) -> list[str]:
-    """A warning for each line that still says something is expected by a month that has passed `today` (#880)."""
+    """A warning for each line of a degree or a course that's still expected by a month that has passed `today` (#880)."""
     warnings: list[str] = []
+    headings: dict[int, bool] = {}  # Whether each heading the row is under names one, by its level.
     for row in text.splitlines():
+        study = bool(_STUDY.search(row))
+        if row.startswith("#"):
+            level = len(row) - len(row.lstrip("#"))
+            headings = {**{above: named for above, named in headings.items() if above < level}, level: study and level > 1}  # The first is your name, "Alex Rivera, M.S."
+        if not study and not any(headings.values()):
+            continue
         for found in OVERDUE.finditer(row):
             year = int(found["year1"] or found["year2"])
             month = int(found["number1"] or found["number2"] or _month_number(found["month1"] or found["month2"], 12))
@@ -7452,6 +7464,10 @@ def overdue_warnings(text: str, label: str, today: date) -> list[str]:
 _NOT_DONE_YET = (r"(?:(?:have|had|did|do|was|am|can|could)\s+(?:not|never)|(?:have|had|did|do|was|ca|could)n['’]t|cannot|never|lack(?:ed|s)?|"
                  r"have\s+no|had\s+no)\b(?!\s+only\b)")
 _OWN_LACK = re.compile(rf"(?:^\W*(?:(?:I|we)\s+)?(?:{_NOT_DONE_YET}|not\b(?!\s+only\b)|no\b|lacking\b)|\b(?:I|we)\s+(?:\w+ly\s+)?{_NOT_DONE_YET})", re.I)
+# What a denial says was held to and not lacked: "Did not let ISO 26262 slip", "Not new to ISO 26262".
+_NO_LACK = re.compile(r"\s*(?:once\s+|\w+ly\s+)?(?:be(?:en)?\s+(?:faulted|matched|beaten)|new\s+to|afraid|unfamiliar|"
+                      r"(?:let|lost|lose|broken?|left|leave|forgot(?:ten)?|forget|allow|miss|fail|skip|slip|drop|lapse|neglect|overlook|compromis|violat|breach|"
+                      r"ignor|relax|waiv|sacrific|doubt|hesitat)(?:e|ed|ped|ing)?)\b", re.I)
 _LACK_ENDS = re.compile(r"[;:.!?]|\b(?:who|whose|that|which|but|because|since|although|though|while|after|before)\b|,\s", re.I)
 _LACKED_AFTER = re.compile(rf"^[^;:.]{{0,80}}?\b(?:I|we)\s+{_NOT_DONE_YET}(?:\s+[\w'’]+){{1,3}}?\s+(?:it|that|one)\b", re.I)
 # "No ISO 26262 work was needed" is no lack of yours, and "No ISO 26262 experience" is.
@@ -7479,7 +7495,7 @@ def gap_warnings(rows: Iterable[str], patterns: list[str], unsupported: str, lab
         for sentence in _sentences(row):
             said = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence)
             own = _OWN_LACK.search(said)
-            if own is None or any(repr(sentence.strip()[:140]) in error for error in blocked):
+            if own is None or _NO_LACK.match(said, own.end()) or any(repr(sentence.strip()[:140]) in error for error in blocked):
                 continue
             after = said[own.end():own.end() + LACK_REACH]
             stop = _LACK_ENDS.search(after)
@@ -9676,7 +9692,8 @@ def old_words(drafts: dict[str, str], named: list[Any], company: str, title: str
             for text in texts.values():
                 for pattern in old if yours else []:
                     text = pattern.sub(" ", text)
-                if any(not match[0].islower() or core.islower() for match in _still_there(text, [_phrase_pattern(core)], now)) and (
+                if any((not match[0].islower() or core.islower()) and not employer_forms.opens_with(text, match, core.split())
+                       for match in _still_there(text, [_phrase_pattern(core)], now)) and (
                         not yours or employer_forms.clear(text, core) != text):
                     found.append(was.strip())
                     break

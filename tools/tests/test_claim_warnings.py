@@ -605,7 +605,10 @@ class GapsOnAResume(unittest.TestCase):
             "I have never reproduced field failures in simulation.", "I have not claimed any field failures reproduced in simulation.")
     OTHERS = ("Supported a team whose products were not certified to ISO 26262.", "Wrote test plans for a customer with no ISO 26262 process.",
               "Kept the bench running for the ISO 26262 team, not the drives team.", "Not only wrote firmware, but tested it.",
-              "I have not missed a release.", "Never missed a date the ISO 26262 team set.", "I have not used an outside lab.", "No ISO 26262 work was needed on the drives.", "Never shipped a drive that failed its bench test.")
+              "I have not missed a release.", "Never missed a date the ISO 26262 team set.", "I have not used an outside lab.", "No ISO 26262 work was needed on the drives.", "Never shipped a drive that failed its bench test.",
+              # A denial that says it was held to.
+              "Did not let ISO 26262 slip.", "Never let ISO 26262 lapse on the drives.", "Have not missed an ISO 26262 date.", "Never once compromised on ISO 26262.",
+              "Cannot be faulted on ISO 26262.", "Not new to ISO 26262.")
     CLAIMS = ("Worked under ISO 26262.", "Led safety certification to ISO 26262.")
 
     def found(self, line, kind="resume"):
@@ -645,10 +648,14 @@ class Overdue(unittest.TestCase):
     TODAY = datetime.date(2026, 7, 1)
     PASSED = ("M.S., Iowa State University, expected June 2026", "M.S., Iowa State University (expected Jun 2026)", "M.S., expected graduation: May 2026",
               "M.S., anticipated 06/2026", "M.S., June 2026 (expected)", "M.S. in progress, June 2026", "M.S., expected 2025", "**M.S.** | Expected in June 2026",
-              "M.S., expected to finish in June 2026.", "M.S., completion expected June 2026")
+              "M.S., expected to finish in June 2026.", "M.S., completion expected June 2026", "Course in motor control, expected June 2026",
+              "Expected graduation: May 2026", "I will finish my master's degree, expected June 2026.", "Certified ScrumMaster (expected Jan 2023)")
     LEFT = ("M.S., Iowa State University, expected July 2026", "M.S., expected August 2026", "M.S., expected 2026", "M.S., completed June 2026",
             "M.S. in progress since June 2025", "M.S. in progress, June 2025 – present", "M.S., Jun 2025 – Jun 2026 (expected)", "Shipped a month before the expected June 2026 date",
-            "Beat the 9 s expected of the 2025 controller", "Anticipated June 2026 demand and staffed for it", "M.S., June 2026")
+            "Beat the 9 s expected of the 2025 controller", "Anticipated June 2026 demand and staffed for it", "M.S., June 2026",
+            # Work, not a degree or a course.
+            "Finished the launch anticipated by Mar 2020.", "Shipped 3 robot launches, first expected 2020.", "Drive firmware (in progress, Jan 2023)",
+            "Principal Firmware Engineer, promotion expected Jan 2023, granted early.", "Of course it shipped, expected Mar 2020.")
 
     def found(self, line, kind="resume", today=TODAY):
         return [warning for warning in checks.check_text(f"- {line}", kind, CFG, SOURCES, today=today)[1] if "which has passed" in warning]
@@ -665,6 +672,14 @@ class Overdue(unittest.TestCase):
         for line in self.LEFT:
             with self.subTest(line):
                 self.assertEqual(self.found(line), [])
+
+    def test_a_line_with_only_the_month_is_read_under_its_heading(self):
+        month = "- Expected June 2026"
+        for above, count in (("## Education\n- M.S., Iowa State University", 1), ("## Education\n\n### Iowa State\n#### Robotics", 1),
+                             ("## Education\n- M.S., Iowa State University\n\n## Experience\n### Quillmesh", 0), ("### Quillmesh", 0),
+                             ("# Alex Rivera, M.S.\n\n## Experience", 0)):
+            with self.subTest(above):
+                self.assertEqual(len(checks.overdue_warnings(f"{above}\n{month}", "Resume", self.TODAY)), count)
 
     def test_the_day_is_the_callers(self):
         self.assertEqual(self.found(self.PASSED[0], today=datetime.date(2026, 6, 30)), [])

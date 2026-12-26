@@ -227,6 +227,11 @@ class Words(unittest.TestCase):
             with self.subTest(old=old, new=new, named=named):
                 self.assertEqual(bool(checks.old_words({"cover-letter.md": at.format(named)}, [["Contoso", old]], "Contoso", new, RECORD)), still)
         self.assertEqual(checks.old_words({"cover-letter.md": "I run Kubernetes. We target zero faults."}, [["Target", "Kubernetes"]], "Contoso", "SRE", RECORD), [])
+        # A word that opens its sentence is no name, and the same word anywhere else is.
+        for text, old in (("Indeed, I like robots.", []), ("I read it. Indeed, I like robots.", []), ("I want to join Indeed, and I like robots.", ["Indeed"]),
+                          ("Indeed, I like robots. Indeed is why I write.", ["Indeed"])):
+            with self.subTest(text):
+                self.assertEqual(checks.old_words({"cover-letter.md": text}, [["Indeed", ""]], "Ternbase", "", RECORD), old)
         self.assertEqual(checks.old_words({"cover-letter.md": "Quillmesh\nRobotics is why."}, [["Quillmesh Robotics", ""]], "Quillmesh", "", RECORD),
                          ["Quillmesh Robotics"])
 

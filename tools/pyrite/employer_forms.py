@@ -111,7 +111,7 @@ def _used_in_lowercase(text: str, match: re.Match[str], whole: list[str]) -> boo
             and bool(_USED_LOWER.search(text[max(0, match.start() - 60):match.start()]) and _AFTER_LOWER.match(text, match.end())))
 
 
-def _opens_with(text: str, match: re.Match[str], whole: list[str]) -> bool:
+def opens_with(text: str, match: re.Match[str], whole: list[str]) -> bool:
     """Whether what reads as the employer's name is only the ordinary word its sentence opens with, as "First" does for
     First Solar. A whole name of one word, such as Indeed, is that only before a comma."""
     words = match.group(0).split()
@@ -135,7 +135,7 @@ def named(text: str, company: str, core: str, sources: str, known: set[str],
     found: dict[str, list[int]] = {}
     spans = []
     row = at = 0
-    text = re.sub(rf"(?<!\w)(?i:{name})", lambda match: match.group(0).lower() if _opens_with(text, match, whole) else match.group(0), text)
+    text = re.sub(rf"(?<!\w)(?i:{name})", lambda match: match.group(0).lower() if opens_with(text, match, whole) else match.group(0), text)
     for match in re.finditer(rf"(?<!\w)(?i:{name})", text):
         row, at = row + text.count("\n", at, match.start()), match.start()  # Counted on, not again from the top.
         said = " ".join(match.group(0).split())
