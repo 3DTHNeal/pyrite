@@ -506,8 +506,10 @@ class FirstRun(unittest.TestCase):
                 if not at or at in seen:
                     break
                 seen.append(at)
+                # The address moves on before the next section is drawn, and until then this one's button is still there.
+                page.eval_on_selector(".profile-foot", "(foot) => { foot.dataset.left = 'yes'; }")
                 page.click(".profile-foot button:has-text('Continue')")
-                page.wait_for_function("(was) => !location.hash.endsWith(was)", arg=at)
+                page.wait_for_function("(was) => !location.hash.endsWith(was) && !document.querySelector('.profile-foot[data-left]')", arg=at)
             page.goto(f"{base}/#profile/skills")
             page.click(".profile-foot button:has-text('Skip for now')")
             page.wait_for_function("() => !location.hash.endsWith('skills')")
