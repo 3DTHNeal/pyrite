@@ -7776,9 +7776,17 @@ _WORK_SECTION = re.compile(r"##\s+.*\b(?:experience|projects?|employment|work|ca
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 # Languages by name, and those whose name is a word or a letter only after "in". A closed list: any other name that a line
 # adds to a fact is as often the employer, a place or the same tool said in full.
-_LANGUAGE = re.compile(r"(?<![\w+#.-])(?:(?P<name>Python|C\+\+|C#|Java|JavaScript|TypeScript|Rust|Golang|MATLAB|Simulink|Ruby|Perl|PHP|Kotlin|Scala|"
-                       r"Fortran|COBOL|Verilog|SystemVerilog|VHDL|Haskell|Erlang|Elixir|Lua|SQL|Bash|PowerShell|VBA|LabVIEW|Objective-C)"
-                       r"|(?<=\bin )(?P<word>C|Go|R|Swift))(?![\w+#&])")
+_LANGUAGE_NAMES = ("Python", "C++", "C#", "Java", "JavaScript", "TypeScript", "Rust", "Golang", "MATLAB", "Simulink", "Ruby", "Perl", "PHP", "Kotlin",
+                   "Scala", "Fortran", "COBOL", "Verilog", "SystemVerilog", "VHDL", "Haskell", "Erlang", "Elixir", "Lua", "SQL", "Bash", "PowerShell",
+                   "VBA", "LabVIEW", "Objective-C")
+_LANGUAGE_WORDS = ("C", "Go", "R", "Swift")
+_LANGUAGE = re.compile(rf"(?<![\w+#.-])(?:(?P<name>{'|'.join(map(re.escape, _LANGUAGE_NAMES))})|(?<=\bin )(?P<word>{'|'.join(_LANGUAGE_WORDS)}))(?![\w+#&])")
+# The same languages in a fact, which is typed by hand: in any capitals, with a version after, the words and letters anywhere,
+# and by the other names they go by. Reading too much in a fact only costs a warning; too little gives a false one.
+_TYPED_AS = {**{name.lower(): name for name in (*_LANGUAGE_NAMES, *_LANGUAGE_WORDS)}, "golang": "Go", "cpp": "C++", "c sharp": "C#", "csharp": "C#",
+             "js": "JavaScript", "java script": "JavaScript", "ts": "TypeScript", "type script": "TypeScript", "objective c": "Objective-C",
+             "lab view": "LabVIEW", "power shell": "PowerShell", "system verilog": "SystemVerilog"}
+_TYPED_LANGUAGE = re.compile(rf"(?<![\w°])({'|'.join(map(re.escape, sorted(_TYPED_AS, key=len, reverse=True)))})(?:\d[\w.]*)?(?![\w+#&])", re.I)
 # Where another thing done or said opens in a sentence, as "with hands-on work in C++" does after a comma.
 _ANOTHER_THING = re.compile(rf"[,;:()]|\s(?:with|while)\s|\sand\s+(?=(?:\w+ed|{'|'.join(PAST)})\b)", re.I)
 # Verbs that say something was made, whatever it was.
@@ -7885,6 +7893,12 @@ def _languages(text: str) -> dict[str, tuple[int, int]]:
     return found
 
 
+def _typed_languages(text: str) -> frozenset[str]:
+    """The languages a line of the facts names, by the names _languages() gives a draft's. "C/C++" is both here."""
+    found = {_TYPED_AS[m[1].lower()] for m in _TYPED_LANGUAGE.finditer(text)}
+    return frozenset(found | {"Golang"} if "Go" in found else found)
+
+
 class _Fact(NamedTuple):
     """A line of the facts: as it's quoted, what it says, the languages it names, and the section it's in."""
     said: str
@@ -7902,8 +7916,7 @@ def _fact_rows(facts: str) -> tuple[_Fact, ...]:
             section = row.lstrip("# ") if row.startswith("#") else section
         elif row.strip():
             said = _BULLET.sub("", row, count=1).strip()
-            languages = frozenset(_languages(said))
-            found.append(_Fact(said, _said_roots(_LANGUAGE.sub(" ", said)) - _MADE_ROOTS, languages, section))
+            found.append(_Fact(said, _said_roots(_TYPED_LANGUAGE.sub(" ", said)) - _MADE_ROOTS, _typed_languages(said), section))
     return tuple(found)
 
 
@@ -7962,7 +7975,7 @@ def language_warnings(rows: Iterable[str], facts: str, label: str, disclaimers: 
                         len(said & other.roots) >= 3 or clause & other.roots - fact.roots
                         or other.roots and 2 * len(said & other.roots) >= len(other.roots)
                         or other.section == fact.section and _names_section(said, fact)) for other in known) and (
-                        language not in _languages(fact.section)):
+                        language not in _typed_languages(fact.section)):
                     added.append(language)
             if added:
                 warnings.append(f"{label} says {' and '.join(added)} in {' '.join(sentence.split())[:160]!r}, but your fact for that work doesn't: "
