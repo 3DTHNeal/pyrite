@@ -820,10 +820,24 @@ function profileShow(at) {
   // So is one being saved, which the save draws again.
   // Lines sent here from a job are for the next drawing, so those are drawn now.
   if (!moved && (profileSending || (profileTyping() && !profileFactsToAdd.length))) return profileAt;
-  if (!profilePending) loadProfile();
-  else renderProfile();
+  if (!profilePending) {
+    if (moved) profileOpens();
+    loadProfile();
+  } else renderProfile();
   if (moved) window.scrollTo(0, 0);
   return profileAt;
+}
+
+// What's shown from the press until the profile is read: the section you're going to, marked in the list and saying it's
+// loading, rather than the one you've left. Without a profile yet, the page says so itself.
+function profileOpens() {
+  const root = $("profile-view");
+  if (!root || !profileData) return;
+  profileForget();
+  const step = profileSection(profileAt);
+  const loading = h("p", { class: "muted" }, "Loading…");
+  if (step) profileFrame(root, step, loading);
+  else fill(root, loading);
 }
 
 // The section an address names, by its id or by the name people would guess, as #profile/name for Name and contact.
@@ -1676,9 +1690,8 @@ function profileShowImported() {
   if (first) first.focus({ preventScroll: true });
 }
 
-function renderProfileStep(root, step) {
-  const def = profileSteps[step.id];
-  // A new drawing: whatever an earlier one's drafter sends from here on changes nothing.
+// Whatever the section drawn last still sends or answers from here on changes nothing.
+function profileForget() {
   profileGeneration += 1;
   profileSettling = null;
   profileDrafting = () => false;
@@ -1691,6 +1704,31 @@ function renderProfileStep(root, step) {
   profileRedraft = () => {};
   profileLanded = () => {};
   profileStays = () => "";
+}
+
+// A section's page: the list of sections beside its name, and what's under the name. Returns its heading, and whether
+// the box of sections had the focus, which it keeps as an arrow key in it changes the section, so the next one goes on
+// from there (#683).
+function profileFrame(root, step, ...body) {
+  const heading = h("h2", { tabindex: "-1" }, step.label);
+  const inBox = Boolean(document.activeElement && document.activeElement.matches(".profile-rail-select"));
+  const list = root.querySelector(".profile-rail");
+  const listAt = list ? list.scrollTop : 0;
+  fill(root, h("div", { class: "profile-step" },
+    profileRail(step),
+    h("div", { class: "profile-stage" },
+      h("header", { class: "profile-stage-head" },
+        profileGuiding() ? h("p", { class: "eyebrow" }, `Setup · ${step.group} · ${step.required ? "required" : "optional"}`) : null,
+        heading, h("p", { class: "muted" }, step.why)),
+      ...body)));
+  profileRailKeep(root.querySelector(".profile-rail"), listAt);
+  if (inBox) root.querySelector(".profile-rail-select").focus({ preventScroll: true });
+  return { heading, inBox };
+}
+
+function renderProfileStep(root, step) {
+  const def = profileSteps[step.id];
+  profileForget();
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
@@ -1721,30 +1759,18 @@ function renderProfileStep(root, step) {
       profileOpening = false;
     }
   }
-  const heading = h("h2", { tabindex: "-1" }, step.label);
   // A section without its own editor already says how to change it by hand, so only the others add that here.
   const byHand = def && step.meanwhile ? h("p", { class: "muted" }, withCode(step.meanwhile)) : null;
-  const inBox = Boolean(document.activeElement && document.activeElement.matches(".profile-rail-select"));
-  const list = root.querySelector(".profile-rail");
-  const listAt = list ? list.scrollTop : 0;
-  fill(root, h("div", { class: "profile-step" },
-    profileRail(step),
-    h("div", { class: "profile-stage" },
-      h("header", { class: "profile-stage-head" },
-        profileGuiding() ? h("p", { class: "eyebrow" }, `Setup · ${step.group} · ${step.required ? "required" : "optional"}`) : null,
-        heading, h("p", { class: "muted" }, step.why)),
-      h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
-        h("div", { class: "profile-main" }, profileImportedOffer(step), profileImportOffered(step) ? profileImporter() : null, drawn.main),
-        drawn.aside ? h("aside", { class: "profile-aside" }, drawn.aside) : null),
-      step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
-        step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
-      foot)));
-  profileRailKeep(root.querySelector(".profile-rail"), listAt);
-  // The box of sections keeps focus as an arrow key in it changes the section, so the next one goes on from there (#683).
-  if (inBox) root.querySelector(".profile-rail-select").focus({ preventScroll: true });
+  const { heading, inBox } = profileFrame(root, step,
+    h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
+      h("div", { class: "profile-main" }, profileImportedOffer(step), profileImportOffered(step) ? profileImporter() : null, drawn.main),
+      drawn.aside ? h("aside", { class: "profile-aside" }, drawn.aside) : null),
+    step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
+      step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
+    foot);
   // Any other way to a new section gives its heading focus, so a screen reader announces where you are.
   // One with a single thing left to fill in starts there instead.
-  else if (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement) {
+  if (!inBox && (document.activeElement === document.body || root.contains(document.activeElement) || !document.activeElement)) {
     if (drawn.focus) drawn.focus.focus();
     else heading.focus({ preventScroll: true });
   }

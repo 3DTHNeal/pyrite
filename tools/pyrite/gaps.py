@@ -18,6 +18,7 @@ answered, since they were written without the answer.
 import json
 import re
 import textwrap
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -203,22 +204,32 @@ def _title(text: str) -> str:
     return ""
 
 
-def read_all(root: Path | None = None) -> tuple[list[Gap], dict[str, dict[str, Any]]]:
-    """Every gap in every application's notes, and each folder's heading and when its notes were written."""
-    root = root or store.ROOT
-    gaps: list[Gap] = []
-    folders: dict[str, dict[str, Any]] = {}
+def _read_notes(root: Path) -> list[tuple[str, str]]:
+    """Each application's folder and what its notes say."""
+    found = []
     # By the folder's name, wherever it is, so a gap keeps its group and its id when a folder is tidied into another place.
     for folder in sorted(places.folders(root), key=lambda each: (each.name, each)):
-        rel, notes = folder.relative_to(root).as_posix(), folder / NOTES
         try:
-            text = notes.read_text(encoding="utf-8", errors="replace")
+            text = (folder / NOTES).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        found.append((folder.relative_to(root).as_posix(), text))
+    return found
+
+
+def _parse_all(notes: list[tuple[str, str]]) -> tuple[list[Gap], dict[str, dict[str, Any]]]:
+    gaps: list[Gap] = []
+    folders: dict[str, dict[str, Any]] = {}
+    for rel, text in notes:
         found = parse(text, rel)
-        folders[rel] = {"title": _title(text) or folder.name, "gaps": len(found)}
+        folders[rel] = {"title": _title(text) or rel.rpartition("/")[2], "gaps": len(found)}
         gaps += found
     return gaps, folders
+
+
+def read_all(root: Path | None = None) -> tuple[list[Gap], dict[str, dict[str, Any]]]:
+    """Every gap in every application's notes, and each folder's heading and how many gaps it has."""
+    return _parse_all(_read_notes(root or store.ROOT))
 
 
 def group(gaps: list[Gap]) -> list[Group]:
@@ -381,6 +392,62 @@ def _when(iso: str) -> datetime | None:
         return None
 
 
+# What view() last worked out, and the notes, facts and answers it was worked out from. It's kept by what they say, not by
+# when they were written, so one that has changed in any way is never answered from here.
+_kept: tuple[tuple[list[tuple[str, str]], str, str], str] | None = None
+_keeping = threading.Lock()  # The dashboard asks from several threads, and the second waits for the first's answer.
+
+
+def _worked_out(notes: list[tuple[str, str]], facts: str) -> dict[str, Any]:
+    """The part of view() that takes time, which is the same until the notes, facts.md or an answer change. Each caller
+    gets a copy of its own, since view() goes on to fill it in."""
+    global _kept
+    with _keeping:
+        rows = answers()
+        made_from = (notes, facts, json.dumps(rows))
+        if _kept is None or _kept[0] != made_from:
+            _kept = (made_from, json.dumps(_work_out(notes, facts, rows)))
+        return json.loads(_kept[1])
+
+
+def _work_out(notes: list[tuple[str, str]], facts: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    gaps, folders = _parse_all(notes)
+    # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
+    have = _fact_lines(facts)
+    unsupported, fact_lines = tokenized(_unsupported(facts)), tokenized(have)
+    out = []
+    groups = group(gaps)
+    by_id = {found.id: [gap.tokens for gap in found.gaps] for found in groups}
+    given = [row for row in rows if row.get("id") in by_id and _named(row, row["id"], by_id[row["id"]])]
+    # The answers with each word, as group() has the gaps: one that shares no word with a gap, nor its id, isn't about it.
+    having: dict[str, set[int]] = {}
+    for at, row in enumerate(rows):
+        for word in frozenset().union(*_keys(row)):
+            having.setdefault(word, set()).add(at)
+    ids: dict[Any, set[int]] = {}
+    for at, row in enumerate(rows):
+        if isinstance(row.get("id"), str):
+            ids.setdefault(row["id"], set()).add(at)
+    for found in groups:
+        near = ids.get(found.id, set()).union(*(having.get(word, ()) for gap in found.gaps for word in gap.tokens))
+        answer = answer_for(found, [rows[at] for at in sorted(near)], given)
+        listed = covered(found, unsupported)
+        kinds = Counter(gap.kind for gap in found.gaps)
+        state = ("answered" if answer else "unsupported" if listed else
+                 "known" if kinds["known"] == len(found.gaps) else "open")
+        out.append({
+            "id": found.id, "label": found.label, "name": found.name, "count": len(found.folders), "state": state,
+            "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
+            "kinds": dict(kinds), "answer": answer, "unsupported": listed,
+            "hint": covered(found, fact_lines) if state == "open" else None,
+            # The fact its answer rests on, while facts.md still has it, so a change of size can keep it.
+            "fact": _kept_fact(answer.get("lines") or [], have) if answer and answer["answer"] != "no" else "",
+            "members": [{"folder": gap.folder, "title": folders[gap.folder]["title"], "number": gap.number, "name": gap.name,
+                         "text": gap.text[:MAX_TEXT * 2], "kind": gap.kind} for gap in found.gaps],
+        })
+    return {"groups": out, "applications": len(folders), "gaps": len(gaps)}
+
+
 def view(conn=None, root: Path | None = None) -> dict[str, Any]:
     """Every group with what it holds and where it stands, for `pyrite gaps` and the Profile tab.
 
@@ -389,51 +456,27 @@ def view(conn=None, root: Path | None = None) -> dict[str, Any]:
 
     Raises store.UnreadableFile while facts.md can't be read: with none of its lines, every gap would be a question again."""
     root = root or store.ROOT
-    gaps, folders = read_all(root)
+    notes = _read_notes(root)
     jobs: dict[str, dict[str, Any]] = {}
     if conn is not None:
         for row in conn.execute("SELECT id, company, title, status, applied_at, app_folder FROM jobs WHERE app_folder IS NOT NULL"):
             jobs[str(row["app_folder"]).replace("\\", "/").rstrip("/")] = dict(row)
-    facts = store.source_text(root / "profile" / "facts.md")
-    # Tokenized once here: every group is checked against every line, which was most of the dashboard's load time.
-    have = _fact_lines(facts)
-    unsupported, fact_lines, rows = tokenized(_unsupported(facts)), tokenized(have), answers()
-    out = []
-    groups = group(gaps)
-    by_id = {found.id: [gap.tokens for gap in found.gaps] for found in groups}
-    given = [row for row in rows if row.get("id") in by_id and _named(row, row["id"], by_id[row["id"]])]
-    for found in groups:
-        answer = answer_for(found, rows, given)
-        listed = covered(found, unsupported)
-        kinds = Counter(gap.kind for gap in found.gaps)
-        state = ("answered" if answer else "unsupported" if listed else
-                 "known" if kinds["known"] == len(found.gaps) else "open")
-        since = _when(answer["at"]) if answer else None
-        members = []
-        for gap in found.gaps:
-            job = jobs.get(gap.folder)
-            # When the notes were written only matters against an answer, and reading it for every gap is slow on Windows.
-            notes = root / gap.folder / NOTES
-            written = datetime.fromtimestamp(notes.stat().st_mtime).astimezone() if since and notes.exists() else None
-            members.append({
-                "folder": gap.folder, "title": folders.get(gap.folder, {}).get("title", gap.folder),
-                "number": gap.number, "name": gap.name, "text": gap.text[:MAX_TEXT * 2], "kind": gap.kind,
-                "job_id": job["id"] if job else None, "status": job["status"] if job else None,
-                "sent": bool(job and job["applied_at"]),
-                "after_answer": bool(since and written and written > since),
-            })
-        out.append({
-            "id": found.id, "label": found.label, "name": found.name, "count": len(found.folders), "state": state,
-            "size": answer["answer"] if answer else {"unsupported": "no", "open": TRIAGE}.get(state, state),
-            "kinds": dict(kinds), "answer": answer, "unsupported": listed,
-            "hint": covered(found, fact_lines) if state == "open" else None,
-            # The fact its answer rests on, while facts.md still has it, so a change of size can keep it.
-            "fact": _kept_fact(answer.get("lines") or [], have) if answer and answer["answer"] != "no" else "",
-            "raised_again": any(m["after_answer"] for m in members) and state == "answered",
-            "members": members,
-        })
-    return {"groups": out, "applications": len(folders), "gaps": len(gaps), "ask_from": ASK_FROM,
-            "sizes": [*SIZES, NOT_A_GAP]}
+    found = _worked_out(notes, store.source_text(root / "profile" / "facts.md"))
+    # What's asked afresh each time: where each job stands, and when its notes were written. That only matters against an
+    # answer, and asking it of every gap is slow on Windows.
+    written: dict[str, datetime | None] = {}
+    for each in found["groups"]:
+        since = _when(each["answer"]["at"]) if each["answer"] else None
+        for member in each["members"]:
+            folder = member["folder"]
+            if since and folder not in written:
+                path = root / folder / NOTES
+                written[folder] = datetime.fromtimestamp(path.stat().st_mtime).astimezone() if path.exists() else None
+            job, at = jobs.get(folder), written.get(folder)
+            member.update(job_id=job["id"] if job else None, status=job["status"] if job else None,
+                          sent=bool(job and job["applied_at"]), after_answer=bool(since and at and at > since))
+        each["raised_again"] = any(m["after_answer"] for m in each["members"]) and each["state"] == "answered"
+    return {**found, "ask_from": ASK_FROM, "sizes": [*SIZES, NOT_A_GAP]}
 
 
 def questions(found: dict[str, Any], least: int = ASK_FROM) -> list[dict[str, Any]]:
