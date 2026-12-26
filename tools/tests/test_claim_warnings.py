@@ -525,6 +525,8 @@ class WinsOverALesserHonour(unittest.TestCase):
                      "I led the build and I mentored the team that won the 2022 Robotics Hackathon.",
                      "Mentored the team that won the 2022 Robotics Hackathon with me.",
                      "Mentored the team that won the 2022 Robotics Hackathon as its driver.",
+                     "Coached the team that won the 2022 Robotics Hackathon, and flew its robot.",
+                     "Coached the team that won the 2022 Robotics Hackathon and tuned its controller.",
                      "Coached the group that won the 2022 Robotics Hackathon for us.",
                      "Mentored students on the team that won the 2022 Robotics Hackathon.",
                      "Trained alongside the team that won the 2022 Robotics Hackathon.",

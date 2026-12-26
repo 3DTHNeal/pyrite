@@ -860,6 +860,9 @@ _ID_BE_THERE = re.compile(
 # What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there."
 _DONE_THERE = re.compile(r"\b(?:there(?!\s+(?:is|are|was|were)\b)|local(?:ly)?|"
                          r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region))\b")
+# Where the place opens its clause, a later "its plant" or "that plant" you ran is in doubt too: "I managed its plant" (#910).
+_DONE_AT_IT = re.compile(r"\bI(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:\w+ed|ran|run|led|built|oversaw|kept|held|set|wrote|taught)\b[^.\n]{0,80}?"
+                         r"\b(?:its|here|(?:that|this)\s+(?:plant|site|office|lab|location|facility|place))\b", re.I)
 _BE_THERE = re.compile(rf"\b(?:{_GO}|be|am|live|lived|stay)\s+there\b", re.I)
 
 
@@ -899,6 +902,7 @@ def set_aside_places(text: str, location: str) -> str:
 def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
     going = {found.end() for found in _BE_THERE.finditer(text)}
     done = max((found.start() for found in _DONE_THERE.finditer(text) if found.end() not in going), default=-1)
+    done_at_it = max((found.start() for found in _DONE_AT_IT.finditer(text)), default=-1)
 
     def blank(found: re.Match[str]) -> str:
         start, end = found.span()
@@ -913,7 +917,8 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
         # The "x" says a clause goes on past what's read of it, so it neither opens nor ends there.
         before = ("x" if cut else "") + text[cut:start]
         rest = text[end_there:end_there + PLACE_CLAUSE] + ("x" if len(text) > end_there + PLACE_CLAUSE else "")
-        there = near.search(before) and _ENDS_THERE.match(rest) or not after and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before)
+        there = (near.search(before) and _ENDS_THERE.match(rest)
+                 or not after and done_at_it < end and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before))
         return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
     return places.sub(blank, text)
 
@@ -6491,7 +6496,8 @@ HOSTED_AWARDS = re.compile(rf"{_CLAUSE_IS}(host(?:ed|ing)\s+the\s+)((?:(?!(?:Win
                            r"(?=\s*(?:$|[.,;:!?)]|(?:evening|night|ceremony|dinner|show|gala|in|at|for|on|and|was|were)\b))", re.I)
 # What, anywhere else in the sentence, may say you were in it yourself. In doubt, the win is read as claimed.
 _IN_IT = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
-                    r"wrote|programmed|drove|member|joined|played|competed|entered|earned|received|got|took)\b", re.I)
+                    r"wrote|programmed|drove|flew|piloted|operated|member|joined|played|competed|entered|earned|received|got|took|"
+                    r"and\s+(?:\w+\s+){1,2}(?:its|their))\b", re.I)
 
 
 def _wins_of_others_aside(sentence: str) -> str:

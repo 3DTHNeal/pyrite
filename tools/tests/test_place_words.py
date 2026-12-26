@@ -135,6 +135,8 @@ class WhereTheJobIs(unittest.TestCase):
         ("Duluth is the site I ran.", DULUTH),
         ("Duluth is the site I'd work from while I ran the plant.", DULUTH),
         ("Duluth is the plant I'd work from as its lead.", DULUTH),
+        ("So Duluth is the site I'd work from. I managed its plant.", DULUTH),
+        ("Duluth is where I'd like to live. For six years I ran that plant.", DULUTH),
         ("I know Duluth is the site I'd run.", DULUTH),
         # A line cut anywhere is the same sentence.
         ("I live in Duluth\nand ran the plant.", DULUTH),
