@@ -30,6 +30,7 @@ from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, Quantity, number_errors, number_findings
+from assay.numbers import Evidence as NumberEvidence
 from assay.numbers import evidence as number_evidence
 from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, named_terms, novel_terms, vocabulary
@@ -139,9 +140,11 @@ DRAFTER_VERSION = "3"
 # job's own town doesn't (#910); an employer's short name is read to where the sentence goes on (#899); a resume line that
 # only says what you lack (#927), what's still "expected" by a month gone by (#880), and a range's or a bracket's count your
 # sources give only in a date (#915) are worth a look.
+# 23: what only the master resume or letter gives, a language the fact for that work doesn't name, and a bullet no source says
+# anything like are worth a look; "5 medium issues" are the "5 medium findings" of a fact. Nothing blocks that didn't.
 # The reason is said in short on the line itself too, so two branches that both raise this conflict when they merge,
 # rather than sharing one number (#831). After changing this, run tools/seal_example_review.py.
-CHECKS_VERSION = "22"  # 22: a pass covers the job's company and title
+CHECKS_VERSION = "23"  # 23: warns of what only the master resume says
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -2080,6 +2083,24 @@ def check_text(
     borrowed = _borrowed_terms(plain, posting, vocab, allowed, [*novel, *denied_terms, *employer_at]) if posting else []
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
+    if record and kind != "answer":
+        flagged = list(novel)
+        invented = number_findings(measured, known_numbers) if numbers_found else []
+        besides = _besides_master(sources, cfg)
+        facts_said = _without_terms(besides, cfg)
+        if kind == "resume" and len(_fact_rows(facts_said)) >= FEW_FACTS:
+            # What the terms and numbers checks let by, since the master is a source, and nothing else says.
+            words = _words_on_record(cfg, besides, unbacked, blocked)
+            unbacked_terms = _novel_terms(plain, words, allowed | vocabulary(f"{company} {title}"))
+            flagged += _master_names([term for term in unbacked_terms if term not in novel], cfg, besides)
+            master_numbers = {found.start for found in number_findings(measured, _evidence_besides(besides))} - {found.start for found in invented}
+            warnings += master_only_warnings(flagged[len(novel):], _master_figures(measured, master_numbers, besides), label)
+        rows_said = [row for row in claimed_text.splitlines() if row.strip() not in exempt]
+        warnings += language_warnings(rows_said, facts_said, label, disclaimer_patterns(guard), flagged)
+        if kind == "resume":
+            blocked_words = [*novel, *(found.text.strip() for found in invented)]
+            judged = [*guard["unsupported"], *(pattern for pattern, _where in blocked), *(rf"(?<!\w){re.escape(said)}(?!\w)" for said in blocked_words)]
+            warnings += unlike_warnings(rows_said, _without_terms(sources, cfg), label, judged)
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
         # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
@@ -6290,6 +6311,20 @@ def _unit_warnings(wrong: list[tuple[str, str, list[tuple[units.Amount, str]]]],
 _OF_THEM = re.compile(r"\s+of\s+(?:them|those|these|whom|which)\b", re.I)  # "Mentored engineers (11 of them)" counts them (#915).
 
 
+# What a review or a test finds, by any of its names: "5 medium issues" are the "5 medium findings" of a fact. Only with the
+# same word for how bad before it, since 6 issues of any other kind may not be.
+_DEFECTS = frozenset({"issue", "finding", "problem", "defect", "bug", "fault"})
+
+
+def _same_defects(after: str, noun: str, count: str, lines: Iterable[str]) -> bool:
+    """Whether a draft's count of defects, `after` being its words, is a source's own under another of their names."""
+    said = re.match(r"\s+([a-z]+)\s+", after, re.I)
+    if not said or _stem(noun) not in _DEFECTS or not after[said.end():].startswith(noun):
+        return False
+    same = re.compile(rf"(?<![\w.,]){re.escape(count)}\s+{re.escape(said[1])}\s+([a-z]+)", re.I)
+    return any(_stem(m[1]) in _DEFECTS for line in lines for m in same.finditer(line))
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each number a draft gives that its sources give only beside other words, or in another unit (#261),
     and for sole credit for an amount the sources say was shared, each quoting the source line, for the writer to judge
@@ -6369,7 +6404,8 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 if often and often.group(1).lower() in units.OFTEN:
                     noun = often.group(1)  # "Hired 4 daily" counts the days, where they never say how often (#718).
                 counted_by = [*(stems for _line, stems, _shared in holding), *(stems for _line, stems in in_words)]
-                if noun and not its_unit and not any(_same_noun(_stem(noun), stem) for stems in counted_by for stem in stems):
+                if (noun and not its_unit and not any(_same_noun(_stem(noun), stem) for stems in counted_by for stem in stems)
+                        and not _same_defects(sentence[end:], noun, written, (line for line, _stems, _shared in holding))):
                     said = ", ".join(repr(quote) for quote in _distinct_quotes(
                         [_quoted_at(line, q.value) for line in _nearest(
                             sentence, [*(line for line, _stems, _shared in holding), *(line for line, _stems in in_words)])])[:3])
@@ -7726,6 +7762,235 @@ def employer_warnings(rows: Iterable[str], record: str, sources: str, facts: str
                 warnings.append(f"{label} may credit the wrong employer, {known.names[at]}, in {quoted!r}, but your sources say "
                                 f"{said[:LIMIT_QUOTE]!r} under {known.names[whose]}. Move it there, or take it out.")
                 break
+    return list(dict.fromkeys(warnings))
+
+
+# What only your master resume or letter says, a language your fact for the work doesn't name, and a bullet no source says
+# anything like. Each word of them is on record somewhere, so the terms check passes them, and they're only ever warned about.
+# With fewer lines than this a fact bank has hardly been started, so it says nothing by what it leaves out.
+FEW_FACTS = 5
+# The sections of a master resume that are themselves the record of what they list, as its headings are of your roles.
+_RECORD_SECTION = re.compile(r"##\s+.*\b(?:education|training|certif\w*|licen[cs]\w*|credentials?|registrations?|accreditations?|patents?|"
+                             r"publications?|awards?|honou?rs|memberships?)\b", re.I)
+_WORK_SECTION = re.compile(r"##\s+.*\b(?:experience|projects?|employment|work|career|open[ -]source)\b", re.I)
+_BULLET = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+# Languages by name, and those whose name is a word or a letter only after "in". A closed list: any other name that a line
+# adds to a fact is as often the employer, a place or the same tool said in full.
+_LANGUAGE = re.compile(r"(?<![\w+#.-])(?:(?P<name>Python|C\+\+|C#|Java|JavaScript|TypeScript|Rust|Golang|MATLAB|Simulink|Ruby|Perl|PHP|Kotlin|Scala|"
+                       r"Fortran|COBOL|Verilog|SystemVerilog|VHDL|Haskell|Erlang|Elixir|Lua|SQL|Bash|PowerShell|VBA|LabVIEW|Objective-C)"
+                       r"|(?<=\bin )(?P<word>C|Go|R|Swift))(?![\w+#&])")
+# Where another thing done or said opens in a sentence, as "with hands-on work in C++" does after a comma.
+_ANOTHER_THING = re.compile(rf"[,;:()]|\s(?:with|while)\s|\sand\s+(?=(?:\w+ed|{'|'.join(PAST)})\b)", re.I)
+# Verbs that say something was made, whatever it was.
+_MADE_ROOTS = frozenset(map(_root, ("build", "write", "create", "develop", "make", "design", "implement", "add", "use", "work", "code",
+                                    "program", "maintain")))
+
+
+def _master_names(terms: list[str], cfg: dict[str, Any], besides: str) -> list[str]:
+    """Those of `terms` the master resume and letter write only as a name, as "Renode" is. "Machines" at the start
+    of a skills line is an ordinary word, and so is one the other sources have in another form."""
+    if not terms:
+        return []
+    masters = "\n".join(_sources_text(source_body(rel, _source_text(rel))) for rel in _master_documents(cfg))
+    names, held = named_terms(masters), _roots(besides)
+    return [term for term in terms if len(term) > 1 and term.lower() in names and _root(_stem(term)) not in held]
+
+
+def _master_documents(cfg: dict[str, Any]) -> list[str]:
+    """The approved sources that are your master resume and letter: the heading source, and any by a draft's own name."""
+    return [rel for rel in dict.fromkeys(cfg["guard"]["approved_sources"])
+            if rel == cfg["guard"]["heading_source"] or rel.rpartition("/")[2] in DRAFT_LABELS]
+
+
+def _besides_master(sources: str, cfg: dict[str, Any]) -> str:
+    """The sources, as check_text reads them, less what only your master resume and letter say of your work. Their name,
+    headings and the sections that are a record in themselves stay, since a draft is held to those."""
+    masters = _master_documents(cfg)
+    if not masters:
+        return sources
+    left = Counter(sources.splitlines())
+    record: list[str] = []
+    for rel in masters:
+        kept = False
+        for row in _sources_text(source_body(rel, _source_text(rel))).splitlines():
+            left[row] -= 1
+            if row.startswith("## "):
+                kept = bool(_RECORD_SECTION.match(row))
+            if kept or row.lstrip().startswith(("#", "= ", "@ ")):
+                record.append(row)
+    said: list[str] = []
+    for row in sources.splitlines():
+        if left[row] > 0:
+            left[row] -= 1
+            said.append(row)
+    return "\n".join([*said, *record])
+
+
+@functools.lru_cache(maxsize=16)
+def _evidence_besides(besides: str) -> NumberEvidence:
+    """The numbers of _besides_master()'s text, read as check_text reads the sources'."""
+    return number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, besides)))
+
+
+def _given_by_facts(value: Quantity, known: tuple[tuple[Quantity, ...], ...]) -> bool:
+    """Whether a percentage or a multiple is only a fact's own numbers worked out or written another way: "0.15" as 15%, or
+    "from 42 s to 9 s" as 79% less, to the digits it's written to. That's a sum to check, and no claim of its own."""
+    if value.amount is None or value.kind not in ("percent", "multiple"):
+        return False
+    given, near = float(value.amount), 0.5 * 10 ** value.exponent + 1e-9
+    scale = 100 if value.kind == "percent" else 1
+    for held in known:
+        amounts = [float(q.amount) for q in held if q.amount is not None and q.kind in ("number", "percent")]
+        if any(abs(amount * scale - given) <= near for amount in amounts if scale == 100 and amount < 1 or scale == 1):
+            return True
+        for one, other in itertools.combinations(amounts[:40], 2):
+            low, high = sorted((abs(one), abs(other)))
+            if low and any(abs(made * scale - given) <= near for made in ((high - low) / high, (high - low) / low, high / low, low / high)):
+                return True
+    return False
+
+
+@functools.lru_cache(maxsize=16)
+def _fact_numbers(facts: str) -> tuple[tuple[Quantity, ...], ...]:
+    return tuple(found for row in facts.splitlines() if (found := tuple(number_quantities(row))))
+
+
+def _master_figures(body: str, starts: set[int], besides: str) -> list[str]:
+    """The figures of a draft that start at `starts`, those only the master gives, as a warning names them: "47%", "40
+    engineers". A year, a multiple in words and a bare count to SMALL_COUNT say too little to ask about."""
+    figures: list[str] = []
+    for q in number_quantities(body) if starts else ():
+        small = q.plain() and (q.amount is None or q.amount <= SMALL_COUNT or bool(re.fullmatch(r"(?:19|20)\d\d", q.value)))
+        if q.start not in starts or small or not re.search(r"\d", q.text) or _given_by_facts(q, _fact_numbers(besides)):
+            continue
+        said = q.text.strip().rstrip(",")
+        noun = _count_noun(body[q.end:q.end + 80], 0) if q.kind == "number" else ""
+        figures.append(f"{said} {noun}" if noun else said)
+    return figures
+
+
+@functools.lru_cache(maxsize=8192)
+def _said_roots(text: str) -> frozenset[str]:
+    """What a line says, for telling whether two are about the same work: the roots of its words, a compound's parts apart,
+    its short forms in capitals and its numbers."""
+    short = {word.rstrip("s").lower() for word in re.findall(r"\b[A-Z][A-Z0-9]+s?\b", text)}
+    return frozenset(_roots(text.replace("-", " "), 4) | short | {q.value for q in number_quantities(text)})
+
+
+def _languages(text: str) -> dict[str, tuple[int, int]]:
+    """Each language a text names, and where it first does. "C/C++" names C++."""
+    found: dict[str, tuple[int, int]] = {}
+    for m in _LANGUAGE.finditer(text.replace("C/C++", "    C++")):
+        found.setdefault(m[0], m.span())
+    return found
+
+
+class _Fact(NamedTuple):
+    """A line of the facts: as it's quoted, what it says, the languages it names, and the section it's in."""
+    said: str
+    roots: frozenset[str]
+    languages: frozenset[str]
+    section: str
+
+
+@functools.lru_cache(maxsize=16)
+def _fact_rows(facts: str) -> tuple[_Fact, ...]:
+    found: list[_Fact] = []
+    section = ""
+    for row in facts.splitlines():
+        if row.lstrip().startswith(("#", "= ", "@ ")):
+            section = row.lstrip("# ") if row.startswith("#") else section
+        elif row.strip():
+            said = _BULLET.sub("", row, count=1).strip()
+            languages = frozenset(_languages(said))
+            found.append(_Fact(said, _said_roots(_LANGUAGE.sub(" ", said)) - _MADE_ROOTS, languages, section))
+    return tuple(found)
+
+
+def _names_section(said: frozenset[str], fact: _Fact) -> bool:
+    """Whether a sentence says whose work it is by its section's title, as "Lodestar, a Python tool" does of a fact under
+    "## Lodestar (personal project)": by the title's first word, or one the fact itself doesn't use."""
+    return bool(said & (_said_roots(fact.section) - fact.roots) or said & _said_roots(fact.section.partition(" ")[0]))
+
+
+def master_only_warnings(terms: list[str], numbers: list[str], label: str) -> list[str]:
+    """A warning for what a draft uses that only the master resume or letter gives. It's asked of the claim, not of the
+    draft, so a line in the fact bank, or a term approved, settles it for every draft that uses it."""
+    used = [*dict.fromkeys(terms), *dict.fromkeys(numbers)]
+    if not used:
+        return []
+    listed = " and ".join(part for part in (", ".join(used[:15][:-1]), used[:15][-1]) if part)
+    return [f"{label} uses {listed}, which only your master resume or letter gives. If that's true, add it to your fact bank; "
+            "if not, take it out of both."]
+
+
+def language_warnings(rows: Iterable[str], facts: str, label: str, disclaimers: list[str], flagged: list[str]) -> list[str]:
+    """A warning for each sentence that plainly retells one fact and adds a language that neither it nor any other fact the
+    sentence draws on names, quoting the fact: "a C++ simulation" where the facts have it in Python. A language in `flagged`,
+    the terms already named as not on record, isn't named again."""
+    known = _fact_rows(facts)
+    if len(known) < FEW_FACTS:
+        return []
+    warnings: list[str] = []
+    listing = False
+    for row in rows:
+        line = row.strip()
+        if line.startswith("## "):
+            listing = bool(_SKILLS_HEADING.match(line))
+        if listing or line.startswith(("#", "= ", "@ ")) or _SKILLS_LABEL.match(line):
+            continue
+        for sentence in _sentences(_BULLET.sub("", line, count=1)):
+            named = _languages(sentence)
+            if not named:
+                continue
+            said = _said_roots(_LANGUAGE.sub(" ", sentence)) - _MADE_ROOTS
+            fact = max(known, key=lambda one: len(said & one.roots))
+            shared = len(said & fact.roots)
+            if shared < MOVED_WORDS or shared < MOVED_SHARE * min(len(said), len(fact.roots)):
+                continue
+            cuts = [0, *(m.start() for m in _ANOTHER_THING.finditer(sentence)), len(sentence)]
+            added: list[str] = []
+            for language, (start, end) in named.items():
+                at = bisect.bisect_right(cuts, start)
+                clause = _said_roots(_LANGUAGE.sub(" ", sentence[cuts[at - 1]:cuts[at]])) - _MADE_ROOTS
+                # Its own part of the sentence has to be about the fact's work too, or add nothing to it, as "in C++" does.
+                if language in flagged or language in fact.languages or 2 * len(clause & fact.roots) < len(clause):
+                    continue
+                if _disclaimed(sentence[:start], sentence[end:], disclaimers) or _DENIES.search(sentence):
+                    continue
+                if not any(language in other.languages and (
+                        len(said & other.roots) >= 3 or clause & other.roots - fact.roots
+                        or other.roots and 2 * len(said & other.roots) >= len(other.roots)
+                        or other.section == fact.section and _names_section(said, fact)) for other in known) and (
+                        language not in _languages(fact.section)):
+                    added.append(language)
+            if added:
+                warnings.append(f"{label} says {' and '.join(added)} in {' '.join(sentence.split())[:160]!r}, but your fact for that work doesn't: "
+                                f"{fact.said[:LIMIT_QUOTE]!r}. If the line is true, add it to your fact bank; if not, change the line.")
+    return list(dict.fromkeys(warnings))
+
+
+def unlike_warnings(rows: Iterable[str], sources: str, label: str, patterns: list[str]) -> list[str]:
+    """A warning for each bullet of a resume's work that no line of the sources says anything like: it shares fewer than three
+    words, names or numbers with every one, and less than half its own. "Rewrote the slowest parts of the motion planner in
+    C++" passes the terms check wherever C++ is on record. One that holds what `patterns` match, a name, a figure or a claim
+    blocked already, isn't judged twice."""
+    known = _fact_rows(sources)
+    if len(known) < FEW_FACTS:
+        return []
+    warnings: list[str] = []
+    work = False
+    for row in rows:
+        line = row.strip()
+        if line.startswith("## "):
+            work = bool(_WORK_SECTION.match(line))
+        bullet = _BULLET.match(line)
+        if not work or not bullet or any(re.search(pattern, line, re.I) for pattern in patterns):
+            continue
+        said = _said_roots(line[bullet.end():])
+        if len(said) >= 4 and all(len(said & _said_roots(one.said)) < min(3, len(said) / 2) for one in known):
+            warnings.append(f"{label} says {' '.join(line[bullet.end():].split())[:160]!r}, and no line of your sources says anything like it. "
+                            "If the line is true, add it to your fact bank; if not, take it out.")
     return list(dict.fromkeys(warnings))
 
 

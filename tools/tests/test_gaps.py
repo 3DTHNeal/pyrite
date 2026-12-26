@@ -234,6 +234,30 @@ class Answering(Workspace):
         self.assertEqual([g["id"] for g in gaps.questions(page["gaps"])], ["team-size"])
         self.assertEqual(profile.history()[0]["step"], "gaps")
 
+    def test_a_draft_that_asks_you_to_check_what_you_answered_is_flagged_too(self):
+        # Its numbered gaps don't list it, so only the line it shows before you apply says the record is silent.
+        notes = support.store.ROOT / GLOBEX / "notes.md"
+        was = notes.read_bytes()
+        line = "- **Check before applying:** "
+        asks = ("**Export control (ITAR).** The posting needs a U.S. person. The record doesn't state your citizenship, so confirm it.",
+                "**U.S. citizenship.** It's required, and your fact bank doesn't say either way.",
+                "**Eligibility.** You must be a U.S. citizen, and that isn't on record.")
+        says_nothing = ("**Export control (ITAR).** The posting needs a U.S. person, so confirm your citizenship is on the form.",
+                        "**Citizens Bank account.** The record doesn't say whether you have one.",
+                        "**Relocation.** The record doesn't state whether you'd move.")
+        match = {"label": "U.S. citizenship", "members": [{"folder": ACME, "job_id": self.acme, "status": "applied", "sent": True,
+                                                            "name": "U.S. citizenship", "text": "U.S. citizenship. The record is silent."}]}
+        row = {"answer": "yes", "lines": ["Is a U.S. citizen"]}
+        for each, told in (*((ask, True) for ask in asks), *((ask, False) for ask in says_nothing)):
+            with self.subTest(each):
+                notes.write_bytes(was + f"\n{line}{each}\n".encode())
+                self.assertEqual(gaps.flag(self.conn, match, row), [self.globex] if told else [])
+        self.assertIn("You answered “U.S. citizenship”, which this draft's notes ask you to check before you apply", self.events()[0][1])
+        # One that's been sent is a record.
+        notes.write_bytes(was + f"\n{line}{asks[0]}\n".encode())
+        self.conn.execute("UPDATE jobs SET applied_at = '2026-11-20T12:00:00+00:00' WHERE id = ?", (self.globex,))
+        self.assertEqual(gaps.flag(self.conn, match, row), [])
+
     def test_what_is_recorded_follows_the_file_not_the_page(self):
         result = self.draft({"id": "team-size", "answer": "no"})
         with self.assertRaisesRegex(ValueError, "“Rust” isn't in what this would save"):
