@@ -27,6 +27,7 @@ from . import (
     drafthold,
     findings,
     keepdraft,
+    known,
     myroles,
     outcomes,
     prompts,
@@ -145,17 +146,8 @@ def _verdicts(message: str) -> list[tuple[str, str, dict[str, Any]]]:
 
 
 def markings(marks: dict[str, Any] | None, cfg: dict[str, Any] | None = None) -> str:
-    """Pyrite's own read of a listing: whether it may be a ghost, any scam signs in its text, its deadline, what its pay
-    says, whether it's rare nearby and where it is by Where you'll work in `cfg`, then how old the skills it asks for are.
-    The code words these from the listing's dates, reposts, fixed patterns, your settings and its own tables, so they go
-    outside the posting's fence."""
-    if not marks:
-        return ""
-    ghost = f"yes, {marks.get('ghost_reason') or 'from its dates and reposts'}" if marks.get("ghost_risk") else "no"
-    scam = ", ".join(str(sign) for sign in marks.get("scam_signs") or ()) or "none"
-    more = "".join(f"{line}\n" for line in signals.markings(marks, cfg))
-    return ("\n\n## Pyrite's markings\n\nFrom Pyrite's own checks of this listing's dates, reposts and wording, not from the job board:\n\n"
-            f"- Possible ghost: {ghost}\n- Scam signs: {scam}\n{more}" + skillage.prompt_section(marks))
+    """Pyrite's own read of a listing (known.markings), then how old the skills it asks for are."""
+    return known.markings(marks, cfg) + skillage.prompt_section(marks) if marks else ""
 
 
 def triage_prompt(job, marks: dict[str, Any] | None = None, history: str = "", cfg: dict[str, Any] | None = None) -> str:
@@ -174,14 +166,15 @@ def tailor_files(folder: str, cfg: dict[str, Any]) -> list[str]:
     return [f"{folder}/{name}" for name in names]
 
 
-def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", polish: str = "") -> str:
+def tailor_prompt(job, folder: str, cfg: dict[str, Any], feedback: str = "", polish: str = "", about: str = "") -> str:
+    """`about` is what Pyrite knows of the job and its employer, as known.prompt_section words it."""
     letters = cfg["run"].get("cover_letters", True)
     files = " and ".join(f"`{path}`" for path in tailor_files(folder, cfg))
     text = prompts.fill("tailor.md", letter_section=prompts.letter_section(letters), files=files, folder=folder)
     today = date.today()
     text += claude_code.files_section(ROOT, folder, tuple(path.rsplit("/", 1)[1] for path in tailor_files(folder, cfg)))
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
-    text += skillage.prompt_section(skillage.signals(job["description"] or "", today))
+    text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += culture.tailor_section(job["company"] or "", today)
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
@@ -318,7 +311,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
     row = get_job(conn, job_id)
     ai = checks.review_called_for(row["title"], row["description"] or checks.saved_posting(ROOT / folder))
     profile = claude_code.profile_snapshot(ROOT, ai)
-    feedback = ""
+    about, feedback = known.prompt_section(conn, cfg, row, folder), ""
     for attempt in range(1, ATTEMPTS + 1):
         job = get_job(conn, job_id)
         if job["status"] not in TAILORING or job["applied_at"]:
@@ -350,7 +343,7 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         with keepdraft.writing(conn, ROOT / folder, [path.name for path in files], job_id=job_id, settles=True, said=(stopped,)) as keep:
             kept = keep.was
             try:
-                _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback), deadline)
+                _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback, about=about), deadline)
             except ClaudeFailed:
                 _undo(conn, cfg, job_id, files, kept, job["check_result"])  # Half written, so a failed try loses nothing (#600).
                 raise
@@ -396,7 +389,8 @@ def _polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
     failure: Exception | None = None
     added: list[str] = []
     try:
-        text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish=findings.requests(asks))
+        job = get_job(conn, job_id)
+        text = tailor_prompt(job, folder, cfg, polish=findings.requests(asks), about=known.prompt_section(conn, cfg, job, folder))
         say("clearing the assay's warnings")
         _ask(conn, job_id, "tailor", cmd, text, deadline)
         keepdraft.writes(ROOT / folder)

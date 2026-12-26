@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, myroles, prompts, store, tasks
+from . import aiusage, allowed, checks, claude_code, drafthold, findings, keepdraft, known, myroles, prompts, skillage, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import (
     NO_TEXT_SAID,
@@ -363,9 +363,10 @@ def _your_line(ask: str) -> str:
 
 
 def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str = "", which: str = RESUME_KIND,
-           ask: str = "", cfg: dict[str, Any] | None = None) -> str:
-    """The instructions and the files. `feedback` is what blocked the last draft checked, and `missing` why the
-    answer after it couldn't be used. With both, the last try is told both (#874)."""
+           ask: str = "", cfg: dict[str, Any] | None = None, about: str = "") -> str:
+    """The instructions and the files. `about` is what Pyrite knows of the job and its employer, as known.prompt_section
+    words it. `feedback` is what blocked the last draft checked, and `missing` why the answer after it couldn't be used.
+    With both, the last try is told both (#874)."""
     kind = KINDS[which]
     if which == AGAIN_KIND:
         text = _again_text(folder, cfg)
@@ -380,6 +381,7 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", missing: str 
         text += claude_code.files_section(ROOT, folder, given)
         today = date.today()
         text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
+    text += about + skillage.prompt_section(skillage.signals(job["description"] or "", today))
     text += myroles.prompt_section(job, ROOT)
     # The AI usage review's fact lines, only when the job asks for AI skills: otherwise they aren't a source for it.
     posting = job["description"] or checks.saved_posting(ROOT / folder)
@@ -465,7 +467,8 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
                  left: dict[str, bytes | None], asks: list[str], was, keep: keepdraft.Kept) -> None:
     why = "wasn't kept"
     try:
-        text = prompt(get_job(conn, job_id), folder, polish=findings.requests(asks), which=which, ask=ask, cfg=cfg)
+        job = get_job(conn, job_id)
+        text = prompt(job, folder, polish=findings.requests(asks), which=which, ask=ask, cfg=cfg, about=known.prompt_section(conn, cfg, job, folder))
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
         left.update(_on_disk(ROOT / folder, left))
@@ -497,12 +500,13 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
     # Whether the resume blocked the draft before this run, so a letter refresh that leaves only its findings keeps the
     # new letter. A resume that blocks only now, for a change to your sources since its pass, isn't the letter's doing,
     # and a ready draft isn't left blocked by a letter refresh (r4 adversarial 2).
-    resume_blocked = resume_blocks(get_job(conn, job_id))
+    job = get_job(conn, job_id)
+    resume_blocked, about = resume_blocks(job), known.prompt_section(conn, cfg, job, folder)
     feedback, last_said, lacked = "", "", ""
     missing: NoDocument | None = None
     for _ in range(ATTEMPTS):
         job = get_job(conn, job_id)
-        text = prompt(job, folder, feedback, missing=lacked if missing else "", which=which, ask=ask, cfg=cfg)
+        text = prompt(job, folder, feedback, missing=lacked if missing else "", which=which, ask=ask, cfg=cfg, about=about)
         try:
             summary = _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         except NoDocument as err:

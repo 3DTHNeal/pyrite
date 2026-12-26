@@ -545,6 +545,11 @@ def changed_said(changed: list[str]) -> str:
     return f"{updated} {named} changed after that pass." if files else updated
 
 
+def ranked_now(conn, cfg: dict[str, Any], job_id: int) -> dict[str, Any]:
+    """One job as a run ranks it now, whatever its status, which is what its markings are read from."""
+    return _ranker(conn, cfg, discover.last_full_sweep(conn))(get_job(conn, job_id))
+
+
 def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Every draft that can go now, in send_order(): ready, never sent, its posting still up, and its pass still
     covering its files. What the run wrote today and what earlier runs left waiting alike."""
