@@ -1,0 +1,13 @@
+### Changed
+
+- **Ready to send** has **Make fill sheet** itself for a Workday job, in place of a line that sent you to the job's panel for it, and says nothing of a sheet when none can be made.
+- **I applied** asks about the job by its title as well as its employer, and for ten minutes after, the job's panel has **Undo I applied** under **More**.
+- A section of Profile, and Profile itself, says **Loading…** from the press until it's drawn, instead of leaving the page before it on the screen.
+
+### Fixed
+
+- A fill sheet made before the resume, the paste sheet or your answers changed is no longer offered. **Make fill sheet** takes its place.
+- The resume and letter of two drafts waiting for the same employer download under names that tell them apart by the job's title. The files in their folders keep their names.
+- The dashboard and Profile open sooner in a workspace with many notes: the list of gaps is worked out again only when the notes, your facts or an answer change.
+- A draft that's ready stays ready while **Refresh resume** or **Refresh cover letter** rewrites it, and after a rewrite that doesn't pass, instead of showing as **Needs a fix** in between.
+- When a rewrite doesn't pass, the message says first what became of your draft, then what blocked the rewrite, a line each.

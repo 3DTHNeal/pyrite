@@ -236,19 +236,28 @@ function readyDesk(ctx, job) {
     return link;
   };
   const sheet = detail && detail.fill_sheet ? fileLink(detail.fill_sheet, "Fill sheet") : null;
-  const workday = files.kind !== ".docx" ? null
-    : sheet ? "The fill sheet has Workday's form typed out, with this resume's role text, to paste from."
-      : "For Workday's form, its panel has Make fill sheet, which types out every field with this resume's role text.";
+  const makeSheet = detail && detail.can_fill && !sheet ? stageAct(job, "Make fill sheet", { action: "fill_sheet" }, {
+    title: "Types out every field of Workday's form, with this resume's role text",
+    done: () => {
+      ctx.memo.sheetMade = job.id;
+      return "Fill sheet made.";
+    } }) : null;
+  // The sheet takes the button's place, and its focus, unless you've gone on to something else.
+  if (sheet && ctx.memo.sheetMade === job.id) {
+    ctx.memo.sheetMade = null;
+    const on = document.activeElement;
+    if (focusLost() || on.closest(".ready-desk")) queueMicrotask(() => sheet.focus());
+  }
   const all = files.all.length > wanted.length ? h("details", { class: "more-files", open: ctx.memo.allFiles === job.id },
     h("summary", {}, `All files (${files.all.length})`), h("div", { class: "row" }, files.all.map((file) => fileLink(file)))) : null;
   if (all) all.addEventListener("toggle", () => { ctx.memo.allFiles = all.open ? job.id : null; });
   const filesStep = readyStep(2, "Upload these", wanted.length > 0 && wanted.every((file) => fetched.has(file)),
     h("p", {}, wanted.length ? (files.kind === ".docx" ? "Word files, since Workday garbles a PDF's line breaks." : "PDFs, which look the same to every reader.")
       : `No ${files.kind} resume in its folder. Its panel lists every file there.`),
-    wanted.length || sheet ? h("div", { class: "row" },
+    wanted.length || sheet || makeSheet ? h("div", { class: "row" },
       files.resume ? fileButton(files.resume, `Resume (${files.kind})`) : null,
-      files.letter ? fileButton(files.letter, `Cover letter (${files.kind})`) : null, sheet) : null,
-    workday ? h("p", { class: "muted" }, workday) : null,
+      files.letter ? fileButton(files.letter, `Cover letter (${files.kind})`) : null, sheet, makeSheet) : null,
+    sheet ? h("p", { class: "muted" }, "The fill sheet has Workday's form typed out, with this resume's role text, to paste from.") : null,
     all);
 
   const items = ["Read it through: you'll be asked about every line.", ...(ctx.state.before_send || [])];

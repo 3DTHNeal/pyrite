@@ -51,6 +51,22 @@ def document_names(cfg: dict[str, Any], company: str) -> tuple[str, str]:
     return f"{file_prefix(cfg)}_Resume_{file_token(company)}", f"{file_prefix(cfg)}_Cover_Letter_{file_token(company)}"
 
 
+def download_name(conn, path: Path) -> str:
+    """What a browser saves a draft's document as. A folder's documents are named for the employer alone, so while two drafts
+    you haven't sent there have one of the same name, each is saved with its job's title too, and the wrong one isn't
+    uploaded. The file in the folder keeps its name."""
+    root = store.ROOT.resolve()
+    rows = conn.execute("SELECT id, title, app_folder FROM jobs WHERE applied_at IS NULL AND app_folder != '' "
+                        "AND status IN ('shortlisted', 'needs_fix', 'ready')").fetchall()
+    same = {row["id"]: (row["title"], row["app_folder"]) for row in rows if (root / row["app_folder"] / path.name).is_file()}
+    mine = next((job_id for job_id, (_, folder) in same.items() if (root / folder).resolve() == path.parent.resolve()), None)
+    if mine is None or len(same) < 2:
+        return path.name
+    titles = {job_id: file_token(title) for job_id, (title, _) in same.items()}
+    told = titles[mine] if list(titles.values()).count(titles[mine]) == 1 else f"{titles[mine]}_{mine}"
+    return f"{path.stem}_{told}{path.suffix}"
+
+
 def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
     """A job row as a run ranks it: its priority, deadline, signals and dealbreakers, as of today and the last pan."""
     today = date.today()

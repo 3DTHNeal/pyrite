@@ -117,12 +117,12 @@ class Panel(Base):
 
 class AppliedQuestion(unittest.TestCase):
     """I applied's question, word for word, on each kind of draft (#596)."""
-    CLEAN = ("Record that you applied to Acme?\n\nThis keeps a read-only copy of the documents as what was sent, "
+    CLEAN = ("Record that you applied for Staff Engineer at Acme?\n\nThis keeps a read-only copy of the documents as what was sent, "
              "freezes the folder and sets a follow-up reminder.")
 
     def ask(self, **job) -> str:
         return node(["clip", "sentence", "passNotes", "appliedQuestion"],
-                    f"appliedQuestion({json.dumps({'company': 'Acme', **job})})")
+                    f"appliedQuestion({json.dumps({'company': 'Acme', 'title': 'Staff Engineer', **job})})")
 
     def test_a_clean_drafts_question_is_as_it_was(self):
         for job in ({}, {"check_result": None}, {"check_result": {"warnings": []}, "confirmed_in_draft": []}):
@@ -132,7 +132,7 @@ class AppliedQuestion(unittest.TestCase):
     def test_warnings_are_counted_and_the_first_quoted(self):
         said = self.ask(check_result={"warnings": ["Resume gives you the credit for 450", "Another one"]})
         self.assertEqual(said, "The assay passed this draft with 2 things worth a look. The first: Resume gives you the "
-                               "credit for 450.\n\nRecord that you applied to Acme anyway?\n\nThis keeps a read-only copy of "
+                               "credit for 450.\n\nRecord that you applied for Staff Engineer at Acme anyway?\n\nThis keeps a read-only copy of "
                                "the documents as what was sent, freezes the folder and sets a follow-up reminder.")
         one = self.ask(check_result={"warnings": ["Uses an em dash. Use a comma."]})
         self.assertTrue(one.startswith("The assay passed this draft with 1 thing worth a look: Uses an em dash. Use a comma.\n\n"), one)
@@ -140,7 +140,7 @@ class AppliedQuestion(unittest.TestCase):
     def test_a_line_you_confirmed_is_named(self):
         said = self.ask(confirmed_in_draft=["Firmware lead on 3 launches."])
         self.assertTrue(said.startswith("It passed with a line you confirmed as honest: “Firmware lead on 3 launches.”\n\n"
-                                        "Record that you applied to Acme?"), said)
+                                        "Record that you applied for Staff Engineer at Acme?"), said)
         # "Anyway" is for a warning: confirming a true line is nothing to go against (#637).
         both = self.ask(confirmed_in_draft=["A lead.", "B lead.", "C lead."], check_result={"warnings": ["w"]})
         self.assertIn("worth a look: w.\n\nIt passed with 3 lines you confirmed as honest: “A lead.”, “B lead.” and 1 more\n\nRecord", both)
@@ -155,7 +155,7 @@ class AppliedQuestion(unittest.TestCase):
     def test_a_draft_changed_since_its_check_says_that_first(self):
         clean = self.ask(changed_since_check=["resume.md"])
         self.assertEqual(clean, "The fact check doesn't cover what's in the folder now: resume.md changed after it passed.\n\n"
-                                "Use Check again first if you can. Record that you applied to Acme anyway?")
+                                "Use Check again first if you can. Record that you applied for Staff Engineer at Acme anyway?")
         warned = self.ask(changed_since_check=["resume.md"], check_result={"warnings": ["w"]})
         self.assertTrue(warned.startswith("The fact check doesn't cover what's in the folder now"), warned)
         self.assertIn("The assay passed this draft with 1 thing worth a look: w.", warned)
@@ -213,7 +213,7 @@ class IApplied(Panel):
         asked = self.panel(look, "Overview")
         self.assertIn("with 1 thing worth a look: Resume uses an em dash", asked)
         self.assertIn(f"a line you confirmed as honest: “{HONEST[2:]}”", asked)
-        self.assertIn("applied to Acme Robotics anyway?", asked)
+        self.assertIn("for Principal Robotics Software Engineer at Acme Robotics anyway?", asked)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
 
     def test_the_ready_to_send_desks_button_asks_the_same(self):

@@ -4520,9 +4520,22 @@ async function showWhatChanged(id) {
 function fixButtons(job) {
   const back = job.can_go_back ? h("button", { class: "btn", type: "button", title: "For a move forward made by mistake",
     onclick: () => moveWithUndo(job, { action: "back_a_stage" }) }, "Back a stage") : null;
+  const unsend = job.can_unsend ? h("button", { class: "btn", type: "button", onclick: () => undoApplied(job) }, "Undo I applied") : null;
   const edit = h("button", { class: "btn", type: "button", onclick: () => showEditForm(job) }, "Edit");
   const remove = job.can_remove ? h("button", { class: "btn danger", type: "button", onclick: () => removeJob(job) }, "Remove") : null;
-  return [back, passEmployerButton(job), edit, remove].filter(Boolean);
+  return [back, unsend, passEmployerButton(job), edit, remove].filter(Boolean);
+}
+
+// Takes back I applied from the panel, once its message has gone.
+async function undoApplied(job) {
+  const said = `Undone: ${job.company}: ${job.title} isn't recorded as sent.`;
+  const shown = () => {
+    const title = $("drawer").querySelector(".drawer-title h2");
+    if (!title || !focusLost()) return;
+    title.tabIndex = -1;
+    title.focus();
+  };
+  await tryAct(job.id, { action: "undo" }, "Couldn't undo that", [], { shown, landed: () => toast(said) });
 }
 
 async function removeJob(job) {
@@ -4673,8 +4686,8 @@ function appliedQuestion(job) {
   // A copy already in sent/ that's this draft is recorded as sent on the day it was kept (#721).
   const on = job.kept_on ? ` on ${shortDate(job.kept_on)}, the day Pyrite kept the copy in sent/` : "";
   return changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company}${on}${on ? "," : ""} anyway?`
-    : `${notes}Record that you applied to ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied for ${job.title} at ${job.company}${on}${on ? "," : ""} anyway?`
+    : `${notes}Record that you applied for ${job.title} at ${job.company}${on ? `${on}${warned ? "," : ""}` : ""}${warned ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
 // I applied, with the draft the page showed: what its check said, the files its pass covered, and those the question named

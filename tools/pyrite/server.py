@@ -111,6 +111,7 @@ from .pipeline import (
     build_trouble,
     changed_said,
     changed_since_check,
+    download_name,
     edited_by_hand,
     finish_job,
     fit_disagreement,
@@ -1583,6 +1584,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
     job["can_remove"] = job["added_by_you"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
+    job["can_unsend"] = tracking.undo_takes_applied(conn, get_job(conn, job_id))
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     job["text_editable"] = job["added_by_you"] or tracking.text_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
@@ -1668,7 +1670,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
             job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
             job["prep_written"] = prep.written(conn, job_id, folder / prep.BRIEF)
-        if (folder / fill.SHEET).exists():
+        # One with lines the draft no longer has isn't offered: it would put them on the employer's form. A sent job's stays,
+        # as part of its record.
+        if (folder / fill.SHEET).exists() if job["frozen"] else fill.up_to_date(folder, job["company"], job["title"]):
             job["fill_sheet"] = f"{job['app_folder']}/{fill.SHEET}"
         # The sheet is for filling the form, so a sent job doesn't get a new one.
         job["can_fill"] = (folder / "resume.md").exists() and (ROOT / fill.PASTE_SHEET).exists() and not job["frozen"] and not IS_EXAMPLE
@@ -2102,6 +2106,18 @@ def resolve_file(rel: str) -> Path | None:
     return None
 
 
+def _saved_as(target: Path) -> str:
+    """What a browser saves this file as: a document as pipeline.download_name() has it, and its own name when the
+    database can't say, since the file can be read all the same."""
+    if target.suffix not in (".docx", ".pdf", ".txt"):
+        return target.name
+    try:
+        with closing(connect()) as conn:
+            return download_name(conn, target)
+    except sqlite3.Error:
+        return target.name
+
+
 def _kept(err: BaseException) -> str:
     """Keep what went wrong, in full in the window the dashboard runs in if it has one, and in the log, which holds nothing
     private. Returns where to look, as a sentence."""
@@ -2348,8 +2364,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not target:
                     return self._json({"error": "not found"}, 404)
                 # Headers are Latin-1 only, so a name outside it travels percent-encoded, with a plain fallback.
-                plain = re.sub(r'[^\x20-\x7e]|["\\]', "_", target.name)
-                extra = {"Content-Disposition": f"inline; filename=\"{plain}\"; filename*=UTF-8''{quote(target.name)}"}
+                name = _saved_as(target)
+                plain = re.sub(r'[^\x20-\x7e]|["\\]', "_", name)
+                extra = {"Content-Disposition": f"inline; filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"}
                 return self._send(200, target.read_bytes(), MIME[target.suffix], extra)
             return self._json({"error": "not found"}, 404)
         except KeyError as err:
