@@ -327,9 +327,13 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int],
     return _far_deadlines(line, cfg, ahead), left
 
 
-# The fits a draft ready to send goes by, best first. One with no verdict, such as a draft tailored before any run
-# judged its posting, comes after them all.
-SEND_FIT_ORDER = {"strong": 0, "good": 1, "stretch": 2}
+# The fits a draft ready to send goes by, best first. One with no verdict ("") goes with the good ones: you had it
+# tailored before any run judged its posting, and no verdict is no doubt about it.
+SEND_FIT_ORDER = {"strong": 0, "good": 1, "": 1, "stretch": 2, "skip": 3}
+
+
+def _fit_place(job: dict[str, Any]) -> int:
+    return SEND_FIT_ORDER.get(job.get("fit") or "", SEND_FIT_ORDER["skip"])
 
 
 def _doubt(job: dict[str, Any], name: str) -> tuple[int, str]:
@@ -346,7 +350,7 @@ def send_order(jobs) -> list[dict[str, Any]]:
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
     a deadline is never lost behind a better fit. One whose place is closed to you (place_now) goes after every other, however
     soon it closes, since you can't take the job. Then postings that look live before those that may not be open
-    (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good before stretch, and the best
+    (_doubt, #865), so the first to send isn't a likely ghost. Then strong fits before good or unjudged ones before stretch, and the best
     priority first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
     its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
     orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
@@ -354,7 +358,7 @@ def send_order(jobs) -> list[dict[str, Any]]:
     def key(job: dict[str, Any]) -> tuple[bool, bool, int, int, int, float, float, str, int]:
         soon = bool(job.get("decide_soon"))
         days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
-        return (bool(job.get("out_of_reach")), not soon, days, _doubt(job, "")[0], SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)),
+        return (bool(job.get("out_of_reach")), not soon, days, _doubt(job, "")[0], _fit_place(job),
                 -(job.get("rank") or 0), -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
     return sorted(jobs, key=key)
 
@@ -447,11 +451,9 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
         return f"{lead}: {a} {_closes(ahead)}" + (f"; {b} {_closes(behind)}." if soon_b else ".")
     if _doubt(ahead, a)[0] < (doubt := _doubt(behind, b))[0]:
         return f"{lead}: {doubt[1]}."
-    fit_a, fit_b = ahead.get("fit") or "", behind.get("fit") or ""
-    # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them. A fit that
+    # By the order's own key: a good fit and no verdict at all go alike, so neither decides between them. A fit that
     # didn't decide isn't said, since it helps with nothing (#865).
-    last = len(SEND_FIT_ORDER)
-    if SEND_FIT_ORDER.get(fit_a, last) != SEND_FIT_ORDER.get(fit_b, last):
+    if _fit_place(ahead) != _fit_place(behind):
         return f"{lead}: {_fit_said(ahead, a)}, {_fit_said(behind, b)}."
     rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
     score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0

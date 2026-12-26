@@ -701,7 +701,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "text": name, "drawer": "documents",
                            "detail": joined(_outside(job), closes, _blocked_words(job, fix_limit))})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
-    # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
+    # deadline is never cut off the end of the list, then strong fits before good or unjudged ones before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     before_ready = len(orders)
