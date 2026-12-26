@@ -11,4 +11,4 @@
 - A warning about a number that you allowed stays allowed when an update changes only the line of your facts it quotes. It comes back if the draft's line, the number or what's wrong with it changes (#915).
 - "In March 11 staff joined" in your facts now backs "Hired 11 staff", and "Mentored 5-11 engineers" and "Mentored engineers (11 of them)" are listed under **Worth a look** when your facts give 11 only in a date. A very long line of numbers is read in under a second, where it took ten (#915).
 - "Not on the resume" no longer lists a skill your facts put under **Unsupported**, such as "manage a team", which read as advice to add it. The percentage is unchanged (#804).
-- The guide's fact-check pages now say that a confirmed line holds only where it stood when you confirmed it, unless it has no place noted, and no longer give a version number that goes out of date (#828).
+- The guide's fact-check pages now say that a confirmed line holds only where it stood when you confirmed it, unless it has no place noted, and no longer give the number of its own rules, which had gone out of date (#828).
