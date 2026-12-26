@@ -890,7 +890,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         if fresh:
             conn.execute("DELETE FROM rejected")
         _places_measured(conn, unmeasured, started)
-        _read_newer_scoring(conn, cfg)
+        mended = _read_newer_scoring(conn, cfg)
         read_again = _let_in_again(conn, cfg)
         boards = _watchlist(cfg)
         if only:
@@ -900,7 +900,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a listing that matches one this leaves out is judged by its own place.
         rescored = rescore_if_outdated(conn, cfg)
-        _read_wording_again(conn, PLACES_AGAIN_A_DAY - _read_places_again(conn, cfg))
+        places = _read_places_again(conn, cfg)
+        mended |= {*places, *_read_wording_again(conn, PLACES_AGAIN_A_DAY - len(places))}
         conn.commit()
 
         known_rows = conn.execute(
@@ -978,6 +979,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         reread = sum(len(untitled.get(result["source_key"], set()) & set(result["seen"])) for result in saved)
         if reread:
             stats["read_untitled"] = reread
+        listed = {(result["source_key"], source_id) for result in saved for source_id in result["seen"]}
+        if mended & listed:
+            stats["rules_again"] = len(mended & listed)
 
         # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
         for result in saved:
@@ -1057,24 +1061,25 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     return len(gone)
 
 
-def _read_newer_scoring(conn, cfg: dict[str, Any]) -> None:
-    """Forget each posting left out before that a newer scoring may let in, so this pan reads it again. No setting changed,
-    so nothing else would (_let_in_again). Not a rescore's to do, since that removes nothing (#815): one by hand keeps the
+def _read_newer_scoring(conn, cfg: dict[str, Any]) -> set[tuple[str, str]]:
+    """Forget each posting left out before that a newer scoring may let in, so this pan reads it again, and return them. No
+    setting changed, so nothing else would (_let_in_again). Not a rescore's to do, since that removes nothing (#815): one by hand keeps the
     version it found, for the next pan."""
     was = int(get_meta(conn, LEFT_OUT_VERSION) or scoring_version(conn))
-    gone: list[tuple[str, str]] = []
+    gone: set[tuple[str, str]] = set()
     if was < scoring.TOWN_ALONE_VERSION:
-        gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
+        gone |= {(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, location FROM rejected WHERE reason = 'location'").fetchall()
-            if scoring.names_your_town(row["location"] or "", cfg.get("location") or {})]
+            if scoring.names_your_town(row["location"] or "", cfg.get("location") or {})}
     if was < scoring.SUBURB_VERSION:  # And so before AREA_VERSION, for the same ones.
         judged = _gate_cfg(cfg)
-        gone += [(row["source_key"], row["source_id"]) for row in conn.execute(
+        gone |= {(row["source_key"], row["source_id"]) for row in conn.execute(
             "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
             "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
-            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
-    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
+            if _is_candidate(row["title"], row["location"] or "", judged, row["workplace"] or "", row["company"] or "")}
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", sorted(gone))
     set_meta(conn, LEFT_OUT_VERSION, str(scoring.VERSION))
+    return gone
 
 
 def _read_untitled_again(conn, boards: set[str]) -> dict[str, set[str]]:
@@ -1142,14 +1147,14 @@ def _take_text(conn, key: str, source_id: str, posting, cfg: dict[str, Any], ts:
         _apply(conn, row, *_judgement(row, cfg))
 
 
-def _read_places_again(conn, cfg: dict[str, Any]) -> int:
+def _read_places_again(conn, cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """Forget the newest postings left out for their title or place before each place was read alone, if they'd pass now, so
-    this pan reads them again as new ones: PLACES_AGAIN_A_DAY a day until none is left. Returns how many. One left out
+    this pan reads them again as new ones: PLACES_AGAIN_A_DAY a day until none is left. Returns them. One left out
     again is dated after this began, so it's read once more and never twice."""
     since, _, last = (get_meta(conn, PLACES_AGAIN) or now()).partition(" ")
     today = now()[:10]
     if since == "done" or last == today:
-        return 0
+        return []
     judged, gone = _gate_cfg(cfg), []
     for row in conn.execute("SELECT source_key, source_id, company, title, location, workplace FROM rejected WHERE title IS NOT NULL "
                             "AND reason IN ('title', 'location') AND ts < ? ORDER BY ts DESC, rowid DESC", (since,)):
@@ -1159,25 +1164,25 @@ def _read_places_again(conn, cfg: dict[str, Any]) -> int:
                 break
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     set_meta(conn, PLACES_AGAIN, f"{since} {today}" if len(gone) == PLACES_AGAIN_A_DAY else "done")
-    return len(gone)
+    return gone
 
 
-def _read_wording_again(conn, most: int) -> int:
+def _read_wording_again(conn, most: int) -> list[tuple[str, str]]:
     """Forget the newest postings dropped as no opening, a scam or past their date before now, so this pan reads them again as
     new ones: `most` of them, which is what _read_places_again leaves of the day's number, until each has been read once.
-    Returns how many. Their text wasn't kept, so only the board can say whether today's rules still drop them. One whose
+    Returns them. Their text wasn't kept, so only the board can say whether today's rules still drop them. One whose
     title alone says it's no opening stays as it is."""
     since, _, last = (get_meta(conn, WORDING_AGAIN) or now()).partition(" ")
     today = now()[:10]
     if since == "done" or today in (last, (get_meta(conn, PLACES_AGAIN) or "").partition(" ")[2]):
         set_meta(conn, WORDING_AGAIN, f"{since} {last}".strip())  # So one dropped later today isn't among them tomorrow.
-        return 0
+        return []
     waiting = [(row["source_key"], row["source_id"]) for row in conn.execute(
         "SELECT source_key, source_id, title FROM rejected WHERE reason IN ('not_open', 'scam', 'expired') AND ts < ? "
         "ORDER BY ts DESC, rowid DESC", (since,)) if not quality.not_an_opening(row["title"] or "", "")]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", waiting[:most])
     set_meta(conn, WORDING_AGAIN, f"{since} {today}" if len(waiting) > most else "done")
-    return len(waiting[:most])
+    return waiting[:most]
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:
@@ -2210,30 +2215,6 @@ def copy_first(conn, kind: str = "auto") -> dict[str, Any] | None:
     if store.IS_EXAMPLE or not path or Path(path).resolve() != (store.ROOT / "data" / "pyrite.db").resolve():
         return None
     return backup.make(store.ROOT, kind)
-
-
-def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
-    """What a sweep's own rescore did, naming the prospects it left out, or "" when no score moved and no prospect came or
-    went."""
-    def count(number: int) -> str:
-        return f"{number} prospect{'' if number == 1 else 's'}"
-
-    moved = result.get("moved", result["kept"])
-    if not moved and not result["dropped"] and not result.get("back"):
-        return ""
-    settings = result.get("settings") and result.get("from") == result.get("to")
-    said = [("Your search settings changed since the prospects were scored" if settings else "Scoring changed in this version")
-            + (f", so {count(moved)} got new scores." if moved else ".")]
-    if result["dropped"]:
-        named = result["removed"][:names] + ([f"{len(result['removed']) - names} more"] if len(result["removed"]) > names else [])
-        said.append(f"Left out {count(result['dropped'])} that no longer pass: {'; '.join(named)}.")
-    if result.get("back"):
-        said.append(f"Brought back {count(result['back'])} that pass again.")
-    if result.get("held"):
-        said.append(f"Kept {count(result['held'])} you've acted on that no longer pass.")
-    if result.get("backup"):
-        said.append(f"The database from before is in data/backups/{result['backup']}.")
-    return " ".join(said)
 
 
 def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str, Any] | None = None):

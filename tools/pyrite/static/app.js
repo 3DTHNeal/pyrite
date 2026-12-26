@@ -715,15 +715,14 @@ function renderSweep() {
     // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
     // A check from before the reason was made a sentence may have kept it without its full stop.
     if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
-    // A save that widened a filter brings back what it now lets in, which this check read again.
-    if (run.stats.read_untitled) parts.push(`${plural(run.stats.read_untitled, "posting")} left out before Pyrite kept titles ${run.stats.read_untitled === 1 ? "was" : "were"} read again, so today's filters judged ${run.stats.read_untitled === 1 ? "it" : "them"}.`);
-    if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
+    // What a wider filter, or a change to Pyrite's own rules, had this check read again.
+    if (run.again) parts.push(run.again);
     // A sweep after an update that changed scoring rescores prospects first. What that left out is named, and is under Closed.
     const r = run.stats.rescored;
     // One from before the scores that moved were counted has only how many were kept.
     const moved = r ? r.moved ?? r.kept : 0;
     const rescored = [moved ? `${plural(moved, "prospect")} got new scores` : "",
-      r && r.dropped ? `${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
+      r && r.dropped ? `${r.dropped} that no longer ${r.dropped === 1 ? "passes was" : "pass were"} left out: ${r.removed.join("; ")}` : ""].filter(Boolean);
     if (rescored.length) parts.push(`Scoring changed, so ${rescored.join(" and ")}.`);
     if (run.stats.rescore_put_off) parts.push(run.stats.rescore_put_off);
   } else {
@@ -733,7 +732,7 @@ function renderSweep() {
   // Once the health checks can judge the pan against its schedule they say when it's overdue, so this older warning
   // only stands in while they can't: before they're sent, while paused, or with no schedule they can see.
   const panHealth = healthCheck("pan");
-  if (run && (!panHealth || panHealth.state === "off") && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "This is out of date, so check the Pyrite Sweep task."));
+  if (run && (!panHealth || panHealth.state === "off") && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "Out of date: see Settings › Daily run."));
   if (failed.length) {
     // Named here, so a failing board doesn't take a trip to the Sources tab to find. The tab has them all.
     const named = failed.slice(0, FAILING_NAMED).map(sourceLabel);

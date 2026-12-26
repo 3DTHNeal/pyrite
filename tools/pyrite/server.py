@@ -1339,7 +1339,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source_rows += discover.unread_boards(conn, cfg)
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
-        last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}
+        last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out), "again": " ".join(words.again(last_run["stats"]))}
     # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
     # in the order doctor gives them, and the drafts to send in the order to send them.
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)

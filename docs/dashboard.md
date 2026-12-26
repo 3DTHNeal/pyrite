@@ -43,7 +43,7 @@ Click the status line for the whole story and the two run buttons. It names each
 
 It also says how many of the postings the boards list your filters leave out, and why, such as *1,100 by title, 60 by location and 20 below the score floor*, since "0 new" alone reads the same on a quiet day as when every title misses your role types.
 
-After a change to your filters, it says how many postings left out before were read again because the change lets them in, and while the Census list that measures miles from home couldn't be downloaded, that places were judged by name alone.
+After a change to your filters, it says how many postings left out before were read again because the change lets them in, and after an update that mended one of Pyrite's own rules, how many were read again for that. While the Census list that measures miles from home couldn't be downloaded, it says that places were judged by name alone.
 
 The Sources tab says the same for each board, in plain text rather than grey when a board's postings are all left out.
 

@@ -137,17 +137,13 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
         lines.append(drafts_closed(stats["drafts_closed"]))
     if stats.get("links_doubted"):
         lines.append(links_doubted(stats["links_doubted"]))
-    if stats.get("read_again"):
-        count = stats["read_again"]
-        lines.append(f"{plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed.")
-    if stats.get("read_untitled"):
-        count = stats["read_untitled"]
-        lines.append(f"{plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read again, "
-                     f"so today's filters judged {'it' if count == 1 else 'them'}.")
+    lines += again(stats)
     if stats.get("missed"):
         lines.append(boards_missed(stats["missed"]))
     if stats.get("near_unread"):
         lines.append(near_unread(stats["near_unread"]))
+    if moves := rescored(stats.get("rescored")):
+        lines.append(moves)
     if stats.get("rescore_put_off"):
         lines.append(stats["rescore_put_off"])
     if stats.get("unmeasured"):
@@ -157,6 +153,50 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     if len(best) > NAMED:
         lines.append(f"And {len(best) - NAMED:,} more. `pyrite queue` lists what's waiting, best first.")
     return "\n".join(lines)
+
+
+def again(stats: dict[str, Any]) -> list[str]:
+    """The postings left out before that a board check read again, and why, a sentence for each reason. The terminal, the
+    dashboard and a check started from it all say these."""
+    said = []
+    for key, before, why in (("read_again", "", "as your filters changed"), ("rules_again", "", "as Pyrite's own rules changed"),
+                             ("read_untitled", " Pyrite kept titles", "so today's filters judged {}")):
+        if count := stats.get(key):
+            one = count == 1
+            said.append(f"{plural(count, 'posting')} left out before{before} {'was' if one else 'were'} read again, "
+                        f"{why.format('it' if one else 'them')}.")
+    return said
+
+
+def _no_longer(count: int) -> str:
+    return f"that no longer {'passes' if count == 1 else 'pass'}"
+
+
+def _again(count: int) -> str:
+    return f"that {'passes' if count == 1 else 'pass'} again"
+
+
+def rescored(result: dict[str, Any] | None, names: int = NAMED) -> str:
+    """What a board check's own rescore did, naming the prospects it left out, or "" when there was none, or no score moved and no
+    prospect came or went."""
+    if not result:
+        return ""
+    moved = result.get("moved", result["kept"])
+    if not moved and not result["dropped"] and not result.get("back"):
+        return ""
+    settings = result.get("settings") and result.get("from") == result.get("to")
+    said = [("Your search settings changed since the prospects were scored" if settings else "Scoring changed in this version")
+            + (f", so {plural(moved, 'prospect')} got new scores." if moved else ".")]
+    if dropped := result["dropped"]:
+        named = result["removed"][:names] + ([f"{len(result['removed']) - names} more"] if len(result["removed"]) > names else [])
+        said.append(f"Left out {plural(dropped, 'prospect')} {_no_longer(dropped)}: {plain('; '.join(named))}.")
+    if back := result.get("back"):
+        said.append(f"Brought back {plural(back, 'prospect')} {_again(back)}.")
+    if held := result.get("held"):
+        said.append(f"Kept {plural(held, 'prospect')} you've acted on {_no_longer(held)}.")
+    if result.get("backup"):
+        said.append(f"The database from before is in data/backups/{result['backup']}.")
+    return " ".join(said)
 
 
 def links_doubted(companies: list[str]) -> str:
@@ -178,11 +218,11 @@ def rescore(result: dict[str, Any]) -> str:
     held, back = result.get("held", 0), result.get("back", 0)
     total = result["kept"] + result["dropped"] + held + back
     line = (f"Applied your filters again to {plural(total, 'prospect')}. "
-            f"Kept {result['kept']:,} with new scores, left out {result['dropped']:,} that no longer pass")
+            f"Kept {result['kept']:,} with new scores, left out {result['dropped']:,} {_no_longer(result['dropped'])}")
     if back:
-        line += f", brought back {back:,} that pass again"
+        line += f", brought back {back:,} {_again(back)}"
     if held:
-        line += f", and kept {held:,} you've acted on that no longer pass"
+        line += f", and kept {held:,} you've acted on {_no_longer(held)}"
     removed = result.get("removed", [])
     lines = [line + "."] + [f"Left out: {plain(name)}" for name in removed[:NAMED]]
     if len(removed) > NAMED:
