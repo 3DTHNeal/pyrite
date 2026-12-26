@@ -43,7 +43,7 @@ Click the status line for the whole story and the two run buttons. It names each
 
 It also says how many of the postings the boards list your filters leave out, and why, such as *1,100 by title, 60 by location and 20 below the score floor*, since "0 new" alone reads the same on a quiet day as when every title misses your role types.
 
-After a change to your filters, it says how many postings left out before were read again because the change lets them in, and while the Census list that measures miles from home couldn't be downloaded, that places were judged by name alone.
+After a change to your filters, it says how many postings left out before were read again because the change lets them in, and after an update that mended one of Pyrite's own rules, how many were read again for that. While the Census list that measures miles from home couldn't be downloaded, it says that places were judged by name alone.
 
 The Sources tab says the same for each board, in plain text rather than grey when a board's postings are all left out.
 
@@ -273,7 +273,7 @@ The desk starts with the first in line, under **Send next**, and says why it lea
 
 On the Pipeline board, a card in line to send shows its **Priority** beside its **Score** when the two differ, and its tooltip has the points between them and what they decided.
 
-Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
+Above its steps, **Before you apply** gathers what should stop or slow it, such as the notes' things to settle, a possible scam or ghost job, or a job you may already have sent there. The steps run in order: **Open posting**, the resume and cover letter in the format that site takes (Word for Workday, with its fill sheet or **Make fill sheet**, and PDF elsewhere), the **Before you send** checklist with the share of the posting's skill terms the resume uses, then **I applied** or **Pass**. Either puts the next draft on the desk, shown from its name, and **Undo** brings the last one back to it.
 
 A draft to check again has **Check again** on the desk instead, and one whose posting came down has **Open posting**, to see whether it's really gone, **Posting is gone** and **Pass**. **Open job panel** on the desk opens the job's panel at the side, for its notes, the posting's text and the timeline.
 
@@ -374,7 +374,7 @@ A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest
 
 A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
-Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back.
+Every status button, in the panel or on a stage's page, offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. The timeline keeps one **Undone** line in its place, saying what was put back. **I applied** can be taken back for ten minutes, by **Undo I applied** under **More** on the job's panel.
 
 Undo holds only while nothing else has changed the job; a press that changes nothing, such as **I applied** in a second tab after the first, leaves it as it was. An Undo that no longer holds says why in its place. What a run says as it ends waits until the message with **Undo** has had its time.
 

@@ -98,7 +98,8 @@ class OnProfileTyped(OnProfile):
                     page.wait_for_selector(TERM, state="hidden")
                     page.evaluate("() => { location.hash = '#profile/skills'; }")
                 held.out()
-                found.append(self.type_term(page))
+                # Another section takes this one's place from the press, so there's no box left to type in.
+                found.append(self.type_term(page) if way == "#todo" else page.locator(TERM).count())
                 held.go()
                 support.settled(page)
                 if way == "#todo":
@@ -106,7 +107,7 @@ class OnProfileTyped(OnProfile):
                 page.unroute("**/api/profile")
             return found
 
-        self.assertEqual(self.browse(look), ["", "", "Kestrel"])
+        self.assertEqual(self.browse(look), [0, "", "Kestrel"])
 
     def test_of_two_sections_pressed_one_after_the_other_only_the_last_is_drawn(self):
         def look(page, go):

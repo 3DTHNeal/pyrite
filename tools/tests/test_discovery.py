@@ -15,7 +15,7 @@ from pathlib import Path
 
 from support import CFG, Base, Clock, assert_linear, stub_feed
 
-from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks
+from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks, words
 
 
 class Filtering(unittest.TestCase):
@@ -1240,10 +1240,10 @@ class ScoringVersion(Discovery):
         self.assertEqual(store.scoring_version(self.conn), score.VERSION)
 
     def test_summary_names_what_was_left_out(self):
-        said = discover.rescore_summary({"kept": 1, "dropped": 2, "held": 1, "removed": ["Acme: Lead (location)", "Acme: Head (score)"]})
+        said = words.rescored({"kept": 1, "dropped": 2, "held": 1, "removed": ["Acme: Lead (location)", "Acme: Head (score)"]})
         self.assertEqual(said, "Scoring changed in this version, so 1 prospect got new scores. Left out 2 prospects that no longer pass: "
-                               "Acme: Lead (location); Acme: Head (score). Kept 1 prospect you've acted on that no longer pass.")
-        many = discover.rescore_summary({"kept": 0, "dropped": 3, "removed": ["a", "b", "c"]}, names=2)
+                               "Acme: Lead (location); Acme: Head (score). Kept 1 prospect you've acted on that no longer passes.")
+        many = words.rescored({"kept": 0, "dropped": 3, "removed": ["a", "b", "c"]}, names=2)
         self.assertIn("a; b; 1 more.", many)
 
 

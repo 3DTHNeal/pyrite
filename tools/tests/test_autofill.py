@@ -101,6 +101,34 @@ class FillSheet(ClaudeRun):
             server.apply_action(self.conn, self.job, {"action": "fill_sheet"}, CFG)
         self.assertNotIn(fill.SHEET, [p.name for p in (self.folder / store.SENT_FOLDER).iterdir()])
 
+    def test_a_sheet_with_lines_the_draft_no_longer_has_isnt_offered(self):
+        offered = lambda: bool(server.job_detail(self.conn, self.job, CFG)["fill_sheet"])
+        make = lambda: server.apply_action(self.conn, self.job, {"action": "fill_sheet"}, CFG)
+        resume, paste = self.folder / "resume.md", self.root / fill.PASTE_SHEET
+        gone = "- Cut motion-controller boot time from 42 s to 9 s.\n"
+        self.assertIn(gone, self.draft)
+        for path, was, now in ((resume, gone, ""), (resume, "", gone), (paste, "| Years of relevant experience | 14 |", "| Years of relevant experience | 15 |")):
+            with self.subTest(path=path.name, now=now):
+                make()
+                self.assertTrue(offered())
+                text = path.read_text(encoding="utf-8")
+                path.write_text(text.replace(was, now, 1) if was else self.draft, encoding="utf-8", newline="\n")
+                self.assertNotEqual(path.read_text(encoding="utf-8"), text)
+                self.assertFalse(offered())
+        make()
+        self.assertTrue(offered())
+        # Its notes and the wording around the roles aren't what it takes from the draft.
+        (self.folder / "notes.md").write_text("Other notes.\n", encoding="utf-8")
+        self.assertTrue(offered())
+        (self.folder / fill.SHEET_JSON).write_text("{", encoding="utf-8")
+        self.assertFalse(offered())
+
+    def test_a_sent_jobs_sheet_stays_with_its_record(self):
+        server.apply_action(self.conn, self.job, {"action": "fill_sheet"}, CFG)
+        store.set_status(self.conn, self.job, "applied")
+        (self.folder / "resume.md").write_text(self.draft + "\n- Added since.\n", encoding="utf-8")
+        self.assertTrue(server.job_detail(self.conn, self.job, CFG)["fill_sheet"])
+
     def test_the_command_takes_a_job_id_or_a_folder(self):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         out = io.StringIO()

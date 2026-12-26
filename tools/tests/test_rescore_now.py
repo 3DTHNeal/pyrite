@@ -13,7 +13,7 @@ from pathlib import Path
 
 from support import CFG, Base, Clock, stub_feed
 
-from pyrite import backup, discover, score, server, sources, store
+from pyrite import backup, discover, score, server, sources, store, words
 
 DESCRIPTION = "firmware embedded c++ python robot hardware"
 # The same search with remote roles no longer counting, as a save in Where you'll work would leave it.
@@ -97,7 +97,7 @@ class RescoreNow(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:  # The untouched remote one is left out; the one with a note stayed.
             self.assertEqual(conn.execute("SELECT source_id, status, left_out FROM jobs ORDER BY source_id").fetchall(),
                              [("1", "new", None), ("2", "passed", "location"), ("3", "new", None)])
-        self.assertIn("left out 1 that no longer pass", done["said"])
+        self.assertIn("left out 1 that no longer passes", done["said"])
         copies = self.copies()
         self.assertEqual(len(copies), 1)
         self.assertTrue(copies[0]["auto"])  # One of Pyrite's own, so ten rescores never push out a copy you made (#911).
@@ -116,7 +116,7 @@ class RescoreNow(unittest.TestCase):
         copies = self.copies()
         self.assertEqual((done["dropped"], done["backup"]), (1, copies[0]["name"]))
         self.assertEqual(self.jobs(self.root / "data" / "backups" / copies[0]["name"]), ["1", "2", "3"])
-        self.assertIn(f"data/backups/{copies[0]['name']}", discover.rescore_summary(done))
+        self.assertIn(f"data/backups/{copies[0]['name']}", words.rescored(done))
 
     def test_a_pan_puts_off_its_rescore_when_no_copy_can_be_made(self):
         with closing(store.connect()) as conn, \
@@ -190,7 +190,7 @@ class PanRescoresAfterASettingsChange(Base):
         self.assertNotIn("rescored", self.sweep(CFG))
         stats = self.sweep(NO_REMOTE)
         self.assertEqual({key: stats["rescored"][key] for key in ("kept", "dropped", "settings")}, {"kept": 1, "dropped": 1, "settings": True})
-        self.assertTrue(discover.rescore_summary(stats["rescored"]).startswith("Your search settings changed since the prospects were scored"))
+        self.assertTrue(words.rescored(stats["rescored"]).startswith("Your search settings changed since the prospects were scored"))
         self.assertNotIn("rescored", self.sweep(NO_REMOTE))
 
     def test_a_setting_that_only_orders_what_you_see_rescores_nothing(self):

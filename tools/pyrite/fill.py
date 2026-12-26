@@ -540,6 +540,24 @@ def structure(merged_lines: list[str], folder: Path, company: str, title: str, u
     }
 
 
+# What the sheet holds of the paste sheet, resume.md and this job's own answers, by its key in SHEET_JSON.
+TAKEN = ("info", "roles", "education", "languages", "certifications", "skills", "websites", "questions", "own_answers")
+
+
+def up_to_date(folder: Path, company: str = "", title: str = "") -> bool:
+    """Whether the folder's sheet still holds what a sheet made now would. Read from what each says, so it's the same however
+    one of them changed: an edit, a rewrite, a text editor, or a sheet an older version made."""
+    if not (folder / SHEET).exists():
+        return False
+    try:
+        made = json.loads((folder / SHEET_JSON).read_text(encoding="utf-8"))
+        merged, _ = merge((store.ROOT / PASTE_SHEET).read_text(encoding="utf-8"), (folder / "resume.md").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    now = structure(merged, folder, company, title, "")
+    return isinstance(made, dict) and all(made.get(key) == now[key] for key in TAKEN)
+
+
 def _own_answers(folder: Path, company: str, title: str) -> dict[str, str]:
     from .answers import passing
     return passing(folder, job=_named(company, title))

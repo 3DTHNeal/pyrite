@@ -28,6 +28,7 @@ RESUME_KIND, LETTER_KIND, AGAIN_KIND = "resume", "letter", "again"
 # The longest line of your own a run takes. It's a steer, not a second set of instructions.
 MAX_ASK = 300
 ASKED = "You asked: "
+MAX_SAID = 1500  # Of what a failed run says.
 
 
 @dataclass(frozen=True)
@@ -453,7 +454,7 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         others = keep.only(keepdraft.asked_of(report, asks))  # It was told to change nothing else (#862).
         left.update(_on_disk(ROOT / folder, left))
-        checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
+        checked = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True), job_id)
         added, lost = checks.title_changes(report, checked)
         if checked["ok"] and not added:
             log_event(conn, job_id, "polished", keep.cleared(checks.polish_kept(asks, lost), others, copies=False))
@@ -476,7 +477,9 @@ def _polish_kept(conn, cfg, job_id: int, folder: str, claude: str, report: dict[
         conn.commit()
 
 
-def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: str, left: dict[str, bytes | None]) -> str:
+def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: str, left: dict[str, bytes | None],
+             judged: list[dict[str, Any]]) -> str:
+    """The tries. Returns Claude's sentence for the one that passed. `judged` gets the check of each."""
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     # Whether the resume blocked the draft before this run, so a letter refresh that leaves only its findings keeps the
     # new letter. A resume that blocks only now, for a change to your sources since its pass, isn't the letter's doing,
@@ -497,7 +500,9 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             continue
         missing = None
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
-        report = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND), job_id)
+        # Nor is a draft that was ready blocked by one: it's as it was until the run ends.
+        report = allowed.sort_out(finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND, undecided=True), job_id)
+        judged.append(report)
         if get_job(conn, job_id)["applied_at"]:
             raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
@@ -519,7 +524,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         feedback, last_said = findings.feedback(report, errors), findings.listed(errors, report)
     if missing:
         raise RefreshFailed(f"{missing} It was asked {ATTEMPTS} times.")
-    raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries: {last_said}")
+    raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries:\n{last_said}")
 
 
 def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
@@ -537,6 +542,14 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
         log_event(conn, job_id, FAILED, f"The run stopped on an error: {err}. Look the draft over, then check it again."[:1500])
         conn.commit()
         return False
+
+
+def _failed(became: str, why: str) -> str:
+    """What a failed run says: what became of the draft, then why, a line each, since what blocked a rewrite can be long and
+    is what's cut short."""
+    why = why.strip()
+    said = f"{became}\n{why}{'' if why.endswith(('.', '!', '?')) else '.'}" if why else became
+    return said if len(said) <= MAX_SAID else f"{said[:MAX_SAID - 1].rstrip()}…"
 
 
 def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
@@ -557,6 +570,7 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
     # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
     previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
     earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
+    judged: list[dict[str, Any]] = []
     try:
         store.refuse_unread(cfg)  # The check would refuse what comes back (#850).
         if NOTES in changes(which, cfg):
@@ -566,45 +580,43 @@ def _run_kept(conn, cfg, job_id: int, claude: str | None, which: str, ask: str, 
         claude = claude or find_claude()
         if not claude:
             raise RefreshFailed("Claude Code wasn't found on this PC.")
-        summary = _rewrite(conn, cfg, job_id, folder, claude, which, ask, left)
+        summary = _rewrite(conn, cfg, job_id, folder, claude, which, ask, left, judged)
     except Exception as err:  # Anything uncaught here would leave the dashboard saying "refreshing" for 25 minutes.
         rewritten = any(differs(path, kept.get(path)) for path in [*files, *built_now(ROOT / folder)])
         conn.rollback()
         was, job = job, get_job(conn, job_id)
         if job["applied_at"]:
             # Sent meanwhile: the folder is now the record of what went, whatever it holds, so nothing is put back.
-            log_event(conn, job_id, FAILED, f"{err} You sent this application during the run, so its folder was left as it was."[:1500])
+            log_event(conn, job_id, FAILED, _failed("You sent this application during the run, so its folder was left as it was.", str(err)))
             conn.commit()
             return False
         try:
             _same_as_left(folder, left)
         except ChangedOnDisk as changed:
             # Newer than the draft from before the run, so nothing is put back over it (#616).
-            said = "" if isinstance(err, ChangedOnDisk) else f"{str(err).rstrip().rstrip('.')}. "
-            log_event(conn, job_id, FAILED, f"{said}{changed}"[:1500])
+            log_event(conn, job_id, FAILED, _failed(str(changed), "" if isinstance(err, ChangedOnDisk) else str(err)))
             conn.commit()
             return False
         refused = [name for name in keep.put_back() if name in left]
-        said = str(err).rstrip()
-        detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'}"
         copies = [PREVIOUS_OF[name] for name in refused if name in PREVIOUS_OF]
         if copies:
             # The only copies of the earlier draft now, so they stay.
-            detail += f"{not_put_back(refused)} The earlier version is in {' and '.join(copies)}, in its folder."
+            detail = f"{not_put_back(refused).lstrip()} The earlier version is in {' and '.join(copies)}, in its folder."
         else:
             put_back(list(earlier), {path: content for path, content in earlier.items() if content is not None})
-            detail += f" The earlier draft is still in place.{not_put_back(refused)}"
+            detail = f"The earlier draft is still in place.{not_put_back(refused)}"
         if which == LETTER_KIND:
             detail += f" {NOT_COUNTED}"
         try:
-            if rewritten and job["status"] in REFRESHABLE:
-                # The draft that's back was judged before the run, so checking it again is no try at it.
+            # The draft that's back was judged before the run, so checking it again is no try at it. One that was ready is
+            # judged again too when a try left the files as they were and was blocked, as for a source changed since.
+            if (rewritten or (judged and was["status"] == "ready")) and job["status"] in REFRESHABLE:
                 back = judge_put_back(conn, cfg, job_id, was)
                 if was["status"] == "ready" and not back["ok"]:
                     detail += f" It isn't ready any more: {'; '.join(back['errors'])}"
         except Exception as rebuild:
             detail += f" Its documents couldn't be rebuilt: {rebuild}"
-        log_event(conn, job_id, FAILED, detail[:1500])
+        log_event(conn, job_id, FAILED, _failed(detail, str(err)))
         conn.commit()
         return False
     unchanged = all(path.exists() and path.read_bytes() == kept.get(path) for path in files if path.name in changes(which, cfg) and path.name != NOTES)

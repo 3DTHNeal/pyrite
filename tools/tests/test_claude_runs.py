@@ -57,6 +57,55 @@ class RefreshResume(ClaudeRun):
         self.assertTrue(self.run_refresh())
         self.assertEqual(len(self.prompts), 2)
 
+    def watched(self, *drafts):
+        """Runs a rewrite that hands back each of these, and what the page's state says of the job as each was asked for."""
+        seen, drafts = [], iter(drafts)
+
+        def fake(cmd, input=None, **kw):
+            job = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == self.job)
+            seen.append((job["status"], job["check_result"]["ok"], job["refreshing"], job["changed_since_check"]))
+            return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="resume.md">\n{next(drafts)}</document>\nDone.', stderr="")
+        with mock.patch.object(claude_code, "run_process", side_effect=fake):
+            return self.run_refresh(), seen
+
+    def test_a_ready_draft_stays_ready_while_its_rewrite_is_tried_again(self):
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        for drafts, ok in (((bad, bad, bad), False), ((bad, bad, self.draft + "\n- Fixed.\n"), True)):
+            with self.subTest(passes=ok):
+                self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+                self.assertEqual(self.watched(*drafts), (ok, [("ready", True, True, [])] * 3))
+                self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'needs_fix'").fetchone()[0], 0)
+
+    def test_a_blocked_draft_stays_blocked_until_one_passes_and_keeps_the_last_findings(self):
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        (self.folder / "resume.md").write_text(bad, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        ok, seen = self.watched(bad, bad, self.draft)
+        self.assertEqual((ok, [each[:2] for each in seen]), (True, [("needs_fix", False)] * 3))
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+
+    def test_a_ready_draft_handed_back_as_it_was_and_blocked_now_is_ready_no_more(self):
+        # Its pass was given before a term it uses was made confidential.
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        cfg = {**CFG, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], r"\bfirmware\b"]}}
+        self.claude(self.draft, self.draft, self.draft)
+        refresh.begin(self.conn, self.job)
+        self.assertFalse(refresh.run(self.conn, cfg, self.job, claude="claude"))
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        self.assertTrue(self.refresh_state()["detail"].startswith("The earlier draft is still in place. It isn't ready any more: "))
+
+    def test_a_failed_rewrite_says_first_what_became_of_the_draft_however_long_the_findings(self):
+        names = ("Kubernetes", "Azure", "Oracle", "Cisco", "VMware", "Salesforce", "Splunk", "Ansible")
+        bad = self.draft + "".join(f"\n- Certified {name} Architect who led {n} engineers and cut {n * 2}% of costs.\n" for n, name in enumerate(names, 41))
+        self.claude(bad, bad, bad)
+        self.assertFalse(self.run_refresh())
+        lines = self.refresh_state()["detail"].split("\n")
+        self.assertEqual(lines[:2], ["The earlier draft is still in place.", "The rewrite didn't pass the assay after 3 tries:"])
+        self.assertTrue(all(line.startswith("- ") for line in lines[2:]), lines)
+        self.assertEqual(len("\n".join(lines)), refresh.MAX_SAID)
+        self.assertTrue(lines[-1].endswith("…"))
+
     def test_claude_error_says_how_to_sign_in_and_changes_nothing(self):
         self.claude(subprocess.CompletedProcess([], 1, stdout="Not logged in · Please run /login", stderr=""))
         self.assertFalse(self.run_refresh())

@@ -386,7 +386,7 @@ class ReadAgain(Base):
 
     def read(self, day):
         with mock.patch.object(discover, "now", lambda: f"2026-12-{day:02}T09:00:00+00:00"):
-            return discover._read_places_again(self.conn, self.CFG)
+            return len(discover._read_places_again(self.conn, self.CFG))
 
     def left(self):
         return self.conn.execute("SELECT count(*) FROM rejected").fetchone()[0]

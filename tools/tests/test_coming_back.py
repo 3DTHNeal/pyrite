@@ -402,15 +402,15 @@ class WhatARescoreSays(Boards):
         self.conn.execute("UPDATE jobs SET score = score - 5 WHERE id = 1")
         done = discover.rescore_if_outdated(self.conn, SETTINGS)
         self.assertEqual((done["kept"], done["moved"]), (2, 1))
-        self.assertEqual(discover.rescore_summary(done), "Scoring changed in this version, so 1 prospect got new scores.")
+        self.assertEqual(words.rescored(done), "Scoring changed in this version, so 1 prospect got new scores.")
         store.set_meta(self.conn, store.SCORING_VERSION, str(score.VERSION - 1))
         done = discover.rescore_if_outdated(self.conn, SETTINGS)
-        self.assertEqual((done["kept"], done["moved"], discover.rescore_summary({**done, "backup": "a.db"})), (2, 0, ""))
+        self.assertEqual((done["kept"], done["moved"], words.rescored({**done, "backup": "a.db"})), (2, 0, ""))
 
     def test_with_none_moved_it_still_says_what_was_left_out_and_why(self):
-        said = discover.rescore_summary({"kept": 3, "moved": 0, "dropped": 1, "held": 1, "back": 0, "settings": True, "removed": ["Acme: Lead (location)"]})
-        self.assertEqual(said, "Your search settings changed since the prospects were scored. Left out 1 prospect that no longer pass: "
-                               "Acme: Lead (location). Kept 1 prospect you've acted on that no longer pass.")
+        said = words.rescored({"kept": 3, "moved": 0, "dropped": 1, "held": 1, "back": 0, "settings": True, "removed": ["Acme: Lead (location)"]})
+        self.assertEqual(said, "Your search settings changed since the prospects were scored. Left out 1 prospect that no longer passes: "
+                               "Acme: Lead (location). Kept 1 prospect you've acted on that no longer passes.")
 
     PUT_OFF = ("Your prospects keep their old scores for now: the database couldn't be copied before scoring them again (No space left on "
                "device). The next board check tries again.")
@@ -705,6 +705,32 @@ class DroppedForItsWording(Boards):
             stats, asked = self.sweep()
             self.assertEqual((asked, stats["new"]), ([], 0))
 
+    def test_the_check_says_how_many_were_read_again_and_why(self):
+        # No setting changed, so without this new prospects turned up with nothing said of where from.
+        self.dropped("8", "scam")  # The board no longer lists it, so there's nothing to read.
+        stats, _ = self.sweep()
+        self.assertEqual((stats["rules_again"], "read_again" in stats), (4, False))
+        said = "4 postings left out before were read again, as Pyrite's own rules changed."
+        self.assertIn(said, words.discover(stats, []).splitlines())
+        with mock.patch.object(discover, "run", return_value=stats), mock.patch.object(mail, "check", return_value={}), \
+                mock.patch.object(mail, "summary", return_value="No mail."):
+            self.assertIn(said, tasks._sweep(self.conn, self.LIGHT, tasks.begin(self.conn, tasks.SWEEP, here=True)))
+        self.assertEqual(server.build_state(self.conn, self.LIGHT)["last_run"]["again"], said)
+        self.clock.advance(DAY)
+        self.assertNotIn("rules_again", self.sweep()[0])
+
+    def test_so_are_the_ones_a_newer_scoring_or_the_reading_of_their_place_lets_in(self):
+        for reason, key in (("title", discover.PLACES_AGAIN), ("location", discover.LEFT_OUT_VERSION)):
+            with self.subTest(reason):
+                self.conn.executescript("DELETE FROM rejected; DELETE FROM events; DELETE FROM listings; DELETE FROM jobs")
+                for meta, value in ((discover.PLACES_AGAIN, "done"), (discover.WORDING_AGAIN, "done"), (discover.LEFT_OUT_VERSION, str(score.VERSION))):
+                    store.set_meta(self.conn, meta, value)
+                self.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+                if key == discover.LEFT_OUT_VERSION:
+                    store.set_meta(self.conn, key, "0")
+                self.dropped("1", reason)
+                self.assertEqual(self.sweep()[0].get("rules_again"), 1)
+
     def test_so_many_a_day_and_no_more_with_the_ones_left_out_for_their_place(self):
         self.dropped("7", "location", "2026-12-02T00:00:00+00:00")
         self.TITLES = {**self.TITLES, "7": "Principal Robotics Engineer"}
@@ -860,7 +886,7 @@ class ThePageSays(OnThePage, ClaudeRun):
         rescored = {"kept": 40, "dropped": 0, "held": 0, "back": 0, "removed": []}
         for said, there in (({**rescored, "moved": 2}, "so 2 prospects got new scores."), (rescored, "so 40 prospects got new scores."),
                             ({**rescored, "moved": 0}, ""),
-                            ({**rescored, "moved": 0, "dropped": 1, "removed": ["Acme: Lead (location)"]}, "1 that no longer pass was left out: Acme: Lead")):
+                            ({**rescored, "moved": 0, "dropped": 1, "removed": ["Acme: Lead (location)"]}, "1 that no longer passes was left out: Acme: Lead")):
             with self.subTest(said):
                 line = self.swept(rescored=said)
                 self.assertIn(there, line)
@@ -868,6 +894,25 @@ class ThePageSays(OnThePage, ClaudeRun):
 
     def test_a_rescore_put_off_is_said_there_too(self):
         self.assertIn(WhatARescoreSays.PUT_OFF, self.swept(rescore_put_off=WhatARescoreSays.PUT_OFF))
+
+    def test_postings_read_again_are_counted_with_why(self):
+        for stats, said in (({"rules_again": 1}, "1 posting left out before was read again, as Pyrite's own rules changed."),
+                            ({"read_again": 3}, "3 postings left out before were read again, as your filters changed."),
+                            ({"read_untitled": 1}, "1 posting left out before Pyrite kept titles was read again, so today's filters judged it.")):
+            with self.subTest(stats):
+                self.assertIn(said, self.swept(**stats))
+
+    def test_an_old_check_points_to_where_its_run_is_set_up(self):
+        long_ago = "2026-01-05T06:00:00+00:00"
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
+                          (long_ago, long_ago, json.dumps({"partial": False, "sources": 1, "postings": 9, "new": 0})))
+
+        def look(page, _):
+            page.evaluate("() => { healthCheck('pan').state = 'off'; renderSweep(); }")  # No schedule Pyrite can see.
+            return page.inner_text("#sweep")
+        line = self.on_page(look)
+        self.assertIn("Out of date: see Settings › Daily run.", line)
+        self.assertNotIn("Pyrite Sweep", line)  # What an old setup by hand named its task: nothing is called that now.
 
     def test_rescore_now_says_a_prospect_is_left_out_not_dropped(self):
         self.add(source_id="prospect", title=TITLE, location=REMOTE, description=TEXT)
