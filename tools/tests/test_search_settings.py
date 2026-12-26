@@ -416,7 +416,7 @@ class WhereItsSaid(Settings):
         with mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(options.store, "IS_EXAMPLE", False):
             self.write(written(options.FIELDS["dashboard.check_updates"], '"false"'))
             self.assertIn("check_updates", self.named())
-            self.assertEqual(settings._read(), SEARCH.read_text(encoding="utf-8"))
+            self.assertEqual(settings._read(), SEARCH.read_bytes().decode("utf-8"))  # Line ends and all.
 
 
 if __name__ == "__main__":

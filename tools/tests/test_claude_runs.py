@@ -551,6 +551,8 @@ class RunLimits(ClaudeRun):
         started, popen = iter(outcomes), subprocess.Popen
 
         def start(cmd, **kw):
+            if cmd[0] == "taskkill":  # How Windows ends one, started the same way.
+                return popen(cmd, **kw)
             made = next(started)
             if isinstance(made, Exception):
                 raise made
@@ -584,7 +586,7 @@ class RunLimits(ClaudeRun):
                 mock.patch.object(claude_code, "on_start", [mock.Mock(side_effect=OSError(28, "No space left on device"))]):
             with self.assertRaises(claude_code.CantGoOn):
                 self.ask_once()
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(len([call for call in popen.call_args_list if call.args[0][0] != "taskkill"]), 1)
 
     def test_one_held_off_isnt_tried_again(self):
         with claude_code.none_starts("Pyrite is being updated."), mock.patch.object(claude_code.time, "sleep") as waited, \

@@ -132,7 +132,7 @@ class Unread(Boards):
     def test_a_board_that_gives_no_text_for_days_was_still_read(self):
         self.listed, self.texts = [self.post(n) for n in range(3)], {str(n): failure(403) for n in range(3)}
         for day in range(5):
-            self.check()
+            self.check(0.9)  # The fourth is 2.7 days on and the fifth 3.6, so a slow computer can't move either past 3.
             with mock.patch.object(store, "IS_EXAMPLE", False), mock.patch.object(discover, "unread_boards", return_value=[]):
                 found = health._boards(self.conn, self.cfg, datetime.fromisoformat(store.now()))
             with self.subTest(day=day):
