@@ -901,13 +901,12 @@ def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count
     # every verdict when it was made. One that comes back with the draft it was given on keeps its own (judge_put_back).
     report["checked_at"] = report.get("checked_at") or store.now()
     if cfg is not None:
-        # And with the company and title it was checked for, any before them that the draft still says, so that checking
-        # again after the job was renamed doesn't settle a letter to the old name (#782).
+        # And with every company and title the job was checked for, so that checking again after it was renamed doesn't
+        # settle a letter to the old name, nor does a rewrite that's taken back, or an earlier letter put back (#782).
         named = report.get(checks.NAMED) or []
         before = (json.loads(job["check_result"] or "null") or {}).get(checks.NAMED) or []
-        still_said = [pair for pair in before if pair not in named and checks.renamed(folder, cfg, {checks.NAMED: [pair]}, job)]
-        if still_said:
-            report[checks.NAMED] = [*still_said, *named]
+        if before:
+            report[checks.NAMED] = [*(pair for pair in before if pair not in named), *named]
     kept = {**report, JUDGED_ON: judged} if judged and not report["ok"] else report
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",

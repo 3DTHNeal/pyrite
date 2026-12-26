@@ -857,14 +857,12 @@ _ID_BE_THERE = re.compile(
     r"\s+is\s+(?:(?:the|a)\s+(?:site|office|plant|location|place|town|city)|where)\s+(?:that\s+)?I(?:['’](?:d|ll)|\s+(?:would|could|can|will))\s+"
     rf"{_OFTEN}(?:(?:like|love|prefer|want|choose|be\s+(?:happy|glad|able|willing|ready))\s+to\s+)?"
     r"(?:work\s+(?:from|at|in)|be\s+based(?:\s+(?:in|at|from))?|live(?:\s+in)?|move(?:\s+to)?|relocate(?:\s+to)?|commute\s+to)" + _ENDS_THERE.pattern, re.I)
-# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there", or "I managed its
-# plant", where only work done of a site counts, since "its" and "that" say much else.
+# What a later line may say was done at the place just named: "I live in Duluth. I ran the plant there."
 _DONE_THERE = re.compile(r"\b(?:there(?!\s+(?:is|are|was|were)\b)|local(?:ly)?|"
-                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region)|"
-                         r"I(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:managed|ran|run|led|headed|directed|supervised|oversaw|overseen|operated|owned|opened|"
-                         r"launched|started|founded|commissioned|designed|built|staffed|maintained|worked\s+(?:in|at|for))\s+(?!my\b)"
-                         r"(?:(?:its|that|this)\s+(?:[\w-]+\s+){0,2}?(?:plant|office|site|campus|lab|factory|facility|mill|branch|warehouse|shop|hospital|"
-                         r"school|clinic|port|airport|operations?)|[^.,;:!?\n]{0,60}?\bhere))\b")
+                         r"(?:in|at|for|of)\s+(?:the|this|that)\s+(?:same\s+)?(?:town|city|state|area|region))\b")
+# Where the place opens its clause, a later "its plant" or "that plant" you ran is in doubt too: "I managed its plant" (#910).
+_DONE_AT_IT = re.compile(r"\bI(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:\w+ed|ran|run|led|built|oversaw|kept|held|set|wrote|taught)\b[^.\n]{0,80}?"
+                         r"\b(?:its|here|(?:that|this)\s+(?:plant|site|office|lab|location|facility|place))\b", re.I)
 _BE_THERE = re.compile(rf"\b(?:{_GO}|be|am|live|lived|stay)\s+there\b", re.I)
 
 
@@ -904,6 +902,7 @@ def set_aside_places(text: str, location: str) -> str:
 def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
     going = {found.end() for found in _BE_THERE.finditer(text)}
     done = max((found.start() for found in _DONE_THERE.finditer(text) if found.end() not in going), default=-1)
+    done_at_it = max((found.start() for found in _DONE_AT_IT.finditer(text)), default=-1)
 
     def blank(found: re.Match[str]) -> str:
         start, end = found.span()
@@ -918,7 +917,8 @@ def _set_aside_in(text: str, places: re.Pattern[str]) -> str:
         # The "x" says a clause goes on past what's read of it, so it neither opens nor ends there.
         before = ("x" if cut else "") + text[cut:start]
         rest = text[end_there:end_there + PLACE_CLAUSE] + ("x" if len(text) > end_there + PLACE_CLAUSE else "")
-        there = near.search(before) and _ENDS_THERE.match(rest) or not after and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before)
+        there = (near.search(before) and _ENDS_THERE.match(rest)
+                 or not after and done_at_it < end and _ID_BE_THERE.match(rest) and _PLACE_FIRST.search(before))
         return re.sub(r"[^\n]", " ", found.group(0)) if there else found.group(0)
     return places.sub(blank, text)
 
@@ -1914,10 +1914,11 @@ def check_text(
         body = body.replace(span, " ")
     ordinary = {w.lower() for w in guard.get("ordinary_words", [])}
     employer_at: dict[str, list[int]] = {}
+    maybe_employer: list[str] = []
     if kind == "answer":
         # The name of the employer applied to backs no claim, so it clears only in a wording that asks for the job (#744).
         employer_at, body = employer_forms.named(employer_forms.clear(body, employer), employer, _legal_core(employer),
-                                                 sources, vocab | ordinary | ORDINARY_CAPS)
+                                                 sources, vocab | ordinary | ORDINARY_CAPS, maybe_employer)
         body = set_aside(body, company)
 
     own = own_links(sources)
@@ -2025,6 +2026,8 @@ def check_text(
         for word in [word for word in novel if word.lower().strip("+") in vocabulary(employer)]:
             novel.remove(word)
             employer_at[word] = [j for j, row in enumerate(plain_rows) if word in _novel_terms(row, vocab, allowed)]
+        warnings += [f"{label} uses {said}, and the employer you're applying to is {_legal_core(employer)}, which your sources don't name. "
+                     "Make sure the line claims nothing you haven't done." for said in maybe_employer]
         # Never told to approve the name: that would let every resume and letter claim it.
         if employer_at:
             message = (f"{label} names {', '.join(employer_at)}, the employer you're applying to, which your sources don't. "
@@ -6480,14 +6483,31 @@ _CAME_LOWER = re.compile(r"placed|came|finished|ranked", re.I)
 FIRST_AT = re.compile(rf"(?<=[,;])(\s+(?:and\s+|then\s+)?(?:first|1st))(?=\s+(?:at|in)\s+(?=(?:the|an?|our)\s|\d|(?-i:[A-Z])){_CONTEST}"
                       r"(?![^.;]{0,80}\b(?:then|later|again|next)\b))", re.I)
 _PLACED = re.compile(rf"{WIN.pattern}|{LOWER_PLACE.pattern}|\b(?:gold|silver|bronze)\b", re.I)
-# A win by people you taught, which isn't said to be yours: "Mentored the team that won the 2022 hackathon". "My team" is
-# one you may have been on, and "mentored and led" says you were.
-THEIR_WIN = re.compile(r"(?<!was )(?<!were )\b((?:mentor|coach|advis|tutor|teach|train|supervis)(?:ed|ing|s|es)?|taught)(\s+(?!my\b|our\b)"
-                       r"(?:(?!and\b|or\b|as\b|I\b|we\b|on\b|with\b)[\w'’-]+\s+){1,5}?(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)"
-                       r"(?:won|win|took|take)\b", re.I)
-# Nor are the awards at an evening you hosted.
-HOSTED_AWARDS = re.compile(r"\b(host(?:ed|ing)\s+(?:the|an?)\s+(?:(?!(?:and|or|that|who|which|won|took|for|with)\b)[\w'’-]+\s+){0,7}?)"
-                           r"(?:awards|prizes)\b", re.I)
+# A win by people you taught, which isn't said to be yours (#734). Only people, never a thing you made, "trained the robot that
+# won", nor a team you ran, "supervised the team"; and only where teaching them is all the clause says, not "led and mentored".
+_CLAUSE_IS = r"(^\W*(?:Also\s+)?|[;:]\s+|\bI(?:['’]ve|\s+have)?\s+(?:(?:also|later|then)\s+)?)"
+THEIR_WIN = re.compile(rf"{_CLAUSE_IS}((?:mentor|coach|advis|tutor|teach|train)(?:ed|ing)|taught)(\s+(?:(?!(?:and|or|as|I|we|me|my|our|us|on|with|by|for|at|in|"
+                       r"from|to|into|against|alongside|beside|behind|that|who|which)\b)[\w'’-]+\s+){0,5}?(?:teams?|students?|groups?|interns?)\s+"
+                       r"(?:that|who|which)\s+(?:(?:later|then|went\s+on\s+to)\s+)?)(?:won|win|took|take)\b(?![^.;]{0,160}\bas\b(?!\s+well))", re.I)
+# Nor are the awards at an evening you hosted: straight after the event's own name, which has no verb in it, "a demo earning
+# 2022 hackathon awards".
+HOSTED_AWARDS = re.compile(rf"{_CLAUSE_IS}(host(?:ed|ing)\s+the\s+)((?:(?!(?:Win|Won|Earn)\w*\s)(?:\d[\w'’-]*|(?-i:[A-Z])[\w'’-]*|annual|hackathon|"
+                           r"competition|contest|challenge|tournament|championship|olympiad|cup|league)\s+){1,8})awards\b"
+                           r"(?=\s*(?:$|[.,;:!?)]|(?:evening|night|ceremony|dinner|show|gala|in|at|for|on|and|was|were)\b))", re.I)
+# What, anywhere else in the sentence, may say you were in it yourself. In doubt, the win is read as claimed.
+_TOOK_PART = re.compile(r"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|led|lead(?:er|ing)?|headed|ran|captain\w*|co-?captain\w*|built|building|designed|"
+                        r"wrote|programmed|drove|flew|piloted|operated|member|joined|played|competed|entered|earned|received|got|took|"
+                        r"and\s+(?:\w+\s+){1,2}(?:its|their))\b", re.I)
+
+
+def _wins_of_others_aside(sentence: str) -> str:
+    """The sentence with a win that isn't said to be yours set aside, unless the rest of it may say you were in it."""
+    for pattern, instead in ((THEIR_WIN, r"\1\2\3competed for"), (HOSTED_AWARDS, r"\1\2\3evening")):
+        if pattern.search(sentence) and not _TOOK_PART.search(pattern.sub(" ", sentence)):
+            sentence = pattern.sub(instead, sentence)
+    return sentence
+
+
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -6644,7 +6664,7 @@ def award_errors(body: str, sources: str, label: str, rows_out: dict[str, set[in
                 continue  # It says the lesser honour, as the record does, or names both.
             # A contest that "came second" keeps a verb of its own, so no "won" before it is said of it: "Won Best Paper; the
             # hackathon came second".
-            whole, sentence = sentence, HOSTED_AWARDS.sub(r"\1evening", THEIR_WIN.sub(r"\1\2competed for", sentence))
+            whole, sentence = sentence, _wins_of_others_aside(sentence)
             placed = _PLACED.search(sentence)
             if placed:
                 sentence = sentence[:placed.end()] + FIRST_AT.sub(r"\1 place", sentence[placed.end():])
@@ -7417,10 +7437,23 @@ OVERDUE = re.compile(rf"(?<!the\s)\b{_DUE}[\s:,(–—-]{{1,4}}(?:to\s+(?:gradua
                      rf"|(?<!since\s)(?<!from\s)(?<!–\s)(?<!–)\b{_DUE_BY.format(2)}[\s:,(]{{1,3}}(?:{_DUE})\b(?=\s*(?:$|[).,;:|·•\]*]))", re.I)
 
 
+# What makes such a line one of a degree or a course, and not of work, "the launch anticipated by Mar 2020". Or a heading above it does.
+_STUDY = re.compile(rf"{SCHOOLING.pattern}|(?i:\b(?:(?<!of\s)courses?|coursework|degree|diploma|certificat\w*|certified|credentials?|licen[cs]es?|"
+                    r"bachelor['’]?s|master['’]?s|associate['’]s|doctorate|graduat\w+|education|bootcamp|apprenticeship)\b)")
+
+
 def overdue_warnings(text: str, label: str, today: date) -> list[str]:
-    """A warning for each line that still says something is expected by a month that has passed `today` (#880)."""
+    """A warning for each line of a degree or a course that's still expected by a month that has passed `today` (#880)."""
     warnings: list[str] = []
+    headings: dict[int, bool] = {}  # Whether each heading the row is under names one, by its level.
     for row in text.splitlines():
+        study = bool(_STUDY.search(row))
+        if row.startswith("#"):
+            level = len(row) - len(row.lstrip("#"))
+            # The first is your name, "Alex Rivera, M.S."
+            headings = {**{above: named for above, named in headings.items() if above < level}, level: study and level > 1}
+        if not study and not any(headings.values()):
+            continue
         for found in OVERDUE.finditer(row):
             year = int(found["year1"] or found["year2"])
             month = int(found["number1"] or found["number2"] or _month_number(found["month1"] or found["month2"], 12))
@@ -7438,6 +7471,10 @@ def overdue_warnings(text: str, label: str, today: date) -> list[str]:
 _NOT_DONE_YET = (r"(?:(?:have|had|did|do|was|am|can|could)\s+(?:not|never)|(?:have|had|did|do|was|ca|could)n['’]t|cannot|never|lack(?:ed|s)?|"
                  r"have\s+no|had\s+no)\b(?!\s+only\b)")
 _OWN_LACK = re.compile(rf"(?:^\W*(?:(?:I|we)\s+)?(?:{_NOT_DONE_YET}|not\b(?!\s+only\b)|no\b|lacking\b)|\b(?:I|we)\s+(?:\w+ly\s+)?{_NOT_DONE_YET})", re.I)
+# What a denial says was held to and not lacked: "Did not let ISO 26262 slip", "Not new to ISO 26262".
+_NO_LACK = re.compile(r"\s*(?:once\s+|\w+ly\s+)?(?:be(?:en)?\s+(?:faulted|matched|beaten)|new\s+to|afraid|unfamiliar|"
+                      r"(?:let|lost|lose|broken?|left|leave|forgot(?:ten)?|forget|allow|miss|fail|skip|slip|drop|lapse|neglect|overlook|compromis|violat|breach|"
+                      r"ignor|relax|waiv|sacrific|doubt|hesitat)(?:e|ed|ped|ing)?)\b", re.I)
 _LACK_ENDS = re.compile(r"[;:.!?]|\b(?:who|whose|that|which|but|because|since|although|though|while|after|before)\b|,\s", re.I)
 _LACKED_AFTER = re.compile(rf"^[^;:.]{{0,80}}?\b(?:I|we)\s+{_NOT_DONE_YET}(?:\s+[\w'’]+){{1,3}}?\s+(?:it|that|one)\b", re.I)
 # "No ISO 26262 work was needed" is no lack of yours, and "No ISO 26262 experience" is.
@@ -7465,7 +7502,7 @@ def gap_warnings(rows: Iterable[str], patterns: list[str], unsupported: str, lab
         for sentence in _sentences(row):
             said = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence)
             own = _OWN_LACK.search(said)
-            if own is None or any(repr(sentence.strip()[:140]) in error for error in blocked):
+            if own is None or _NO_LACK.match(said, own.end()) or any(repr(sentence.strip()[:140]) in error for error in blocked):
                 continue
             after = said[own.end():own.end() + LACK_REACH]
             stop = _LACK_ENDS.search(after)
@@ -7996,7 +8033,9 @@ def _starts_the_same(name: str, reference: str) -> str:
 
 def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     """An employer's name in a line: whole in any case, its first word alone, capitalized, when that word is long
-    enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name)."""
+    enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name). When
+    that word is all the name has but its suffix, a longer name it starts is another's: "Ternbase Robotics" isn't
+    "Ternbase Corporation" (#899)."""
     return _employer_pattern(employer, tuple(others))
 
 
@@ -8010,6 +8049,8 @@ def _employer_pattern(employer: str, others: tuple[str, ...], legal: bool = True
     short = (len(first) >= 4 and first not in ORDINARY_CAPS and _title_word(first) not in ROLE_NOUNS
              and not any(other.split()[0] == first for other in others if other != employer))
     alone = rf"|{re.escape(first[0].upper())}(?i:{re.escape(first[1:])})" if short else ""
+    if alone and _legal_core(employer) == first:
+        alone += _NO_LONGER_NAME
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone}{_legal_name(employer, others) if legal else ''})(?!\w)")
 
 
@@ -8149,6 +8190,10 @@ _EMPLOYER_NAME = rf"{_EMPLOYER_WORD}(?:[ \t]+(?:{_EMPLOYER_WORD}|of|and|&|de|du|
 # What may follow a name that ends there: the end of a clause, a date, or a word that starts a new phrase.
 _NAME_END = (r"(?=\s*(?:$|[.,;:!?)\]|—–(]|\s[-‐‑]\s)|\s+(?:as|from|since|in|until|till|through|between|and|or|for|where|"
              r"when|during|on|before|after|then|while|to|at|with|until|(?-i:I|We|we))\b|\s+(?:19|20)\d\d\b)")
+# After a name of one word, no more words in capitals that end where a name does: "Ternbase Robotics." A legal suffix, a month
+# or a title after it is no part of one.
+_NO_LONGER_NAME = (rf"(?![ ]+(?!(?i:{_LEGAL_WORDS})(?!\w)|{_MONTH}(?!\w)|(?:[A-Z][\w&'’-]*[ ]+){{0,3}}(?i:{'|'.join(sorted(ROLE_NOUNS))})(?!\w))"
+                   rf"[A-Z][a-z][\w&'’-]*(?:[ ]+[A-Z][\w&'’-]*){{0,3}}(?i:{_NAME_END}|[ ]+(?:{_ABOUT_THE_JOB}|[a-z]{{1,20}}ing)(?!\w)))")
 # An employer named right after a title: "Senior Firmware Engineer at Globex Automation", "... with Globex Automation",
 # "... for Globex Automation", "... — Globex Automation", "... (Globex Automation)", "..., Globex Automation", and
 # "... title at Globex Automation".
@@ -9614,8 +9659,9 @@ def placed_elsewhere(folder: Path, result: dict[str, Any], was: str, now: str) -
     return {**result, "checked_sources": {**result["checked_sources"], PLACE_KEY: was}}
 
 
-# Under this, a verdict keeps the company and title it was given for, as [[company, title], ...], the last the ones it was
-# checked with, and any before them whose words the draft still had then (#782). One from before this has none.
+# Under this, a verdict keeps every company and title the job was checked for, as [[company, title], ...], the last the ones
+# it was given for (#782). The ones before stay once the draft has lost their words, since an earlier letter can be put
+# back over one that has. A verdict from before this has none.
 NAMED = "named"
 
 
@@ -9661,7 +9707,8 @@ def old_words(drafts: dict[str, str], named: list[Any], company: str, title: str
             for text in texts.values():
                 for pattern in old if yours else []:
                     text = pattern.sub(" ", text)
-                if any(not match[0].islower() or core.islower() for match in _still_there(text, [_phrase_pattern(core)], now)) and (
+                if any((not match[0].islower() or core.islower()) and not employer_forms.opens_with(text, match, core.split())
+                       for match in _still_there(text, [_phrase_pattern(core)], now)) and (
                         not yours or employer_forms.clear(text, core) != text):
                     found.append(was.strip())
                     break
@@ -9682,13 +9729,18 @@ def renamed(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | None, jo
     old_words. None where nothing was changed, or the check was made before a verdict kept them. `job` is its row."""
     named = (result or {}).get(NAMED)
     if not job or not isinstance(named, list) or named in ([], [[job["company"], job["title"]]]):
-        return []
+        return []  # With nothing read, as of most jobs.
     drafts = {}
     for name in DRAFT_LABELS:
         try:
             drafts[name] = _decode((folder / name).read_bytes())
         except (OSError, UnicodeDecodeError):
             continue  # Not there, or a finding of its own.
+    return still_named(drafts, named, cfg, job)
+
+
+def still_named(drafts: dict[str, str], named: list[Any], cfg: dict[str, Any], job: Any) -> list[str]:
+    """The old words, by old_words, that these texts, checked for the companies and titles in `named`, still have for `job`."""
     try:
         record = "\n".join(source_body(rel, _source_text(rel)) for rel in (cfg["guard"]["heading_source"], FACTS_FILE))
     except UnreadableFile:

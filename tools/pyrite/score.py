@@ -813,13 +813,31 @@ def lists_your_town(location: str, places: tuple[str, ...], description: str = "
                     around: dict[str, frozenset[str]] | None = None) -> bool:
     """Whether one of the places a posting lists, read alone, is only a town of `places` with no state, as "Boston | Atlanta |
     Denver (United States)" has your Denver (#763), or of the towns `around` them (nearby.names_around). Enough to keep it,
-    and less than names_your_town says of its place. A town better known abroad isn't yours beside another place abroad, as in
-    "Dublin | London"."""
+    and less than names_your_town says of its place. The rest of the list may say it's another country's (_listed_abroad)."""
+    listed = [place for place in nearby._LISTED.split(location[:nearby.MAX_READ]) if place.strip()]
+    yours = [place for place in listed if _only_your_town(place, places, description, link, around)]
+    return bool(yours) and not _listed_abroad(yours, [place for place in listed if place not in yours], places)
+
+
+def _listed_abroad(yours: list[str], others: list[str], places: tuple[str, ...]) -> bool:
+    """Whether a list of places with towns of yours that have no state, `yours`, is abroad by the `others` in it: a country
+    abroad by itself, as in "Ottawa | Canada | Toronto", with none of them in the US by name. Beside a place abroad, a
+    town better known there isn't yours, as in "Dublin | London", nor is the only one that's near you when every other is
+    abroad. A town you list yourself is kept then, as in "Boston | London", since an employer can have an office in each."""
     from . import deadline  # Imported here, as it imports this module.
-    listed = nearby._LISTED.split(location[:nearby.MAX_READ])
-    return any(_only_your_town(place, places, description, link, around)
-               and not (any(map(deadline.known_abroad, nearby.towns_alone(place))) and any(_foreign(other) for other in listed if other != place))
-               for place in listed)
+    abroad = [_foreign(place) or _is_country(place) for place in others]
+    towns = {town for place in yours for town in nearby.towns_alone(place)}
+    if any(abroad) and all(map(deadline.known_abroad, towns)):
+        return True
+    if any(map(_is_country, others)) and not any(US_MARKER.search(place) or (_US_STATE.search(place) and not _foreign(place)) for place in others):
+        return True
+    return bool(others) and all(abroad) and len(towns) == 1 and towns.isdisjoint(_your_towns(places))
+
+
+def _is_country(place: str) -> bool:
+    """Whether a place is only a country abroad, by a name or a code that isn't a US state's (COUNTRIES)."""
+    said = nearby._said(place)
+    return len(said) == 1 and (said[0].lower() in _BY_NAME or (said[0] in _BY_CODE and said[0] not in US_STATES))
 
 
 def _only_your_town(location: str, places: tuple[str, ...], description: str = "", link: str = "",

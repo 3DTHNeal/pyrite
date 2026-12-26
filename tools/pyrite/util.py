@@ -44,6 +44,10 @@ def plural(count: int, one: str, many: str = "") -> str:
 LEGAL_SUFFIXES = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "co", "company"}
 # The ones that are words too, as in "Co-Star Group" and "The Company Store".
 _WORDS_TOO = {"co", "company"}
+# The countries an employer names its own branch by, "Contoso Co. Canada", before which those are still a suffix.
+_BRANCHES = {"usa", "us", "uk", "canada", "mexico", "brazil", "ireland", "germany", "france", "italy", "spain", "netherlands", "poland", "india",
+             "china", "japan", "singapore", "australia"}
+_SPACED_DASH = re.compile("\\s[-\u2010-\u2015\u2212]+\\s")
 # A run of these that leads a word or joins two, and so isn't part of a name, as it is in "C++".
 _LOOSE_SIGNS = re.compile(r"(?<!\S)[+#]+|(?<![+#])[+#]++(?=\S)")
 
@@ -53,15 +57,15 @@ def company_key(name: str | None) -> str:
     """An employer's name without its legal suffix, case, accents or punctuation, so "Acme, Inc." and "ACME" are one
     employer, and so are "Nestlé" and "Nestle". Letters of every script count, or "北京科技 Group" and "上海集团 Group"
     would both be "group", and so do the signs of "C++" and "C#". "Co" and "Company" are a suffix only at the end of the
-    name, or of what a comma or bracket sets apart, and the others anywhere but first, as in "Acme Inc. USA". Empty only
-    for a name with no letters or digits.
+    name, or of what a comma, a bracket or a spaced dash sets apart, or before a country that ends it, as in "Acme Co.
+    Canada", and the others anywhere but first, as in "Acme Inc. USA". Empty only for a name with no letters or digits.
 
     What you say about a company is stored under this (companies.py), so changing it needs a migration."""
     # The accents of European scripts come off. Other scripts' marks, such as the one that makes カ into ガ, are letters'
     # own, so they're put back together and kept.
     bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", (name or "").casefold()))
     letters = "".join(c if c.isalnum() or c in "+#" or unicodedata.category(c).startswith("M") else "\n" if c in ",;:|/()[]" else " "
-                      for c in unicodedata.normalize("NFKC", bare))
+                      for c in _SPACED_DASH.sub(", ", unicodedata.normalize("NFKC", bare)))
     parts = [part.split() for part in _LOOSE_SIGNS.sub(" ", letters).split("\n")]
     words = [word for part in parts for word in part]
     if LEGAL_SUFFIXES.issuperset(words):
@@ -71,6 +75,8 @@ def company_key(name: str | None) -> str:
         end = len(part)
         while end and part[end - 1] in LEGAL_SUFFIXES:
             end -= 1
+        if end > 2 and part[end - 1] in _BRANCHES and part[end - 2] in _WORDS_TOO:
+            end -= 2
         for at, word in enumerate(part):
             if not kept or word not in LEGAL_SUFFIXES:
                 kept.append(word)

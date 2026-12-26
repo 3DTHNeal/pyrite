@@ -124,6 +124,9 @@ REFUSED = (
 LOWERCASE = ("I ran contoso for years.", "We used contoso.", "I have worked at contoso for years.", "I've often worked with contoso and robots.")
 ONLY_A_WORD = {"Target": ("I set the target for the team.", "I ran target tracking.", "I like a target."), "Indeed": ("I ran it, indeed.",),
                "First": ("I ran first in line.",)}
+# A short name that's an ordinary word too, in the same place: likely the word, so it's worth a look and never blocks.
+SHORT_WORDS = {"Scale": "I worked at scale for years.", "Launch": "I supported launch and hiring.", "Slack": "I maintained slack in the schedule.",
+               "Box, Inc.": "I work with box and crate makers."}
 
 # These pass, and are claims: each says so without the name, or further on. The list isn't grown to catch them.
 STILL_PASS = ("Why Contoso? I like robots. I ran it for years.",)
@@ -151,8 +154,12 @@ TITLE_WORDS = (
 )
 
 
-def errors(text, company=EMPLOYER, title=TITLE, posting=POSTING, sources=support.SOURCES, kind="answer", cfg=CFG):
-    return checks.check_text(text, kind, cfg, sources, company, title, posting=posting)[0]
+def check(text, company=EMPLOYER, title=TITLE, posting=POSTING, sources=support.SOURCES, kind="answer", cfg=CFG):
+    return checks.check_text(text, kind, cfg, sources, company, title, posting=posting)
+
+
+def errors(text, **about):
+    return check(text, **about)[0]
 
 
 class TheList(unittest.TestCase):
@@ -207,6 +214,24 @@ class TheList(unittest.TestCase):
             for line in lines:
                 with self.subTest(line):
                     self.assertEqual(errors(line, company=company, posting=""), [])
+
+    def test_a_short_name_that_may_be_an_ordinary_word_is_worth_a_look(self):
+        for company, line in SHORT_WORDS.items():
+            name = company.split(",")[0]
+            for posting in ("", f"{name} builds robots."):
+                with self.subTest(line, posting=posting):
+                    found, warned = check(line, company=company, posting=posting)
+                    self.assertEqual(found, [])
+                    self.assertEqual([w for w in warned if f"uses {name.lower()}, and the employer you're applying to is {name}" in w], warned)
+                    self.assertEqual(len(warned), 1)
+                    # With its capital it's the name.
+                    self.assertEqual(len(errors(line.replace(name.lower(), name), company=company, posting=posting)), 1)
+        # A longer name, or one of more than one word, is no ordinary word.
+        for company, line in (("Quillmesh", "I ran quillmesh for years."), ("Scale AI", "I worked at scale ai for years.")):
+            with self.subTest(line):
+                self.assertEqual(len(errors(line, company=company, posting="")), 1)
+        # Nor is it a finding where your sources use the word.
+        self.assertEqual(check(SHORT_WORDS["Scale"], company="Scale", posting="", sources=support.SOURCES + "\nBuilt pumps at scale.\n"), ([], []))
 
     def test_what_the_list_cant_catch_is_known(self):
         for line in STILL_PASS:

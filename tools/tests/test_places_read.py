@@ -137,6 +137,7 @@ class ATownInYourArea(WithPlaces):
     """#907: "Westerville, OH" was local to Columbus and "Westerville" was out."""
     places = PLACES + ("OH\tWesterville city\t40.1262\t-82.9200\t12.6\nOH\tGrove City city\t39.8659\t-83.0691\t17.0\n"
                        "OH\tDublin city\t40.1118\t-83.1477\t24.8\nPA\tGrove City borough\t41.1579\t-80.0887\t2.7\n"
+                       "OH\tOttawa village\t41.0211\t-84.0469\t4.5\nOH\tFindlay city\t41.0442\t-83.6500\t19.6\n"
                        "OH\tDelaware city\t40.2860\t-83.0751\t19.0\nNY\tRochester city\t43.1699\t-77.6169\t35.8\n")
     kind, table = Read.kind, Read.table
 
@@ -149,6 +150,19 @@ class ATownInYourArea(WithPlaces):
             self.table("local", ("Westerville, OH", "Grove City, OH"), **settings)
         self.table("out", ("Westerville", "Grove City"), places=["Columbus, OH"], area_miles=0)
         self.table("out", ("Westerville",), home="Columbus, OH")
+
+    def test_a_list_that_names_a_country_abroad_or_only_places_abroad_is_abroad(self):
+        abroad = ("{0} | Canada | Vancouver | Toronto", "{0} | Canada", "Toronto | Canada | Vancouver | {0} | Montreal", "{0}; Canada", "{0} | UK", "Hybrid - {0} | Canada",
+                  "{0} | Toledo | Canada", "{0} | Toronto", "{0} | {0} Office | Toronto | Montreal", "{0} | Berlin, Germany", "{0} | Toronto, ON")
+        # A place in the US beside it says as much the other way, and a state's code is no country's.
+        near = ("{0}", "{0} | Toledo", "{0} | Austin, TX | Canada", "{0} | United States | Canada", "{0} | Austin, TX", "{0} | CA", "{0} | Toronto | Toledo", "{0} | EMEA | Toledo")
+        for town, settings in (("Ottawa", {"home": "Findlay, OH", "radius_miles": 25}), ("Westerville", HOME), ("Westerville", {"places": ["Columbus, OH"], "area_miles": 15})):
+            self.table("out", [place.format(town) for place in abroad], **settings)
+            self.table("unknown", [place.format(town) for place in near], **settings)
+            self.table("local", [f"{town}, OH | Canada", f"Toronto | {town}, OH"], **settings)
+        self.table("out", ("Dublin | Ireland", "Dublin | London", "Dublin | IE", "Dublin | Galway, Ireland", "Dublin | London | Austin, TX", "Dublin | Remote"), **HOME)
+        self.table("unknown", ("Dublin", "Dublin | Austin, TX", "Columbus | Dublin | London", "Westerville | Dublin | London"), **HOME)
+        self.table("local", ("Dublin | Columbus, OH",), **HOME)
 
     def test_what_the_posting_says_decides_it_too(self):
         cfg = config(**HOME)

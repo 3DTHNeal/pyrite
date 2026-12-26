@@ -257,11 +257,18 @@ class WhatsThere(Companies):
                 ("Contoso Co., Ltd.", "Contoso"), ("Contoso Company, LLC", "Contoso Co"), ("Contoso, Inc. (US)", "Contoso (US)"),
                 ("Contoso Co. (Remote)", "Contoso Company, Remote"), ("Contoso Inc. USA", "Contoso USA"), ("Contoso & Co.", "Contoso & Company"),
                 ("Contoso Corp. of America", "Contoso Corporation of America"), ("Contoso Co. of Ohio", "Contoso Company of Ohio"),
+                # A dash with a space each side is read as a comma is.
+                ("Procter & Gamble Co. - US", "Procter & Gamble - US"), ("Contoso Company – Parks", "Contoso, Parks"),
+                ("Contoso Inc. — Ternbase", "Contoso — Ternbase"), ("Contoso - Tern", "Contoso-Tern"),
+                # A country of the employer's own after it.
+                ("Ford Motor Co. Canada", "Ford Motor Canada"), ("Ford Motor Company Canada, Ltd.", "Ford Motor Canada"),
+                ("Contoso Co. USA (Remote)", "Contoso USA (Remote)"), ("Contoso & Company Germany", "Contoso Germany"),
                 # A plus or a hash that joins two words, or leads one, says nothing.
                 ("Quill + Tern", "Quill & Tern"), ("Quill+Tern", "Quill-Tern"), ("#1 Tern", "1 Tern"), ("C＋＋ Labs", "C++ Labs")]
         apart = [("株式会社青空", "Яндекс"), ("北京科技 Group", "上海集团 Group"), ("Éclair", "Clair Inc"), ("Zoë Labs", "Zo Labs"),
                  ("ガス Tech", "カス Tech"), ("काम Labs", "कम Labs"), ("Acme Robotics", "Acme"),
                  ("Co-Star Group", "Star Group"), ("The Company Store", "The Store"), ("Inc Magazine", "Magazine Inc"), ("Tern Co-op", "Tern Op"),
+                 ("Star Company Group", "Star Group"), ("Company Canada", "Canada"), ("Tern Co Canada Parks", "Tern Canada Parks"),
                  ("C++ Inc", "C# LLC"), ("C++ Inc", "C Inc"), ("C# LLC", "C LLC"), ("Tern+", "Tern")]
         for one, other in same:
             with self.subTest(same=(one, other)):

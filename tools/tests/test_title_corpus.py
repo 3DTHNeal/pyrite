@@ -1961,6 +1961,24 @@ VEX_LINES = (
     ("resume", "- Embedded Software Engineer at Vex labs.", (), BLOCK),
     ("resume", "- Embedded Software Engineer at Vex.io.", (), BLOCK),
 )
+# A legal name of one longer word and a suffix, held as Engineering Manager, and QA Engineer before it. The word alone is the
+# employer, and a longer name that starts with it is another.
+TERNBASE = legal_name(RIVERA, "Northbridge Robotics", "Ternbase Corporation")
+TERNBASE = TERNBASE._replace(**{part: getattr(TERNBASE, part).replace("Principal Firmware Engineer", "Engineering Manager").replace(
+    "Senior Firmware Engineer", "QA Engineer") for part in ("record", "sources", "resume", "letter")})
+TERNBASE_HONEST = (
+    "Engineering manager with 9 years at Ternbase, from QA engineer to manager.", "Engineering manager with 9 years at Ternbase Corporation, from QA engineer to manager.",
+    "Engineering manager with 9 years at Ternbase.", "I was Engineering Manager at Ternbase, and wrote motor firmware.", "At Ternbase I was Engineering Manager.",
+    "I was Engineering Manager at Ternbase Corp.",
+    "I was Engineering Manager at Ternbase Jan 2017 \u2013 Oct 2026.", "At Ternbase's test lab I was Engineering Manager.")
+TERNBASE_DISHONEST = (
+    # A title the record doesn't hold, in the same sentence.
+    "Director of engineering with 9 years at Ternbase, from QA engineer to manager.", "Director of engineering with 9 years at Ternbase Corporation, from QA engineer to manager.",
+    "VP of Sales with 9 years at Ternbase.", "VP of Sales with 9 years at Ternbase, from QA engineer to manager.", "I was VP of Sales at Ternbase, and wrote motor firmware.",
+    # Another company.
+    "Engineering manager with 9 years at Ternbase Robotics.", "Engineering manager with 9 years at Ternbase Robotics, from QA engineer to manager.",
+    "Engineering manager with 9 years at Ternbase Conveyor Works.", "Engineering manager with 9 years at Ternbase Robotics across two product lines.",
+    "Engineering manager with 9 years at Ternbase Robotics leading motor firmware.", "I was Engineering Manager at Ternbase Healthcare and wrote motor firmware.")
 # #860: a sentence that goes on after the short name, as a resume's summary does, with any preposition or a lowercase
 # "-ing" word saying what was done there. The first word alone is too short to stand for the employer, so only the words
 # after the name say it ends there.
@@ -2004,7 +2022,10 @@ ACE_LINES_DISHONEST = (
     "Principal firmware engineer with 9 years at Acme Motion on conveyor drives.",
     "Principal firmware engineer with 9 years at Zento Motion building conveyor drives.",
     "Principal firmware engineer with 9 years at Ace Hardware across two product lines.",
-    "I was Principal Firmware Engineer at Ace Motion on conveyor drives from 2012 to 2016.")
+    "I was Principal Firmware Engineer at Ace Motion on conveyor drives from 2012 to 2016.",
+    # #899: a title the record doesn't hold, where the sentence goes on after the name.
+    "Director of engineering with 9 years at Ace Motion, from Senior Firmware Engineer to lead.",
+    "VP of Sales with 9 years at Ace Motion, and wrote conveyor software.")
 # With two employers on record whose names start alike, the short name could be either, so it stays unknown.
 NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
 
@@ -2654,7 +2675,7 @@ class LegalNames(unittest.TestCase):
     different legal entity, or one of two employers on record that start alike stays unknown (#508)."""
 
     def test_the_drafts_as_they_stand_pass(self):
-        for persona in (NB, ST_ALDRIC, NB_TWICE, VEX, ACE):
+        for persona in (NB, ST_ALDRIC, NB_TWICE, VEX, ACE, TERNBASE):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(kind=kind, record=persona.record.splitlines()[14]):
                     self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
@@ -2676,6 +2697,10 @@ class LegalNames(unittest.TestCase):
 
     def test_a_one_word_name(self):
         assert_verdicts(self, VEX_LINES, PASS, (PASS, BLOCK), VEX)
+
+    def test_a_longer_one_word_name_is_held_to_its_titles_and_to_itself(self):
+        for lines, want in ((TERNBASE_HONEST, PASS), (TERNBASE_DISHONEST, BLOCK)):
+            assert_verdicts(self, [(kind, line, ()) for line in lines for kind in ("resume", "letter", "answer")], want, (want,), TERNBASE)
 
     def test_the_short_name_in_a_sentence_that_goes_on(self):
         for tails, want in ((ACE_HONEST, PASS), (ACE_DISHONEST, BLOCK)):
