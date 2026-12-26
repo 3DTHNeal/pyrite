@@ -625,6 +625,28 @@ class BriefChecker(unittest.TestCase):
     def test_plain_brief_passes(self):
         self.assertEqual(self.check(""), ([], []))
 
+    def numbers(self, extra):
+        """What the brief's figures are blocked for, against sources that hold no figure at all."""
+        errors = checks.check_brief(extra, CFG, re.sub(r"\d", "", SOURCES), "Acme", "Staff Firmware Engineer", "")[0]
+        return [error for error in errors if "aren't in the fact bank" in error]
+
+    def test_a_numbered_list_is_no_figure(self):
+        for text in ("Questions to ask:\n1. Who owns the bootloader?\n2. How is firmware tested?\n3. What broke last?",
+                     "1) Who owns it?\n   - And why?\n\n2) What broke last?\n",
+                     "  1. **Who** owns it?\n  1. What broke last?",
+                     "\n".join(f"{n}. Ask about the bench." for n in range(1, 13))):
+            with self.subTest(text):
+                self.assertEqual(self.numbers(text), [])
+
+    def test_a_figure_beside_a_list_or_where_a_line_was_cut_still_blocks(self):
+        for text, figure in (("1. You led 7 launches.\n2. Ask why.", "7"), ("You grew the team to\n12. Then you led it.", "12"),
+                             ("1. Ask why.\n2. You grew the team to\n40. Then you led it.", "40"), ("1.5 years on the bench.", "1.5"),
+                             ("2 launches led.", "2"), ("1. Ask why.\n2 launches led.", "2"), ("- 1. launch", "1")):
+            with self.subTest(text):
+                found = self.numbers(text)
+                self.assertEqual(len(found), 1, found)
+                self.assertRegex(found[0], rf"\b{re.escape(figure)}\b")
+
     def test_confidential_names_and_unsupported_claims_blocked(self):
         self.assertTrue(any("confidential term" in e for e in self.check(f"\n- Bring up {CONFIDENTIAL}.\n")[0]))
         self.assertTrue(any("unsupported claim" in e for e in self.check("\n- Say you led ISO 26262 certification.\n")[0]))

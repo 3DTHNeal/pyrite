@@ -111,8 +111,9 @@ function tailoringLastWhy(job, settings) {
   return `Scores ${job.score}${mark}, so better fits go ahead of it.`;
 }
 
-// Whether a job has Tailor this one first, or Tailor it anyway: not your pick, which has been asked for, nor the first in line.
-const tailoringCanGoFirst = (job) => !job.priority && !firstInLine(job);
+// Whether a job has Tailor this one first, or Tailor it anyway: not the first in line, nor a pick of yours that has no
+// place in it, which has been asked for. One a later pick went ahead of does.
+const tailoringCanGoFirst = (job) => !firstInLine(job) && (!job.priority || Boolean(job.queue_place));
 
 // The line as the daily run would work through it if nothing new came: which run writes each job, and what it leaves.
 // runs: [{ jobs }], one for each run from the next, or a single { jobs, whole } without the day's limit. left: jobs the

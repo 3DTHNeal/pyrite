@@ -14,7 +14,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import util
 
@@ -459,7 +459,7 @@ WHOLE = {"run": ("triage_per_day", "tailor_per_day"), "promote": ("city_points",
 COUNTED = ("near_points", "interest_points", "elsewhere_penalty", "rare_points", "rare_max", "turned_down_penalty", "turned_down_days")
 # What stands in for a line that's missing under [run], or for all of [run] when its heading is gone or misspelled: the
 # numbers a new workspace starts with.
-RUN_DEFAULTS = {"triage_per_day": 20, "tailor_per_day": 5, "min_score": 40, "tailor_min_score": 55, "follow_up_days": 7, "quiet_days": 30}
+RUN_DEFAULTS = {"triage_per_day": 20, "tailor_per_day": 5, "min_score": 25, "tailor_min_score": 25, "follow_up_days": 7, "quiet_days": 30}
 # The same for [freshness], as the example has them.
 FRESHNESS_DEFAULTS = {"new_days": 7, "age_points": [[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]], "older_points": -20, "repost_penalty": 15,
                       "redate_penalty": 10, "max_penalty": 45, "redate_tolerance_days": 2, "came_back_after_days": 2, "ghost_age_days": 90,
@@ -581,7 +581,7 @@ def _table(cfg: dict[str, Any], name: str) -> dict[str, Any]:
 def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
     """[promote] as Pyrite reads it, without what it can't use, and what it left out, as config_warnings() says it. A save
     from the page is refused over any of it but points, which the page would otherwise take out of the file unseen. A
-    pattern that doesn't compile stays, since score.bad_patterns() names it and stops a board check by it."""
+    pattern that doesn't compile stays, so the page can show it to be mended, and promote_compiles() leaves it out."""
     promote, found = {**_table(cfg, "promote")}, []
     for key in WHOLE["promote"]:
         if key in promote and _unusable("promote", key, promote[key]):
@@ -646,6 +646,37 @@ def promote_read(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, s
     return promote, found
 
 
+PROMOTE_PATTERNS = "promote.patterns"  # What promote_compiles() found, which Settings › Cities and industries can mend.
+
+
+def promote_compiles(promote: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """[promote], as promote_read() gives it, without the patterns that don't compile, and what it left out: such a city goes
+    by its name, if it has one, and such an industry by its other terms. It only orders what you see and widens what's kept,
+    so no board check stops for one."""
+    promote, found, cities = {**promote}, [], []
+    for city in promote.get("cities", []):
+        match, name = city.get("match"), city.get("name")
+        if match and not _reads(match):
+            meanwhile = "it counts by its name" if name else "it doesn't count"
+            found.append((PROMOTE_PATTERNS, f"match for the city {_as_text(name or match)} under [promote] is {_as_text(match)}, which isn't a valid "
+                          f"pattern. Until then {meanwhile}."))
+            if not name:
+                continue
+            city = {key: value for key, value in city.items() if key != "match"}
+        cities.append(city)
+    if "cities" in promote:
+        promote["cities"] = cities
+    industries = []
+    for item in promote.get("industry", []):
+        bad = [term for term in item.get("terms", []) if not _reads(term)]
+        found += [(PROMOTE_PATTERNS, f"terms for the industry {_as_text(item['name'])} has {_as_text(term)}, which isn't a valid pattern. "
+                   "Until then that one is left out.") for term in bad]
+        industries.append({**item, "terms": [term for term in item["terms"] if term not in bad]} if bad else item)
+    if "industry" in promote:
+        promote["industry"] = industries
+    return promote, found
+
+
 def scoring_missing(cfg: dict[str, Any]) -> list[str]:
     """What [scoring] lacks, each as a sentence. A board check stops by it (discover.check_patterns), since with no points or
     titles to go by it would leave out most of what it kept, and take what it left out."""
@@ -689,7 +720,8 @@ def config_warnings(cfg: dict[str, Any]) -> list[tuple[str, str]]:
         if f"freshness.{key}" not in options.FIELDS and _unusable("freshness", key, value) and not any(problem.startswith(said) for problem in stops):
             found.append((f"freshness.{key}", f"{said}{_as_text(value)}, which needs to be a whole number, written without quotes. "
                           "Until then Pyrite uses its own."))
-    return found + promote_read(cfg)[1]
+    promote, unread = promote_read(cfg)
+    return found + unread + promote_compiles(promote)[1]
 
 
 def settled(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -703,10 +735,12 @@ def settled(cfg: dict[str, Any]) -> dict[str, Any]:
     for table, defaults in STAND_INS.items():
         cfg[table] = {**defaults, **_table(cfg, table)}
     if "promote" in cfg:
-        cfg["promote"] = promote_read(cfg)[0]
+        cfg["promote"] = promote_compiles(promote_read(cfg)[0])[0]
     for name, keys in REACHES_OUT.items():
         if name in cfg:
             cfg[name] = {**cfg[name], **{key: False for key in keys if not isinstance(cfg[name].get(key, False), bool)}}
+    if problems := guard_problems(cfg):
+        cfg[GUARD_UNREAD], cfg["guard"] = problems, guard_read(_table(cfg, "guard"))
     return cfg
 
 
@@ -789,12 +823,70 @@ def source_text(path: Path) -> str:
 
 
 FACTS = "profile/facts.md"
+CONFIG = "profile/search.toml"
+# What every draft is judged by under [guard], and how a new workspace writes each. The patterns are any or none of them.
+GUARD_RULES = {"approved_sources": "['profile/facts.md', 'profile/approved-terms.txt', 'profile/resume.md', 'profile/cover-letter.md']",
+               "heading_source": "'profile/resume.md'", "unsupported": "[] if there's nothing it should block"}
+GUARD_PATTERNS = ("forbidden", "unsupported", "disclaimers")
+GUARD_UNREAD = "guard_unread"  # Where settled() keeps what guard_problems() found, since it gives a [guard] that reads.
+
+
+class GuardProblem(NamedTuple):
+    wrong: str
+    fix: str
+    pattern: bool = False  # Whether it's a pattern that can't be read, and not a rule that's gone.
+
+
+def _reads(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
+def guard_problems(cfg: dict[str, Any]) -> list[GuardProblem]:
+    """Each rule under [guard] that's gone or can't be read, with how to put it right. While there's one no
+    draft is ready and nothing is checked: a check without its rules would let through what they block."""
+    if GUARD_UNREAD in cfg:
+        return cfg[GUARD_UNREAD]
+    guard = _table(cfg, "guard")
+    if not guard:
+        return [GuardProblem(f"There's no [guard] heading with settings under it in {CONFIG}, which is what every draft is checked by.",
+                             "Put back an earlier copy of the file, or copy that part from example/profile/search.toml and make it yours.")]
+    found = []
+    for key in dict.fromkeys((*GUARD_RULES, *GUARD_PATTERNS)):
+        where, value = f"{key} under [guard] in {CONFIG}", guard.get(key)
+        if value is None:
+            if key in GUARD_RULES:
+                found.append(GuardProblem(f"{where} isn't there.", f"Add the line, such as {key} = {GUARD_RULES[key]}."))
+        elif key == "heading_source":
+            if not (isinstance(value, str) and value):
+                found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a file's name in quotes.",
+                                          f"Write it as {key} = {GUARD_RULES[key]}."))
+        elif not _is_strings(value):
+            found.append(GuardProblem(f"{where} is {_as_text(value)}, which needs to be a list.", "Write it in brackets, with each entry in quotes."))
+        elif key in GUARD_PATTERNS and (bad := [pattern for pattern in value if not _reads(pattern)]):
+            found.append(GuardProblem(f"{where} has '{bad[0]}', which isn't a valid pattern.",
+                                      "A literal character such as ( or + needs a backslash before it.", True))
+    return found
+
+
+def guard_read(guard: dict[str, Any]) -> dict[str, Any]:
+    """[guard] with what guard_problems() names left out, for the pages to open with. Nothing is judged by it."""
+    kept = {**guard}
+    for key in dict.fromkeys(("approved_sources", *GUARD_PATTERNS)):
+        value = guard[key] if _is_strings(guard.get(key)) else []
+        kept[key] = [item for item in value if key == "approved_sources" or _reads(item)]
+    if not (isinstance(guard.get("heading_source"), str) and guard["heading_source"]):
+        kept["heading_source"] = "profile/resume.md"
+    return kept
 
 
 def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
     """Each file drafts are judged by that's there and can't be read, by its path, with what UnreadableFile says of it:
-    the fact bank, the approved sources and the heading source. While one is, no draft is ready to send and nothing is
-    asked of Claude that rests on them (#767)."""
+    the fact bank, the approved sources and the heading source, and search.toml for a rule in it (guard_problems).
+    While one is, no draft is ready to send and nothing is asked of Claude that rests on them (#767)."""
     guard = _table(cfg, "guard")
     named = guard.get("approved_sources")
     found = {}
@@ -804,7 +896,15 @@ def unread_sources(cfg: dict[str, Any]) -> dict[str, str]:
                 source_text(ROOT / rel)
             except UnreadableFile as err:
                 found[rel] = str(err)
+    for wrong, fix, _ in guard_problems(cfg)[:1]:
+        found[CONFIG] = f"{wrong} {fix}"
     return found
+
+
+def refuse_guard(cfg: dict[str, Any]) -> None:
+    """Raise UnreadableFile for the first of guard_problems()."""
+    for wrong, fix, _ in guard_problems(cfg):
+        raise UnreadableFile(f"{wrong} {fix}")
 
 
 def refuse_unread(cfg: dict[str, Any]) -> None:
@@ -1965,7 +2065,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
                on: date | None = None, at: str | None = None) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached. `keep` is freeze_sent's, for applied. It's
     dated `on`, the day you say it happened (#770), or `at`, when the mail that says so was sent (#909), or else today; for
-    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721)."""
+    applied, or else the day Pyrite kept the copy in sent/ when that copy is what's recorded (#721). With `at`, the job's
+    last update is still now: mail is read from there on, and you'd seen what came before."""
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     job = get_job(conn, job_id)
@@ -1983,7 +2084,7 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         if status == "applied" and job["ready_at"] and local_day(job["ready_at"]) == day:
             ts = max(ts, job["ready_at"])
     # Whatever sets a status, it's no longer one only your filters left out (#815).
-    fields: dict[str, Any] = {"status": status, "status_changed_at": ts, "left_out": None}
+    fields: dict[str, Any] = {"status": status, "status_changed_at": now() if at else ts, "left_out": None}
 
     if status == "ready" and not job["ready_at"]:
         fields["ready_at"] = ts
@@ -2108,12 +2209,14 @@ def open_replies(conn) -> dict[int, list[dict[str, Any]]]:
     return found
 
 
-def reply_sent(conn, job, rejected: bool) -> str | None:
-    """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the one shown first of those waiting
-    on the job, passing over any that reads as the other. None if there's none, or it gives no time. It's never ahead of
-    now, whatever the mail says, nor before what the job had reached, which it answers."""
-    other = "response" if rejected else "rejection"
-    mail = next((message for message in open_replies(conn).get(job["id"], []) if message["kind"] != other), None)
+def reply_sent(conn, job, rejected: bool, pressed: str = "") -> str | None:
+    """When the mail you confirm by logging a reply, or a rejection, was sent (#909): the message you pressed the button
+    on, by its line, or else the first waiting on the job that reads as what you log. Mail that reads as neither, such as
+    a newsletter, says nothing of when you heard. None if there's none, or it gives no time. It's never ahead of now,
+    whatever the mail says, nor before what the job had reached, which it answers."""
+    waiting = open_replies(conn).get(job["id"], [])
+    mail = (next((message for message in waiting if message["detail"] == pressed), None)
+            or next((message for message in waiting if message["kind"] == ("rejection" if rejected else "response")), None))
     try:
         sent = datetime.fromisoformat(reply_date(mail["detail"]).replace(" UTC", "+00:00")) if mail else None
     except ValueError:

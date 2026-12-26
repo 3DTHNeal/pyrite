@@ -253,6 +253,10 @@ def read_as(field: dict[str, Any], value: Any) -> bool:
     return field["id"] in ONLY_FALSE or (field["id"] in ANY_VALUE and bool(value))
 
 
+# The numbers whose readers take anything under 0 for 0, which is off, or not set.
+NEVER_UNDER_0 = ("run.max_calls", "run.max_calls_week", "freshness.near_points", "relocation.current_pay")
+
+
 def warning(field: dict[str, Any], value: Any) -> str:
     """What a setting's value needs to be, when it isn't that and Pyrite goes on all the same, or "". It finishes "… is 7,
     which needs to be ", for store.config_warnings."""
@@ -262,7 +266,9 @@ def warning(field: dict[str, Any], value: Any) -> str:
     if kind == "number":
         low, high = field["min"], field["max"]
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-            return f"a whole number from {low} to {high}, written without quotes."
+            meanwhile = "it counts as 0" if field["id"] in NEVER_UNDER_0 and store._is_number(value) and value < 0 else "Pyrite uses it as written"
+            return f"a whole number from {low} to {high}, written without quotes." + (
+                "" if store._unusable(field["table"], field["key"], value) else f" Until then {meanwhile}.")
     if kind == "choice" and value not in (values := [choice for choice, _label in field["choices"]]):
         return f"one of {', '.join(values)}. Until then Pyrite uses {field.get('default', CLAUDE_DEFAULT)}."
     if kind == "model" and not (isinstance(value, str) and store.MODEL_NAME.fullmatch(value)):

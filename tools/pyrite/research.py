@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, store, util
+from . import claude_code, drafthold, store, util
 from .store import now
 
 DIED = "The research stopped without finishing."
@@ -36,14 +36,22 @@ class Record:
         """The latest run's state, its detail, when it started and finished, and the last report that came through."""
         record = self.load()
         state, detail = record.get("state"), record.get("detail", "")
-        if state == "running" and record.get("started_at") and util.time_is_up(record["started_at"], self.time_limit + GRACE_MINUTES):
-            state, detail = "failed", DIED
+        if state == "running":
+            # Its process says, whatever the clock has been set to meanwhile. Its time decides only until one is noted.
+            there = drafthold.there(record.get("process"))
+            if there is False or (there is None and record.get("started_at")
+                                  and util.time_is_up(record["started_at"], self.time_limit + GRACE_MINUTES)):
+                state, detail = "failed", DIED
         return {**{key: record.get(key, "") for key in self.identity}, "state": state, "detail": detail,
                 "started_at": record.get("started_at"), "finished_at": record.get("finished_at"), "report": record.get("report")}
 
     def begin(self) -> None:
         self.save({**self.identity, "state": "running", "started_at": now(), "detail": "Searching the web",
                    "report": self.load().get("report")})
+
+    def mine(self) -> None:
+        """Note that this process has the run."""
+        self.save({**self.load(), "process": drafthold.this_process()})
 
     def finish(self, ok: bool, detail: str, report: dict[str, Any] | None = None) -> None:
         record = self.load()

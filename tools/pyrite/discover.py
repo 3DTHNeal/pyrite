@@ -17,7 +17,7 @@ from typing import Any, cast
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, checks, deadline, link, nearby, net, quality, sources, store, tracking, words
+from . import backup, checks, deadline, drafthold, link, nearby, net, quality, sources, store, tracking, words
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -871,6 +871,8 @@ def _as_finished(items: list[Any], read: Callable[[Any], dict[Any, Any]], until:
 
 # The stats of a board check that didn't read every board, so nothing goes by it as the latest look.
 CUT_SHORT = json.dumps({"partial": True, "unfinished": True})
+# The process that has the latest board check, with its row in `runs`, so one that's going is known by it and not by the clock.
+RUN_PROCESS = "board_check_process"
 
 
 def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
@@ -882,6 +884,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
+    store.set_meta(conn, RUN_PROCESS, json.dumps({"run": run_id, **drafthold.this_process()}))
     conn.commit()  # So the check is seen to have begun, and nothing else waits on this one's write (#822).
     try:
         if fresh:
@@ -1460,11 +1463,14 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
                      [(key, posting.source_id) for posting in result["postings"]])
 
-    # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
-    for posting in result["postings"]:
-        with _by_itself(conn, posting, stats, lost):
-            if _job_id_for_listing(conn, key, posting.source_id) is None:
-                _attach_to_existing(conn, posting, ts, key, cfg)
+    # A job you added is linked to the listing its link names before any other, then to one in its own city, wherever
+    # those come in the list, and with no place, to the only one that fits.
+    fresh = {(key, posting.source_id): (posting.company, norm_title(posting.title)) for posting in result["postings"]}
+    for how in ("link", "town", "alone"):
+        for posting in result["postings"]:
+            with _by_itself(conn, posting, stats, lost):
+                if _job_id_for_listing(conn, key, posting.source_id) is None:
+                    _attach_to_existing(conn, posting, ts, key, cfg, how=how, fresh=fresh)
     for posting in result["postings"]:
         if posting.source_id not in lost:
             with _by_itself(conn, posting, stats, lost):
@@ -1764,13 +1770,26 @@ _IN_PLAY = "(status IN (" + ",".join(f"'{status}'" for status in ACTIVE) + f") O
 _ADDED_AND_OVER = f"{_ADDED} AND NOT {_IN_PLAY}"
 
 
-def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
+def _listed_as(conn, company: str, title: str) -> set[tuple[str, str]]:
+    """Every listing with this company and title that's up as far as anyone knows: one a job has, and one the filters
+    left out."""
+    rows = [*conn.execute("SELECT listings.source_key, listings.source_id, jobs.title FROM listings JOIN jobs ON jobs.id = listings.job_id "
+                          "WHERE jobs.company = ? AND listings.closed_at IS NULL", (company,)),
+            *conn.execute("SELECT source_key, source_id, title FROM rejected WHERE company = ? AND title IS NOT NULL AND COALESCE(listed, ts) >= ?",
+                          (company, _days_ago(LEFT_OUT_DAYS)))]
+    return {(row["source_key"], row["source_id"]) for row in rows if norm_title(row["title"]) == norm_title(title)}
+
+
+def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool = False, how: str = "", fresh: dict[tuple[str, str], Any] | None = None) -> bool:
     """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
     in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
-    added without its place or a remote listing, it's linked only once it has passed the filters (`passes`). With
-    `passes` None, only a match by town links, which is how a board's listing in the job's own city is linked first."""
+    added without its place or a remote listing, it's linked once it has passed the filters (`passes`). `how` links by
+    one thing alone, whatever the filters make of it: "link", the job's own; "town"; or "alone", for a job with no place
+    whose company lists that title once, among the board's `fresh` postings and all that Pyrite has met."""
+    from . import postings  # Here, since postings adds a job through this module.
+
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND {_ADDED} AND {_IN_PLAY}", (posting.company,)
     ).fetchall():
@@ -1780,21 +1799,34 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
         if row["status"] == "closed" and not (_same_text(posting.description, _text(row)) if posting.description.strip() and _text(row).strip()
                                               else (row["closed_out_at"] or "") >= _days_ago(LINK_ASKED_AGAIN_DAYS)):
             continue
-        placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
-        if not (nearby.same_town(row["location"], posting.location) if placed else passes):
+        if how == "link":
+            fits = bool(posting.url) and postings.same_posting(row["url"] or "") == postings.same_posting(posting.url) != ""
+        elif how == "alone":
+            role = (posting.company, norm_title(posting.title))
+            others = _listed_as(conn, *role) | {listing for listing, named in (fresh or {}).items() if named == role}
+            fits = not (row["location"] or "").strip() and not others - {(key, posting.source_id)}
+        else:
+            placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
+            fits = nearby.same_town(row["location"], posting.location) if placed else passes
+        if not fits:
             continue
         _link(conn, row, posting, ts, key, cfg)
         return True
     return False
 
 
-def meet_again(conn, company: str, title: str, location: str) -> None:
-    """Forget the postings your filters left out that are this one, which you've just added: the same company, title and
-    town. The next board check then meets its listing as a new one, and _attach_to_existing links the two, so Pyrite sees it
-    come down (#771). The same title in another town is another opening, and stays left out."""
+def meet_again(conn, company: str, title: str, location: str, url: str = "") -> None:
+    """Forget the postings your filters left out that are this one, which you've just added: the same company and title,
+    and its town or its link. With no place, the only one the company lists. The next board check then meets its listing
+    as a new one, and _attach_to_existing links the two, so Pyrite sees it come down (#771). The same title in another
+    town is another opening, and stays left out."""
+    alone = not location.strip() and len(_listed_as(conn, company, title)) == 1
+    # A posting left out kept no link of its own, but a board's links hold the posting's id.
     same = [(row["source_key"], row["source_id"]) for row in conn.execute(
         "SELECT source_key, source_id, title, location FROM rejected WHERE company = ? AND title IS NOT NULL", (company,)).fetchall()
-        if norm_title(row["title"]) == norm_title(title) and nearby.same_town(location, row["location"] or "")]
+        if norm_title(row["title"]) == norm_title(title) and (
+            alone or nearby.same_town(location, row["location"] or "")
+            or re.search(rf"(?<![\w-]){re.escape(row['source_id'])}(?![\w-])", url))]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", same)
 
 

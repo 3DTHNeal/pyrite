@@ -1,5 +1,8 @@
 """Employer research: what the web says about how an employer works, held to the industry outlook's source check."""
+import hashlib
 import json
+import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -52,6 +55,49 @@ class Research(Base):
         with mock.patch.object(claude_code, "run_process", return_value=stream(answer() if final is None else final, seen)) as ran:
             report = culture.run(self.conn, CFG, self.job, claude="claude")
         return report, ran
+
+    def older(self, company):
+        """A report as an older Pyrite saved it, with the file's name from its own rule."""
+        name = re.sub(r"\b(inc|incorporated|corp|corporation|llc|ltd|co|company)\b\.?", " ", company.lower())
+        key = " ".join(re.findall(r"[a-z0-9]+", name))
+        path = Path(self.folder.name) / f"{key.replace(' ', '-')[:40] or 'employer'}-{hashlib.sha256(key.encode()).hexdigest()[:8]}.json"
+        path.write_text(json.dumps({"company": company, "state": "done", "report": {"company": company, "sections": [], "sources": []}}), encoding="utf-8")
+        return path
+
+    def reported(self, company):
+        return (culture.status(company)["report"] or {}).get("company")
+
+    def test_co_star_group_and_star_group_each_have_a_report(self):
+        for first, second in (("Co-Star Group", "Star Group"), ("Star Group", "Co-Star Group"), ("Quillmesh C++", "Quillmesh C#")):
+            for older in (False, True):
+                with self.subTest(first=first, older=older):
+                    if older:
+                        self.older(first)
+                    else:
+                        culture.finish(first, True, "Done", {"company": first})
+                    self.assertEqual((self.reported(first), self.reported(second)), (first, None))
+                    culture.finish(second, True, "Done", {"company": second})
+                    self.assertEqual((self.reported(first), self.reported(second)), (first, second))
+                    for path in Path(self.folder.name).glob("*.json"):
+                        path.unlink()
+
+    def test_a_report_saved_before_is_found_however_the_name_is_written(self):
+        for saved, names in (("Acme, Inc.", ("ACME", "Acme Inc")), ("Nestlé", ("Nestle", "NESTLÉ")), ("The Company Store", ("The Company Store",)),
+                             ("北京科技", ("北京科技",)), ("Contoso Co., Ltd.", ("Contoso",)), ("Co-Star Group", ("CO-STAR GROUP",))):
+            path = self.older(saved)
+            for name in (saved, *names):
+                with self.subTest(saved=saved, name=name):
+                    self.assertEqual(self.reported(name), saved)
+                    culture.begin(name)  # A redo goes in the same file, over the report it keeps until it's done.
+                    self.assertEqual((self.reported(name), len(list(path.parent.glob("*.json")))), (saved, 1))
+                    self.older(saved)
+            path.unlink()
+
+    def test_a_run_notes_its_process(self):
+        with mock.patch.object(claude_code, "run_process", side_effect=lambda *a, **kw: self.assertEqual(
+                culture._record("Acme, Inc.").load()["process"]["pid"], os.getpid()) or stream(answer())):
+            culture.run(self.conn, CFG, self.job, claude="claude")
+        self.assertNotIn("process", culture._record("Acme, Inc.").load())
 
     def test_a_sourced_report_is_kept_under_its_own_headings(self):
         report, ran = self.research()

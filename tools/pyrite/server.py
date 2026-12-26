@@ -954,10 +954,12 @@ def _facts_now() -> str | None:
 def _unread_order(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """One to-do item for the profile files that can't be read, which leads: until they are, no draft can go (#767)."""
     found = doctor.unread_todos(ROOT, cfg)
+    rules = [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile", "text": todo["title"], "detail": todo["detail"]}
+             for todo in doctor.guard_todos(cfg)]
     if not found:
-        return []
+        return rules
     files = [todo["file"] for todo in found]
-    return [{"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
+    return [*rules, {"rank": TODO_URGENT, "kind": "Act now", "job_id": None, "tab": "profile",
              "text": found[0]["title"] if len(found) == 1 else f"{', '.join(files[:-1])} and {files[-1]} can't be read.",
              "detail": found[0]["detail"] if len(found) == 1 else "Profile says why for each, and where its earlier copies are."}]
 
@@ -1623,6 +1625,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["confirm_covers"] = drafts.covered_by(job)
     # The verdict by line, each said once with every reason after it (#625), and which rewrites would lose your edit (#624).
     job["blocked_box"] = drafts.blocked_box(job)
+    # Why a ready draft can't be judged now, for a panel that says so in place of Ready to send, as To do does (#767).
+    job["unread_source"] = next(iter(store.unread_sources(cfg).values()), "") if job["status"] == "ready" else ""
     job["rewrites_your_edit"] = drafts.rewrites_your_edit(conn, job)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
@@ -1811,7 +1815,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any], 
         encouraged = body.get("encouraged", False)
         if not isinstance(encouraged, bool) or (encouraged and kind != "rejected"):
             raise ValueError("Only a rejection can come with encouragement to apply again.")
-        sent = store.reply_sent(conn, job, kind == "rejected")
+        # The message the button was on, if it was on one.
+        if not isinstance(body.get("reply", ""), str):
+            raise ValueError("The mail it was logged for should be its line, as the page showed it.")
+        sent = store.reply_sent(conn, job, kind == "rejected", body.get("reply", ""))
         if kind == "reply" and job["status"] in ("responded", "interviewing", "offer"):
             # It's heard back already, so the stage stands, and a reply logged there settles the mail that says it.
             if store.open_replies(conn).get(job_id):
@@ -3015,12 +3022,15 @@ def _put_back(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     texts = profile.kept_save(stamp) if body.get("whole") is True else {key: profile.kept(key, stamp)}
-    return _write_profile(texts, body.get("based_on"), body, profile.put_back_reason(list(texts), stamp), None)
+    return _write_profile(texts, body.get("based_on"), body, profile.put_back_reason(list(texts), stamp), None, mends=True)
 
 
-def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -> dict[str, Any]:
+def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step, mends: bool = False) -> dict[str, Any]:
     """Save the files and answer the Profile page as they leave it, with `written`: the version of each file as this save
-    wrote it, for a form that goes on from it. The page is read after, so another save may be in that already."""
+    wrote it, for a form that goes on from it. The page is read after, so another save may be in that already.
+
+    `mends` is for an earlier copy put back, which may go over a file that can't be read. What that one held can't be told, so
+    neither can what the copy lets drafts say that it didn't, and it always asks for a code."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     if not isinstance(changes, dict) or not changes or not isinstance(based_on, dict):
@@ -3028,10 +3038,12 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
     # Everything that would refuse the save is checked before any code is sent, so a save that can't go through
     # never costs a code or a notification: what each file would hold, then whether the form is stale.
     changes = {key: profile._clean(key, text) for key, text in changes.items()}
-    current = {key: profile.read(key) for key in changes}
+    held = {key: profile.held(key) if mends else (profile.read(key), None) for key in changes}
+    current = {key: text for key, (text, _raw) in held.items()}
+    unread = [key for key, (_text, raw) in held.items() if raw is not None]
     profile.refuse_stale(current, based_on)
-    confirm.require(changes, current, based_on, body.get("request_id"), body.get("code"))
-    profile.write(changes, based_on, reason, step if isinstance(step, str) else None)
+    confirm.require(changes, current, based_on, body.get("request_id"), body.get("code"), unread)
+    profile.write(changes, based_on, reason, step if isinstance(step, str) else None, mends=bool(unread))
     return {**_profile_page(), "written": {key: profile.version(text) for key, text in changes.items()}}
 
 

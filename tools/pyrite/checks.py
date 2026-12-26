@@ -37,7 +37,7 @@ from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_as
 
 from . import aiusage, employer_forms, nearby, score, units
 from . import confirmed as confirmations
-from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, UnreadableFile, refuse_guard, refuse_nuls, sent_copies, source_bytes, source_text, unreadable
 from .util import company_key
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -560,7 +560,9 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
     fact lines of a sealed review join the sources by themselves, under AI_REVIEW_KEY in the hashes, with no entry in
     approved_sources. A review that's broken, out of date or missing, and a line you've hid, add nothing.
 
-    A source that's there and can't be read raises store.UnreadableFile, never counts as an empty one (#838)."""
+    A source that's there and can't be read raises store.UnreadableFile, never counts as an empty one (#838). So does a rule
+    under [guard] that's gone or can't be read."""
+    refuse_guard(cfg)
     guard = cfg["guard"]
     raw: dict[str, bytes | None] = {}
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
@@ -7096,6 +7098,22 @@ def _denied_gaps(given: str, text: str, patterns: list[str]) -> tuple[str, list[
     return "\n".join(plain) if denied else text, denied
 
 
+_LIST_NUMBER = re.compile(r"[ \t]*(\d{1,2})[.)](?=[ \t]+\D)")
+
+
+def _unnumbered(text: str) -> str:
+    """A brief without the numbers its lists are marked with, which count nothing. A marker is 1, or the one after the last:
+    any other number that starts a line, as where a sentence was cut across two, is still a figure."""
+    lines, last = [], 0
+    for line in text.split("\n"):
+        marker = _LIST_NUMBER.match(line)
+        if marker and int(marker[1]) in (1, last + 1):
+            last = int(marker[1])
+            line = line[marker.end():]
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "",
                 gaps: bool = True) -> tuple[list[str], list[str]]:
     """Check an interview prep brief.
@@ -7137,7 +7155,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(f"Brief has an unfilled placeholder: {placeholder!r}")
 
     known = without_contact(sources) + "\n" + posting
-    errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
+    errors += number_errors("Brief", _unnumbered(body), known, "that aren't in the fact bank or the posting")
     # A denial's numbers are the line under "Unsupported" it denies, or the posting's (#284, #326).
     denied = [(span, set_aside(set_aside(span, company), title)) for span in dict.fromkeys(disclaimed)]
     errors += denial_errors("Brief", denied, guard["unsupported"], unsupported_text(cfg), posting)

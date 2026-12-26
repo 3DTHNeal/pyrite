@@ -300,6 +300,14 @@ class OneLine(Pipeline):
             ("Kestrel", ["3"], both, ["A stretch, so better fits go ahead of it: No people management."])])
         self.assertEqual(sections, ["In line"])
 
+    def test_a_pick_a_later_one_went_ahead_of_can_go_first_again(self):
+        for n, (company, pick) in enumerate((("Quill", 1), ("Fenwick", 2), ("Kestrel", 0))):
+            job = self.add(source_id=str(n), company=company, status="shortlisted", fit="good", score=70)
+            self.conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (pick, job))
+        self.conn.commit()
+        both = ["Tailor this one first", "Pass"]
+        self.assertEqual([(co, acts) for co, _place, acts, _why in self.rows()[0]], [("Fenwick", ["Pass"]), ("Quill", both), ("Kestrel", both)])
+
     def test_what_your_own_rules_hold_back_ends_the_same_list(self):
         self.add(source_id="good", company="Quill", status="shortlisted", fit="good", score=70)
         gone = datetime.now().date() - timedelta(days=2)

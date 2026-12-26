@@ -392,6 +392,7 @@ def run(conn, cfg: dict[str, Any], name: str, claude: str | None = None) -> dict
     industry = _industry(cfg, name)
     if _record(name).load().get("state") != "running":
         begin(name)
+    _record(name).mine()
     try:
         claude = claude or find_claude()
         if not claude:

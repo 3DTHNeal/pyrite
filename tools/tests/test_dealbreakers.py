@@ -115,8 +115,14 @@ class Rules(unittest.TestCase):
                 "Contoso Staffing is hiring a contract position.", "Contoso Support is offering a contract position.", "You will support customers in a contract role.",
                 "A leading bank has a contract role for you.", "You'll manage a team on a 12-month contract.", "Lead Engineer wanted for a contract position.",
                 "This is a fully managed 12-month contract.", "Not a desk job - a contract role.",
+                # What's denied there is another thing the job lacks.
+                "This job is not remote and is a contract position.", "The job does not include benefits as it is a contract position.",
+                "We do not provide benefits for a contract position.", "The job is not remote but a contract position.", "We don't offer benefits because it's a contract role.",
+                "We do not offer paid leave with a contract role.", "It does not include benefits as a contract position.", "Relocation is not something we pay for a contract role.",
                 "Employment type: Contract", "You'll manage our vendors. This is a 12-month contract.", "Managed services team. 12-month contract.")
     NOT_CONTRACT = ("Not a contract role.", "This is not a part-time position.", "You will manage a 12-month engagement with our customers.",
+                    "We're not hiring for a contract role.", "This opening is not for a contract role.", "You are not applying for a temporary position.",
+                    "We are not hiring this as a contract role.", "This job is not classed as a temporary position.", "We don't staff this team with a temporary assignment.",
                     "This isn't a contract role.", "This isn’t a temporary position.", "This is not currently a part-time position.", "There is no temporary position here.",
                     "This is a permanent job, not a contract role.", "A permanent job rather than a contract role.", "We are not looking for a contract engagement.",
                     "We never fill this seat with a temporary assignment.", "Not a contract-to-hire role.", "Looking for a contract role? This one is permanent.",

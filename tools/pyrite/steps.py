@@ -104,9 +104,13 @@ def _keep_end(old: str, text: str) -> str:
 def _config(text: str) -> dict[str, Any]:
     try:
         # A \b in double quotes reads as written, as store.parse_config reads it (#377).
-        return store.as_written(tomllib.loads(text)) if text.strip() else {}
+        cfg = store.as_written(tomllib.loads(text)) if text.strip() else {}
     except tomllib.TOMLDecodeError as err:
         raise ValueError(f"profile/search.toml can't be read ({err}), so nothing can be changed here until it's fixed.") from err
+    for wrong, fix, pattern in store.guard_problems(cfg):
+        if pattern:  # What a change would block or let through can't be told. A missing line can be added here.
+            raise ValueError(f"{wrong} {fix} Nothing can be changed here until it's fixed in the file.")
+    return cfg
 
 
 def _written(rel: str) -> bool:

@@ -3,9 +3,11 @@ while facts.md or any other source can't be read, nothing on the page can save, 
 import contextlib
 import io
 import json
+import re
 import shutil
 import unittest
 import unittest.mock as mock
+from pathlib import Path
 
 import support
 from support import CFG, WORKSPACE
@@ -259,8 +261,8 @@ class OtherWaysToMissASource(Damaged):
         self.assertIn("facts.md", found["why"])
 
 
-class WhatStillOpens(Damaged):
-    """With one of the profile's files unreadable the dashboard still opens, says which, and takes nothing for empty (#767)."""
+class Opens(Damaged):
+    """A draft that's ready beside the blocked one, with the dashboard answering."""
 
     def setUp(self):
         super().setUp()
@@ -297,6 +299,18 @@ class WhatStillOpens(Damaged):
 
     def kinds(self, state, job):
         return [order["kind"] for order in state["orders"] if order["job_id"] == job]
+
+    def doctor(self):
+        """What `pyrite doctor` prints of the workspace, on one line for each finding."""
+        out = io.StringIO()
+        with (contextlib.redirect_stdout(out), mock.patch.object(doctor, "tool_checks", return_value=[]),
+              mock.patch.object(doctor, "schedule_checks", return_value=[]), contextlib.suppress(SystemExit)):
+            cli.cmd_doctor(None)
+        return " ".join(out.getvalue().split()).replace("TO DO ", "TO DO  ")
+
+
+class WhatStillOpens(Opens):
+    """With one of the profile's files unreadable the dashboard still opens, says which, and takes nothing for empty (#767)."""
 
     def test_with_every_file_readable_the_draft_is_one_to_send(self):
         state = self.state()
@@ -427,14 +441,6 @@ class WhatStillOpens(Damaged):
                     self.assertIn(f"data/history/{key}", said)
         self.assertNotIn("can't be read", self.doctor())
 
-    def doctor(self):
-        """What `pyrite doctor` prints of the workspace, on one line for each finding."""
-        out = io.StringIO()
-        with (contextlib.redirect_stdout(out), mock.patch.object(doctor, "tool_checks", return_value=[]),
-              mock.patch.object(doctor, "schedule_checks", return_value=[]), contextlib.suppress(SystemExit)):
-            cli.cmd_doctor(None)
-        return " ".join(out.getvalue().split()).replace("TO DO ", "TO DO  ")
-
     def test_every_run_that_rests_on_the_facts_is_refused_and_says_why(self):
         with (mock.patch.object(tasks, "_facts_still_example", return_value=False), mock.patch.object(tasks, "IS_EXAMPLE", False),
               mock.patch.object(doctor, "still_blank", return_value=[]), mock.patch.object(doctor, "not_written_yet", return_value=None)):
@@ -453,6 +459,177 @@ class WhatStillOpens(Damaged):
                                       cwd=WORKSPACE, cannot="the draft can't be rewritten", name="Refresh")
             find.assert_not_called()
             begin.assert_not_called()
+
+
+class RulesThatDontRead(Opens):
+    """A rule under [guard] in search.toml that's gone, or a pattern that can't be read, stops no page, and no draft passes
+    without it."""
+    PATH = PROFILE / "search.toml"
+    # Each setting, what's written in its place, and a word of what's said of it.
+    BROKEN = (("approved_sources", "", "isn't there"), ("approved_sources", "approved_sources = 'profile/facts.md'", "list"),
+              ("unsupported", "", "isn't there"), ("unsupported", "unsupported = ['ISO (26262']", "ISO (26262"),
+              ("heading_source", "", "isn't there"), ("heading_source", "heading_source = 3", "3"),
+              ("forbidden", "forbidden = ['Blue(bird']", "Blue(bird"), ("forbidden", "forbidden = 'Bluebird'", "list"),
+              ("disclaimers", "disclaimers = ['no(t']", "no(t"))
+
+    def broken(self, rows=BROKEN):
+        good = self.PATH.read_text(encoding="utf-8")
+        head, guard, rest = re.split(r"(?m)^(\[guard\]\n(?:(?!\[).*\n)*)", good, maxsplit=1)
+        for key, written, said in rows:
+            now, count = re.subn(rf"(?ms)^{key} = (?:\[.*?\]|'[^'\n]*')\n", lambda _m, written=written: f"{written}\n", guard, count=1)
+            self.assertEqual(count, 1, key)
+            self.PATH.write_text(head + now + rest, encoding="utf-8", newline="")
+            try:
+                yield key, said
+            finally:
+                self.PATH.write_text(good, encoding="utf-8", newline="")
+
+    def test_every_page_opens_and_names_the_setting(self):
+        pages = ("/api/state", f"/api/job/{self.job}", f"/api/job/{self.ready}", "/api/profile", "/api/profile/workspace", "/api/settings",
+                 "/api/profile/tools", "/api/help")
+        for key, said in self.broken():
+            for page in pages:
+                with self.subTest(key=key, said=said, page=page):
+                    status, data = self.call(page)
+                    self.assertEqual(status, 200, data)
+                    if page in ("/api/state", "/api/profile"):
+                        shown = [item for item in data["orders" if page == "/api/state" else "needs"]
+                                 if f"{key} under [guard]" in f"{item.get('text')} {item.get('title')}"]
+                        self.assertEqual(len(shown), 1, shown)
+                        self.assertIn(said, f"{shown[0].get('text')} {shown[0].get('title')}")
+
+    def test_no_draft_is_ready_or_becomes_so(self):
+        before = tuple(store.get_job(self.conn, self.ready))
+        for key, said in self.broken():
+            with self.subTest(key=key, said=said):
+                state = self.state()
+                self.assertEqual(self.kinds(state, self.ready), ["Check again"])
+                self.assertFalse([order for order in state["orders"] if order["kind"] == "Send"])
+                self.assertIn("profile/search.toml", self.call(f"/api/job/{self.ready}")[1]["changed_since_check"])
+                for job in (self.ready, self.job):
+                    status, data = self.call(f"/api/job/{job}/action", {"action": "recheck"})
+                    self.assertEqual(status, 400, data)
+                    self.assertIn(f"{key} under [guard]", data["error"])
+                self.assertIn(f"{key} under [guard]", tasks.not_ready(tasks.CLAUDE) or "")
+                self.assertIn(f"{key} under [guard]", self.doctor())
+        self.assertEqual(tuple(store.get_job(self.conn, self.ready)), before)
+        self.assertEqual(self.kinds(self.state(), self.ready), ["Send"])
+
+    def test_with_no_guard_heading_at_all(self):
+        good = self.PATH.read_text(encoding="utf-8")
+        self.addCleanup(self.PATH.write_text, good, encoding="utf-8", newline="")
+        self.PATH.write_text(re.sub(r"(?m)^\[guard\]\n(?:(?!\[).*\n)*", "", good), encoding="utf-8", newline="")
+        self.assertEqual(self.kinds(self.state(), self.ready), ["Check again"])
+        self.assertIn("[guard]", " ".join(order["text"] for order in self.state()["orders"]))
+
+    def test_a_save_on_profile_says_which_pattern_stops_it(self):
+        text = profile.read("facts")
+        for key, said in self.broken([row for row in self.BROKEN if "(" in row[1]]):
+            with self.subTest(key=key, said=said):
+                status, data = self.call("/api/profile/draft", {"step": "skills", "edits": {"add": ["Zigbee"], "drop": []},
+                                                                "based_on": profile.versions()})
+                self.assertEqual(status, 400, data)
+                self.assertIn(f"{key} under [guard]", data["error"])
+        self.assertEqual(profile.read("facts"), text)
+
+
+class TheWayBack(Opens):
+    """While one of the profile's files can't be read, History opens the copy it kept of it and puts it back."""
+
+    def setUp(self):
+        super().setUp()
+        self.good = {key: (PROFILE / Path(rel).name).read_bytes() for rel, key in {**FIVE, "profile/search.toml": "config"}.items()}
+        for key, raw in self.good.items():
+            profile.keep({key: raw.decode("utf-8")}, "Changed by hand")
+
+    def entry(self, shown, key):
+        return next(entry for entry in shown["history"] if entry["key"] == key and entry["reason"] == "Changed by hand")
+
+    def put_back(self, rel, key):
+        path, broken = WORKSPACE / rel, (WORKSPACE / rel).read_bytes()
+        status, shown = self.call("/api/profile")
+        self.assertEqual((status, shown.get("unread")), (200, True), shown)
+        entry = self.entry(shown, key)
+        status, kept = self.call(f"/api/profile/kept?key={key}&stamp={entry['stamp']}")
+        self.assertEqual((status, kept.get("same"), kept.get("unread")), (200, False, True), kept)
+        self.assertTrue(kept["diff"])
+        self.assertNotIn("\0", "".join(kept["diff"]))
+        body = {"key": key, "stamp": entry["stamp"], "based_on": shown["versions"]}
+        confirm._asked.clear()  # Only so many are sent in ten minutes.
+        # What it held can't be told, so neither can what the copy would let drafts say that it didn't.
+        status, asked = self.call("/api/profile/put-back", body)
+        self.assertEqual(status, 428, asked)
+        self.assertIn(f"{path.name}, which can't be read", asked["changes"][0])
+        self.assertEqual(path.read_bytes(), broken)
+        status, data = self.call("/api/profile/put-back", {**body, "request_id": asked["request_id"], "code": self.code()})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(path.read_bytes(), self.good[key])
+        # What it replaced is kept as it was, byte for byte, and says so where it's opened.
+        stamp = data["history"][0]["stamp"]
+        self.assertEqual((profile._history_dir() / key / f"{stamp}{path.suffix}").read_bytes(), broken)
+        status, said = self.call(f"/api/profile/kept?key={key}&stamp={stamp}")
+        self.assertEqual(status, 404, said)
+        self.assertIn("can't be read", said["error"])
+        return data
+
+    def test_each_file_and_each_way_to_break_one(self):
+        for name, damage in DAMAGE.items():
+            for rel in self.damaged(damage, ("profile/facts.md",)):
+                with self.subTest(name):
+                    self.assertNotIn("unread", self.put_back(rel, "facts"))
+        for rel in self.damaged(files=(*FIVE, "profile/search.toml")):
+            with self.subTest(rel):
+                self.assertNotIn("unread", self.put_back(rel, {**FIVE, "profile/search.toml": "config"}[rel]))
+
+    def test_two_at_once_go_back_one_at_a_time(self):
+        for facts in self.damaged(files=("profile/facts.md",)):
+            for terms in self.damaged(files=("profile/approved-terms.txt",)):
+                self.assertTrue(self.put_back(facts, "facts")["unread"])
+                self.assertNotIn("unread", self.put_back(terms, "terms"))
+
+    def test_a_form_from_before_it_changed_is_refused(self):
+        for rel in self.damaged(files=("profile/facts.md",)):
+            shown = self.call("/api/profile")[1]
+            (WORKSPACE / rel).write_bytes(b"Other words.\x96\n")
+            status, data = self.call("/api/profile/put-back", {"key": "facts", "stamp": self.entry(shown, "facts")["stamp"], "based_on": shown["versions"]})
+            self.assertEqual(status, 409, data)
+            self.assertEqual(self.titles, [])
+
+    def test_a_copy_goes_back_over_search_toml_with_a_rule_that_doesnt_read(self):
+        path = PROFILE / "search.toml"
+        path.write_bytes(self.good["config"].replace(b"forbidden = [", b"forbidden = ['Blue(bird', ", 1))
+        shown = self.call("/api/profile")[1]
+        body = {"key": "config", "stamp": self.entry(shown, "config")["stamp"], "based_on": shown["versions"]}
+        status, asked = self.call("/api/profile/put-back", body)
+        self.assertEqual(status, 428, asked)
+        status, data = self.call("/api/profile/put-back", {**body, "request_id": asked["request_id"], "code": self.code()})
+        self.assertEqual((status, path.read_bytes()), (200, self.good["config"]), data)
+
+
+class TheReadyPanel(support.ClaudeRun, support.OnThePage):
+    """A ready draft's panel says it isn't one to send while a file it was judged by can't be read, as To do does."""
+
+    def test_it_asks_for_a_check_and_i_applied_isnt_first(self):
+        checked = checks.check_application(self.folder, CFG, "Acme", "Staff Firmware Engineer")
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps({**checked, "ok": True}), self.job))
+
+        def look(page, _dialogs):
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            return page.evaluate("""() => ({
+                status: [...document.querySelectorAll("#drawer dt")].find((el) => el.textContent === "Status").nextElementSibling.textContent,
+                first: document.querySelector("#drawer .job-actions .row > .btn").textContent,
+                gold: [...document.querySelectorAll("#drawer .job-actions .btn.primary")].map((el) => el.textContent),
+                more: [...document.querySelectorAll("#drawer .job-actions .more-menu .btn")].map((el) => el.textContent),
+                said: document.querySelector("#drawer").textContent})""")
+        seen = self.on_page(look, f"#job-{self.job}")
+        self.assertEqual((seen["status"], seen["first"], seen["gold"]), ("Ready to send", "I applied", ["I applied"]))
+        facts = self.root / "profile" / "facts.md"
+        facts.write_bytes(facts.read_bytes() + b"\x96\n")
+        seen = self.on_page(look, f"#job-{self.job}")
+        self.assertEqual((seen["status"], seen["first"], seen["gold"]), ("Check again before you send it", "Pass", []))
+        self.assertIn("I applied", seen["more"])
+        self.assertIn("profile/facts.md can't be read, since it isn't saved as UTF-8 text", seen["said"])
+        self.assertNotIn("facts.md changed after the assay passed it", seen["said"])
 
 
 class NoCallToClaude(support.ClaudeRun):

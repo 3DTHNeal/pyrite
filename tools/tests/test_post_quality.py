@@ -72,7 +72,8 @@ class OneSentence(unittest.TestCase):
                   "This is a talent pool posting.", "This requisition is for an ongoing talent network.", "Please note: this is a general application.",
                   "We have no current openings, but we'd love to hear from you.", "There are currently no active vacancies on this team.", "We have no immediate openings.",
                   "While we don't have an open position at the moment, tell us about yourself.", "This posting is for future openings.",
-                  "Use this posting to submit a general application.", "This role is not tied to a specific opening.")
+                  "This position is for our talent network, so apply today to hear of open roles.", "This posting is for our talent pool, not for an open role.",
+                  "This posting is for our talent network. Apply on our site for our open Reno role.", "Use this posting to submit a general application.", "This role is not tied to a specific opening.")
     AN_OPENING = ("Not the right fit? Submit a general application and we'll keep you in mind.", "If there are no current openings that match your skills, join our newsletter.",
                   "Don't see your role? Submit a general application.", "You can also submit a general application on our careers page.",
                   "If you see no current openings for you, check back soon.", "When there are no active vacancies in your city, we keep your resume.",
@@ -80,6 +81,7 @@ class OneSentence(unittest.TestCase):
                   "You'll hear from us if, after the interview, we do not have an open position that suits you.", "This is not a talent pool: we're hiring now.",
                   "This is a talent community manager role.", "You will build a talent pool.", "This is a talent pool partner position.",
                   "We're hiring now. Not ready to apply? Join our talent community. This is our talent community, where we share news.",
+                  "This position is for our talent network, so apply today for our open Reno role.", "This posting is for our talent pool, but you can also apply here for the open controls position.",
                   "This is a talent network used by 4,000 employers.", "This is a talent community platform.", "This role is for our talent network platform team.",
                   "This position is a talent community manager role.", "This role is in our talent pool team.", "This job is for a talent community manager.",
                   "Not ready to apply? Join us here. This is our talent community.", "This posting is not for our talent pool.", "Join our talent community. This is a talent network.")
@@ -89,7 +91,7 @@ class OneSentence(unittest.TestCase):
             "You will receive a check to deposit into your account.", "You'll get a check for mobile deposit.", "You will get a check to purchase equipment from our vendor.",
             "We will send you a check for your home office.", "You will receive a check for your supplies. Deposit it and send the rest to our vendor.",
             "You'll get a check for your equipment! Cash it the same day.", "New Agents will pay a training fee of $99.", "Remote Associates will pay a registration fee.",
-            "Drivers will pay a training fee.", "New Staff will pay a processing fee.")
+            "Drivers will pay a training fee.", "Agents will pay a training fee.", "You will receive a check for mileage. Deposit it and return the balance to our agent.", "New Staff will pay a processing fee.")
     NO_SCAM = ("Benefits: we pay the registration fee for your professional engineer license.", "You will get a check to cover your home office.",
                "We'll pay the application fee for your visa.", "The company will pay the processing fee for your work permit.", "Contoso will pay the registration fee.",
                "You'll love that we pay the training fees.", "We gladly pay a training fee for every hire.", "Our team reimburses any registration fee required for your license.",

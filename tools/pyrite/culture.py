@@ -23,6 +23,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 from . import outlook, research
 from .claude_code import ClaudeFailed, find_claude
 from .store import IS_EXAMPLE, ROOT, get_job, now
+from .util import company_key
 
 KIND = "culture"
 TIME_LIMIT_MINUTES = 15
@@ -40,16 +41,22 @@ def folder() -> Path:
     return ROOT / "data" / "culture"
 
 
-def company_key(name: str) -> str:
-    """An employer's name with case, punctuation and endings like Inc. set aside, so "Acme, Inc." and "ACME" are one."""
-    name = re.sub(r"\b(inc|incorporated|corp|corporation|llc|ltd|co|company)\b\.?", " ", (name or "").lower())
-    return " ".join(re.findall(r"[a-z0-9]+", name))
+def _about(path: Path) -> str | None:
+    """The key of the employer a saved file is about, or None when there's no file, or it doesn't say."""
+    company = research.Record(path, {}, TIME_LIMIT_MINUTES).load().get("company")
+    return company_key(company) if isinstance(company, str) else None
 
 
 def _path(company: str) -> Path:
+    """An employer's file. An older Pyrite named one by a rule of its own, by which Co-Star Group and Star Group had the
+    same, so the employer a file names says whose it is: a second one goes beside it, and one named the old way is found."""
     key = company_key(company)
-    slug = key.replace(" ", "-")[:40] or "employer"
-    return folder() / f"{slug}-{hashlib.sha256(key.encode()).hexdigest()[:8]}.json"
+    slug = re.sub(r"[^a-z0-9]+", "-", key)[:40].strip("-") or "employer"
+    own, beside = (folder() / f"{slug}-{hashlib.sha256(text.encode()).hexdigest()[:8]}.json" for text in (key, f"{key}\n2"))
+    for path in (own, beside, *sorted(folder().glob("*.json"))):
+        if _about(path) == key:
+            return path
+    return beside if _about(own) else own
 
 
 def _record(company: str) -> research.Record:
@@ -176,6 +183,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> di
     job, company = _company(conn, job_id)
     if _record(company).load().get("state") != "running":
         begin(company)
+    _record(company).mine()
     try:
         claude = claude or find_claude()
         if not claude:

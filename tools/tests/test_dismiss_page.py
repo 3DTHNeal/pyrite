@@ -1,6 +1,7 @@
 """Dismiss is beside every possible reply the dashboard lists, above the email's text, and one press settles it, on every
 job the page names beside it and no other."""
 import unittest
+from datetime import UTC, datetime, timedelta
 
 import support  # First, before anything from pyrite.
 
@@ -300,6 +301,30 @@ class Dismiss(test_announce.InTheBrowser):
             page.wait_for_function("() => !document.querySelector('#toast').hidden")
             return page.inner_text("#toast")
         self.assertNotIn("Undo", self.browse(look, f"#job-{job}"))
+
+    def test_a_rejection_logged_on_an_email_is_dated_by_that_one(self):
+        # Neither email reads as an answer, so only the one the button is on says when it came.
+        now = datetime.now(UTC).replace(microsecond=0)
+        for where, days, button in (("#todo", 9, "#drawer .callout button:text-is('Log the rejection')"),
+                                    ("#pipeline/replied", 4, "#stage-page .replied-mail button:text-is('Log the rejection')")):
+            with self.subTest(where):
+                job = self.replied("responded", count=0, company=f"Brightwater {days}")
+                self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", ((now - timedelta(days=20)).isoformat(), job))
+                for ago in (9, 4):
+                    line = f"From Dana <dana@brightwater.example> | Subject: Sent {ago} days ago | Date: {now - timedelta(days=ago):%Y-%m-%d %H:%M:%S} UTC"
+                    store.log_event(self.conn, job, store.REPLY_DETECTED, line)
+                    self.conn.execute("INSERT OR REPLACE INTO reply_mail (detail, ts, kind, excerpt) VALUES (?, ?, '', ?)", (line, store.now(), TEXT))
+                interviews.add_round(self.conn, job, {"at": f"{now - timedelta(days=12):%Y-%m-%dT10:00}", "kind": "phone_screen"})
+                self.conn.commit()
+
+                def look(page, where=where, button=button):
+                    page.on("dialog", lambda dialog: dialog.accept())
+                    if where == "#todo":
+                        page.locator("#orders li li", has_text="Sent 9 days ago").locator("button.order").click()
+                    page.click(button)
+                    page.wait_for_function("() => !document.querySelector('#toast').hidden")
+                self.browse(look, where)
+                self.assertEqual(store.get_job(self.conn, job)["closed_out_at"], (now - timedelta(days=days)).isoformat())
 
     def test_an_item_settled_since_says_so(self):
         job = self.replied(count=2)

@@ -234,8 +234,8 @@ def _named(name: str) -> str:
 
 @lru_cache(maxsize=1024)
 def _compiles(pattern: str) -> bool:
-    """Whether a pattern under [promote] can be read. One that can't is passed over here, since it only orders what you see:
-    bad_patterns() names it, and stops a board check by it."""
+    """Whether a pattern under [promote] can be read. One that can't is passed over, since it only orders what you see.
+    store.promote_compiles() leaves it out of the settings and names it."""
     try:
         re.compile(pattern)
     except re.error:
