@@ -297,10 +297,10 @@ def message(code: str, summary: list[str], private: bool = True) -> tuple[str, s
 def _clear() -> None:
     """Forget the waiting code, and take its notification, which no longer says anything true, off the screen."""
     global _pending
-    if _pending:
-        notify.remove_code(_pending["id"])
-    _pending = None
+    was, _pending = _pending, None  # First, so nothing below can leave a spent code working.
     _code_file().unlink(missing_ok=True)
+    if was:
+        notify.remove_code(was["id"])
 
 
 def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 ### Changed
 
-- On Windows, Pyrite's alerts no longer pile up on the screen. There's one at a time: a new alert takes in the ones you haven't closed, such as "Pyrite: 3 alerts", and **Close all** closes them together.
+- On Windows, Pyrite's alerts no longer pile up on the screen. A new alert takes in the ones you haven't closed, such as "Pyrite: 3 alerts", and **Close all** closes them together.
 
 ### Fixed
 

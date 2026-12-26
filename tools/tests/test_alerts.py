@@ -1,6 +1,7 @@
 """Alerts that don't pile up on Windows: one that collects the unread ones, one code at a time, and none from the tests."""
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -8,7 +9,9 @@ import tempfile
 import threading
 import unittest
 import unittest.mock as mock
+from contextlib import closing
 from pathlib import Path
+from time import sleep
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
@@ -23,20 +26,23 @@ class Screen:
         self.up: list[dict[str, str]] = []  # Oldest first.
         self.popups = 0
         self.fails = self.unreadable = False
+        self.slow = 0.0  # Seconds between reading what's there and changing it, as PowerShell takes.
         self.guard = threading.Lock()
 
     def run(self, command, env, **_):
+        before = list(self.up)
+        sleep(self.slow)
         with self.guard:
-            if self.fails:
-                return subprocess.CompletedProcess(command, 1, b"", b"")
             said = {name.removeprefix("PYRITE_NOTIFY_").lower(): value for name, value in env.items() if name.startswith("PYRITE_NOTIFY_")}
             script = notify.decoded(command)
             if script == notify.WINDOWS_REMOVE:
                 self.up = [a for a in self.up if not (a["group"] == said["group"] and said["tag"] in ("", a["tag"]))]
                 return subprocess.CompletedProcess(command, 0, b"", b"")
             assert script == notify.WINDOWS_SCRIPT
+            if self.fails:
+                return subprocess.CompletedProcess(command, 1, b"", b"")
             unread = bool(said["last"]) and not self.unreadable and any(
-                (a["tag"], a["group"]) == (said["last"], said["group"]) for a in self.up)
+                (a["tag"], a["group"]) == (said["last"], said["group"]) for a in before)
             shown = {part: said[f"with_{part}" if unread else part] for part in ("title", "body", "close")}
             if unread:
                 self.up = [a for a in self.up if (a["tag"], a["group"]) != (said["last"], said["group"])]
@@ -65,7 +71,8 @@ class OnWindows(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop(notify.QUIET, None)  # What keeps the tests' alerts off a real screen: here the screen is a stand-in.
-        self.addCleanup(notify.remove_code, "none")  # Ends a timer still waiting.
+        self.addCleanup(notify._removals.clear)
+        self.addCleanup(lambda: [timer.cancel() for timer in notify._removals.values()])
 
     def tell(self, line, kind="", title="Pyrite needs a look"):
         return notify.send(title, f"{line} Open Pyrite to see why.", line, kind)
@@ -135,6 +142,7 @@ class OneAlert(OnWindows):
         self.assertTrue(self.screen.up[0]["body"].startswith("yyy"))
 
     def test_two_at_the_same_moment_lose_no_line(self):
+        self.screen.slow = 0.1
         threads = [threading.Thread(target=self.tell, args=(f"Alert number {n}.",)) for n in range(3)]
         for thread in threads:
             thread.start()
@@ -150,10 +158,12 @@ class OneAlert(OnWindows):
         self.assertIn("Disk space is low.", self.screen.up[1]["body"])
 
     def test_with_nowhere_to_note_it_the_alert_is_still_shown(self):
-        with mock.patch.object(notify.tempfile, "gettempdir", return_value=str(Path(self.folder.name) / "gone")):
-            self.assertTrue(self.tell("The daily run failed."))
-            self.assertTrue(self.tell("Disk space is low."))
-        self.assertEqual(len(self.screen.up), 2)
+        for nowhere in ({"return_value": str(Path(self.folder.name) / "gone")}, {"side_effect": FileNotFoundError("No usable temporary directory")}):
+            with self.subTest(nowhere), mock.patch.object(notify.tempfile, "gettempdir", **nowhere):
+                self.screen.up.clear()
+                self.assertTrue(self.tell("The daily run failed."))
+                self.assertTrue(self.tell("Disk space is low."))
+                self.assertEqual(len(self.screen.up), 2)
 
     def test_a_note_that_isnt_one_is_put_right(self):
         self.tell("The daily run failed.")
@@ -161,6 +171,28 @@ class OneAlert(OnWindows):
         for line in ("Disk space is low.", "Backups are behind."):
             self.assertTrue(self.tell(line))
         self.assertIn("Pyrite: 2 alerts", self.screen.titles())
+
+    def test_a_note_that_holds_anything_else_is_put_right(self):
+        for held in ("{", "[1]", "{}", '[{"title": "x"}]', '[{"title": 1, "body": "", "line": "", "kind": ""}]', None, "[]"):
+            with self.subTest(held):
+                self.screen.up.clear()
+                self.tell("The daily run failed.")
+                with closing(sqlite3.connect(notify.note_path())) as conn, conn:
+                    conn.execute("UPDATE last SET alerts = ?", (held,))
+                for line in ("Disk space is low.", "Backups are behind."):
+                    self.assertTrue(self.tell(line))
+                self.assertIn("Pyrite: 2 alerts", self.screen.titles())
+
+    def test_waiting_for_another_leaves_less_time_never_more(self):
+        # The health check holds the database while it tells of what failed.
+        self.tell("The daily run failed.")
+        with closing(sqlite3.connect(notify.note_path(), isolation_level=None)) as other, \
+                mock.patch.object(notify, "NOTE_SECONDS", 0.2), mock.patch.object(notify.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"alone", b"")
+            other.execute("BEGIN IMMEDIATE")
+            self.assertTrue(self.tell("Disk space is low."))
+        self.assertEqual(run.call_count, 1)
+        self.assertLess(run.call_args.kwargs["timeout"], notify.TIMEOUT_SECONDS - 0.1)
 
     def test_one_windows_refused_isnt_counted_later(self):
         self.tell("The daily run failed.")
@@ -258,6 +290,25 @@ class OneCode(OnWindows):
         self.removed()
         self.assertEqual(self.screen.up, [])
 
+    def test_a_spent_code_stops_working_even_if_its_notification_cant_be_taken_away(self):
+        request = self.ask()
+        code = self.code()
+        with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            confirm.require_for(["approve “Yocto”"], "approve “Yocto”", request, code)
+        with self.assertRaisesRegex(confirm.CodeError, "isn't waiting"):
+            confirm.require_for(["approve “Yocto”"], "approve “Yocto”", request, code)
+        self.assertFalse(confirm._code_file().exists())
+
+    def test_an_old_code_still_goes_when_the_new_ones_notification_fails(self):
+        with mock.patch.object(confirm, "LIFETIME_SECONDS", 0.5):
+            self.ask()
+            self.screen.fails = True
+            self.ask("approve “Zephyr”")
+            self.screen.fails = False
+            for thread in [t for t in threading.enumerate() if t.name == notify.REMOVING]:
+                thread.join(30)
+        self.assertEqual(self.screen.up, [])
+
     def test_codes_and_other_alerts_leave_each_other_alone(self):
         self.tell("The daily run failed.")
         request = self.ask()
@@ -313,10 +364,16 @@ class NeverFromTheTests(unittest.TestCase):
     SENDS = "from pyrite import notify; print(notify.send('Pyrite', 'x', 'x.'), notify.send_code('Pyrite code', 'x', 'abc'))"
 
     def test_nothing_the_suite_runs_starts_a_notifier(self):
-        with mock.patch.object(notify.subprocess, "run") as run:
-            self.assertFalse(notify.send("Pyrite", "x", "x."))
-            self.assertFalse(notify.send_code("Pyrite code", "x", "abc"))
-        run.assert_not_called()
+        for platform in ("win32", "darwin", "linux"):
+            with self.subTest(platform), mock.patch.object(notify.sys, "platform", platform), \
+                    mock.patch.object(notify.shutil, "which", return_value="x"), mock.patch.object(notify.subprocess, "run") as run, \
+                    tempfile.TemporaryDirectory() as folder, mock.patch.object(notify.tempfile, "gettempdir", return_value=folder):
+                self.assertFalse(notify.send("Pyrite", "x", "x."))
+                self.assertFalse(notify.send_code("Pyrite code", "x", "abc"))
+                notify.remove_code("abc")
+                notify.remove_old_codes()
+                run.assert_not_called()
+                self.assertEqual(os.listdir(folder), [])
 
     @unittest.skipIf(os.name == "nt" or sys.platform == "darwin", "Its stand-in is a shell script on PATH, for Linux")
     def test_nor_does_a_process_it_starts(self):

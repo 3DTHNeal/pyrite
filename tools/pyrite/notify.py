@@ -23,8 +23,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Sequence
 from contextlib import closing, suppress
 from pathlib import Path
+from time import monotonic
+from typing import Any
 
 from . import store
 
@@ -80,11 +83,13 @@ $history = [Windows.UI.Notifications.ToastNotificationManager]::History
 if ($env:PYRITE_NOTIFY_TAG) { $history.Remove($env:PYRITE_NOTIFY_TAG, $env:PYRITE_NOTIFY_GROUP, $env:PYRITE_NOTIFY_APP) }
 else { $history.RemoveGroup($env:PYRITE_NOTIFY_GROUP, $env:PYRITE_NOTIFY_APP) }
 """
-# A toast shows four rows under its title, of about this many characters, and cuts off the rest.
+# A toast shows four rows under its title and cuts off the rest. A row holds 50 characters or more of ordinary words, and
+# fewer of capitals, so this leaves some room.
 WINDOWS_ROWS = 4
 WINDOWS_ROW = 44
 OPEN = "Open Pyrite to see them."
-# How long an alert waits for another one being shown. A caller can be holding the database, so it isn't long.
+# How long an alert waits for another one being shown, which takes a second or three. It comes out of TIMEOUT_SECONDS, so
+# a caller holding the database holds it no longer for this.
 NOTE_SECONDS = 5
 REMOVING = "pyrite-remove-code"
 # osascript's arguments can be listed by any account, so on macOS the text travels in the environment too. The script
@@ -97,7 +102,7 @@ MAC_SCRIPT = "display notification (do shell script \"{}\") with title (do shell
 
 _code_lock = threading.Lock()
 _code_sent = False  # By this process.
-_removal: threading.Timer | None = None
+_removals: dict[str, threading.Timer] = {}
 
 
 def _group(what: str) -> str:
@@ -138,13 +143,13 @@ def private() -> bool:
     return sys.platform in ("win32", "darwin")
 
 
-def _run(found: tuple[list[str], dict[str, str]] | None) -> str | None:
+def _run(found: tuple[list[str], dict[str, str]] | None, seconds: float = TIMEOUT_SECONDS) -> str | None:
     """What the command said, or None if it couldn't run or failed. Every notification starts here."""
     if not found or os.environ.get(QUIET):
         return None
     command, env = found
     try:
-        result = subprocess.run(command, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT_SECONDS,
+        result = subprocess.run(command, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return None
@@ -159,7 +164,7 @@ def note_path() -> Path:
     return Path(tempfile.gettempdir()) / f"pyrite-{_group('alerts')}.db"
 
 
-def _together(new: dict[str, str], earlier: list[dict[str, str]]) -> list[dict[str, str]]:
+def _together(new: dict[str, str], earlier: Sequence[dict[str, str]]) -> list[dict[str, str]]:
     """The new alert and the unread ones it takes in, newest first. The same line is there once, but for mail, where each
     check counts what's new. How many jobs close soon goes stale, so a newer count replaces the older."""
     def stays(old: dict[str, str]) -> bool:
@@ -184,44 +189,60 @@ def _text(alerts: list[dict[str, str]]) -> dict[str, str]:
             "body": "\n".join([*shown, f"And {more} more. {OPEN}" if more else OPEN])}
 
 
-def _show(new: dict[str, str], last: str = "", earlier: list[dict[str, str]] | None = None) -> tuple[str, list[dict[str, str]]] | None:
-    """Show an alert, with the earlier ones if `last`, which held them, is still unread. Its tag and what it holds."""
-    tag, both = secrets.token_hex(8), _together(new, earlier or [])
-    said = _run(_windows(WINDOWS_SCRIPT, group=_group("alerts"), tag=tag, last=last, **_text([new]),
-                         **{f"with_{part}": text for part, text in _text(both).items()}))
-    return None if said is None else (tag, both if said == "with" else [new])
+def _noted(text: Any) -> list[dict[str, str]]:
+    """The alerts a note holds, or none when it holds anything else."""
+    try:
+        alerts = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    parts = ("title", "body", "line", "kind")
+    good = isinstance(alerts, list) and all(isinstance(a, dict) and all(isinstance(a.get(part), str) for part in parts) for a in alerts)
+    return alerts if good else []
 
 
 def _collect(new: dict[str, str]) -> bool:
     """Show an alert in place of the one before, holding what that held if it's still unread. The note of what it held is
     locked meanwhile, so two at the same moment, from the dashboard and a run, both end up in one. When the note can't be
     used, the alert is shown by itself, and whatever is there is left."""
-    path, shown = note_path(), None
+    begun = monotonic()
+
+    def show(last: str = "", earlier: Sequence[dict[str, str]] = ()) -> tuple[str, list[dict[str, str]]] | None:
+        """Show it, with the earlier ones if `last`, which held them, is still unread. Its tag and what it holds."""
+        tag, both = secrets.token_hex(8), _together(new, earlier)
+        said = _run(_windows(WINDOWS_SCRIPT, group=_group("alerts"), tag=tag, last=last, **_text([new]),
+                             **{f"with_{part}": text for part, text in _text(both).items()}),
+                    TIMEOUT_SECONDS - (monotonic() - begun))
+        return None if said is None else (tag, both if said == "with" else [new])
+
+    shown = None
     for _ in range(2):  # Once more after a damaged note is thrown away.
         try:
-            with closing(sqlite3.connect(path, timeout=NOTE_SECONDS, isolation_level=None)) as conn:
+            with closing(sqlite3.connect(note_path(), timeout=NOTE_SECONDS, isolation_level=None)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("CREATE TABLE IF NOT EXISTS last (tag TEXT, alerts TEXT)")
-                tag, alerts = conn.execute("SELECT tag, alerts FROM last").fetchone() or ("", "[]")
-                shown = _show(new, tag, json.loads(alerts))
+                tag, alerts = conn.execute("SELECT tag, alerts FROM last").fetchone() or ("", "")
+                earlier = _noted(alerts)
+                shown = show(str(tag) if earlier else "", earlier)
                 if shown:
                     conn.execute("DELETE FROM last")
                     conn.execute("INSERT INTO last VALUES (?, ?)", (shown[0], json.dumps(shown[1])))
                     conn.execute("COMMIT")
                 return shown is not None
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, OSError):
             break  # Held by another for too long, or nowhere to keep it.
         except sqlite3.DatabaseError:
             if shown:
                 break
             with suppress(OSError):
-                path.unlink()
-    return shown is not None or _show(new) is not None
+                note_path().unlink()
+    return shown is not None or show() is not None
 
 
 def send(title: str, body: str, line: str, kind: str = "") -> bool:
     """Show an alert. True if the system took it, which doesn't promise anyone saw it. `line` says it in one sentence, for
     when it's one of several. `kind` is "mail" or "closing", which `_together` treats in ways of their own."""
+    if os.environ.get(QUIET):
+        return False
     if sys.platform == "win32":
         return _collect({"title": title, "body": body, "line": line, "kind": kind})
     return _run(_command(title, body)) is not None
@@ -242,15 +263,23 @@ def send_code(title: str, body: str, code_id: str) -> bool:
 
 def remove_code(code_id: str, after: float = 0) -> None:
     """Take a code that no longer works off the screen, now or in `after` seconds, without waiting for it. Only that code
-    goes, never a newer one. There's one code at a time, so there's one removal waiting at most: the last one asked for."""
-    global _removal
+    goes, never a newer one. Never raises: what becomes of a notification mustn't stop a code being used or refused."""
     if sys.platform != "win32" or os.environ.get(QUIET):
         return
-    if _removal:
-        _removal.cancel()
-    _removal = threading.Timer(after, _run, [_windows(WINDOWS_REMOVE, group=_group("code"), tag=code_id)])
-    _removal.name, _removal.daemon = REMOVING, True
-    _removal.start()
+
+    def remove() -> None:
+        _removals.pop(code_id, None)
+        _run(_windows(WINDOWS_REMOVE, group=_group("code"), tag=code_id))
+
+    if waiting := _removals.pop(code_id, None):
+        waiting.cancel()
+    timer = threading.Timer(after, remove)
+    timer.name, timer.daemon = REMOVING, True
+    _removals[code_id] = timer
+    try:
+        timer.start()
+    except RuntimeError:  # No thread to be had.
+        _removals.pop(code_id, None)
 
 
 def remove_old_codes() -> None:
@@ -261,4 +290,5 @@ def remove_old_codes() -> None:
                 _run(_windows(WINDOWS_REMOVE, group=_group("code")))
 
     if sys.platform == "win32" and not os.environ.get(QUIET):
-        threading.Thread(target=remove, name=REMOVING, daemon=True).start()
+        with suppress(RuntimeError):
+            threading.Thread(target=remove, name=REMOVING, daemon=True).start()
