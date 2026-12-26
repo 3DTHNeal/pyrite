@@ -37,6 +37,8 @@ class Updating(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.copy)], check=True, capture_output=True, timeout=60)
         update.forget()
         self.addCleanup(update.forget)
+        # What's pushed here is no Pyrite to try. test_update_trial.py tries real ones.
+        self.enterContext(mock.patch.object(update, "_try"))
 
     def push(self, name, text, subject):
         path = self.upstream / name
@@ -86,16 +88,17 @@ class Updating(unittest.TestCase):
 
         with mock.patch.object(update, "_run", side_effect=run):
             done = update.apply(self.copy, python="the-python")
-        self.assertEqual(installs, [["the-python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+        self.assertEqual(installs[1:], [["the-python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                                      "-r", update.REQUIREMENTS]])
         self.assertIn("brought up to date", done["packages"])
 
-    def test_a_failed_install_is_reported_rather_than_raised(self):
+    def test_a_failed_install_is_said_with_what_to_run(self):
         failed = subprocess.CompletedProcess([], 1, "", "ERROR: No matching distribution found for requests")
         with mock.patch.object(update, "_run", return_value=failed):
             said = update._install(self.copy, "python")
-        self.assertIn("failed: ERROR: No matching distribution", said)
-        self.assertIn("pip install -r tools/requirements.txt", said)
+        self.assertEqual(said, "ERROR: No matching distribution found for requests.")
+        with mock.patch.object(update, "_run", return_value=failed):
+            self.assertIn("pip install -r tools/requirements.txt", update._put_back(self.copy, "python"))
 
     def assert_refused(self, *words):
         """The check says why with all of `words`, and the update, even one told it may switch, changes nothing."""
@@ -272,6 +275,21 @@ class Updating(unittest.TestCase):
             self.assertIn("Couldn't check GitHub", update.check(self.copy)["error"])
         self.assertEqual(len(self.fetches(git)), 1)
 
+    def test_looking_again_with_github_unreachable_keeps_what_was_found(self):
+        self.push("tools/a.py", "a = 1\n", "Add a")
+        self.assertTrue(self.check()["available"])
+        self.git(self.copy, "remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
+        self.assertTrue(self.check()["available"])
+        self.assertTrue(update.check(self.copy)["available"])
+        with self.assertRaisesRegex(ValueError, "Couldn't check GitHub"):
+            update.apply(self.copy)  # Doing it needs GitHub.
+        self.assertTrue(update.check(self.copy)["available"])
+
+    def test_the_reason_an_install_failed_is_the_error_and_not_the_hint_after_it(self):
+        said = "error: externally-managed-environment\n\n× This environment is externally managed\nhint: See PEP 668 for the specification."
+        with mock.patch.object(update, "_run", return_value=subprocess.CompletedProcess([], 1, "", said)):
+            self.assertEqual(update._install("python", self.copy), "error: externally-managed-environment.")
+
     def test_an_unreachable_github_is_an_error_not_a_crash(self):
         self.git(self.copy, "remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
         found = self.check()
@@ -379,7 +397,7 @@ class Updating(unittest.TestCase):
         self.git(self.copy, "pull", "-q")
         with mock.patch.object(update, "_git", wraps=update._git) as git:
             found = update.moved(self.copy)
-        self.assertEqual(found, {"from": before, "to": self.git(self.copy, "rev-parse", "--short", "HEAD")})
+        self.assertEqual(found, {"from": before, "to": self.git(self.copy, "rev-parse", "--short", "HEAD"), "workspace": []})
         self.assertEqual(self.fetches(git), [])
         # Back on the commit it started on, nothing has moved.
         self.git(self.copy, "checkout", "-q", "--detach", before)
@@ -557,6 +575,17 @@ class Endpoints(unittest.TestCase):
         with mock.patch.object(dashkey, "PATH", Path(self.enterContext(tempfile.TemporaryDirectory())) / "dashboard-key"):
             self.assertNotEqual(dashkey.mark(store.ROOT), old)  # Another key makes another mark, so a path can't be guessed from it.
 
+    def test_the_page_can_have_github_asked_now(self):
+        with mock.patch.object(update, "check", return_value={"available": False}) as check:
+            for path, fresh in (("/api/update", False), ("/api/update?fresh=1", True)):
+                self.call(path)
+                self.assertEqual(check.call_args.kwargs, {"fresh": fresh})
+
+    def test_alive_says_an_update_is_going(self):
+        # `pyrite open` on another workspace stops this dashboard unless something is going here.
+        with mock.patch.object(server, "_going", return_value=None), mock.patch.object(update, "going", return_value=True):
+            self.assertIn("An update is going", self.call("/api/alive?going=1")[1]["going"])
+
     def test_alive_says_whats_going_when_asked(self):
         for going, said in ((None, None), ("A sweep is going.", "A sweep is going.")):
             with mock.patch.object(server, "_going", return_value=going):
@@ -612,7 +641,7 @@ class AutoUpdate(unittest.TestCase):
     def test_an_update_that_can_be_done_is_installed_and_the_dashboard_restarts_on_it(self):
         self.assertEqual(self.look(self.cfg(auto_update=True)), self.DONE)
         # Only ever as the button does it, never switching branch.
-        self.applied.assert_called_once_with(switch=False, last=mock.ANY)
+        self.applied.assert_called_once_with(switch=False, around=server._code_moves)
         self.httpd.restart_soon.assert_called_once_with()
 
     def test_it_holds_back_wherever_the_dialog_would_say_why_or_ask_first(self):

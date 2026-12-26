@@ -631,7 +631,17 @@ Nothing in Settings can let drafts say more. The patterns under `[guard]`, the f
 
 This needs a copy cloned with git, as [Get Pyrite](../README.md#get-pyrite) says, and git installed. A copy downloaded as a ZIP, or one without git, never shows **Update available**: the foot of **Help** and the Profile tab's **Tools check** say why, and what to do. The foot of Help also says when the check is off, and when this is the newest Pyrite on GitHub.
 
-Once an hour while the page is open, the dashboard fetches GitHub's `main` into Pyrite's code folder and compares it with the copy you're running. When GitHub's is ahead, an **Update available** button appears at the top, beside **Add a posting**. It lists what the new commits say, leaving out merges, and **Update and restart** moves the code forward to match, runs `pip install -r tools/requirements.txt` with the Python running Pyrite if that file changed, and restarts the dashboard so it runs the new code. The page reloads on its own once the new one answers. Your workspace isn't touched.
+Once an hour while the page is open, the dashboard fetches GitHub's `main` into Pyrite's code folder and compares it with the copy you're running. When GitHub's is ahead, an **Update available** button appears at the top, beside **Add a posting**. It lists what the new commits say, leaving out merges, and **Update and restart** tries the new code first, then moves the code forward to match, runs `pip install -r tools/requirements.txt` with the Python running Pyrite if that file changed, and restarts the dashboard so it runs the new code. The page reloads on its own once the new one answers.
+
+The dialog says what the update changes in your workspace, if anything:
+
+- your database brought up to date, once a copy of it is kept in `data/backups/`,
+- your prospects scored again,
+- your ready drafts checked again.
+
+The try is what keeps a bad update from taking Pyrite down. The new code is unpacked in a temporary folder. There it brings a copy of your database up to date, with every job still in it, and starts a dashboard on it. When any of that fails, or takes more than three minutes, nothing has moved: the dashboard, its code, its packages and your database are as they were. The dialog says why until GitHub's `main` moves on or six hours have passed.
+
+The copy stays in your workspace's `data/` while it's used, and is deleted either way. A database that's damaged or missing doesn't hold an update up, since the update may be the way out. Nor do packages that can't be installed, as where Python has no pip, when the new code works without them: the page then says what to run, or the dashboard's own output does after an automatic update.
 
 It only ever moves forward, so it never merges or throws work away. A code folder on another branch, with every commit of that branch already in GitHub's `main`, such as the branch of a pull request that has since been merged, gets **Switch to main and update** instead: it switches the folder to `main` first and keeps the branch.
 
@@ -650,7 +660,7 @@ check_updates = false
 
 To have Pyrite update itself, turn on **Install updates automatically** under Settings › Dashboard, which sets `auto_update = true` under `[dashboard]`. It's off unless you turn it on. The dashboard then asks GitHub once an hour while it runs, whether the page is open or not, and when `main` is ahead it does what **Update and restart** does, without the click: within ten minutes, once nothing is going: no run, no scheduled run waiting its turn, no rewrite or other Claude work, and no web research. The button, a restart, **Put back** and **Rescore now** wait for the same things, and say which one is in the way.
 
-It holds back wherever the dialog would say why the update can't be done, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it. Write both without quotes: a value that isn't `true` or `false`, such as `"false"`, counts as off, and `pyrite doctor` says so.
+It holds back wherever the dialog would say why the update can't be done, for as long as the dialog says why the last try failed, and when the update would switch the code folder from another branch to `main`, which the dialog asks you about first. `check_updates = false` turns it off too, and the demo never does it. Write both without quotes: a value that isn't `true` or `false`, such as `"false"`, counts as off, and `pyrite doctor` says so.
 
 When the dashboard restarts under an open page, whether it updated itself or was started again some other way, the page reloads onto it at its next refresh, within a minute, and says so when the code changed. It waits while you have changes you haven't saved, text typed in a form or a dialog open, so nothing you've typed is lost.
 

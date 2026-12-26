@@ -25,7 +25,7 @@ from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT
 
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
-                   "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore", "tidy"}
+                   "brief", "serve", "seed", "sweep", "run", "task", "trial", "fill", "autofill", "open", "backup", "restore", "tidy"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -1574,6 +1574,14 @@ def _for_the_console(stream) -> None:
     stream.reconfigure(encoding=f"cp{page}", errors="replace")
 
 
+def cmd_trial(args):
+    """Whether this code works on a copy of a workspace's database, for the copy of Pyrite about to update to it."""
+    from . import trial
+    from .server import make_server
+
+    trial.run(args.jobs, make_server)
+
+
 def cmd_where(args):
     """Which workspace this command would read and write. The path alone goes to stdout, for scripts."""
     _for_the_console(sys.stdout)
@@ -1820,7 +1828,7 @@ Until `pip install -e .` adds the pyrite command, type `python tools/pyrite.py`
 in its place, from this repository's folder. `pyrite help <command>` explains
 one command. docs/README.md indexes the guide to the rest."""
 # Close enough to a command to be a typo of it. The hidden worker command is never suggested.
-HIDDEN_COMMANDS = {"task"}
+HIDDEN_COMMANDS = {"task", "trial"}
 
 
 def _whole_number(low: int, high: int | None = None) -> Callable[[str], int]:
@@ -2064,6 +2072,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", type=int)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_task)
+
+    # What an older Pyrite starts to try this one before it updates to it (update.trial_command), so its shape stays.
+    p = sub.add_parser("trial", allow_abbrev=False)
+    p.add_argument("jobs", type=int)
+    p.set_defaults(func=cmd_trial)
 
     p = command("check", "run the assay, the fact checker, on a job's folder or any folder",
                 description="Check the resume, cover letter, and notes in an application folder against your "

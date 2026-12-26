@@ -393,9 +393,14 @@ class GivingWay(Ready):
             did.append("stopped")
             yield
             did.append("over")
+
+        def apply(switch, around):
+            with around():
+                did.append("updated")
+            return {"from": "a", "to": "b", "packages": ""}
         page = mock.Mock(server=mock.Mock(restart_soon=lambda: did.append("restarted")))
         with mock.patch.object(tasks, "recheck_aside", aside), mock.patch.object(server, "IS_EXAMPLE", False), \
-                mock.patch.object(server.update, "apply", side_effect=lambda **_: did.append("updated") or {"from": "a", "to": "b", "packages": ""}), \
+                mock.patch.object(server.update, "apply", apply), \
                 mock.patch.object(server.update, "moved", return_value={"from": "a", "to": "b"}), \
                 mock.patch.object(server, "update_state", return_value={"available": True}), mock.patch("builtins.print"):
             server.Handler._update(page, {}, False)

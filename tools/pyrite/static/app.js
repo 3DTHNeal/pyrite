@@ -399,7 +399,9 @@ async function api(path, body) {
   try {
     data = await res.json();
   } catch (err) {
-    throw new Error(`The server gave no usable answer (${res.status}).`);
+    const none = new Error(`The server gave no usable answer (${res.status}).`);
+    none.status = res.status;
+    throw none;
   }
   if (res.status === 401 && data.key_needed) showKeyNeeded(Boolean(data.demo));
   if (!res.ok) {
@@ -7632,9 +7634,9 @@ const UPDATED = "pyrite-updated";  // What an update said, kept across the reloa
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
 const restartOnly = (info) => Boolean(info.moved) && !(info.available && !info.why_not);
 
-async function checkUpdate() {
+async function checkUpdate(fresh = false) {
   try {
-    updateInfo = await api("/api/update");
+    updateInfo = await api(`/api/update${fresh ? "?fresh=1" : ""}`);
   } catch (err) {
     return false;  // A check that failed shows nothing, and the next one tries again.
   }
@@ -7674,9 +7676,23 @@ function showRestart(info) {
   $("update-changes").hidden = true;
   // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.
   const further = info.available && info.why_not ? ` GitHub's main is ahead of it too. ${info.why_not}` : "";
-  $("update-note").textContent = (whyNot || "Restarting runs the code in the folder now. Your workspace isn't touched.") + further;
+  $("update-note").textContent = (whyNot || `Restarting runs the code in the folder now. ${updateTouches(info.moved)}`) + further;
   $("update-note").classList.toggle("muted", !whyNot && !further);
   updateButtons("Restart", Boolean(whyNot));
+}
+
+// What an update changes in the workspace, by the name the server gives each (update.VERSIONS).
+const UPDATE_CHANGES = {
+  database: "brings your database up to date, once a copy of it is kept",
+  scores: "scores your prospects again",
+  drafts: "checks your ready drafts again",
+};
+
+function updateTouches(info) {
+  const does = (info.workspace || []).map((name) => UPDATE_CHANGES[name]).filter(Boolean);
+  if (!does.length) return "Your workspace isn't touched.";
+  const last = does.pop();
+  return `In your workspace, it ${does.length ? `${does.join(", ")} and ${last}` : last}.`;
 }
 
 function showUpdate(info) {
@@ -7695,17 +7711,19 @@ function showUpdate(info) {
   fill($("update-changes"), shown.map((subject) => h("li", {}, subject)),
     info.changes.length > shown.length ? h("li", { class: "muted" }, "and more") : null);
   $("update-changes").hidden = !shown.length;
-  const does = "moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
+  const does = "tries the new code on a copy of your database first. If that works, it moves its code forward to match, installs its packages again if they changed, and restarts the dashboard";
   updateSwitches = Boolean(info.switch) && !info.why_not;
-  let note = info.why_not || `Pyrite ${does}. Your workspace isn't touched.`;
+  let note = info.why_not || `Pyrite ${does}. ${updateTouches(info)}`;
   if (updateSwitches) {
     note = `Pyrite's code folder ${info.branch ? `is on the branch ${info.branch}` : "isn't on a branch"}, and everything there is already in GitHub's main. `
-      + `Pyrite switches the folder to main, ${does}. ${info.branch ? `The branch ${info.branch} is kept, and your` : "Your"} workspace isn't touched.`;
+      + `Pyrite ${does.replace("it moves its code", "it switches the folder to main, moves its code")}. ${info.branch ? `The branch ${info.branch} is kept. ` : ""}${updateTouches(info)}`;
   }
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
-  updateButtons(updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  const failed = Boolean(info.tried) && !info.why_not;
+  updateButtons(failed ? "Try again" : updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
+  if (failed) $("update-error").textContent = info.tried;
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has
@@ -7713,13 +7731,15 @@ function showUpdate(info) {
 async function openUpdate() {
   const dialog = $("update-dialog");
   const offered = (info) => info && (info.available || info.moved);
+  // After one that didn't work, what matters is whether a fix is out, so GitHub is asked again now.
+  const fresh = Boolean((updateInfo && updateInfo.tried) || $("update-error").textContent);
   if (!dialog.open && offered(updateInfo)) {
     showUpdate(updateInfo);
     dialog.showModal();
   }
   $("update-go").disabled = true;
   $("update-recheck").disabled = true;
-  const answered = await checkUpdate();
+  const answered = await checkUpdate(fresh);
   const info = updateInfo;
   if (offered(info)) {
     showUpdate(info);
@@ -7874,7 +7894,7 @@ $("update-go").addEventListener("click", async () => {
   $("update-cancel").disabled = true;
   $("update-error").textContent = "";
   const restart = updateRestarts;
-  $("update-note").textContent = restart ? "Restarting the dashboard…" : "Updating. This takes a minute or so if packages need installing.";
+  $("update-note").textContent = restart ? "Restarting the dashboard…" : "Trying the new code on a copy of your database, then updating. This can take a minute or two.";
   // Either way the update on offer is over, so the button for it goes and the dialog can be closed.
   const over = (note, error, recheck) => {
     updateGoing = false;
@@ -7891,7 +7911,11 @@ $("update-go").addEventListener("click", async () => {
     done = restart ? await api("/api/restart", {}) : await api("/api/update", { switch: updateSwitches });
   } catch (err) {
     // What refused it may have changed what the update would do, so the way on is to check again, not to repeat it.
-    over("", err.message, true);
+    // No answer at all is most often a dashboard that has stopped, and then there's nothing to check again until it's back.
+    const up = err.status || await api("/api/alive").then(() => true, () => false);
+    const unsaid = `The dashboard ${up ? "didn't say" : "stopped before it said"} how the ${restart ? "restart" : "update"} went.`;
+    over("", err.status ? err.message : up ? `${unsaid} Check again to see.`
+      : `${unsaid} Run \`pyrite open\`, or Pyrite.cmd on Windows, to start it, then look here again.`, Boolean(up));
     return;
   }
   if (restart && !done.restarting) {
