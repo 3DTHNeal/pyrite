@@ -1,5 +1,6 @@
 """An email you've logged a status over, or dismissed, can still be read: under its line in Activity, in Replied's exchange,
 and beside whatever asks for the day or the step it gave. Interviewing goes by a round's hour, as To do does."""
+import json
 import unittest
 from datetime import datetime, timedelta
 
@@ -154,6 +155,33 @@ class OnThePages(Mailed, test_announce.InTheBrowser):
                 self.assertEqual("Activity" in toast, bool(said))
                 self.conn.execute("UPDATE jobs SET status = 'withdrawn' WHERE id = ?", (job,))
                 self.conn.commit()
+
+    def test_a_scam_warning_shows_beside_the_possible_reply(self):
+        # The panel said to update the status if the email was real, and nothing of the warning To do had about it.
+        job, _ = self.mailed("Sign within 24 hours. <b>Now</b>")
+        why = ["Names Brightwater Motion but was sent from docusign.net", 'Pushes for speed: "within 24 <b>hours</b>"']
+        self.conn.execute("INSERT INTO mail_alerts (message_id, ts, job_id, sender, subject, date, reasons, excerpt) VALUES ('a1', ?, ?, 'x', 'y', ?, ?, '')",
+                          (store.now(), job, store.now(), json.dumps(why)))
+        self.conn.commit()
+
+        def panel(page):
+            mail = page.locator("#drawer .callout", has_text="Possible reply")
+            mail.wait_for()
+            return mail.locator(".reply-scam").all_inner_texts(), mail.locator("b").count(), page.evaluate(self.FITS)
+        said = f"Possible scam Mail naming Brightwater Motion looked like a scam: {'; '.join(why)}."
+        for width, height in ((1400, 900), (400, 800)):
+            with self.subTest(width=width):
+                self.assertEqual(self.browse(panel, f"#job-{job}", width, height), ([said], 0, True))
+        self.conn.execute("UPDATE jobs SET status = 'responded', response_at = ? WHERE id = ?", (store.now(), job))
+        self.conn.commit()
+
+        def replied(page):
+            page.locator("#stage-page .replied-mail").wait_for()
+            return page.locator("#stage-page .replied-head .pill").all_inner_texts()
+        self.assertEqual(self.browse(replied, "#pipeline/replied"), ["New mail", "Possible scam"])
+        self.conn.execute("UPDATE mail_alerts SET dismissed_at = ?", (store.now(),))
+        self.conn.commit()
+        self.assertEqual(self.browse(panel, f"#job-{job}")[0], [])
 
     def test_interviewing_asks_how_it_went_once_todays_round_is_over(self):
         job, _ = self.mailed()

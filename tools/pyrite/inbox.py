@@ -384,8 +384,9 @@ def _compact(name: str) -> str:
 
 
 def spelt(name: str) -> set[str]:
-    """A name as a web address may spell it, in one word: marlowreed for Marlow-Reed, or marlow-reed with its own hyphen."""
-    hyphened = re.sub(r"[^a-z0-9-]", "", re.sub("[\u2010\u2011]", "-", name.lower())).strip("-")
+    """A name as a web address may spell it, in one word: marlowreed for Marlow-Reed, or marlow-reed with its own hyphen.
+    Only one between two letters is the name's own: Halcyon - Careers has a dash, so halcyon-careers is a lookalike's."""
+    hyphened = re.sub(r"(?<![a-z0-9])-|-(?![a-z0-9])|[^a-z0-9-]", "", re.sub("[\u2010\u2011]", "-", name.lower()))
     return {_compact(name), hyphened} - {""}
 
 
@@ -436,6 +437,8 @@ def is_match(job, message: Message, domains: set[str]) -> bool:
     # Only the registered domain counts, so acme.evil.example isn't Acme.
     site = registrable(message.domain)
     label, _, suffix = site.partition(".")
+    if suffix in CHEAP_ENDINGS:
+        names = {_compact(core)}  # The scam check calls the name with its hyphen a lookalike there.
     return site in domains or not names.isdisjoint((label, label + suffix))
 
 
@@ -496,12 +499,15 @@ def may_be_through(job, message: Message) -> bool:
 
 def may_be_for(job, message: Message) -> bool:
     """Whether a scheduling, testing or signing service may have sent this mail for the job's employer: it names
-    the employer in full, and its subject is about an interview, a test or an offer. Anyone may have an account on one,
-    so it too is only shown with no label."""
+    the employer in full, and its subject is about an interview, a test or an offer. On a mailing list it has to be about
+    your own application, since these services write about their customers. Anyone may have an account on one, so it too
+    is only shown with no label."""
     core = _core_name(job["company"])
     if not core or not _within(message.domain, hosts.SERVICES):
         return False
     rest = _rest_of(message.subject, job)
+    if message.bulk and not YOUR_APPLICATION.search(rest):
+        return False
     return ((_names_company(message.name, core) or _names_company(message.subject, core))
             and SENT_FOR_AN_EMPLOYER.search(rest) is not None and not SOMETHING_ELSE.search(rest))
 
@@ -811,25 +817,23 @@ def _named_in(text: str, jobs: list[sqlite3.Row]) -> list[sqlite3.Row]:
 
 def _belongs_to(conn, about: list[sqlite3.Row], message: Message) -> list[sqlite3.Row]:
     """Of the applications a message's sender could be writing about, the ones whose timelines it goes on. The subject
-    decides, then the text (#845). A rejection whose text names only one that's closed goes on none, where other mail
-    still goes on them all, since it may be asking for something."""
+    decides, then the text (#845). Closed ones are looked for in both, since one's title may hold a live one's. A
+    rejection whose text names only one that's closed goes on none, where other mail still goes on them all, since it
+    may be asking for something."""
     matched = [job for job in about if message.date >= _cutoff(job)]
     if not matched:
         return []
-    named = _named_in(message.subject, matched)
     others = _other_jobs(conn, matched)
-    if not named and any(_names_title(message.subject, job["title"]) for job in others):
-        return []
-    if named:
-        return named
+    ids = {job["id"] for job in matched}
+    if named := _named_in(message.subject, matched + others):
+        return [job for job in named if job["id"] in ids]
     # A check may meet it again before it has read its text, or once the job it was about is answered.
     lines = message.detail(), message.detail(exact=False)
     have = conn.execute("SELECT jobs.* FROM events JOIN jobs ON jobs.id = job_id WHERE kind = ? AND detail IN (?, ?)",
                         (REPLY_DETECTED, *lines)).fetchall()
     kept = conn.execute("SELECT excerpt FROM reply_mail WHERE detail IN (?, ?) ORDER BY detail = ? DESC", (*lines, lines[0])).fetchone() if have else None
-    ids = {job["id"] for job in matched}
     text = message.text or (kept["excerpt"] or "" if kept else "")
-    in_text = {job["id"] for job in _named_in(text, matched + [job for job in have if job["id"] not in ids])}
+    in_text = {job["id"] for job in _named_in(text, matched + have + others)} & {*ids, *(job["id"] for job in have)}
     if in_text:
         return [job for job in matched if job["id"] in in_text]
     if message.kind() == mailtext.REJECTION:

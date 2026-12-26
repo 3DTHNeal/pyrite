@@ -47,7 +47,7 @@ Setup: connect Gmail under Connectors in the Claude desktop app, sign in once wi
 
 A Claude session that has read Gmail itself can also hand over an export in the same shape as `tools/pyrite/mail_check.md` describes, with `pyrite inbox --from <file.json>`.
 
-**Scam warnings** appear as **Possible scam** at the top of the to-do list, with a **Possible scam** mark on the card of any job whose company the mail names, and the reasons in plain words. Only mail about hiring, or mail that names a company Pyrite has seen, is looked at. Mail about contract work, a rate by the hour, a coding test or a founder introducing themselves counts as hiring mail, and through Gmail its text is read. An order, a return or a sign-in code that names a company is left alone unless it's about hiring.
+**Scam warnings** appear as **Possible scam** at the top of the to-do list, with a **Possible scam** mark on the card of any job whose company the mail names, and beside a **Possible reply** in its panel, and the reasons in plain words. Only mail about hiring, or mail that names a company Pyrite has seen, is looked at. Mail about contract work, a rate by the hour, a coding test or a founder introducing themselves counts as hiring mail, and through Gmail its text is read. An order, a return or a sign-in code that names a company is left alone unless it's about hiring.
 
 One strong sign is enough:
 
@@ -84,7 +84,7 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 
 - Mail from the company's own domain, including subdomains. If an employer uses a domain that doesn't match its name, add it under `[inbox.domains]` in `search.toml`.
 - Mail from an applicant tracking system such as Greenhouse or Workday, if the company is named as a whole word in the sender name or subject. One Pyrite doesn't read boards from, such as Paylocity, may name no company: then the mail shows, with no label, on an application posted there when its subject names the title or is about your application.
-- Mail from a service employers schedule, test or sign through, such as Calendly, HackerRank or DocuSign, if the sender name or subject names the employer in full and the subject is about an interview, a test or an offer. Anyone can have an account on one, so it has no label. The list is `SERVICES` in `tools/pyrite/hosts.py`.
+- Mail from a service employers schedule, test or sign through, such as Calendly, HackerRank or DocuSign, if the sender name or subject names the employer in full and the subject is about an interview, a test or an offer. Anyone can have an account on one, so it has no label. On a mailing list, only a subject about your own application will do. Through Gmail, one whose answers would go to an address that isn't the employer's, a service's or a hiring system's is a scam warning alone when it has two weak signs. The list is `SERVICES` in `tools/pyrite/hosts.py`.
 - Mail from an address under **People** on one of your applications there, such as an outside recruiter's or a personal address, whatever its domain ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). This holds for both IMAP and the Gmail connector.
 
 **What it can miss or get wrong:**

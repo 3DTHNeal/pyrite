@@ -5403,6 +5403,8 @@ function replyBlock(job) {
   return h("div", { class: "callout" },
     gone ? h("p", { class: "muted" }, "The email you opened was settled already. This is another one.") : null,
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
+    job.scam_alert ? h("p", { class: "reply-scam" }, pill("bad", "Possible scam"),
+      ` Mail naming ${job.company} looked like a scam: ${job.scam_alert.reasons.join("; ")}.`) : null,
     h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), replyAlso(reply),
     h("div", { class: "row reply-actions" }, quick, replyPresses(job, reply).map((press) => replyGuard(h("button", { class: "btn", type: "button", title: press.title,
       onclick: () => tryAct(job.id, press.body, undefined, [], { landed: (answer) => {
